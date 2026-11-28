@@ -685,7 +685,7 @@ export async function fetchGithubCiRun(
     run_attempt?: number;
   };
   const repository = runJson.repository?.full_name ? String(runJson.repository.full_name) : undefined;
-  if (repository && repository !== "analyticsmath/KT-Courier") {
+  if (repository !== "analyticsmath/KT-Courier") {
     throw new PlatformError("CI_VERIFICATION_MISMATCH", "GitHub workflow run belongs to an unexpected repository.", 409);
   }
   const attempt = typeof runJson.run_attempt === "number" && runJson.run_attempt > 0 ? runJson.run_attempt : 1;
@@ -732,8 +732,8 @@ export async function fetchGithubCiRun(
     };
     const matchingCi = (ciRunsJson.workflow_runs ?? []).find(
       (r) =>
-        (!r.repository?.full_name || r.repository.full_name === "analyticsmath/KT-Courier") &&
-        (!r.path || r.path === ".github/workflows/ci.yml") &&
+        r.repository?.full_name === "analyticsmath/KT-Courier" &&
+        r.path === ".github/workflows/ci.yml" &&
         r.head_sha === targetSha &&
         r.head_branch === "main" &&
         r.status === "completed" &&
@@ -771,7 +771,14 @@ export async function fetchGithubCiRun(
     (a) => a.expired !== true && typeof a.name === "string",
   );
   const presentArtifactNames = new Set(activeArtifacts.map((a) => a.name!));
-  const missingArtifacts = REQUIRED_CERTIFICATION_ARTIFACTS.filter((name) => !presentArtifactNames.has(name));
+  const artifactsWithArchives = new Set(
+    activeArtifacts
+      .filter((artifact) => typeof artifact.archive_download_url === "string" && artifact.archive_download_url.length > 0)
+      .map((artifact) => artifact.name!),
+  );
+  const missingArtifacts = REQUIRED_CERTIFICATION_ARTIFACTS.filter(
+    (name) => !presentArtifactNames.has(name) || !artifactsWithArchives.has(name),
+  );
   const artifactsVerified = missingArtifacts.length === 0;
 
   let verifiedTestsPassed: number | null = null;
@@ -820,7 +827,7 @@ export async function fetchGithubCiRun(
   }
 
   return {
-    ...(repository ? { repository } : {}),
+    repository: repository!,
     headSha: String(runJson.head_sha ?? ""),
     headBranch: String(runJson.head_branch ?? ""),
     workflowPath: String(runJson.path ?? ""),
@@ -886,22 +893,23 @@ export async function verifyAcceptanceProvenanceWithAdapters(
 
     const verified = await verifier({ runId, releaseSha: evidence.releaseSha });
     if (
-      (verified.repository && verified.repository !== "analyticsmath/KT-Courier") ||
+      verified.repository !== "analyticsmath/KT-Courier" ||
       verified.headSha !== evidence.releaseSha ||
-      (verified.headBranch !== undefined && verified.headBranch !== "main") ||
-      (verified.workflowPath !== undefined && verified.workflowPath !== ".github/workflows/production-certification.yml") ||
+      verified.headBranch !== "main" ||
+      verified.workflowPath !== ".github/workflows/production-certification.yml" ||
       verified.status !== "completed" ||
       verified.conclusion !== "success" ||
       verified.skippedJobs !== 0 ||
-      (verified.jobsPassed < 26 && verified.missingJobs !== undefined) ||
-      verified.jobsPassed <= 0 ||
+      verified.jobsPassed < REQUIRED_CERTIFICATION_JOBS.length ||
+      verified.primaryCiVerified !== true ||
+      verified.artifactsVerified !== true ||
+      verified.artifactDownloadVerified !== true ||
+      verified.artifactDownloadStatus !== "VERIFIED" ||
+      !Array.isArray(verified.missingJobs) ||
       Boolean(verified.missingJobs?.length) ||
-      verified.primaryCiVerified === false ||
-      verified.artifactsVerified === false ||
+      !Array.isArray(verified.missingArtifacts) ||
       Boolean(verified.missingArtifacts?.length) ||
-      verified.artifactDownloadStatus === "MISSING_REQUIRED_ARTIFACT" ||
-      verified.artifactDownloadStatus === "INVALID_PAYLOAD" ||
-      (verified.verifiedTestsPassed != null && verified.verifiedTestsPassed !== evidence.testsPassed) ||
+      verified.verifiedTestsPassed !== evidence.testsPassed ||
       new Date(evidence.observedAt).getTime() < new Date(verified.completedAt).getTime()
     ) {
       throw new PlatformError("CI_VERIFICATION_MISMATCH", "CI workflow evidence does not match verified GitHub run state.", 409);

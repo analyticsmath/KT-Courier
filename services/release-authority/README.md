@@ -41,10 +41,10 @@ Standalone deployable HTTP release authority service and offline 4-role Ed25519 
 | `RELEASE_AUTHORITY_ADMIN_TOKEN` | Yes (>= 16 chars) | Separate operator admin token for publishing trust/audits/contexts/envelopes/revocations |
 | `RELEASE_AUTHORITY_DATABASE_URL` | Recommended for HA | Separate dedicated PostgreSQL connection string initialized from `schema.sql` |
 | `RELEASE_AUTHORITY_DATA_DIR` | Fallback if no DB URL | Persistent volume path for atomic file lock/claim store |
-| `GITHUB_APP_ID` / `GITHUB_APP_PRIVATE_KEY` / `GITHUB_APP_INSTALLATION_ID` | Recommended read-only App | Short-lived RS256 GitHub App installation tokens (`actions:read`, `contents:read`, `metadata:read`) for CI & artifact ZIP verification without a fine-grained PAT (public `analyticsmath/KT-Courier` workflow runs also verify without tokens) |
-| `GITHUB_RELEASE_READ_TOKEN` | Optional fallback | Legacy/CI test token if configured; never required for public workflow verification |
-| `VERCEL_TOKEN` (+ optional `VERCEL_TEAM_ID`) | Collector/Parity | Read-only Vercel token to verify production deployment SHA parity |
-| `RAILWAY_API_TOKEN` | Collector/Parity | Read-only Railway API token to verify `web`, `operations`, `query-storefront-categories` |
+| `GITHUB_APP_ID` / `GITHUB_APP_PRIVATE_KEY` / `GITHUB_APP_INSTALLATION_ID` | Required for authenticated certification | Short-lived GitHub App installation token with Actions read and Contents read permissions. It reads exact run/job/commit metadata and downloads the `certification-quality` ZIP; public metadata alone cannot certify artifact contents. No fine-grained PAT is required. |
+| `GITHUB_RELEASE_READ_TOKEN` | Optional legacy fallback | Read-only GitHub credential for existing deployments; anonymous metadata access fails closed when the required ZIP cannot be downloaded and verified. |
+| `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, `VERCEL_PROJECT_ID` | Collector/Parity | Authorized restricted Vercel identity plus expected team and project IDs. Deployment verification requires the response deployment, owner, and project IDs to match these values. |
+| `RAILWAY_API_TOKEN` | Collector/Parity | Railway OAuth identity with the project Viewer role to read deployment metadata for `web`, `operations`, and `query-storefront-categories`; the collector uses Bearer authentication. |
 | `KT_PRODUCTION_ORIGIN` | Collector/Parity | Public HTTPS origin of KT Couriers app for `/api/infrastructure/ready` health verification |
 | `KT_EXPECTED_AUDIT_CLASSIFICATION` | Collector/Parity | Expected DB classification (`production`, default) enforced on verified audit receipts |
 | `KT_EXPECTED_AUDIT_DATABASE` | Optional hardening | Expected production PostgreSQL database name enforced on verified audit receipts |

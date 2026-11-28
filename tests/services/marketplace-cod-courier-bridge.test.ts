@@ -18,4 +18,37 @@ describe("marketplace courier bridge cash source", () => {
   it("rejects prepaid courier order creation when an open cancellation request exists", async () => { const o = order(); o.checkoutStoreGroup.paymentPlan = null as never; o.cancellationRequests = [{ id: "cr-1", status: "REQUESTED" }] as never; f.db.marketplaceStoreOrder.findUnique.mockResolvedValue(o); await expect(create()).rejects.toMatchObject({ code: "MARKETPLACE_COURIER_ORDER_INELIGIBLE" }); expect(f.db.order.create).not.toHaveBeenCalled(); });
   it("rejects prepaid courier order creation when financial resolution status requires reconciliation", async () => { const o = order(); o.checkoutStoreGroup.paymentPlan = null as never; o.financialResolutionStatus = "RECONCILIATION_REQUIRED"; f.db.marketplaceStoreOrder.findUnique.mockResolvedValue(o); await expect(create()).rejects.toMatchObject({ code: "MARKETPLACE_COURIER_ORDER_INELIGIBLE" }); expect(f.db.order.create).not.toHaveBeenCalled(); });
   it("rejects prepaid courier order creation when prepaid payment is missing or unverified", async () => { const o = order(); o.checkoutStoreGroup.paymentPlan = null as never; f.db.marketplaceStoreOrder.findUnique.mockResolvedValue(o); f.db.payment.findUnique.mockResolvedValue(null); await expect(create()).rejects.toMatchObject({ code: "MARKETPLACE_COURIER_PAYMENT_INVALID" }); expect(f.db.order.create).not.toHaveBeenCalled(); });
+  it("retries a concurrent serializable conflict and replays the single committed courier bridge", async () => {
+    let committedBridge: { courierOrderId: string; courierOrderReference: string } | null = null;
+    let transactionCount = 0;
+    let releaseWinner = () => {};
+    const winnerCommitted = new Promise<void>((resolve) => { releaseWinner = resolve; });
+
+    f.db.marketplaceStoreOrder.findUnique.mockImplementation(async () => ({
+      ...order(),
+      deliveryBridge: committedBridge ?? { courierOrderId: null, courierOrderReference: null },
+    }));
+    f.db.$transaction.mockImplementation(async (work, options) => {
+      const attempt = ++transactionCount;
+      const result = await work(f.db);
+      expect(options).toMatchObject({ isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+
+      if (attempt === 1) {
+        await winnerCommitted;
+        throw { code: "P2034" };
+      }
+      if (attempt === 2) {
+        committedBridge = { courierOrderId: result.courierOrderId, courierOrderReference: result.courierOrderReference };
+        releaseWinner();
+      }
+      return result;
+    });
+
+    const results = await Promise.all([create(), create()]);
+
+    expect(transactionCount).toBe(3);
+    expect(f.db.order.create).toHaveBeenCalledTimes(2); // One losing transaction rolled back; one committed.
+    expect(results.filter((result) => result.replayed)).toHaveLength(1);
+    expect(results.every((result) => result.courierOrderId === committedBridge?.courierOrderId && result.courierOrderReference === committedBridge?.courierOrderReference)).toBe(true);
+  });
 });

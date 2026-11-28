@@ -102,10 +102,11 @@ function extractCommitSha(meta: Record<string, unknown> | undefined | null): str
 async function queryVercelDeployment(
   deploymentId: string,
   token: string,
-  teamId: string | undefined,
+  teamId: string,
+  projectId: string,
   fetchImpl: typeof fetch,
 ): Promise<{ sha: string; state: string }> {
-  const query = teamId ? `?teamId=${encodeURIComponent(teamId)}` : "";
+  const query = `?teamId=${encodeURIComponent(teamId)}`;
   const response = await fetchImpl(
     `https://api.vercel.com/v13/deployments/${encodeURIComponent(deploymentId)}${query}`,
     {
@@ -119,12 +120,22 @@ async function queryVercelDeployment(
   }
   const payload = (await response.json()) as {
     id?: string;
+    projectId?: string;
+    ownerId?: string;
+    team?: { id?: string };
+    project?: { id?: string };
     readyState?: string;
     meta?: Record<string, unknown>;
     gitSource?: { sha?: string };
   };
-  if (payload.id !== deploymentId) {
-    throw new PlatformError("PARITY_VERIFICATION_MISMATCH", "Vercel deployment ID mismatch.", 409);
+  if (
+    payload.id !== deploymentId ||
+    (payload.projectId ?? payload.project?.id) !== projectId ||
+    payload.ownerId !== teamId ||
+    (payload.team?.id !== undefined && payload.team.id !== teamId) ||
+    (payload.project?.id !== undefined && payload.project.id !== projectId)
+  ) {
+    throw new PlatformError("PARITY_VERIFICATION_MISMATCH", "Vercel deployment does not match the configured KT Couriers team and project.", 409);
   }
   const sha = extractCommitSha(payload.meta) || (typeof payload.gitSource?.sha === "string" ? payload.gitSource.sha : "");
   return { sha, state: String(payload.readyState ?? "") };
@@ -352,12 +363,14 @@ export async function verifyProductionParityRemote(
   }
 
   const vercelToken = env.VERCEL_TOKEN?.trim();
+  const vercelTeamId = env.VERCEL_TEAM_ID?.trim();
+  const vercelProjectId = env.VERCEL_PROJECT_ID?.trim();
   const railwayToken = env.RAILWAY_API_TOKEN?.trim();
   const appOrigin = (env.PAYMENT_APP_ORIGIN ?? env.NEXT_PUBLIC_APP_URL ?? "").trim();
-  if (!vercelToken || !railwayToken || !appOrigin) {
+  if (!vercelToken || !vercelTeamId || !vercelProjectId || !railwayToken || !appOrigin) {
     throw new PlatformError(
       "PARITY_VERIFICATION_UNAVAILABLE",
-      "Server parity credentials (VERCEL_TOKEN, RAILWAY_API_TOKEN, PAYMENT_APP_ORIGIN) are not configured.",
+      "Server parity credentials and Vercel team/project identity are not configured.",
       409,
     );
   }
@@ -367,7 +380,7 @@ export async function verifyProductionParityRemote(
   });
 
   const [vercel, railway, readyResponse, rawReceipt] = await Promise.all([
-    queryVercelDeployment(input.vercelDeploymentId, vercelToken, env.VERCEL_TEAM_ID?.trim(), fetchImpl),
+    queryVercelDeployment(input.vercelDeploymentId, vercelToken, vercelTeamId, vercelProjectId, fetchImpl),
     queryRailwayDeployments(
       {
         webDeploymentId: input.webDeploymentId,
@@ -525,19 +538,29 @@ export async function verifyCiCertificationRemote(
         const data = (await res.json()) as Partial<VerifiedCiRunInfo>;
         if (
           !data ||
+          data.repository !== "analyticsmath/KT-Courier" ||
           typeof data.headSha !== "string" ||
+          data.headBranch !== "main" ||
+          data.workflowPath !== ".github/workflows/production-certification.yml" ||
           typeof data.status !== "string" ||
           typeof data.conclusion !== "string" ||
           typeof data.completedAt !== "string" ||
           typeof data.jobsPassed !== "number" ||
-          typeof data.skippedJobs !== "number"
+          typeof data.skippedJobs !== "number" ||
+          !Array.isArray(data.missingJobs) ||
+          data.missingJobs.length > 0 ||
+          data.primaryCiVerified !== true ||
+          data.artifactsVerified !== true ||
+          !Array.isArray(data.missingArtifacts) ||
+          data.missingArtifacts.length > 0 ||
+          data.artifactDownloadVerified !== true ||
+          data.artifactDownloadStatus !== "VERIFIED" ||
+          typeof data.verifiedTestsPassed !== "number"
         ) {
-          throw new PlatformError("CI_VERIFICATION_MISMATCH", "Release authority CI verification payload is incomplete.", 409);
+          throw new PlatformError("CI_VERIFICATION_MISMATCH", "Release authority did not verify exact-source CI jobs and artifact evidence.", 409);
         }
         return {
-          ...(typeof (data as { repository?: unknown }).repository === "string"
-            ? { repository: (data as { repository: string }).repository }
-            : {}),
+          repository: data.repository,
           headSha: data.headSha,
           headBranch: data.headBranch,
           workflowPath: data.workflowPath,

@@ -15,6 +15,38 @@ import {
 import { verifyCiCertificationRemote } from "@/lib/production-readiness/verification-adapters.server";
 import { resolveGithubReadAuthorization } from "@/lib/production-readiness/github-auth";
 
+function buildStoredZip(entryName: string, body: string): Buffer {
+  const name = Buffer.from(entryName, "utf8");
+  const content = Buffer.from(body, "utf8");
+  const local = Buffer.alloc(30 + name.length + content.length);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(20, 4);
+  local.writeUInt16LE(0, 8);
+  local.writeUInt32LE(content.length, 18);
+  local.writeUInt32LE(content.length, 22);
+  local.writeUInt16LE(name.length, 26);
+  name.copy(local, 30);
+  content.copy(local, 30 + name.length);
+
+  const central = Buffer.alloc(46 + name.length);
+  central.writeUInt32LE(0x02014b50, 0);
+  central.writeUInt16LE(20, 4);
+  central.writeUInt16LE(20, 6);
+  central.writeUInt16LE(0, 10);
+  central.writeUInt32LE(content.length, 20);
+  central.writeUInt32LE(content.length, 24);
+  central.writeUInt16LE(name.length, 28);
+  name.copy(central, 46);
+
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(1, 8);
+  end.writeUInt16LE(1, 10);
+  end.writeUInt32LE(central.length, 12);
+  end.writeUInt32LE(local.length, 16);
+  return Buffer.concat([local, central, end]);
+}
+
 describe("acceptance provenance & timing verification", () => {
   const releaseSha = "691ebded959858e86b4cb28674f52394c1f5676c";
   const paymentCreatedAt = new Date("2026-10-07T00:00:00.000Z");
@@ -256,6 +288,7 @@ describe("acceptance provenance & timing verification", () => {
       if (url.endsWith("/actions/runs/45352739746")) {
         return new Response(
           JSON.stringify({
+            repository: { full_name: "analyticsmath/KT-Courier" },
             head_sha: releaseSha,
             head_branch: "main",
             path: ".github/workflows/production-certification.yml",
@@ -276,7 +309,7 @@ describe("acceptance provenance & timing verification", () => {
       if (url.includes("/workflows/ci.yml/runs")) {
         return new Response(
           JSON.stringify({
-            workflow_runs: [{ id: 45352739658, head_sha: releaseSha, head_branch: "main", status: "completed", conclusion: "success", run_attempt: 1 }],
+            workflow_runs: [{ id: 45352739658, repository: { full_name: "analyticsmath/KT-Courier" }, path: ".github/workflows/ci.yml", head_sha: releaseSha, head_branch: "main", status: "completed", conclusion: "success", run_attempt: 1 }],
           }),
           { status: 200 },
         );
@@ -448,12 +481,22 @@ describe("acceptance provenance & timing verification", () => {
     ).rejects.toMatchObject({ status: 409 });
 
     const verifyCiRun = vi.fn().mockResolvedValue({
+      repository: "analyticsmath/KT-Courier",
       headSha: releaseSha,
+      headBranch: "main",
+      workflowPath: ".github/workflows/production-certification.yml",
       status: "completed",
       conclusion: "success",
       completedAt: "2026-10-07T00:04:00.000Z",
       jobsPassed: 26,
       skippedJobs: 0,
+      missingJobs: [],
+      primaryCiVerified: true,
+      verifiedTestsPassed: 5933,
+      artifactsVerified: true,
+      missingArtifacts: [],
+      artifactDownloadVerified: true,
+      artifactDownloadStatus: "VERIFIED",
     });
 
     const verified = await verifyAcceptanceProvenanceWithAdapters(ciEvidence, {
@@ -466,12 +509,22 @@ describe("acceptance provenance & timing verification", () => {
     expect(verifyCiRun).toHaveBeenCalledTimes(1);
 
     verifyCiRun.mockResolvedValueOnce({
+      repository: "analyticsmath/KT-Courier",
       headSha: "c".repeat(40),
+      headBranch: "main",
+      workflowPath: ".github/workflows/production-certification.yml",
       status: "completed",
       conclusion: "success",
       completedAt: "2026-10-07T00:04:00.000Z",
       jobsPassed: 26,
       skippedJobs: 0,
+      missingJobs: [],
+      primaryCiVerified: true,
+      verifiedTestsPassed: 5933,
+      artifactsVerified: true,
+      missingArtifacts: [],
+      artifactDownloadVerified: true,
+      artifactDownloadStatus: "VERIFIED",
     });
     await expect(
       verifyAcceptanceProvenanceWithAdapters(ciEvidence, {
@@ -546,6 +599,7 @@ describe("acceptance provenance & timing verification", () => {
 
   it("verifies CI certification via release-authority /ci/verify and falls back cleanly on 404 to public/GitHub-App REST without a fine-grained PAT", async () => {
     const fetchMock = vi.fn<typeof fetch>();
+    const qualityZip = buildStoredZip("reports/test-coverage.json", JSON.stringify({ numPassedTests: 5933 }));
     fetchMock.mockResolvedValueOnce(
       new Response(
         JSON.stringify({
@@ -559,7 +613,12 @@ describe("acceptance provenance & timing verification", () => {
           skippedJobs: 0,
           missingJobs: [],
           primaryCiVerified: true,
-          verifiedTestsPassed: null,
+          verifiedTestsPassed: 5933,
+          artifactsVerified: true,
+          missingArtifacts: [],
+          artifactDownloadVerified: true,
+          artifactDownloadStatus: "VERIFIED",
+          repository: "analyticsmath/KT-Courier",
         }),
         { status: 200 },
       ),
@@ -611,6 +670,7 @@ describe("acceptance provenance & timing verification", () => {
       if (target.endsWith("/actions/runs/45984912077")) {
         return new Response(
           JSON.stringify({
+            repository: { full_name: "analyticsmath/KT-Courier" },
             head_sha: releaseSha,
             head_branch: "main",
             path: ".github/workflows/production-certification.yml",
@@ -627,7 +687,7 @@ describe("acceptance provenance & timing verification", () => {
       }
       if (target.includes("/actions/workflows/ci.yml/runs")) {
         return new Response(
-          JSON.stringify({ workflow_runs: [{ id: 45984912265, head_sha: releaseSha, head_branch: "main", status: "completed", conclusion: "success", run_attempt: 1 }] }),
+          JSON.stringify({ workflow_runs: [{ id: 45984912265, repository: { full_name: "analyticsmath/KT-Courier" }, path: ".github/workflows/ci.yml", head_sha: releaseSha, head_branch: "main", status: "completed", conclusion: "success", run_attempt: 1 }] }),
           { status: 200 },
         );
       }
@@ -645,6 +705,11 @@ describe("acceptance provenance & timing verification", () => {
           }),
           { status: 200 },
         );
+      }
+      if (target.endsWith("/artifacts/100/zip")) {
+        const zipBody = new ArrayBuffer(qualityZip.length);
+        new Uint8Array(zipBody).set(qualityZip);
+        return new Response(zipBody, { status: 200 });
       }
       return new Response("not found", { status: 404 });
     });
@@ -667,6 +732,8 @@ describe("acceptance provenance & timing verification", () => {
     expect(appFallback.missingJobs).toEqual([]);
     expect(appFallback.artifactsVerified).toBe(true);
     expect(appFallback.missingArtifacts).toEqual([]);
+    expect(appFallback.artifactDownloadVerified).toBe(true);
+    expect(appFallback.artifactDownloadStatus).toBe("VERIFIED");
 
     const anonAuth = await resolveGithubReadAuthorization({}, ghFallbackFetch);
     expect(anonAuth).toEqual({ mode: "PUBLIC_ANONYMOUS", token: null });
@@ -678,6 +745,28 @@ describe("acceptance provenance & timing verification", () => {
     expect(anonRunInfo.artifactDownloadVerified).toBe(false);
     expect(anonRunInfo.artifactDownloadStatus).toBe("REQUIRES_AUTH");
     expect(anonRunInfo.verifiedTestsPassed).toBeNull();
+
+    const anonymousEvidence = {
+      kind: "CI" as const,
+      key: "current_ci_certification" as const,
+      releaseSha,
+      observedAt,
+      expiresAt,
+      evidenceReference: "ci:45984912077",
+      reason: "Anonymous artifact metadata must not certify the test archive",
+      runUrl: "https://github.com/analyticsmath/KT-Courier/actions/runs/45984912077",
+      conclusion: "SUCCESS" as const,
+      skippedCriticalTests: 0 as const,
+      testsPassed: 5933,
+    };
+    await expect(
+      verifyAcceptanceProvenanceWithAdapters(anonymousEvidence, {
+        now: reviewNow,
+        requireServerVerification: true,
+        env: { NODE_ENV: "production", KT_DATABASE_CLASSIFICATION: "production", RAILWAY_GIT_COMMIT_SHA: releaseSha },
+        adapters: { verifyCiRun: async () => anonRunInfo },
+      }),
+    ).rejects.toMatchObject({ code: "CI_VERIFICATION_MISMATCH", status: 409 });
 
     // Missing required artifact fails closed on provenance verification
     const missingArtifactInfo = {
@@ -737,5 +826,13 @@ describe("acceptance provenance & timing verification", () => {
     expect(zipDeniedInfo.artifactDownloadVerified).toBe(false);
     expect(zipDeniedInfo.artifactDownloadStatus).toBe("UNAUTHORIZED");
     expect(zipDeniedInfo.verifiedTestsPassed).toBeNull();
+    await expect(
+      verifyAcceptanceProvenanceWithAdapters(anonymousEvidence, {
+        now: reviewNow,
+        requireServerVerification: true,
+        env: { NODE_ENV: "production", KT_DATABASE_CLASSIFICATION: "production", RAILWAY_GIT_COMMIT_SHA: releaseSha },
+        adapters: { verifyCiRun: async () => zipDeniedInfo },
+      }),
+    ).rejects.toMatchObject({ code: "CI_VERIFICATION_MISMATCH", status: 409 });
   });
 });

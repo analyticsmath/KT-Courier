@@ -137,6 +137,8 @@ function buildValidTestAuditReceipt(options: {
 
 describe("production readiness API, verification adapters, and parity guards", () => {
   const releaseSha = "691ebded959858e86b4cb28674f52394c1f5676c";
+  const vercelTeamId = "team_kt_courier_test";
+  const vercelProjectId = "prj_kt_courier_test";
   const observedAt = "2026-10-07T00:05:00.000Z";
   const expiresAt = "2026-10-07T02:00:00.000Z";
   const reviewNow = new Date("2026-10-07T00:10:00.000Z");
@@ -175,7 +177,7 @@ describe("production readiness API, verification adapters, and parity guards", (
     const badServiceFetch = vi.fn(async (url: string | URL | Request) => {
       const target = String(url);
       if (target.includes("api.vercel.com")) {
-        return new Response(JSON.stringify({ id: parityInput.vercelDeploymentId, readyState: "READY", meta: { githubCommitSha: releaseSha } }), { status: 200 });
+        return new Response(JSON.stringify({ id: parityInput.vercelDeploymentId, projectId: vercelProjectId, ownerId: vercelTeamId, readyState: "READY", meta: { githubCommitSha: releaseSha } }), { status: 200 });
       }
       if (target.includes("backboard.railway.com")) {
         return new Response(
@@ -208,6 +210,8 @@ describe("production readiness API, verification adapters, and parity guards", (
       verifyProductionParityRemote(parityInput, {
         env: {
           VERCEL_TOKEN: "vercel_tok",
+          VERCEL_TEAM_ID: vercelTeamId,
+          VERCEL_PROJECT_ID: vercelProjectId,
           RAILWAY_API_TOKEN: "rail_tok",
           PAYMENT_APP_ORIGIN: "https://127.0.0.1",
         },
@@ -220,6 +224,8 @@ describe("production readiness API, verification adapters, and parity guards", (
       verifyProductionParityRemote(parityInput, {
         env: {
           VERCEL_TOKEN: "vercel_tok",
+          VERCEL_TEAM_ID: vercelTeamId,
+          VERCEL_PROJECT_ID: vercelProjectId,
           RAILWAY_API_TOKEN: "rail_tok",
           PAYMENT_APP_ORIGIN: "https://127.0.0.1",
         },
@@ -233,7 +239,7 @@ describe("production readiness API, verification adapters, and parity guards", (
     const goodFetch = vi.fn(async (url: string | URL | Request) => {
       const target = String(url);
       if (target.includes("api.vercel.com")) {
-        return new Response(JSON.stringify({ id: parityInput.vercelDeploymentId, readyState: "READY", meta: { githubCommitSha: releaseSha } }), { status: 200 });
+        return new Response(JSON.stringify({ id: parityInput.vercelDeploymentId, projectId: vercelProjectId, ownerId: vercelTeamId, readyState: "READY", meta: { githubCommitSha: releaseSha } }), { status: 200 });
       }
       if (target.includes("backboard.railway.com")) {
         return new Response(
@@ -250,9 +256,41 @@ describe("production readiness API, verification adapters, and parity guards", (
       return new Response(JSON.stringify({ status: "ready", database: "reachable", redis: "connected" }), { status: 200 });
     }) as unknown as typeof fetch;
 
+    const wrongVercelProjectFetch = vi.fn(async (url: string | URL | Request) => {
+      const target = String(url);
+      if (target.includes("api.vercel.com")) {
+        return new Response(JSON.stringify({
+          id: parityInput.vercelDeploymentId,
+          projectId: "prj_unrelated_project",
+          ownerId: vercelTeamId,
+          readyState: "READY",
+          meta: { githubCommitSha: releaseSha },
+        }), { status: 200 });
+      }
+      return goodFetch(url);
+    }) as unknown as typeof fetch;
+
+    await expect(
+      verifyProductionParityRemote(parityInput, {
+        env: {
+          VERCEL_TOKEN: "vercel_tok",
+          VERCEL_TEAM_ID: vercelTeamId,
+          VERCEL_PROJECT_ID: vercelProjectId,
+          RAILWAY_API_TOKEN: "rail_tok",
+          PAYMENT_APP_ORIGIN: "https://127.0.0.1",
+        },
+        allowLoopbackForTest: true,
+        now: reviewNow,
+        fetchImpl: wrongVercelProjectFetch,
+        auditReceiptResolver: async () => validReceipt,
+      }),
+    ).rejects.toMatchObject({ code: "PARITY_VERIFICATION_MISMATCH", status: 409 });
+
     const result = await verifyProductionParityRemote(parityInput, {
       env: {
         VERCEL_TOKEN: "vercel_tok",
+        VERCEL_TEAM_ID: vercelTeamId,
+        VERCEL_PROJECT_ID: vercelProjectId,
         RAILWAY_API_TOKEN: "rail_tok",
         PAYMENT_APP_ORIGIN: "https://127.0.0.1",
       },

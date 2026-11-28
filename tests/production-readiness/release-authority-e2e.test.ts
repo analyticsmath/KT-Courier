@@ -153,13 +153,21 @@ describe("release-authority Postgres store, read-only audit verification, and pa
       env: {
         NODE_ENV: "production",
         VERCEL_TOKEN: "v_tok",
+        VERCEL_TEAM_ID: "team_kt_courier_test",
+        VERCEL_PROJECT_ID: "prj_kt_courier_test",
         RAILWAY_API_TOKEN: "r_tok",
         KT_PRODUCTION_ORIGIN: "https://127.0.0.1",
       },
       fetchImpl: async (url) => {
         const target = String(url);
         if (target.includes("api.vercel.com")) {
-          return new Response(JSON.stringify({ id: deployments.vercelDeploymentId, readyState: "READY", meta: { githubCommitSha: releaseSha } }), { status: 200 });
+          return new Response(JSON.stringify({
+            id: deployments.vercelDeploymentId,
+            projectId: "prj_kt_courier_test",
+            ownerId: "team_kt_courier_test",
+            readyState: "READY",
+            meta: { githubCommitSha: releaseSha },
+          }), { status: 200 });
         }
         if (target.includes("backboard.railway.com")) {
           return new Response(

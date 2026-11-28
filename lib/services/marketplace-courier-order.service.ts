@@ -2,6 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
+import { withLedgerRetry } from "@/lib/ledger/retry";
 import { OrderSource, OrderStatus } from "@/types/db";
 import { generateOrderNumber } from "@/lib/utils/order-number";
 import { assertMarketplaceDigitalReceipt, marketplaceDigitalReceiptInclude } from "@/lib/marketplace-checkout/payment-funding";
@@ -29,7 +30,7 @@ export async function createMarketplaceCourierOrderFromFrozenEvidence(input: Rea
   operationId: string;
 }>) {
   const orderNumber = await generateOrderNumber();
-  return prisma.$transaction(async (tx) => {
+  return withLedgerRetry(() => prisma.$transaction(async (tx) => {
     const database = tx as any;
     const locked = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`SELECT "id" FROM "MarketplaceStoreOrder" WHERE "publicReference" = ${input.storeOrderReference} FOR UPDATE`);
     if (locked.length !== 1) throw new MarketplaceCourierOrderError("MARKETPLACE_COURIER_STORE_ORDER_NOT_FOUND", "Marketplace store order was not found.");
@@ -165,7 +166,7 @@ export async function createMarketplaceCourierOrderFromFrozenEvidence(input: Rea
       await activateDepositCashOnDeliveryWithinTransaction(tx, { orderId: courierOrder.id, paymentId: payment.id, amount: payment.amount, verifiedEventReference: verifiedReference });
     }
     return Object.freeze({ courierOrderId: courierOrder.id, courierOrderReference: courierOrder.orderNumber, replayed: false });
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
 }
 
 type MarketplaceBridgeRow = Readonly<{

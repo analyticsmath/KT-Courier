@@ -263,6 +263,34 @@ async function collectGithubWorkflows({ commitSha, ciRunId, certificationRunId, 
   const certMissing = REQUIRED_CERTIFICATION_JOBS.filter((jobName) => !certSucceeded.has(jobName));
   const certSkipped = certJobs.filter((j) => j.conclusion === "skipped").length;
 
+  const ciRunMatches =
+    ciRunJson.repository?.full_name === REPOSITORY &&
+    ciRunJson.head_sha === commitSha &&
+    ciRunJson.head_branch === "main" &&
+    ciRunJson.path === ".github/workflows/ci.yml" &&
+    ciRunJson.status === "completed" &&
+    ciRunJson.conclusion === "success";
+  const certificationRunMatches =
+    certRunJson.repository?.full_name === REPOSITORY &&
+    certRunJson.head_sha === commitSha &&
+    certRunJson.head_branch === "main" &&
+    certRunJson.path === ".github/workflows/production-certification.yml" &&
+    certRunJson.status === "completed" &&
+    certRunJson.conclusion === "success";
+  if (!ciRunMatches || !certificationRunMatches || !ciAllPassed || certMissing.length > 0 || certSkipped !== 0) {
+    throw Object.assign(new Error("GitHub CI or Engineering Certification run is incomplete or not bound to the requested main SHA."), {
+      code: "CI_VERIFICATION_MISMATCH",
+      status: 409,
+    });
+  }
+
+  // The metadata collector and the /ci/verify endpoint share one archive-content gate.
+  // The supplied CI run ID is required to match a successful primary CI run for this exact SHA.
+  const certificationVerification = await verifyCiRemote(
+    { runId: String(certificationRunId), releaseSha: commitSha },
+    { githubHeaders: headers, primaryCiRunId: ciRunId, fetchImpl },
+  );
+
   return {
     treeSha,
     ciRun: {
@@ -273,7 +301,7 @@ async function collectGithubWorkflows({ commitSha, ciRunId, certificationRunId, 
       headSha: String(ciRunJson.head_sha ?? ""),
       status: String(ciRunJson.status ?? ""),
       conclusion: String(ciRunJson.conclusion ?? ""),
-      mandatoryJobsSucceeded: ciAllPassed,
+      mandatoryJobsSucceeded: certificationVerification.primaryCiVerified,
       skippedCriticalJobs: ciSkipped,
       artifactDigest: sha256Hex(canonicalBytes({ runId: Number(ciRunId), headSha: ciRunJson.head_sha, jobs: REQUIRED_PRIMARY_CI_JOBS })),
     },
@@ -285,11 +313,16 @@ async function collectGithubWorkflows({ commitSha, ciRunId, certificationRunId, 
       headSha: String(certRunJson.head_sha ?? ""),
       status: String(certRunJson.status ?? ""),
       conclusion: String(certRunJson.conclusion ?? ""),
-      jobsPassed: REQUIRED_CERTIFICATION_JOBS.length - certMissing.length,
+      jobsPassed: certificationVerification.jobsPassed,
       jobsTotal: REQUIRED_CERTIFICATION_JOBS.length,
-      skippedJobs: certSkipped,
-      missingJobs: certMissing,
-      evidenceDigest: sha256Hex(canonicalBytes({ runId: Number(certificationRunId), headSha: certRunJson.head_sha, jobs: REQUIRED_CERTIFICATION_JOBS })),
+      skippedJobs: certificationVerification.skippedJobs,
+      missingJobs: certificationVerification.missingJobs,
+      evidenceDigest: sha256Hex(canonicalBytes({
+        runId: Number(certificationRunId),
+        headSha: certRunJson.head_sha,
+        jobs: REQUIRED_CERTIFICATION_JOBS,
+        verifiedTestsPassed: certificationVerification.verifiedTestsPassed,
+      })),
     },
   };
 }
@@ -301,6 +334,7 @@ async function collectVercelAndRailway({
   queryDeploymentId,
   vercelToken,
   vercelTeamId,
+  vercelProjectId,
   railwayToken,
   fetchImpl,
 }) {
@@ -341,6 +375,21 @@ async function collectVercelAndRailway({
 
   const [vercelJson, railwayJson] = await Promise.all([vercelRes.json(), railwayRes.json()]);
   const vercelSha = extractCommitSha(vercelJson.meta) || String(vercelJson.gitSource?.sha ?? "");
+  const observedVercelId = String(vercelJson.id ?? "");
+  const observedVercelProjectId = String(vercelJson.projectId ?? vercelJson.project?.id ?? "");
+  const observedVercelOwnerId = String(vercelJson.ownerId ?? "");
+  if (
+    observedVercelId !== String(vercelDeploymentId) ||
+    observedVercelProjectId !== String(vercelProjectId) ||
+    observedVercelOwnerId !== String(vercelTeamId) ||
+    (vercelJson.team?.id !== undefined && String(vercelJson.team.id) !== String(vercelTeamId)) ||
+    (vercelJson.project?.id !== undefined && String(vercelJson.project.id) !== String(vercelProjectId))
+  ) {
+    throw Object.assign(new Error("Vercel deployment does not belong to the configured KT Couriers team and project."), {
+      code: "DEPLOYMENT_PARITY_MISMATCH",
+      status: 409,
+    });
+  }
   const rData = railwayJson?.data;
   if (railwayJson?.errors?.length || !rData?.web || !rData?.operations || !rData?.query) {
     throw Object.assign(new Error("Railway response missing one or more required services."), { code: "DEPLOYMENT_PARITY_MISMATCH", status: 409 });
@@ -348,7 +397,7 @@ async function collectVercelAndRailway({
 
   return {
     vercel: {
-      id: String(vercelJson.id ?? vercelDeploymentId),
+      id: observedVercelId,
       sha: vercelSha,
       state: String(vercelJson.readyState ?? ""),
       target: String(vercelJson.target ?? ""),
@@ -445,12 +494,14 @@ export async function collectVerifiedReleaseContext(params, options = {}) {
   const nowMs = (options.now ?? (() => new Date()))().getTime();
 
   const vercelToken = (env.VERCEL_TOKEN ?? "").trim();
+  const vercelTeamId = (env.VERCEL_TEAM_ID ?? "").trim();
+  const vercelProjectId = (env.VERCEL_PROJECT_ID ?? "").trim();
   const railwayToken = (env.RAILWAY_API_TOKEN ?? "").trim();
   const appOrigin = (env.KT_PRODUCTION_ORIGIN ?? env.PAYMENT_APP_ORIGIN ?? "").trim();
 
-  if (!vercelToken || !railwayToken || !appOrigin) {
+  if (!vercelToken || !vercelTeamId || !vercelProjectId || !railwayToken || !appOrigin) {
     throw Object.assign(
-      new Error("Release authority upstream collector tokens (Vercel, Railway, KT_PRODUCTION_ORIGIN) must be configured."),
+      new Error("Release authority Vercel token/team/project, Railway token, and KT_PRODUCTION_ORIGIN must be configured."),
       { code: "INDEPENDENT_AUTHORITY_UNAVAILABLE", status: 503 },
     );
   }
@@ -477,7 +528,8 @@ export async function collectVerifiedReleaseContext(params, options = {}) {
       operationsDeploymentId: params.operationsDeploymentId,
       queryDeploymentId: params.queryDeploymentId,
       vercelToken,
-      vercelTeamId: env.VERCEL_TEAM_ID?.trim(),
+      vercelTeamId,
+      vercelProjectId,
       railwayToken,
       fetchImpl,
     }),
@@ -596,11 +648,13 @@ export async function verifyParityRemote(input, options = {}) {
   const fetchImpl = options.fetchImpl ?? fetch;
   const nowMs = (options.now ?? (() => new Date()))().getTime();
   const vercelToken = (env.VERCEL_TOKEN ?? "").trim();
+  const vercelTeamId = (env.VERCEL_TEAM_ID ?? "").trim();
+  const vercelProjectId = (env.VERCEL_PROJECT_ID ?? "").trim();
   const railwayToken = (env.RAILWAY_API_TOKEN ?? "").trim();
   const appOrigin = (env.KT_PRODUCTION_ORIGIN ?? env.PAYMENT_APP_ORIGIN ?? "").trim();
 
-  if (!vercelToken || !railwayToken || !appOrigin) {
-    throw Object.assign(new Error("Parity collector credentials are unavailable."), { code: "PARITY_VERIFICATION_UNAVAILABLE", status: 503 });
+  if (!vercelToken || !vercelTeamId || !vercelProjectId || !railwayToken || !appOrigin) {
+    throw Object.assign(new Error("Parity collector credentials and Vercel team/project identity are unavailable."), { code: "PARITY_VERIFICATION_UNAVAILABLE", status: 503 });
   }
 
   const readyUrl = await assertSafeTargetUrl(`${appOrigin.replace(/\/$/, "")}/api/infrastructure/ready`, {
@@ -615,7 +669,8 @@ export async function verifyParityRemote(input, options = {}) {
       operationsDeploymentId: input.operationsDeploymentId,
       queryDeploymentId: input.queryDeploymentId,
       vercelToken,
-      vercelTeamId: env.VERCEL_TEAM_ID?.trim(),
+      vercelTeamId,
+      vercelProjectId,
       railwayToken,
       fetchImpl,
     }),
@@ -714,6 +769,7 @@ export async function verifyCiRemote(input, options = {}) {
   const fetchImpl = options.fetchImpl ?? fetch;
   const runId = String(input?.runId ?? "").trim();
   const releaseSha = String(input?.releaseSha ?? "").trim();
+  const expectedPrimaryRunId = options.primaryCiRunId == null ? "" : String(options.primaryCiRunId).trim();
 
   if (!/^\d+$/.test(runId) || !SHA_PATTERN.test(releaseSha)) {
     throw Object.assign(new Error("Valid numeric runId and 40-char releaseSha are required."), {
@@ -722,7 +778,11 @@ export async function verifyCiRemote(input, options = {}) {
     });
   }
 
-  const headers = await resolveGithubHeaders({ env, fetchImpl });
+  if (expectedPrimaryRunId && !/^\d+$/.test(expectedPrimaryRunId)) {
+    throw Object.assign(new Error("Expected primary CI run ID must be numeric."), { code: "CI_VERIFICATION_MISMATCH", status: 409 });
+  }
+
+  const headers = options.githubHeaders ?? await resolveGithubHeaders({ env, fetchImpl });
   const authMode = headers.authorization ? "TOKEN" : "PUBLIC_ANONYMOUS";
   const runRes = await fetchImpl(
     `https://api.github.com/repos/${REPOSITORY}/actions/runs/${encodeURIComponent(runId)}`,
@@ -739,8 +799,8 @@ export async function verifyCiRemote(input, options = {}) {
   }
 
   const runJson = await runRes.json();
-  const repository = runJson?.repository?.full_name ? String(runJson.repository.full_name) : undefined;
-  if (repository && repository !== REPOSITORY) {
+  const repository = runJson?.repository?.full_name ? String(runJson.repository.full_name) : "";
+  if (repository !== REPOSITORY) {
     throw Object.assign(new Error("GitHub certification workflow run repository does not match canonical repo."), {
       code: "CI_VERIFICATION_MISMATCH",
       status: 409,
@@ -779,12 +839,13 @@ export async function verifyCiRemote(input, options = {}) {
     const ciRunsJson = await ciRunsRes.json();
     const matchingCi = (ciRunsJson?.workflow_runs ?? []).find(
       (r) =>
-        (!r.repository?.full_name || r.repository.full_name === REPOSITORY) &&
-        (!r.path || r.path === ".github/workflows/ci.yml") &&
+        r.repository?.full_name === REPOSITORY &&
+        r.path === ".github/workflows/ci.yml" &&
         r.head_sha === releaseSha &&
         r.head_branch === "main" &&
         r.status === "completed" &&
         r.conclusion === "success" &&
+        (!expectedPrimaryRunId || String(r.id) === expectedPrimaryRunId) &&
         typeof r.id === "number",
     );
     if (matchingCi?.id) {
@@ -811,7 +872,14 @@ export async function verifyCiRemote(input, options = {}) {
     (a) => a.expired !== true && typeof a.name === "string",
   );
   const presentArtifacts = new Set(activeArtifacts.map((a) => a.name));
-  const missingArtifacts = REQUIRED_CERTIFICATION_ARTIFACTS.filter((name) => !presentArtifacts.has(name));
+  const artifactsWithArchives = new Set(
+    activeArtifacts
+      .filter((artifact) => typeof artifact.archive_download_url === "string" && artifact.archive_download_url.length > 0)
+      .map((artifact) => artifact.name),
+  );
+  const missingArtifacts = REQUIRED_CERTIFICATION_ARTIFACTS.filter(
+    (name) => !presentArtifacts.has(name) || !artifactsWithArchives.has(name),
+  );
   const artifactsVerified = missingArtifacts.length === 0;
 
   let verifiedTestsPassed = null;
@@ -871,10 +939,12 @@ export async function verifyCiRemote(input, options = {}) {
     skippedJobs !== 0 ||
     missingJobs.length > 0 ||
     !primaryCiVerified ||
-    !artifactsVerified
+    !artifactsVerified ||
+    !artifactDownloadVerified ||
+    artifactDownloadStatus !== "VERIFIED"
   ) {
     throw Object.assign(
-      new Error("GitHub CI or Engineering Certification run did not pass every mandatory check and required artifact on main at exact SHA."),
+      new Error("GitHub CI or Engineering Certification run did not pass every mandatory check and verify the required artifact evidence on main at exact SHA."),
       { code: "CI_VERIFICATION_MISMATCH", status: 409 },
     );
   }

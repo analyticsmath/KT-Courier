@@ -58,6 +58,15 @@ function buildMockUpstreamFetch(commitSha, treeSha) {
     "Phase 2 automated engineering verification (not live launch approval)",
     "Release authorization status (informational)",
   ].map((name) => ({ name, conclusion: "success" }));
+  const requiredArtifacts = [
+    "certification-quality",
+    ...Array.from({ length: 20 }, (_, i) => `postgres-${i}`),
+    "certification-redis-and-recovery",
+    "certification-recovery",
+    "browser-evidence",
+    "certification-browser-reports",
+    "phase2-automated-engineering",
+  ];
 
   const ciJobs = [
     "quality",
@@ -77,9 +86,13 @@ function buildMockUpstreamFetch(commitSha, treeSha) {
     if (target.endsWith(`/git/commits/${commitSha}`)) {
       return new Response(JSON.stringify({ tree: { sha: treeSha } }), { status: 200 });
     }
+    if (target.includes("/app/installations/999/access_tokens")) {
+      return new Response(JSON.stringify({ token: "ghs_mock_app_token" }), { status: 201 });
+    }
     if (target.endsWith("/actions/runs/45352739658")) {
       return new Response(
         JSON.stringify({
+          repository: { full_name: "analyticsmath/KT-Courier" },
           head_sha: commitSha,
           head_branch: "main",
           path: ".github/workflows/ci.yml",
@@ -93,6 +106,7 @@ function buildMockUpstreamFetch(commitSha, treeSha) {
     if (target.endsWith("/actions/runs/45352739746")) {
       return new Response(
         JSON.stringify({
+          repository: { full_name: "analyticsmath/KT-Courier" },
           head_sha: commitSha,
           head_branch: "main",
           path: ".github/workflows/production-certification.yml",
@@ -109,10 +123,36 @@ function buildMockUpstreamFetch(commitSha, treeSha) {
     if (target.includes("/actions/runs/45352739746/attempts/1/jobs")) {
       return new Response(JSON.stringify({ total_count: certJobs.length, jobs: certJobs }), { status: 200 });
     }
+    if (target.includes("/actions/workflows/ci.yml/runs")) {
+      return new Response(JSON.stringify({
+        workflow_runs: [{
+          id: 45352739658,
+          repository: { full_name: "analyticsmath/KT-Courier" },
+          path: ".github/workflows/ci.yml",
+          head_sha: commitSha,
+          head_branch: "main",
+          status: "completed",
+          conclusion: "success",
+          run_attempt: 1,
+        }],
+      }), { status: 200 });
+    }
+    if (target.includes(`/actions/runs/45352739746/artifacts`) && !target.endsWith("/zip")) {
+      return new Response(JSON.stringify({ artifacts: requiredArtifacts.map((name, index) => ({
+        name,
+        expired: false,
+        archive_download_url: `https://api.github.com/repos/analyticsmath/KT-Courier/actions/artifacts/${index + 1}/zip`,
+      })) }), { status: 200 });
+    }
+    if (target.endsWith("/actions/artifacts/1/zip")) {
+      return new Response(buildStoredZip("reports/test-coverage.json", JSON.stringify({ numPassedTests: 5933 })), { status: 200 });
+    }
     if (target.includes("api.vercel.com/v13/deployments/dpl_5Dq9XL1B5eSp3VneVKh2mBqyg9rR")) {
       return new Response(
         JSON.stringify({
           id: "dpl_5Dq9XL1B5eSp3VneVKh2mBqyg9rR",
+          projectId: "prj_kt_courier_test",
+          ownerId: "team_kt_courier_test",
           readyState: "READY",
           target: "production",
           meta: { githubCommitSha: commitSha },
@@ -140,6 +180,39 @@ function buildMockUpstreamFetch(commitSha, treeSha) {
     }
     return new Response("not found", { status: 404 });
   };
+}
+
+function buildStoredZip(entryName, body) {
+  const name = Buffer.from(entryName, "utf8");
+  const content = Buffer.from(body, "utf8");
+  const local = Buffer.alloc(30 + name.length + content.length);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(20, 4);
+  local.writeUInt16LE(0, 8);
+  local.writeUInt32LE(content.length, 18);
+  local.writeUInt32LE(content.length, 22);
+  local.writeUInt16LE(name.length, 26);
+  name.copy(local, 30);
+  content.copy(local, 30 + name.length);
+
+  const centralDirectory = Buffer.alloc(46 + name.length);
+  centralDirectory.writeUInt32LE(0x02014b50, 0);
+  centralDirectory.writeUInt16LE(20, 4);
+  centralDirectory.writeUInt16LE(20, 6);
+  centralDirectory.writeUInt16LE(0, 10);
+  centralDirectory.writeUInt32LE(content.length, 20);
+  centralDirectory.writeUInt32LE(content.length, 24);
+  centralDirectory.writeUInt16LE(name.length, 28);
+  centralDirectory.writeUInt32LE(0, 42);
+  name.copy(centralDirectory, 46);
+
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(1, 8);
+  end.writeUInt16LE(1, 10);
+  end.writeUInt32LE(centralDirectory.length, 12);
+  end.writeUInt32LE(local.length, 16);
+  return Buffer.concat([local, centralDirectory, end]);
 }
 
 function buildDomainInputs(nowMs, commitSha, receiptReference = `audit-${commitSha.slice(0, 8)}-001`) {
@@ -260,6 +333,8 @@ async function exerciseFullServiceLifecycle(store, { name }) {
     env: {
       GITHUB_RELEASE_READ_TOKEN: "ghp_service_collector_token",
       VERCEL_TOKEN: "vercel_service_collector_token",
+      VERCEL_TEAM_ID: "team_kt_courier_test",
+      VERCEL_PROJECT_ID: "prj_kt_courier_test",
       RAILWAY_API_TOKEN: "railway_service_collector_token",
       KT_PRODUCTION_ORIGIN: "https://127.0.0.1",
     },
@@ -487,6 +562,8 @@ test("services/release-authority executes end-to-end via durable file store and 
             env: {
               GITHUB_RELEASE_READ_TOKEN: "ghp_tok",
               VERCEL_TOKEN: "ver_tok",
+              VERCEL_TEAM_ID: "team_kt_courier_test",
+              VERCEL_PROJECT_ID: "prj_kt_courier_test",
               RAILWAY_API_TOKEN: "rail_tok",
               KT_PRODUCTION_ORIGIN: "https://127.0.0.1",
             },
@@ -516,6 +593,8 @@ test("services/release-authority executes end-to-end via durable file store and 
         env: {
           GITHUB_RELEASE_READ_TOKEN: "ghp_tok",
           VERCEL_TOKEN: "ver_tok",
+          VERCEL_TEAM_ID: "team_kt_courier_test",
+          VERCEL_PROJECT_ID: "prj_kt_courier_test",
           RAILWAY_API_TOKEN: "rail_tok",
           KT_PRODUCTION_ORIGIN: "https://127.0.0.1",
         },
@@ -527,7 +606,8 @@ test("services/release-authority executes end-to-end via durable file store and 
     assert.equal(collected.auditReceipt.reference, directInputs.auditReceipt.receiptReference);
     assert.equal(collected.auditReceipt.leastPrivilege, true);
 
-    // Confirm collectVerifiedReleaseContext also works WITHOUT GITHUB_RELEASE_READ_TOKEN (public repo / GitHub App)
+    // Confirm restricted GitHub App access can verify artifacts without a fine-grained PAT.
+    const { privateKey: appPrivateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
     const collectedWithoutPat = await collectVerifiedReleaseContext(
       {
         commitSha,
@@ -546,8 +626,13 @@ test("services/release-authority executes end-to-end via durable file store and 
         now: () => new Date("2026-11-24T12:00:00.000Z"),
         env: {
           VERCEL_TOKEN: "ver_tok",
+          VERCEL_TEAM_ID: "team_kt_courier_test",
+          VERCEL_PROJECT_ID: "prj_kt_courier_test",
           RAILWAY_API_TOKEN: "rail_tok",
           KT_PRODUCTION_ORIGIN: "https://127.0.0.1",
+          GITHUB_APP_ID: "424242",
+          GITHUB_APP_INSTALLATION_ID: "999",
+          GITHUB_APP_PRIVATE_KEY: appPrivateKey.export({ type: "pkcs8", format: "pem" }).toString(),
         },
         allowLoopbackForTest: true,
         fetchImpl: buildMockUpstreamFetch(commitSha, treeSha),
@@ -561,7 +646,7 @@ test("services/release-authority executes end-to-end via durable file store and 
   }
 });
 
-test("POST /v1/release-authority/ci/verify verifies 26/26 Certification and 10/10 CI without PAT and fails closed on incomplete runs", async () => {
+test("POST /v1/release-authority/ci/verify requires artifact ZIP evidence and verifies exact CI without a fine-grained PAT", async () => {
   const dataDir = mkdtempSync(path.join(os.tmpdir(), "kt-ra-ci-verify-"));
   const fileStore = createDurableFileStore(dataDir);
   const sha = "a".repeat(40);
@@ -624,6 +709,7 @@ test("POST /v1/release-authority/ci/verify verifies 26/26 Certification and 10/1
   }));
 
   const seenAuthHeaders = [];
+  const qualityZip = buildStoredZip("reports/test-coverage.json", JSON.stringify({ numPassedTests: 5933 }));
   const fetchImpl = async (url, init) => {
     seenAuthHeaders.push(init?.headers?.authorization ?? null);
     const target = String(url);
@@ -652,7 +738,7 @@ test("POST /v1/release-authority/ci/verify verifies 26/26 Certification and 10/1
       return new Response(
         JSON.stringify({
           workflow_runs: [
-            { id: ciRunId, head_sha: sha, head_branch: "main", status: "completed", conclusion: "success", run_attempt: 1 },
+            { id: ciRunId, repository: { full_name: "analyticsmath/KT-Courier" }, path: ".github/workflows/ci.yml", head_sha: sha, head_branch: "main", status: "completed", conclusion: "success", run_attempt: 1 },
           ],
         }),
         { status: 200 },
@@ -665,6 +751,9 @@ test("POST /v1/release-authority/ci/verify verifies 26/26 Certification and 10/1
       return new Response(JSON.stringify({ artifacts: artifactsList }), { status: 200 });
     }
     if (target.endsWith("/zip")) {
+      if (init?.headers?.authorization === "Bearer ghs_app_tok_e06") {
+        return new Response(qualityZip, { status: 200 });
+      }
       return new Response(JSON.stringify({ message: "Requires auth" }), { status: 401 });
     }
     return new Response("not found", { status: 404 });
@@ -690,15 +779,7 @@ test("POST /v1/release-authority/ci/verify verifies 26/26 Certification and 10/1
       },
       body: JSON.stringify({ runId: String(certRunId), releaseSha: sha }),
     });
-    assert.equal(res.status, 200);
-    const body = await res.json();
-    assert.equal(body.jobsPassed, 26);
-    assert.equal(body.primaryCiVerified, true);
-    assert.deepEqual(body.missingJobs, []);
-    assert.equal(body.artifactsVerified, true);
-    assert.deepEqual(body.missingArtifacts, []);
-    assert.equal(body.artifactDownloadVerified, false);
-    assert.equal(body.artifactDownloadStatus, "REQUIRES_AUTH");
+    assert.equal(res.status, 409);
     assert.equal(seenAuthHeaders.every((h) => h === null), true);
 
     // GitHub App installation token exchange path (without fine-grained PAT)
@@ -716,7 +797,30 @@ test("POST /v1/release-authority/ci/verify verifies 26/26 Certification and 10/1
     );
     assert.equal(appResult.primaryCiVerified, true);
     assert.equal(appResult.artifactsVerified, true);
-    assert.equal(appResult.artifactDownloadStatus, "UNAUTHORIZED");
+    assert.equal(appResult.artifactDownloadVerified, true);
+    assert.equal(appResult.artifactDownloadStatus, "VERIFIED");
+    assert.equal(appResult.verifiedTestsPassed, 5933);
+
+    const deniedArtifactFetch = async (url, init) => {
+      if (String(url).endsWith("/zip")) {
+        return new Response(JSON.stringify({ message: "Requires auth" }), { status: 401 });
+      }
+      return fetchImpl(url, init);
+    };
+    await assert.rejects(
+      () => verifyCiRemote(
+        { runId: String(certRunId), releaseSha: sha },
+        {
+          env: {
+            GITHUB_APP_ID: "424242",
+            GITHUB_APP_INSTALLATION_ID: "777",
+            GITHUB_APP_PRIVATE_KEY: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+          },
+          fetchImpl: deniedArtifactFetch,
+        },
+      ),
+      (err) => err?.code === "CI_VERIFICATION_MISMATCH" && err?.status === 409,
+    );
 
     // Missing required artifact MUST fail closed with 409
     artifactsList = artifactsList.filter((a) => a.name !== "certification-recovery");
