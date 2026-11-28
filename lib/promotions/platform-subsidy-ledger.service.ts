@@ -41,6 +41,25 @@ async function assertSubsidyAccounts(tx: Prisma.TransactionClient) {
 }
 
 /**
+ * Resolves either isolated QA sandbox subsidy accounts or live commercial platform
+ * subsidy accounts so QA promotions never credit commercial Customer Funds Held.
+ */
+async function resolveSubsidyAccountsInTx(
+  tx: Prisma.TransactionClient,
+  isQaAcceptance: boolean,
+) {
+  if (!isQaAcceptance) {
+    return assertSubsidyAccounts(tx);
+  }
+  const { ensureQaPlatformSandboxAccountsInTx } = await import("@/lib/qa-acceptance/ledger");
+  const sandbox = await ensureQaPlatformSandboxAccountsInTx(tx);
+  return {
+    platformExpenseAccount: sandbox.promotionExpense,
+    customerHeldAccount: sandbox.fundsHeld,
+  };
+}
+
+/**
  * Posts the canonical promotional platform subsidy journal for a paid marketplace order.
  * Fails closed within the transaction if required accounts are unavailable.
  */
@@ -50,6 +69,7 @@ export async function postPlatformSubsidyJournalInTx(
     orderId: string;
     orderPublicReference: string;
     amount: Prisma.Decimal | string;
+    isQaAcceptance?: boolean;
   }
 ): Promise<{ reference: string }> {
   const subsidyAmount = new Prisma.Decimal(params.amount);
@@ -57,7 +77,22 @@ export async function postPlatformSubsidyJournalInTx(
     throw new PlatformSubsidyLedgerError("Subsidy amount must be strictly positive to post a subsidy journal.");
   }
 
-  const { platformExpenseAccount, customerHeldAccount } = await assertSubsidyAccounts(tx);
+  let isQaAcceptance = params.isQaAcceptance;
+  if (
+    isQaAcceptance === undefined &&
+    typeof (tx as { marketplaceOrder?: { findUnique?: unknown } }).marketplaceOrder?.findUnique === "function"
+  ) {
+    const order = await tx.marketplaceOrder.findUnique({
+      where: { id: params.orderId },
+      select: { isQaAcceptance: true },
+    });
+    isQaAcceptance = Boolean(order?.isQaAcceptance);
+  }
+
+  const { platformExpenseAccount, customerHeldAccount } = await resolveSubsidyAccountsInTx(
+    tx,
+    Boolean(isQaAcceptance),
+  );
 
   const journal = await postLedgerJournalWithinTransaction(tx, {
     idempotencyKey: `LJ-PROMO-SUBSIDY-${params.orderId}`,
@@ -98,6 +133,7 @@ export async function reversePlatformSubsidyJournalInTx(
     adjustmentId: string;
     adjustmentPublicReference: string;
     amount: Prisma.Decimal | string;
+    isQaAcceptance?: boolean;
   }
 ): Promise<{ reference: string }> {
   const subsidyAmount = new Prisma.Decimal(params.amount);
@@ -105,7 +141,22 @@ export async function reversePlatformSubsidyJournalInTx(
     throw new PlatformSubsidyLedgerError("Subsidy reversal amount must be strictly positive to post a reversal journal.");
   }
 
-  const { platformExpenseAccount, customerHeldAccount } = await assertSubsidyAccounts(tx);
+  let isQaAcceptance = params.isQaAcceptance;
+  if (
+    isQaAcceptance === undefined &&
+    typeof (tx as { marketplaceStoreOrderAdjustment?: { findUnique?: unknown } }).marketplaceStoreOrderAdjustment?.findUnique === "function"
+  ) {
+    const adj = await tx.marketplaceStoreOrderAdjustment.findUnique({
+      where: { id: params.adjustmentId },
+      select: { storeOrder: { select: { isQaAcceptance: true } } },
+    });
+    isQaAcceptance = Boolean(adj?.storeOrder?.isQaAcceptance);
+  }
+
+  const { platformExpenseAccount, customerHeldAccount } = await resolveSubsidyAccountsInTx(
+    tx,
+    Boolean(isQaAcceptance),
+  );
 
   const reversalJournal = await postLedgerJournalWithinTransaction(tx, {
     idempotencyKey: `LJ-PROMO-REV-${params.adjustmentId}`,

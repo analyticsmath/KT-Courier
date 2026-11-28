@@ -296,7 +296,16 @@ test.describe("Operational Browser Acceptance: E01-E07 & Reconciliation Security
 
     // 3. Gauteng Coverage Region, Delivery Services, Parcel Profiles & Operational Policy
     let region = await prisma.deliveryRegion.findFirst({
-      where: { active: true, pricingEnabled: true, province: "Gauteng", coverageMode: "RADIUS" },
+      where: {
+        active: true,
+        pricingEnabled: true,
+        province: "Gauteng",
+        coverageMode: "RADIUS",
+        centerLat: { not: null },
+        centerLng: { not: null },
+        coverageRadiusKm: { not: null },
+        maxDistanceKm: { not: null },
+      },
       orderBy: { displayOrder: "asc" },
     });
     if (!region) {

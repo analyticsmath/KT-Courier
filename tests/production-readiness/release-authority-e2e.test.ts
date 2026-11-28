@@ -414,4 +414,109 @@ describe("release-authority Postgres store, read-only audit verification, and pa
       await authDb.close();
     }
   }, 60_000);
+
+  it("captures and verifies bounded PostgreSQL operational evidence while rejecting unauthorized policy, notification, or customer cart mutations", async () => {
+    const runtimeDb = new PGlite();
+    try {
+      for (const table of REQUIRED_PROTECTED_AUDIT_TABLES) {
+        if (table === "PaymentReconciliationCase") continue;
+        await runtimeDb.query(`CREATE TABLE "${table}" ("id" TEXT PRIMARY KEY, "payload" TEXT NOT NULL);`);
+      }
+      await runtimeDb.query(`CREATE TABLE "_prisma_migrations" ("id" TEXT PRIMARY KEY, "migration_name" TEXT NOT NULL, "finished_at" TIMESTAMPTZ);`);
+      await runtimeDb.query(`INSERT INTO "_prisma_migrations" ("id", "migration_name", "finished_at") VALUES ('mig-1', '20261125000000_init', NOW());`);
+      await runtimeDb.query(`CREATE TABLE "OperationalProcessorRun" ("id" TEXT PRIMARY KEY, "jobName" TEXT NOT NULL, "status" TEXT NOT NULL, "startedAt" TIMESTAMPTZ NOT NULL, "updatedAt" TIMESTAMPTZ NOT NULL, "createdAt" TIMESTAMPTZ NOT NULL);`);
+      await runtimeDb.query(`CREATE TABLE "SystemSetting" ("id" TEXT PRIMARY KEY, "key" TEXT NOT NULL, "updatedAt" TIMESTAMPTZ NOT NULL);`);
+      await runtimeDb.query(`CREATE TABLE "PaymentReconciliationCase" ("id" TEXT PRIMARY KEY, "status" TEXT NOT NULL, "reason" TEXT NOT NULL, "observationCount" INT NOT NULL, "resolvedAt" TIMESTAMPTZ, "resolutionCode" TEXT, "updatedAt" TIMESTAMPTZ NOT NULL, "createdAt" TIMESTAMPTZ NOT NULL);`);
+      await runtimeDb.query(`CREATE TABLE "NotificationEventIntent" ("id" TEXT PRIMARY KEY, "sourceAuthority" TEXT NOT NULL, "eventType" TEXT NOT NULL, "createdAt" TIMESTAMPTZ NOT NULL);`);
+      await runtimeDb.query(`CREATE TABLE "MarketplaceCart" ("id" TEXT PRIMARY KEY, "ownerType" TEXT NOT NULL, "status" TEXT NOT NULL, "customerUserId" TEXT, "convertedCheckoutId" TEXT, "mergedIntoCartId" TEXT, "appliedPromotionCodeId" TEXT, "version" INT NOT NULL, "createdAt" TIMESTAMPTZ NOT NULL, "updatedAt" TIMESTAMPTZ NOT NULL);`);
+      await runtimeDb.query(`CREATE TABLE "MarketplaceCartStoreGroup" ("id" TEXT PRIMARY KEY, "cartId" TEXT NOT NULL);`);
+      await runtimeDb.query(`CREATE TABLE "MarketplaceCartLine" ("id" TEXT PRIMARY KEY, "cartId" TEXT NOT NULL, "storeGroupId" TEXT NOT NULL);`);
+      await runtimeDb.query(`CREATE TABLE "MarketplaceCartOperation" ("id" TEXT PRIMARY KEY, "cartId" TEXT NOT NULL);`);
+
+      await runtimeDb.query(`INSERT INTO "SystemSetting" ("id", "key", "updatedAt") VALUES ('s1', 'production_processor_heartbeat', NOW() - interval '10 minutes'), ('s2', 'clearance_policy_v1', NOW() - interval '1 hour');`);
+      await runtimeDb.query(`INSERT INTO "PaymentReconciliationCase" ("id", "status", "reason", "observationCount", "updatedAt", "createdAt") VALUES ('pr1', 'OPEN', 'STALE_PROCESSING_ATTEMPT', 10, NOW() - interval '1 day', NOW() - interval '2 days');`);
+      await runtimeDb.query(`REVOKE CREATE ON SCHEMA public FROM PUBLIC;`);
+      await runtimeDb.query(`CREATE ROLE kt_audit_ro WITH LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS;`);
+      await runtimeDb.query(`GRANT USAGE ON SCHEMA public TO kt_audit_ro;`);
+      await runtimeDb.query(`GRANT SELECT ON ALL TABLES IN SCHEMA public TO kt_audit_ro;`);
+
+      const baseTime = new Date(Date.now() - 5 * 60_000);
+      const baseline = await captureProtectedRowAuditReceipt({
+        releaseSha,
+        receiptReference: "audit-ops-base-01",
+        executor: runtimeDb,
+        asRole: "kt_audit_ro",
+        classification: "production",
+        deployments,
+        auditorPrincipal: "ops-auditor-01",
+        ttlMinutes: 120,
+        now: baseTime,
+      });
+
+      // Legitimate background worker run, heartbeat update, OPEN re-observation, escalation alert, and empty guest cart
+      await runtimeDb.query(`INSERT INTO "OperationalProcessorRun" ("id", "jobName", "status", "startedAt", "updatedAt", "createdAt") VALUES ('run-1', 'escalate-unassigned-courier-orders', 'APPLY_COMPLETED', NOW(), NOW(), NOW());`);
+      await runtimeDb.query(`UPDATE "SystemSetting" SET "updatedAt" = NOW() WHERE "id" = 's1';`);
+      await runtimeDb.query(`UPDATE "PaymentReconciliationCase" SET "observationCount" = 11, "updatedAt" = NOW() WHERE "id" = 'pr1';`);
+      await runtimeDb.query(`INSERT INTO "NotificationEventIntent" ("id", "sourceAuthority", "eventType", "createdAt") VALUES ('n1', 'ADMIN_ALERT', 'UNASSIGNED_ORDER_ESCALATED', NOW());`);
+      await runtimeDb.query(`INSERT INTO "MarketplaceCart" ("id", "ownerType", "status", "version", "createdAt", "updatedAt") VALUES ('c1', 'GUEST', 'ACTIVE', 1, NOW(), NOW());`);
+
+      const candidateTime = new Date();
+      const validCand = await captureProtectedRowAuditReceipt({
+        releaseSha,
+        receiptReference: "audit-ops-valid-01",
+        executor: runtimeDb,
+        asRole: "kt_audit_ro",
+        classification: "production",
+        baselineReceipt: baseline,
+        deployments,
+        auditorPrincipal: "ops-auditor-01",
+        reviewerPrincipal: "finance-reviewer-01",
+        documentedOperationalChanges: [
+          "OperationalProcessorRun",
+          "SystemSetting",
+          "PaymentReconciliationCase",
+          "NotificationEventIntent",
+          "MarketplaceCart",
+        ],
+        documentedChangeReference: "CHG-2026-1128-OPS",
+        documentedChangeReason: "Verified scheduler workers and empty guest storefront cart during rollout.",
+        ttlMinutes: 120,
+        now: candidateTime,
+      });
+      expect(validCand.comparison.unchanged).toBe(false);
+      expect(validCand.comparison.eligibleForParity).toBe(true);
+      expect(validCand.comparison.unexpectedChangedTables).toEqual([]);
+
+      // Inject disallowed customer cart + disallowed policy key update -> must fail closed!
+      await runtimeDb.query(`UPDATE "SystemSetting" SET "updatedAt" = NOW() WHERE "id" = 's2';`);
+      await runtimeDb.query(`INSERT INTO "MarketplaceCart" ("id", "ownerType", "status", "customerUserId", "version", "createdAt", "updatedAt") VALUES ('c2', 'CUSTOMER', 'ACTIVE', 'u1', 1, NOW(), NOW());`);
+      const badCand = await captureProtectedRowAuditReceipt({
+        releaseSha,
+        receiptReference: "audit-ops-bad-01",
+        executor: runtimeDb,
+        asRole: "kt_audit_ro",
+        classification: "production",
+        baselineReceipt: baseline,
+        deployments,
+        auditorPrincipal: "ops-auditor-01",
+        reviewerPrincipal: "finance-reviewer-01",
+        documentedOperationalChanges: [
+          "OperationalProcessorRun",
+          "SystemSetting",
+          "PaymentReconciliationCase",
+          "NotificationEventIntent",
+          "MarketplaceCart",
+        ],
+        documentedChangeReference: "CHG-2026-1128-BAD",
+        documentedChangeReason: "Unauthorized policy and customer cart mutation must fail.",
+        ttlMinutes: 120,
+        now: new Date(candidateTime.getTime() + 1000),
+      });
+      expect(badCand.comparison.eligibleForParity).toBe(false);
+      expect(badCand.comparison.unexpectedChangedTables).toContain("SystemSetting");
+      expect(badCand.comparison.unexpectedChangedTables).toContain("MarketplaceCart");
+    } finally {
+      await runtimeDb.close();
+    }
+  }, 60_000);
 });

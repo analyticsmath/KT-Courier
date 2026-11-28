@@ -6,6 +6,8 @@ import { prisma } from "../lib/db/prisma";
 import { evaluateDispatchComplianceEvidence } from "../lib/services/vehicle-compliance.service";
 import {
   AUDIT_RECEIPT_SCHEMA_VERSION,
+  ALLOWED_OPERATIONAL_PROCESSOR_JOBS,
+  ALLOWED_SYSTEM_SETTING_RUNTIME_KEY_PATTERN,
   REQUIRED_PROTECTED_AUDIT_TABLES,
   computeAuditReceiptDigest,
   computeProtectedSnapshotDigest,
@@ -220,9 +222,299 @@ export type ReadOnlySqlExecutor = Readonly<{
 
 export type ProtectedAuditReceipt = ReturnType<typeof verifyAuditReceipt>;
 
+const ALLOWED_PROCESSOR_JOB_SET = new Set<string>(ALLOWED_OPERATIONAL_PROCESSOR_JOBS);
+
+async function tableHasColumns(query: SqlQueryFn, tableName: string, requiredColumns: readonly string[]): Promise<boolean> {
+  const rows = await query<{ column_name: string }>(
+    `SELECT column_name
+     FROM information_schema.columns
+     WHERE table_schema = 'public' AND table_name = $1`,
+    [tableName],
+  );
+  const existing = new Set(rows.map((r) => r.column_name));
+  return requiredColumns.every((col) => existing.has(col));
+}
+
+async function tableExistsInPublic(query: SqlQueryFn, tableName: string): Promise<boolean> {
+  const rows = await query<{ exists: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM information_schema.tables
+       WHERE table_schema = 'public' AND table_name = $1
+     ) AS exists`,
+    [tableName],
+  );
+  return rows[0]?.exists === true;
+}
+
+async function captureBoundedOperationalEvidence(
+  query: SqlQueryFn,
+  changedTables: readonly string[],
+  baselineProtected: Record<string, TableAuditSummary>,
+  candidateProtected: Record<string, TableAuditSummary>,
+  sinceIso: string,
+): Promise<Record<string, unknown> | null> {
+  const targets = ["OperationalProcessorRun", "SystemSetting", "PaymentReconciliationCase", "NotificationEventIntent", "MarketplaceCart"];
+  const changedTargets = targets.filter((t) => changedTables.includes(t));
+  if (changedTargets.length === 0) return null;
+
+  const evidence: Record<string, unknown> = {};
+
+  for (const table of changedTargets) {
+    const beforeCount = baselineProtected[table]?.count ?? 0;
+    const afterCount = candidateProtected[table]?.count ?? 0;
+    const delta = afterCount - beforeCount;
+
+    if (table === "OperationalProcessorRun") {
+      if (!(await tableHasColumns(query, table, ["id", "jobName", "status", "startedAt", "updatedAt", "createdAt"]))) {
+        evidence[table] = { schemaAvailable: false };
+        continue;
+      }
+      const rows = await query<{ jobName: string }>(
+        `SELECT DISTINCT "jobName"
+         FROM (
+           (SELECT "id", "jobName" FROM "public"."OperationalProcessorRun" ORDER BY "createdAt" DESC, "id" DESC LIMIT $1)
+           UNION
+           (SELECT "id", "jobName" FROM "public"."OperationalProcessorRun" WHERE "startedAt" >= $2::timestamptz OR "updatedAt" >= $2::timestamptz)
+         ) s
+         ORDER BY "jobName" ASC`,
+        [Math.max(delta, 1), sinceIso],
+      );
+      const observedJobs = rows.map((r) => r.jobName);
+      const disallowedJobs = observedJobs.filter((j) => !ALLOWED_PROCESSOR_JOB_SET.has(j));
+      evidence[table] = {
+        schemaAvailable: true,
+        countDelta: delta,
+        observedJobs,
+        disallowedJobs,
+      };
+    } else if (table === "SystemSetting") {
+      if (!(await tableHasColumns(query, table, ["id", "key", "updatedAt"]))) {
+        evidence[table] = { schemaAvailable: false };
+        continue;
+      }
+      let rows = await query<{ key: string }>(
+        `SELECT "key" FROM "public"."SystemSetting" WHERE "updatedAt" >= $1::timestamptz ORDER BY "key" ASC`,
+        [sinceIso],
+      );
+      if (rows.length === 0) {
+        rows = await query<{ key: string }>(
+          `SELECT "key" FROM "public"."SystemSetting" WHERE "updatedAt" >= ($1::timestamptz - interval '2 seconds') ORDER BY "key" ASC`,
+          [sinceIso],
+        );
+      }
+      const keys = rows.map((r) => r.key);
+      const touchedKeys = keys.filter((k) => ALLOWED_SYSTEM_SETTING_RUNTIME_KEY_PATTERN.test(k));
+      const disallowedKeys = keys.filter((k) => !ALLOWED_SYSTEM_SETTING_RUNTIME_KEY_PATTERN.test(k));
+      evidence[table] = {
+        schemaAvailable: true,
+        countDelta: delta,
+        touchedKeys,
+        disallowedKeys,
+      };
+    } else if (table === "PaymentReconciliationCase") {
+      if (!(await tableHasColumns(query, table, ["id", "status", "reason", "observationCount", "resolvedAt", "resolutionCode", "updatedAt", "createdAt"]))) {
+        evidence[table] = { schemaAvailable: false };
+        continue;
+      }
+      const rows = await query<{
+        touched_count: number;
+        disallowed_count: number;
+        all_open: boolean;
+        all_obs_bumps: boolean;
+      }>(
+        `SELECT
+           count(*)::int AS touched_count,
+           count(*) FILTER (
+             WHERE status::text <> 'OPEN'
+                OR "resolvedAt" IS NOT NULL
+                OR "resolutionCode" IS NOT NULL
+                OR "observationCount" <= 1
+                OR reason::text <> 'STALE_PROCESSING_ATTEMPT'
+           )::int AS disallowed_count,
+           COALESCE(bool_and(status::text = 'OPEN' AND "resolvedAt" IS NULL AND "resolutionCode" IS NULL), false) AS all_open,
+           COALESCE(bool_and("observationCount" > 1 AND reason::text = 'STALE_PROCESSING_ATTEMPT'), false) AS all_obs_bumps
+         FROM "public"."PaymentReconciliationCase"
+         WHERE "updatedAt" >= ($1::timestamptz - interval '2 seconds') OR "createdAt" >= ($1::timestamptz - interval '2 seconds')`,
+        [sinceIso],
+      );
+      const row = rows[0];
+      evidence[table] = {
+        schemaAvailable: true,
+        mode: "OPEN_CASE_REOBSERVATION_ONLY",
+        countDelta: delta,
+        touchedCount: row?.touched_count ?? 0,
+        disallowedCount: row?.disallowed_count ?? 0,
+        allRemainOpen: Boolean(row?.all_open),
+        allObservationBumpsOnly: Boolean(row?.all_obs_bumps),
+      };
+    } else if (table === "NotificationEventIntent") {
+      if (!(await tableHasColumns(query, table, ["id", "sourceAuthority", "eventType", "createdAt"]))) {
+        evidence[table] = { schemaAvailable: false };
+        continue;
+      }
+      if (delta <= 0) {
+        evidence[table] = {
+          schemaAvailable: true,
+          countDelta: delta,
+          verifiedNewRowsCount: 0,
+          disallowedNewRowsCount: 1,
+          allowedCategories: [],
+        };
+        continue;
+      }
+      const groups = await query<{
+        sourceAuthority: string;
+        eventType: string;
+        count: number;
+        out_of_window_count: number;
+      }>(
+        `SELECT
+           "sourceAuthority"::text AS "sourceAuthority",
+           "eventType",
+           count(*)::int AS count,
+           count(*) FILTER (WHERE "createdAt" < ($2::timestamptz - interval '60 seconds'))::int AS out_of_window_count
+         FROM (
+           SELECT "sourceAuthority", "eventType", "createdAt"
+           FROM "public"."NotificationEventIntent"
+           ORDER BY "createdAt" DESC, "id" DESC
+           LIMIT $1
+         ) latest_rows
+         GROUP BY 1, 2
+         ORDER BY 1, 2`,
+        [delta, sinceIso],
+      );
+      const afterCheck = await query<{ bad_after: number }>(
+        `SELECT count(*)::int AS bad_after
+         FROM "public"."NotificationEventIntent"
+         WHERE "createdAt" >= $1::timestamptz
+           AND NOT ("sourceAuthority"::text = 'ADMIN_ALERT' AND "eventType" = 'UNASSIGNED_ORDER_ESCALATED')`,
+        [sinceIso],
+      );
+      const allowedCategories = groups
+        .filter((g) => g.sourceAuthority === "ADMIN_ALERT" && g.eventType === "UNASSIGNED_ORDER_ESCALATED")
+        .map((g) => ({ sourceAuthority: g.sourceAuthority, eventType: g.eventType, count: g.count }));
+      const disallowedLatest = groups
+        .filter((g) => !(g.sourceAuthority === "ADMIN_ALERT" && g.eventType === "UNASSIGNED_ORDER_ESCALATED"))
+        .reduce((acc, g) => acc + g.count, 0);
+      const staleLatest = groups.reduce((acc, g) => acc + g.out_of_window_count, 0);
+      const verifiedNewRowsCount = staleLatest === 0 ? allowedCategories.reduce((acc, c) => acc + c.count, 0) : 0;
+      evidence[table] = {
+        schemaAvailable: true,
+        countDelta: delta,
+        verifiedNewRowsCount,
+        disallowedNewRowsCount: disallowedLatest + staleLatest + (afterCheck[0]?.bad_after ?? 0),
+        allowedCategories,
+      };
+    } else if (table === "MarketplaceCart") {
+      const hasCartCols = await tableHasColumns(query, table, [
+        "id",
+        "ownerType",
+        "status",
+        "customerUserId",
+        "convertedCheckoutId",
+        "mergedIntoCartId",
+        "appliedPromotionCodeId",
+        "version",
+        "createdAt",
+        "updatedAt",
+      ]);
+      const hasGroupTable = await tableExistsInPublic(query, "MarketplaceCartStoreGroup");
+      const hasLineTable = await tableExistsInPublic(query, "MarketplaceCartLine");
+      const hasOpTable = await tableExistsInPublic(query, "MarketplaceCartOperation");
+      if (!hasCartCols || !hasGroupTable || !hasLineTable || !hasOpTable) {
+        evidence[table] = { schemaAvailable: false };
+        continue;
+      }
+      if (delta <= 0) {
+        evidence[table] = {
+          schemaAvailable: true,
+          countDelta: delta,
+          verifiedEmptyGuestCartsCount: 0,
+          disallowedTouchedRowsCount: 1,
+          allOwnerTypeGuest: false,
+          allStatusActive: false,
+          allCustomerUserIdNull: false,
+          allUnconvertedAndUnmerged: false,
+          allZeroItemsAndGroups: false,
+        };
+        continue;
+      }
+      const stats = await query<{
+        verified_latest_count: number;
+        disallowed_touched_count: number;
+        all_guest: boolean;
+        all_active: boolean;
+        all_cust_null: boolean;
+        all_unconv_unmerged: boolean;
+        all_zero_items: boolean;
+      }>(
+        `WITH inspected AS (
+           (SELECT id, "ownerType"::text AS owner_type, status::text AS status, "customerUserId",
+                   "convertedCheckoutId", "mergedIntoCartId", "appliedPromotionCodeId", version, "createdAt", true AS in_latest
+            FROM "public"."MarketplaceCart"
+            ORDER BY "createdAt" DESC, "id" DESC
+            LIMIT $1)
+           UNION ALL
+           (SELECT id, "ownerType"::text AS owner_type, status::text AS status, "customerUserId",
+                   "convertedCheckoutId", "mergedIntoCartId", "appliedPromotionCodeId", version, "createdAt", false AS in_latest
+            FROM "public"."MarketplaceCart"
+            WHERE "createdAt" >= $2::timestamptz OR "updatedAt" >= $2::timestamptz)
+         ),
+         checked AS (
+           SELECT
+             in_latest,
+             (owner_type = 'GUEST') AS is_guest,
+             (status = 'ACTIVE') AS is_active,
+             ("customerUserId" IS NULL) AS is_cust_null,
+             ("convertedCheckoutId" IS NULL AND "mergedIntoCartId" IS NULL AND "appliedPromotionCodeId" IS NULL AND version = 1) AS is_unconv,
+             (NOT EXISTS (SELECT 1 FROM "public"."MarketplaceCartStoreGroup" g WHERE g."cartId" = inspected.id)
+              AND NOT EXISTS (
+                SELECT 1 FROM "public"."MarketplaceCartLine" l
+                WHERE l."cartId" = inspected.id
+              )
+              AND NOT EXISTS (SELECT 1 FROM "public"."MarketplaceCartOperation" o WHERE o."cartId" = inspected.id)) AS is_empty_children,
+             (NOT in_latest OR "createdAt" >= ($2::timestamptz - interval '60 seconds')) AS in_window
+           FROM inspected
+         )
+         SELECT
+           count(*) FILTER (WHERE in_latest AND is_guest AND is_active AND is_cust_null AND is_unconv AND is_empty_children AND in_window)::int AS verified_latest_count,
+           count(*) FILTER (WHERE NOT (is_guest AND is_active AND is_cust_null AND is_unconv AND is_empty_children AND in_window))::int AS disallowed_touched_count,
+           COALESCE(bool_and(is_guest), false) AS all_guest,
+           COALESCE(bool_and(is_active), false) AS all_active,
+           COALESCE(bool_and(is_cust_null), false) AS all_cust_null,
+           COALESCE(bool_and(is_unconv), false) AS all_unconv_unmerged,
+           COALESCE(bool_and(is_empty_children), false) AS all_zero_items
+         FROM checked`,
+        [delta, sinceIso],
+      );
+      const row = stats[0];
+      evidence[table] = {
+        schemaAvailable: true,
+        countDelta: delta,
+        verifiedEmptyGuestCartsCount: row?.verified_latest_count ?? 0,
+        disallowedTouchedRowsCount: row?.disallowed_touched_count ?? 0,
+        allOwnerTypeGuest: Boolean(row?.all_guest),
+        allStatusActive: Boolean(row?.all_active),
+        allCustomerUserIdNull: Boolean(row?.all_cust_null),
+        allUnconvertedAndUnmerged: Boolean(row?.all_unconv_unmerged),
+        allZeroItemsAndGroups: Boolean(row?.all_zero_items),
+      };
+    }
+  }
+
+  return Object.keys(evidence).length > 0 ? evidence : null;
+}
+
 async function runCoreReadOnlyIntrospection(
   query: SqlQueryFn,
-  options?: { asRole?: string },
+  options?: {
+    asRole?: string;
+    baseline?: {
+      observedAt: string;
+      dbObservedAt?: string | null;
+      protectedRows: Record<string, TableAuditSummary>;
+    } | null;
+  },
 ) {
   await query("SET TRANSACTION READ ONLY");
   await query("SET LOCAL statement_timeout = '5000ms'");
@@ -240,6 +532,7 @@ async function runCoreReadOnlyIntrospection(
     rolsuper: boolean;
     rolbypassrls: boolean;
     schemaCreatePrivilege: boolean;
+    dbObservedAt: string;
   }>(
     `SELECT
        current_database() AS database,
@@ -247,7 +540,8 @@ async function runCoreReadOnlyIntrospection(
        current_setting('transaction_read_only') AS "transactionReadOnly",
        COALESCE(r.rolsuper, false) AS rolsuper,
        COALESCE(r.rolbypassrls, false) AS rolbypassrls,
-       has_schema_privilege(current_user, 'public', 'CREATE') AS "schemaCreatePrivilege"
+       has_schema_privilege(current_user, 'public', 'CREATE') AS "schemaCreatePrivilege",
+       clock_timestamp()::timestamptz::text AS "dbObservedAt"
      FROM pg_roles r
      WHERE r.rolname = current_user`,
   );
@@ -321,6 +615,26 @@ async function runCoreReadOnlyIntrospection(
     );
   }
 
+  let boundedOperationalEvidence: Record<string, unknown> | null = null;
+  if (options?.baseline) {
+    const beforeMap = options.baseline.protectedRows;
+    const changedTables = Object.keys(protectedRows)
+      .filter((k) => {
+        const b = beforeMap[k];
+        const a = protectedRows[k];
+        return Boolean(b && a && (b.count !== a.count || b.hash !== a.hash));
+      })
+      .sort();
+    const sinceIso = options.baseline.dbObservedAt ?? options.baseline.observedAt;
+    boundedOperationalEvidence = await captureBoundedOperationalEvidence(
+      query,
+      changedTables,
+      beforeMap,
+      protectedRows,
+      sinceIso,
+    );
+  }
+
   return {
     databaseMeta: {
       database: dbIdentity?.database ?? "unknown",
@@ -330,6 +644,7 @@ async function runCoreReadOnlyIntrospection(
       rolbypassrls: Boolean(dbIdentity?.rolbypassrls),
       writableTables: writableAuditTables,
       schemaCreatePrivilege: Boolean(dbIdentity?.schemaCreatePrivilege),
+      dbObservedAt: dbIdentity?.dbObservedAt ?? null,
       leastPrivilegeVerified: privilegeEval.leastPrivilegeVerified,
       privilegeFindings: [...privilegeEval.findings],
     },
@@ -342,6 +657,7 @@ async function runCoreReadOnlyIntrospection(
       latestMigration,
     },
     protectedRows,
+    boundedOperationalEvidence,
   };
 }
 
@@ -565,6 +881,16 @@ export async function captureProtectedRowAuditReceipt(options: {
 
   let hostDigest = hashAuditHost("injected-executor");
   let core: Awaited<ReturnType<typeof runCoreReadOnlyIntrospection>>;
+  const introspectionBaseline = verifiedBaseline
+    ? {
+        observedAt: verifiedBaseline.observedAt,
+        dbObservedAt:
+          typeof (verifiedBaseline.databaseIdentity as { dbObservedAt?: unknown })?.dbObservedAt === "string"
+            ? ((verifiedBaseline.databaseIdentity as { dbObservedAt: string }).dbObservedAt)
+            : null,
+        protectedRows: verifiedBaseline.snapshots.candidateProtected,
+      }
+    : null;
 
   if (options.executor) {
     const exec = options.executor;
@@ -572,7 +898,7 @@ export async function captureProtectedRowAuditReceipt(options: {
     try {
       core = await runCoreReadOnlyIntrospection(
         async <T>(sql: string, params: unknown[] = []) => (await exec.query(sql, params)).rows as T[],
-        { asRole: options.asRole },
+        { asRole: options.asRole, baseline: introspectionBaseline },
       );
       await exec.query("COMMIT");
     } catch (error) {
@@ -602,9 +928,9 @@ export async function captureProtectedRowAuditReceipt(options: {
         async (tx) =>
           runCoreReadOnlyIntrospection(
             <T>(sql: string, params: unknown[] = []) => tx.$queryRawUnsafe<T[]>(sql, ...params),
-            { asRole: options.asRole },
+            { asRole: options.asRole, baseline: introspectionBaseline },
           ),
-        { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 60_000 },
+        { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 180_000 },
       );
     } finally {
       await roPrisma.$disconnect();
@@ -634,6 +960,7 @@ export async function captureProtectedRowAuditReceipt(options: {
     documentedChangeReference: options.documentedChangeReference ?? null,
     documentedChangeReason: options.documentedChangeReason ?? null,
     documentedChangesAuthorized,
+    boundedOperationalEvidence: core.boundedOperationalEvidence ?? null,
   });
 
   const body = {
@@ -667,6 +994,7 @@ export async function captureProtectedRowAuditReceipt(options: {
       writableTables: core.databaseMeta.writableTables,
       leastPrivilegeVerified: core.databaseMeta.leastPrivilegeVerified,
       privilegeFindings: core.databaseMeta.privilegeFindings,
+      ...(core.databaseMeta.dbObservedAt ? { dbObservedAt: core.databaseMeta.dbObservedAt } : {}),
     },
     inventory: {
       requiredTablesCount: core.inventory.requiredTablesCount,

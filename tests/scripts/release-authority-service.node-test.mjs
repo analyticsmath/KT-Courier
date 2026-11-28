@@ -741,3 +741,51 @@ test("POST /v1/release-authority/ci/verify verifies 26/26 Certification and 10/1
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+test("audit comparison rejects undocumented or unverified NotificationEventIntent and MarketplaceCart changes", () => {
+  const before = {
+    NotificationEventIntent: { count: 10, hash: "1".repeat(64) },
+    MarketplaceCart: { count: 2, hash: "2".repeat(64) },
+  };
+  const after = {
+    NotificationEventIntent: { count: 12, hash: "3".repeat(64) },
+    MarketplaceCart: { count: 3, hash: "4".repeat(64) },
+  };
+  const rejected = evaluateAuditComparison(before, after, {
+    documentedOperationalChanges: ["NotificationEventIntent", "MarketplaceCart"],
+    documentedChangeReference: "CHG-2026-1128-RA",
+    documentedChangeReason: "Without bounded evidence these tables cannot be approved.",
+    documentedChangesAuthorized: true,
+  });
+  assert.equal(rejected.eligibleForParity, false);
+  assert.deepEqual(rejected.unexpectedChangedTables, ["MarketplaceCart", "NotificationEventIntent"]);
+
+  const approved = evaluateAuditComparison(before, after, {
+    documentedOperationalChanges: ["NotificationEventIntent", "MarketplaceCart"],
+    documentedChangeReference: "CHG-2026-1128-RA",
+    documentedChangeReason: "Verified escalation intents and empty guest carts.",
+    documentedChangesAuthorized: true,
+    boundedOperationalEvidence: {
+      NotificationEventIntent: {
+        schemaAvailable: true,
+        countDelta: 2,
+        verifiedNewRowsCount: 2,
+        disallowedNewRowsCount: 0,
+        allowedCategories: [{ sourceAuthority: "ADMIN_ALERT", eventType: "UNASSIGNED_ORDER_ESCALATED", count: 2 }],
+      },
+      MarketplaceCart: {
+        schemaAvailable: true,
+        countDelta: 1,
+        verifiedEmptyGuestCartsCount: 1,
+        disallowedTouchedRowsCount: 0,
+        allOwnerTypeGuest: true,
+        allStatusActive: true,
+        allCustomerUserIdNull: true,
+        allUnconvertedAndUnmerged: true,
+        allZeroItemsAndGroups: true,
+      },
+    },
+  });
+  assert.equal(approved.eligibleForParity, true);
+  assert.deepEqual(approved.unexpectedChangedTables, []);
+});

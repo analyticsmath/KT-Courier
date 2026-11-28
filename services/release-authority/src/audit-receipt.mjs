@@ -69,7 +69,194 @@ export const DOCUMENTED_OPERATIONAL_CHANGE_TABLES = Object.freeze([
   "SystemSetting",
 ]);
 
+export const EVIDENCE_BOUND_OPERATIONAL_TABLES = Object.freeze([
+  "NotificationEventIntent",
+  "MarketplaceCart",
+]);
+
+export const ALLOWED_OPERATIONAL_PROCESSOR_JOBS = Object.freeze([
+  "consume-verified-payment-events",
+  "apply-paystack-webhook-events",
+  "reconcile-expired-dispatch",
+  "dispatch-marketplace-orders",
+  "scan-paystack-transfer-reconciliation",
+  "finalize-paid-marketplace-checkouts",
+  "settle-marketplace-store-orders",
+  "initialize-marketplace-store-orders",
+  "expire-marketplace-reservations",
+  "process-subscription-renewals",
+  "scan-refund-reconciliation",
+  "scan-withdrawal-reconciliation",
+  "process-earning-lifecycle",
+  "release-mature-store-earnings",
+  "release-mature-driver-earnings",
+  "process-promoter-qualifications",
+  "end-expired-promotions",
+  "process-managed-marketing-lifecycle",
+  "process-valid-click-charges",
+  "deliver-notifications",
+  "deliver-developer-webhooks",
+  "generate-report-jobs",
+  "expire-report-artifacts",
+  "process-privacy-requests",
+  "process-data-retention",
+  "expire-developer-api-credentials",
+  "reconcile-customer-parcel-loyalty",
+  "process-ordinary-referral-awards",
+  "scan-payment-reconciliation",
+  "expire-unpaid-courier-orders",
+  "monitor-overdue-driver-cash",
+  "escalate-unassigned-courier-orders",
+]);
+
 const DOCUMENTED_OPERATIONAL_SET = new Set(DOCUMENTED_OPERATIONAL_CHANGE_TABLES);
+const EVIDENCE_BOUND_SET = new Set(EVIDENCE_BOUND_OPERATIONAL_TABLES);
+const ALLOWED_PROCESSOR_JOB_SET = new Set(ALLOWED_OPERATIONAL_PROCESSOR_JOBS);
+const STRICT_EVIDENCE_REQUIRED_SET = new Set([
+  "OperationalProcessorRun",
+  "SystemSetting",
+  "PaymentReconciliationCase",
+  "NotificationEventIntent",
+  "MarketplaceCart",
+]);
+export const ALLOWED_SYSTEM_SETTING_RUNTIME_KEY_PATTERN =
+  /^(?:production_processor_heartbeat(?::[a-z0-9_-]+)?|finance\.earning_lifecycle_cursor\.v1)$/;
+const DISALLOWED_COMPANION_CART_CHANGE_TABLES = Object.freeze([
+  "MarketplaceCartStoreGroup",
+  "MarketplaceCartLine",
+  "MarketplaceCartLineModifier",
+  "MarketplaceCartOperation",
+  "MarketplaceCheckout",
+  "Order",
+  "Payment",
+  "PaymentAttempt",
+  "PaymentRefund",
+  "WalletTransaction",
+  "LedgerJournal",
+  "User",
+  "Store",
+  "DriverProfile",
+  "CatalogProduct",
+  "CommissionPlan",
+  "PaymentMethodPolicy",
+]);
+
+function verifyTableOperationalEvidence(table, evidence, beforeSummary, afterSummary, context) {
+  if (!evidence || typeof evidence !== "object" || Array.isArray(evidence)) {
+    return `${table}:EVIDENCE_MISSING`;
+  }
+  if (evidence.schemaAvailable !== true) {
+    return `${table}:SCHEMA_EVIDENCE_UNAVAILABLE`;
+  }
+  const beforeCount = Number(beforeSummary?.count ?? -1);
+  const afterCount = Number(afterSummary?.count ?? -1);
+  if (!Number.isInteger(beforeCount) || !Number.isInteger(afterCount) || beforeCount < 0 || afterCount < 0) {
+    return `${table}:INVALID_COUNTS`;
+  }
+  const actualDelta = afterCount - beforeCount;
+
+  if (table === "OperationalProcessorRun") {
+    if (evidence.countDelta !== actualDelta || actualDelta < 0) {
+      return "OperationalProcessorRun:NEGATIVE_OR_MISMATCHED_DELTA";
+    }
+    const observedJobs = Array.isArray(evidence.observedJobs) ? evidence.observedJobs : [];
+    const disallowedJobs = Array.isArray(evidence.disallowedJobs) ? evidence.disallowedJobs : [];
+    if (
+      disallowedJobs.length > 0 ||
+      observedJobs.length === 0 ||
+      !observedJobs.every((job) => typeof job === "string" && ALLOWED_PROCESSOR_JOB_SET.has(job))
+    ) {
+      return "OperationalProcessorRun:UNREGISTERED_OR_MISSING_JOBS";
+    }
+    return null;
+  }
+
+  if (table === "SystemSetting") {
+    if (evidence.countDelta !== 0 || actualDelta !== 0) {
+      return "SystemSetting:ROW_COUNT_CHANGED";
+    }
+    const touchedKeys = Array.isArray(evidence.touchedKeys) ? evidence.touchedKeys : [];
+    const disallowedKeys = Array.isArray(evidence.disallowedKeys) ? evidence.disallowedKeys : [];
+    if (
+      disallowedKeys.length > 0 ||
+      touchedKeys.length === 0 ||
+      !touchedKeys.every((key) => typeof key === "string" && ALLOWED_SYSTEM_SETTING_RUNTIME_KEY_PATTERN.test(key))
+    ) {
+      return "SystemSetting:DISALLOWED_SETTING_KEY";
+    }
+    return null;
+  }
+
+  if (table === "PaymentReconciliationCase") {
+    if (
+      evidence.mode !== "OPEN_CASE_REOBSERVATION_ONLY" ||
+      evidence.countDelta !== 0 ||
+      actualDelta !== 0 ||
+      !Number.isInteger(evidence.touchedCount) ||
+      evidence.touchedCount <= 0 ||
+      evidence.allRemainOpen !== true ||
+      evidence.allObservationBumpsOnly !== true ||
+      evidence.disallowedCount !== 0
+    ) {
+      return "PaymentReconciliationCase:NON_OBSERVATION_MUTATION";
+    }
+    return null;
+  }
+
+  if (table === "NotificationEventIntent") {
+    if (
+      actualDelta <= 0 ||
+      evidence.countDelta !== actualDelta ||
+      evidence.verifiedNewRowsCount !== actualDelta ||
+      evidence.disallowedNewRowsCount !== 0
+    ) {
+      return "NotificationEventIntent:UNVERIFIED_OR_NON_APPEND_MUTATION";
+    }
+    const cats = Array.isArray(evidence.allowedCategories) ? evidence.allowedCategories : [];
+    let categorySum = 0;
+    for (const cat of cats) {
+      if (
+        !cat ||
+        typeof cat !== "object" ||
+        cat.sourceAuthority !== "ADMIN_ALERT" ||
+        cat.eventType !== "UNASSIGNED_ORDER_ESCALATED" ||
+        !Number.isInteger(cat.count) ||
+        cat.count <= 0
+      ) {
+        return "NotificationEventIntent:DISALLOWED_EVENT_CATEGORY";
+      }
+      categorySum += cat.count;
+    }
+    if (cats.length === 0 || categorySum !== actualDelta) {
+      return "NotificationEventIntent:CATEGORY_COUNT_MISMATCH";
+    }
+    return null;
+  }
+
+  if (table === "MarketplaceCart") {
+    const changedSet = new Set(context.changedTables ?? []);
+    if (DISALLOWED_COMPANION_CART_CHANGE_TABLES.some((companion) => changedSet.has(companion))) {
+      return "MarketplaceCart:COMPANION_COMMERCE_TABLE_CHANGED";
+    }
+    if (
+      actualDelta <= 0 ||
+      evidence.countDelta !== actualDelta ||
+      !Number.isInteger(evidence.verifiedEmptyGuestCartsCount) ||
+      evidence.verifiedEmptyGuestCartsCount < actualDelta ||
+      evidence.disallowedTouchedRowsCount !== 0 ||
+      evidence.allOwnerTypeGuest !== true ||
+      evidence.allStatusActive !== true ||
+      evidence.allCustomerUserIdNull !== true ||
+      evidence.allUnconvertedAndUnmerged !== true ||
+      evidence.allZeroItemsAndGroups !== true
+    ) {
+      return "MarketplaceCart:NON_GUEST_OR_NON_EMPTY_CART_ACTIVITY";
+    }
+    return null;
+  }
+
+  return `${table}:UNKNOWN_EVIDENCE_RULE`;
+}
 
 export function computeProtectedSnapshotDigest(protectedTables) {
   if (!protectedTables || typeof protectedTables !== "object" || Array.isArray(protectedTables)) {
@@ -159,12 +346,43 @@ export function evaluateAuditComparison(beforeProtected, afterProtected, options
   }
 
   const unchanged = changedTables.length === 0 && addedTables.length === 0 && removedTables.length === 0;
-  const commerceActivityDetected = changedTables.some((table) => DOCUMENTED_OPERATIONAL_SET.has(table));
+  const commerceActivityDetected = changedTables.some(
+    (table) => DOCUMENTED_OPERATIONAL_SET.has(table) || EVIDENCE_BOUND_SET.has(table),
+  );
 
-  const allowedSet = new Set(documentedList.filter((t) => DOCUMENTED_OPERATIONAL_SET.has(t)));
-  const unexpectedChangedTables = unchanged
-    ? []
-    : changedTables.filter((table) => !allowedSet.has(table));
+  const boundedOperationalEvidence =
+    options.boundedOperationalEvidence &&
+    typeof options.boundedOperationalEvidence === "object" &&
+    !Array.isArray(options.boundedOperationalEvidence)
+      ? options.boundedOperationalEvidence
+      : null;
+
+  const allowedSet = new Set(
+    documentedList.filter((t) => DOCUMENTED_OPERATIONAL_SET.has(t) || EVIDENCE_BOUND_SET.has(t)),
+  );
+  const evidenceFailures = [];
+  const unexpectedChangedTables = [];
+  if (!unchanged) {
+    for (const table of changedTables) {
+      if (!allowedSet.has(table)) {
+        unexpectedChangedTables.push(table);
+        continue;
+      }
+      if (STRICT_EVIDENCE_REQUIRED_SET.has(table)) {
+        const failure = verifyTableOperationalEvidence(
+          table,
+          boundedOperationalEvidence?.[table],
+          beforeProtected[table],
+          afterProtected[table],
+          { changedTables },
+        );
+        if (failure) {
+          unexpectedChangedTables.push(table);
+          evidenceFailures.push(failure);
+        }
+      }
+    }
+  }
 
   const authorizedActiveCommerceWindow =
     !unchanged &&
@@ -174,7 +392,8 @@ export function evaluateAuditComparison(beforeProtected, afterProtected, options
     addedTables.length === 0 &&
     removedTables.length === 0 &&
     changedTables.length > 0 &&
-    unexpectedChangedTables.length === 0;
+    unexpectedChangedTables.length === 0 &&
+    evidenceFailures.length === 0;
 
   const limitations = [];
   if (!unchanged && !authorizedActiveCommerceWindow) {
@@ -193,6 +412,8 @@ export function evaluateAuditComparison(beforeProtected, afterProtected, options
     commerceActivityDetected,
     documentedChangeReference,
     documentedChangeReason,
+    boundedOperationalEvidence,
+    evidenceFailures,
     limitations,
   };
 }
@@ -348,6 +569,7 @@ export function verifyAuditReceipt(receipt, expected = {}) {
       documentedChangeReference: receipt.comparison?.documentedChangeReference,
       documentedChangeReason: receipt.comparison?.documentedChangeReason,
       documentedChangesAuthorized,
+      boundedOperationalEvidence: receipt.comparison?.boundedOperationalEvidence ?? null,
     });
 
     if (
@@ -355,6 +577,8 @@ export function verifyAuditReceipt(receipt, expected = {}) {
       receipt.comparison?.unchanged !== recomputed.unchanged ||
       receipt.comparison?.eligibleForParity !== recomputed.eligibleForParity ||
       JSON.stringify([...receipt.comparison.changedTables].sort()) !== JSON.stringify(recomputed.changedTables) ||
+      JSON.stringify([...(receipt.comparison.unexpectedChangedTables ?? [])].sort()) !==
+        JSON.stringify(recomputed.unexpectedChangedTables) ||
       JSON.stringify([...receipt.comparison.addedTables].sort()) !== JSON.stringify(recomputed.addedTables) ||
       JSON.stringify([...receipt.comparison.removedTables].sort()) !== JSON.stringify(recomputed.removedTables)
     ) {

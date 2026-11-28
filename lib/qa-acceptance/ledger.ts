@@ -68,7 +68,7 @@ export async function ensureQaPlatformSandboxAccountsInTx(tx: Prisma.Transaction
     }
   }
 
-  const [cashClearing, fundsHeld, commissionRevenue, adjustment, codShortageSuspense] = await Promise.all([
+  const [cashClearing, fundsHeld, commissionRevenue, adjustment, codShortageSuspense, promotionExpense] = await Promise.all([
     ensureLedgerAccountInTx(tx, {
       walletId: wallet.id,
       code: QA_ACCEPTANCE_PLATFORM_ACCOUNTS.cashClearingCode,
@@ -109,6 +109,14 @@ export async function ensureQaPlatformSandboxAccountsInTx(tx: Prisma.Transaction
       currency: "ZAR",
       allowNegative: false,
     }),
+    ensureLedgerAccountInTx(tx, {
+      walletId: wallet.id,
+      code: QA_ACCEPTANCE_PLATFORM_ACCOUNTS.promotionExpenseCode,
+      purpose: "PLATFORM_PROMOTION_EXPENSE",
+      category: "EXPENSE",
+      currency: "ZAR",
+      allowNegative: false,
+    }),
   ]);
 
   return Object.freeze({
@@ -118,6 +126,7 @@ export async function ensureQaPlatformSandboxAccountsInTx(tx: Prisma.Transaction
     commissionRevenue,
     adjustment,
     codShortageSuspense,
+    promotionExpense,
   });
 }
 

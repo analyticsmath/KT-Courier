@@ -159,4 +159,68 @@ describe("promotion commitment provider and marketplace source authority", () =>
     expect(normalized.totalDebits.toString()).toBe(normalized.totalCredits.toString());
     expect((tx as unknown as { promotionFinancialAllocation: { createMany: ReturnType<typeof vi.fn> } }).promotionFinancialAllocation.createMany).toHaveBeenCalledWith(expect.objectContaining({ data: [expect.objectContaining({ lineReference: "line-1", storeGroupReference: "group-1" })] }));
   });
+
+  it("isolates QA acceptance coupon subsidies to sandbox ledger accounts and rejects QA/commercial mismatches", async () => {
+    const tx = database();
+    const reservation = { id: "res-qa-1", publicReference: "reservation-qa-ref", campaignVersionId: "campaign-1", checkoutId: "ck-1", checkoutReviewVersion: 2, customerUserId: "customer-1", status: "RESERVED", createdAt: new Date("2026-11-08T10:00:00Z"), expiresAt: new Date("2027-01-01"), promotionCodeId: null, reservedDiscountAmount: money("5.00"), reservedPlatformFunding: money("5.00"), reservedStoreFunding: money("0.00"), allocationEvidence: [{ lineReference: "line-1", storeGroupReference: "group-1", allocationType: "MERCHANDISE", basisAmount: "20.00", discountAmount: "5.00", platformFunding: "5.00", storeFunding: "0.00" }] };
+    tx.promotionReservation.findMany.mockResolvedValue([reservation] as never);
+    const walletFindUnique = vi.fn(async () => ({ id: "qa-wallet-1", ownerType: "PLATFORM", ownerId: "platform-sandbox-acceptance", currency: "ZAR", status: "ACTIVE", isQaIsolated: true }));
+    Object.assign(tx, {
+      promotionBudget: { findMany: vi.fn(async () => [{ id: "budget-1", campaignVersionId: "campaign-1" }]) },
+      promotionEventIntent: { create: vi.fn() },
+      promotionFinancialAllocation: { createMany: vi.fn() },
+      marketplaceCheckoutStoreGroup: { findMany: vi.fn(async () => [{ id: "group-1", storeId: "store-1", deliveryFee: money("0.00"), lines: [{ id: "line-1", lineTotal: money("20.00") }] }]) },
+      wallet: {
+        findUnique: walletFindUnique,
+        create: vi.fn(),
+        update: vi.fn(),
+      },
+      ledgerAccount: {
+        findUnique: vi.fn(async ({ where }: { where: { code?: string; walletId_purpose_currency?: { purpose: string } } }) => {
+          const code = where.code ?? "";
+          if (code.includes("FUNDS-HELD") || where.walletId_purpose_currency?.purpose === "HELD") return { id: "qa-held-1", code: "PLATFORM-SANDBOX-ACCEPTANCE-FUNDS-HELD-ZAR", purpose: "HELD", category: "LIABILITY", currency: "ZAR", status: "ACTIVE" };
+          if (code.includes("PROMOTION-EXPENSE") || where.walletId_purpose_currency?.purpose === "PLATFORM_PROMOTION_EXPENSE") return { id: "qa-exp-1", code: "PLATFORM-SANDBOX-ACCEPTANCE-PROMOTION-EXPENSE-ZAR", purpose: "PLATFORM_PROMOTION_EXPENSE", category: "EXPENSE", currency: "ZAR", status: "ACTIVE" };
+          return { id: `qa-other-${code}`, code, currency: "ZAR", status: "ACTIVE" };
+        }),
+        create: vi.fn(),
+        update: vi.fn(),
+      },
+    });
+    Object.assign(tx.promotionRedemption, { create: vi.fn() });
+    Object.assign(tx.promotionReservation, { update: vi.fn() });
+
+    const qaCheckoutBase = await tx.marketplaceCheckout.findUnique();
+    tx.marketplaceCheckout.findUnique.mockResolvedValue({ ...qaCheckoutBase, isQaAcceptance: true } as never);
+    await expect(commitMarketplacePromotionRedemptions(input(), asTx(tx))).rejects.toThrow("strictly isolated");
+
+    const qaOrderBase = await tx.marketplaceOrder.findUnique();
+    tx.marketplaceOrder.findUnique.mockResolvedValue({ ...qaOrderBase, isQaAcceptance: true } as never);
+    const p = payment();
+    p.successLedgerJournal.entries[0].account.code = "PLATFORM-SANDBOX-ACCEPTANCE-CASH-CLEARING-ZAR";
+    p.successLedgerJournal.entries[1].account.code = "PLATFORM-SANDBOX-ACCEPTANCE-FUNDS-HELD-ZAR";
+    tx.payment.findUnique.mockResolvedValue({ ...p, isQaAcceptance: true } as never);
+
+    const request = input();
+    request.reservationIds = ["res-qa-1"];
+    request.frozenEvaluation.applied = [{ campaignVersionId: "campaign-1", calculatedDiscount: money("5.00"), platformFunding: money("5.00"), storeFunding: money("0.00") }] as typeof request.frozenEvaluation.applied;
+    const committed = await commitMarketplacePromotionRedemptions(request, asTx(tx));
+    expect(committed.fundingIntents[0]?.lines.map((l) => l.accountCode)).toEqual([
+      "PLATFORM-SANDBOX-ACCEPTANCE-PROMOTION-EXPENSE-ZAR",
+      "PLATFORM-SANDBOX-ACCEPTANCE-FUNDS-HELD-ZAR",
+    ]);
+    const { ensureLedgerAccountInTx } = await import("@/lib/services/wallet-account.service");
+    expect(walletFindUnique).toHaveBeenCalledWith(expect.objectContaining({
+      where: { ownerType_ownerId_currency: { ownerType: "PLATFORM", ownerId: "platform-sandbox-acceptance", currency: "ZAR" } },
+    }));
+    expect(ensureLedgerAccountInTx).toHaveBeenCalledWith(tx, expect.objectContaining({
+      code: "PLATFORM-SANDBOX-ACCEPTANCE-PROMOTION-EXPENSE-ZAR",
+      purpose: "PLATFORM_PROMOTION_EXPENSE",
+    }));
+    expect(ensureLedgerAccountInTx).toHaveBeenCalledWith(tx, expect.objectContaining({
+      code: "PLATFORM-SANDBOX-ACCEPTANCE-FUNDS-HELD-ZAR",
+      purpose: "HELD",
+    }));
+    const posting = vi.mocked(postLedgerJournalWithinTransaction).mock.calls[0]?.[1];
+    expect(posting?.entries.map((e) => e.accountId)).toEqual(["account-expense", "account-held"]);
+  });
 });

@@ -573,6 +573,8 @@ export async function collectVerifiedReleaseContext(params, options = {}) {
       unchanged: verifiedAudit.comparison.unchanged,
       eligibleForParity: verifiedAudit.comparison.eligibleForParity,
       changedTables: verifiedAudit.comparison.changedTables,
+      documentedOperationalChanges: verifiedAudit.comparison.documentedOperationalChanges ?? [],
+      boundedOperationalTablesVerified: Object.keys(verifiedAudit.comparison.boundedOperationalEvidence ?? {}).sort(),
       documentedChangeReference: verifiedAudit.comparison.documentedChangeReference ?? null,
       documentedChangesAuthorized: Boolean(
         verifiedAudit.comparison.documentedChangeReference &&
@@ -662,6 +664,9 @@ export async function verifyParityRemote(input, options = {}) {
     auditParityEligible: verifiedAudit.comparison.eligibleForParity,
     auditChangedTables: verifiedAudit.comparison.changedTables,
     auditUnexpectedChangedTables: verifiedAudit.comparison.unexpectedChangedTables,
+    auditDocumentedOperationalChanges: verifiedAudit.comparison.documentedOperationalChanges ?? [],
+    auditBoundedOperationalTablesVerified: Object.keys(verifiedAudit.comparison.boundedOperationalEvidence ?? {}).sort(),
+    auditDocumentedChangeReference: verifiedAudit.comparison.documentedChangeReference ?? null,
     auditInventoryComplete: verifiedAudit.inventory.inventoryComplete,
     auditDatabase: verifiedAudit.databaseIdentity.database,
     auditClassification: verifiedAudit.databaseIdentity.classification,

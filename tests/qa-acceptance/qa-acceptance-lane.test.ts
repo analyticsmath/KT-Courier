@@ -131,6 +131,7 @@ describe("Public vs QA SQL storefront isolation & ledger separation", () => {
   it("recognizes sandbox platform account codes and blocks QA/live cross-contamination", () => {
     expect(QA_ACCEPTANCE_PLATFORM_OWNER_ID).toBe("platform-sandbox-acceptance");
     expect(isQaSandboxPlatformAccountCode(QA_ACCEPTANCE_PLATFORM_ACCOUNTS.cashClearingCode)).toBe(true);
+    expect(isQaSandboxPlatformAccountCode(QA_ACCEPTANCE_PLATFORM_ACCOUNTS.promotionExpenseCode)).toBe(true);
     expect(isQaSandboxPlatformAccountCode("PLATFORM-CASH-CLEARING-ZAR")).toBe(false);
 
     expect(() =>

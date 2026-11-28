@@ -146,3 +146,177 @@ describe("protected-row production audit hardening", () => {
     expect(buildAuditReceiptDigest(input)).not.toBe(buildAuditReceiptDigest({ ...input, releaseSha: "c".repeat(40) }));
   });
 });
+
+import { evaluateAuditComparison } from "@/services/release-authority/src/audit-receipt.mjs";
+
+describe("bounded operational audit parity rules", () => {
+  const baseSnap = {
+    Order: { count: 10, hash: "1".repeat(64) },
+    OperationalProcessorRun: { count: 100, hash: "2".repeat(64) },
+    SystemSetting: { count: 20, hash: "3".repeat(64) },
+    PaymentReconciliationCase: { count: 4, hash: "4".repeat(64) },
+    NotificationEventIntent: { count: 50, hash: "5".repeat(64) },
+    MarketplaceCart: { count: 15, hash: "6".repeat(64) },
+  };
+  const nextSnap = {
+    Order: { count: 10, hash: "1".repeat(64) },
+    OperationalProcessorRun: { count: 105, hash: "a".repeat(64) },
+    SystemSetting: { count: 20, hash: "b".repeat(64) },
+    PaymentReconciliationCase: { count: 4, hash: "c".repeat(64) },
+    NotificationEventIntent: { count: 57, hash: "d".repeat(64) },
+    MarketplaceCart: { count: 17, hash: "e".repeat(64) },
+  };
+  const validEvidence = {
+    OperationalProcessorRun: {
+      schemaAvailable: true,
+      countDelta: 5,
+      observedJobs: ["process-earning-lifecycle", "escalate-unassigned-courier-orders"],
+      disallowedJobs: [],
+    },
+    SystemSetting: {
+      schemaAvailable: true,
+      countDelta: 0,
+      touchedKeys: ["production_processor_heartbeat", "production_processor_heartbeat:operations", "finance.earning_lifecycle_cursor.v1"],
+      disallowedKeys: [],
+    },
+    PaymentReconciliationCase: {
+      schemaAvailable: true,
+      mode: "OPEN_CASE_REOBSERVATION_ONLY",
+      countDelta: 0,
+      touchedCount: 4,
+      disallowedCount: 0,
+      allRemainOpen: true,
+      allObservationBumpsOnly: true,
+    },
+    NotificationEventIntent: {
+      schemaAvailable: true,
+      countDelta: 7,
+      verifiedNewRowsCount: 7,
+      disallowedNewRowsCount: 0,
+      allowedCategories: [{ sourceAuthority: "ADMIN_ALERT", eventType: "UNASSIGNED_ORDER_ESCALATED", count: 7 }],
+    },
+    MarketplaceCart: {
+      schemaAvailable: true,
+      countDelta: 2,
+      verifiedEmptyGuestCartsCount: 2,
+      disallowedTouchedRowsCount: 0,
+      allOwnerTypeGuest: true,
+      allStatusActive: true,
+      allCustomerUserIdNull: true,
+      allUnconvertedAndUnmerged: true,
+      allZeroItemsAndGroups: true,
+    },
+  };
+
+  it("allows documented runtime heartbeat, open-case reobservation, unassigned escalation, and empty guest cart activity", () => {
+    const res = evaluateAuditComparison(baseSnap, nextSnap, {
+      documentedOperationalChanges: [
+        "OperationalProcessorRun",
+        "SystemSetting",
+        "PaymentReconciliationCase",
+        "NotificationEventIntent",
+        "MarketplaceCart",
+      ],
+      documentedChangeReference: "CHG-2026-1128-01",
+      documentedChangeReason: "Scheduled background workers and empty guest storefront sessions during release window.",
+      documentedChangesAuthorized: true,
+      boundedOperationalEvidence: validEvidence,
+    });
+    expect(res.unchanged).toBe(false);
+    expect(res.eligibleForParity).toBe(true);
+    expect(res.unexpectedChangedTables).toEqual([]);
+    expect(res.evidenceFailures).toEqual([]);
+  });
+
+  it("rejects missing evidence, policy SystemSetting edits, non-escalation notifications, and non-empty or customer carts", () => {
+    const noEvidence = evaluateAuditComparison(baseSnap, nextSnap, {
+      documentedOperationalChanges: [
+        "OperationalProcessorRun",
+        "SystemSetting",
+        "PaymentReconciliationCase",
+        "NotificationEventIntent",
+        "MarketplaceCart",
+      ],
+      documentedChangeReference: "CHG-2026-1128-01",
+      documentedChangeReason: "Missing evidence must still fail closed.",
+      documentedChangesAuthorized: true,
+    });
+    expect(noEvidence.eligibleForParity).toBe(false);
+    expect(noEvidence.unexpectedChangedTables).toEqual([
+      "MarketplaceCart",
+      "NotificationEventIntent",
+      "OperationalProcessorRun",
+      "PaymentReconciliationCase",
+      "SystemSetting",
+    ]);
+
+    const badSetting = evaluateAuditComparison(baseSnap, nextSnap, {
+      documentedOperationalChanges: [
+        "OperationalProcessorRun",
+        "SystemSetting",
+        "PaymentReconciliationCase",
+        "NotificationEventIntent",
+        "MarketplaceCart",
+      ],
+      documentedChangeReference: "CHG-2026-1128-02",
+      documentedChangeReason: "Policy setting edit must fail.",
+      documentedChangesAuthorized: true,
+      boundedOperationalEvidence: {
+        ...validEvidence,
+        SystemSetting: {
+          schemaAvailable: true,
+          countDelta: 0,
+          touchedKeys: ["clearance_policy_v1"],
+          disallowedKeys: ["clearance_policy_v1"],
+        },
+      },
+    });
+    expect(badSetting.eligibleForParity).toBe(false);
+    expect(badSetting.unexpectedChangedTables).toContain("SystemSetting");
+
+    const badNotification = evaluateAuditComparison(baseSnap, nextSnap, {
+      documentedOperationalChanges: [
+        "OperationalProcessorRun",
+        "SystemSetting",
+        "PaymentReconciliationCase",
+        "NotificationEventIntent",
+        "MarketplaceCart",
+      ],
+      documentedChangeReference: "CHG-2026-1128-03",
+      documentedChangeReason: "Customer notification must fail.",
+      documentedChangesAuthorized: true,
+      boundedOperationalEvidence: {
+        ...validEvidence,
+        NotificationEventIntent: {
+          schemaAvailable: true,
+          countDelta: 7,
+          verifiedNewRowsCount: 0,
+          disallowedNewRowsCount: 7,
+          allowedCategories: [{ sourceAuthority: "CUSTOMER_ORDER", eventType: "ORDER_PAID", count: 7 }],
+        },
+      },
+    });
+    expect(badNotification.eligibleForParity).toBe(false);
+    expect(badNotification.unexpectedChangedTables).toContain("NotificationEventIntent");
+
+    const badCartWithLine = evaluateAuditComparison(
+      { ...baseSnap, MarketplaceCartLine: { count: 0, hash: "7".repeat(64) } },
+      { ...nextSnap, MarketplaceCartLine: { count: 1, hash: "8".repeat(64) } },
+      {
+        documentedOperationalChanges: [
+          "OperationalProcessorRun",
+          "SystemSetting",
+          "PaymentReconciliationCase",
+          "NotificationEventIntent",
+          "MarketplaceCart",
+        ],
+        documentedChangeReference: "CHG-2026-1128-04",
+        documentedChangeReason: "Cart item edit must fail.",
+        documentedChangesAuthorized: true,
+        boundedOperationalEvidence: validEvidence,
+      },
+    );
+    expect(badCartWithLine.eligibleForParity).toBe(false);
+    expect(badCartWithLine.unexpectedChangedTables).toContain("MarketplaceCart");
+  });
+});

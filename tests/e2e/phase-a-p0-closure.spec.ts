@@ -821,22 +821,39 @@ test.describe("Phase A P0 browser closure workflows (F01..F04)", () => {
     await page.getByRole("button", { name: "Run real-source checkout capability proof & submit for review", exact: true }).click();
     const prepRes = await prepResPromise;
     expect(prepRes.status(), await prepRes.text()).toBe(200);
+    const prepPayload = (await prepRes.json()) as { revision: number };
     await expect(page.getByTestId("engine-proof-stages")).toBeVisible();
     await expect(page.getByTestId("engine-proof-stages").getByText("PASS")).toHaveCount(6);
     await expect(page.getByText(/REAL STORE CATALOG CHECKOUT CAPABILITY PROOF|REAL_STORE_CATALOG_CHECKOUT_CAPABILITY_PROOF/i)).toBeVisible();
 
-    // Self-approval blocked for admin1
-    await page.getByRole("button", { name: "Approve independently reviewed staging evidence", exact: true }).click();
-    await expect(page.locator('p[role="alert"]')).toBeVisible();
+    // Self-approval button is legitimately disabled for the preparer; verify UI & backend dual-control independently
+    const approveButton = page.getByRole("button", { name: "Approve independently reviewed staging evidence", exact: true });
+    await expect(page.getByText(/Dual-control requires a different administrator/i)).toBeVisible();
+    await expect(approveButton).toBeDisabled();
+    const selfApproveResponse = await page.evaluate(
+      async ({ storeId, expectedRevision }) => {
+        const res = await fetch(`/api/admin/stores/${encodeURIComponent(storeId)}/checkout-certification`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ expectedRevision }),
+        });
+        return { status: res.status, body: (await res.json()) as { error?: string } };
+      },
+      { storeId: store.id, expectedRevision: prepPayload.revision },
+    );
+    expect(selfApproveResponse.status).toBe(422);
+    expect(selfApproveResponse.body?.error ?? "").toMatch(/cannot approve/i);
 
     // Independent approval by admin2 persists across reload
     await logout(page);
     await login(page, admin2.email);
     await page.goto(`/admin/stores/${store.id}`);
+    const approveButtonAdmin2 = page.getByRole("button", { name: "Approve independently reviewed staging evidence", exact: true });
+    await expect(approveButtonAdmin2).toBeEnabled();
     const approveResPromise = page.waitForResponse(
       (res) => res.url().endsWith(`/api/admin/stores/${store.id}/checkout-certification`) && res.request().method() === "PATCH",
     );
-    await page.getByRole("button", { name: "Approve independently reviewed staging evidence", exact: true }).click();
+    await approveButtonAdmin2.click();
     expect((await approveResPromise).status()).toBe(200);
 
     await page.reload();

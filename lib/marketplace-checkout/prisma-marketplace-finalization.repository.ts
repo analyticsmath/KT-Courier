@@ -158,7 +158,12 @@ export function createPrismaMarketplaceFinalizationRepository(database: any = pr
           const evidence = response.promotionEvidence;
           if (evidence?.type === "FIRST_STORE_WELCOME") {
             if (!new Prisma.Decimal(evidence.discountAmount ?? -1).equals(promoDiscount)) throw new Error("Welcome promotion evidence does not match the paid order.");
-            await postPlatformSubsidyJournalInTx(db, { orderId: created.id, orderPublicReference: created.publicReference, amount: promoDiscount });
+            await postPlatformSubsidyJournalInTx(db, {
+              orderId: created.id,
+              orderPublicReference: created.publicReference,
+              amount: promoDiscount,
+              ...(checkoutQa?.isQaAcceptance ? { isQaAcceptance: true } : {}),
+            });
             await recordAdminAlertIntentInTx(db, {
               eventType: "COUPON_PROMOTION_REDEEMED",
               aggregateReference: `promo-welcome:${created.id}`,

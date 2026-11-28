@@ -31,6 +31,13 @@ describe('promotion-funding service', () => {
     expect(journal.lines[1].amount.toFixed(2)).toBe('50.00');
   });
 
+  it('createPlatformSubsidyJournal routes QA acceptance redemptions to sandbox ledger accounts', async () => {
+    const { QA_ACCEPTANCE_PLATFORM_ACCOUNTS } = await import('@/lib/qa-acceptance/config');
+    const journal = createPlatformSubsidyJournal('redemption-qa-1', new Prisma.Decimal('25.00'), true);
+    expect(journal.lines[0].accountCode).toBe(QA_ACCEPTANCE_PLATFORM_ACCOUNTS.promotionExpenseCode);
+    expect(journal.lines[1].accountCode).toBe(QA_ACCEPTANCE_PLATFORM_ACCOUNTS.fundsHeldCode);
+  });
+
   it('PlatformFundingInput and PlatformFundingResult types exist', () => {
     const input: PlatformFundingInput | null = null;
     const result: PlatformFundingResult | null = null;

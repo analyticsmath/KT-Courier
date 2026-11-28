@@ -1,4 +1,5 @@
 import { Decimal } from "@prisma/client/runtime/library";
+import { QA_ACCEPTANCE_PLATFORM_ACCOUNTS } from "@/lib/qa-acceptance/config";
 
 export const PROMOTION_JOURNAL_TYPE = "PROMOTION_SUBSIDY" as const;
 
@@ -25,20 +26,25 @@ export interface PromotionJournalIntent {
 
 export function createPlatformSubsidyJournal(
   redemptionId: string,
-  platformFundingAmount: Decimal
+  platformFundingAmount: Decimal,
+  isQaAcceptance = false,
 ): PromotionJournalIntent {
   return {
     journalType: PROMOTION_JOURNAL_TYPE,
     referenceId: redemptionId,
     lines: [
       {
-        accountCode: PROMOTION_ACCOUNT_CODES.PLATFORM_EXPENSE,
+        accountCode: isQaAcceptance
+          ? QA_ACCEPTANCE_PLATFORM_ACCOUNTS.promotionExpenseCode
+          : PROMOTION_ACCOUNT_CODES.PLATFORM_EXPENSE,
         lineCode: PROMOTION_LINE_CODES.EXPENSE,
         amount: platformFundingAmount,
         direction: "DEBIT",
       },
       {
-        accountCode: PROMOTION_ACCOUNT_CODES.CUSTOMER_FUNDS_HELD,
+        accountCode: isQaAcceptance
+          ? QA_ACCEPTANCE_PLATFORM_ACCOUNTS.fundsHeldCode
+          : PROMOTION_ACCOUNT_CODES.CUSTOMER_FUNDS_HELD,
         lineCode: PROMOTION_LINE_CODES.CREDIT,
         amount: platformFundingAmount,
         direction: "CREDIT",

@@ -54,7 +54,18 @@ type PrismaTransactionClient = Parameters<Parameters<import('@prisma/client').Pr
 
 const cuid = () => randomUUID();
 
-async function getOrCreatePromotionLedgerAccounts(tx: PrismaTransactionClient) {
+async function getOrCreatePromotionLedgerAccounts(
+  tx: PrismaTransactionClient,
+  isQaAcceptance = false,
+) {
+  if (isQaAcceptance) {
+    const { ensureQaPlatformSandboxAccountsInTx } = await import("@/lib/qa-acceptance/ledger");
+    const sandbox = await ensureQaPlatformSandboxAccountsInTx(tx as unknown as Prisma.TransactionClient);
+    return {
+      platformExpenseAccount: sandbox.promotionExpense,
+      customerHeldAccount: sandbox.fundsHeld,
+    };
+  }
   // Use canonical ledger purposes, account codes and a single platform wallet.
   // Never create a second HELD-purpose account or allow negative customer
   // liabilities: doing so breaks the existing marketplace settlement ledger.
@@ -111,6 +122,15 @@ export async function commitMarketplacePromotionRedemptions(input: RedemptionCom
     || !payment.amount.equals(marketplaceOrder.digitalRequired)) {
     throw new Error('Promotion commitment needs source-owned accepted checkout, order and digital funding evidence.');
   }
+  const qaFlags = [
+    Boolean((checkout as { isQaAcceptance?: boolean }).isQaAcceptance),
+    Boolean((marketplaceOrder as { isQaAcceptance?: boolean }).isQaAcceptance),
+    Boolean((payment as { isQaAcceptance?: boolean }).isQaAcceptance),
+  ];
+  if (qaFlags.some(Boolean) && !qaFlags.every(Boolean)) {
+    throw new Error('QA acceptance checkout, marketplace order, and payment must stay strictly isolated from live commercial accounts.');
+  }
+  const isQaAcceptance = qaFlags.every(Boolean);
   assertMarketplaceDigitalReceipt(payment, marketplaceOrder.digitalRequired.toFixed(2));
 
   // 1. Idempotency Check
@@ -299,11 +319,11 @@ export async function commitMarketplacePromotionRedemptions(input: RedemptionCom
 
     // Platform Funding subsidy
     if (record.platformFunding.greaterThan(0)) {
-      const intent = createPlatformSubsidyJournal(record.id, record.platformFunding);
+      const intent = createPlatformSubsidyJournal(record.id, record.platformFunding, isQaAcceptance);
       fundingIntents.push(intent);
 
       // Create durable ledger entry
-      const { platformExpenseAccount, customerHeldAccount } = await getOrCreatePromotionLedgerAccounts(tx);
+      const { platformExpenseAccount, customerHeldAccount } = await getOrCreatePromotionLedgerAccounts(tx, isQaAcceptance);
       await postLedgerJournalWithinTransaction(tx, {
         idempotencyKey: `LJ-PROMO-${record.id}`,
         type: 'GENERAL',

@@ -21,6 +21,7 @@ export const QA_ACCEPTANCE_PLATFORM_ACCOUNTS = Object.freeze({
   commissionRevenueCode: "PLATFORM-SANDBOX-ACCEPTANCE-COMMISSION-REVENUE-ZAR",
   adjustmentCode: "PLATFORM-SANDBOX-ACCEPTANCE-ADJUSTMENT-ZAR",
   codShortageSuspenseCode: "PLATFORM-SANDBOX-ACCEPTANCE-CASH-SHORT-OVER-SUSPENSE-ZAR",
+  promotionExpenseCode: "PLATFORM-SANDBOX-ACCEPTANCE-PROMOTION-EXPENSE-ZAR",
 } as const);
 
 const QA_SANDBOX_ACCOUNT_CODES = new Set<string>([
@@ -29,6 +30,7 @@ const QA_SANDBOX_ACCOUNT_CODES = new Set<string>([
   QA_ACCEPTANCE_PLATFORM_ACCOUNTS.commissionRevenueCode,
   QA_ACCEPTANCE_PLATFORM_ACCOUNTS.adjustmentCode,
   QA_ACCEPTANCE_PLATFORM_ACCOUNTS.codShortageSuspenseCode,
+  QA_ACCEPTANCE_PLATFORM_ACCOUNTS.promotionExpenseCode,
 ]);
 
 export function isQaSandboxPlatformAccountCode(code: string | null | undefined): boolean {

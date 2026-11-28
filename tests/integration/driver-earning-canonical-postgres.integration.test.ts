@@ -91,10 +91,11 @@ describe("real courier settlement producer on isolated PostgreSQL", () => {
   it("derives approved deductions from a real quote, commits once under concurrency and rolls back commission if earning fails", async () => {
     const completedAt = new Date("2001-01-01T12:00:00.000Z");
     const tag = randomUUID();
+    const creator = await prisma.user.create({ data: { email: `producer-creator-${tag}@example.test`, role: "SUPER_ADMIN", status: "ACTIVE" } });
     const reviewer = await prisma.user.create({ data: { email: `producer-reviewer-${tag}@example.test`, role: "SUPER_ADMIN", status: "ACTIVE" } });
     const platform = await ensureWalletForOwner({ ownerType: "PLATFORM", ownerId: "platform", currency: "ZAR" });
     await ensureLedgerAccount({ walletId: platform.id, code: "PLATFORM-COMMISSION-REVENUE-ZAR", purpose: "PLATFORM_REVENUE", category: "REVENUE", currency: "ZAR" });
-    await prisma.commissionPlan.create({ data: { publicReference: `CP-PRODUCER-${tag}`, subjectType: "COURIER_ORDER", scopeKey: "GLOBAL:COURIER_ORDER", currency: "ZAR", status: "ACTIVE", versionNumber: 1, basisType: "ORDER_TOTAL", calculationVersion: "producer-proof-v1", effectiveFrom: new Date("2001-01-01T00:00:00Z"), effectiveUntil: new Date("2001-01-02T00:00:00Z"), approvedAt: new Date("2000-12-01T00:00:00Z"), approvedByUserId: reviewer.id, createdByUserId: reviewer.id, rules: { create: { publicReference: `CR-PRODUCER-${tag}`, ruleCode: "PLATFORM", allocationType: "PLATFORM_COMMISSION_REVENUE", beneficiaryType: "PLATFORM", calculationMethod: "PERCENTAGE_BPS", rateBasisPoints: 1000, priority: 1, isRequired: true } } } });
+    await prisma.commissionPlan.create({ data: { publicReference: `CP-PRODUCER-${tag}`, subjectType: "COURIER_ORDER", scopeKey: "GLOBAL:COURIER_ORDER", currency: "ZAR", status: "ACTIVE", versionNumber: 1, basisType: "ORDER_TOTAL", calculationVersion: "producer-proof-v1", effectiveFrom: new Date("2001-01-01T00:00:00Z"), effectiveUntil: new Date("2001-01-02T00:00:00Z"), approvedAt: new Date("2000-12-01T00:00:00Z"), approvedByUserId: reviewer.id, createdByUserId: creator.id, rules: { create: { publicReference: `CR-PRODUCER-${tag}`, ruleCode: "PLATFORM", allocationType: "PLATFORM_COMMISSION_REVENUE", beneficiaryType: "PLATFORM", calculationMethod: "PERCENTAGE_BPS", rateBasisPoints: 1000, priority: 1, isRequired: true } } } });
     async function source(options: { paymentAmount?: string } = {}) {
       const s = await createDisposableDriverSettlement(options);
       const quote = await prisma.pricingQuote.create({ data: { status: "USED", ownerType: "CUSTOMER", ownerId: s.customer.id, deliveryType: "SAME_DAY", currency: "ZAR", calculationVersion: "producer-proof-v1", inputHash: s.tag, distanceMeters: 1000, rawDistanceKm: "1.0000", billableDistanceKm: "1.0000", subtotal: "100.25", taxRate: "0.0000", taxAmount: "0.00", total: "100.25", inputSnapshot: {}, ruleSnapshot: {}, regionSnapshot: {}, taxSnapshot: {}, expiresAt: completedAt, usedAt: completedAt } });
@@ -162,5 +163,43 @@ describe("real courier settlement producer on isolated PostgreSQL", () => {
         else await prisma.systemSetting.deleteMany({ where: { key } });
       }
     }
+  }, 30_000);
+
+  it("rejects a self-approved commission plan without creating commission accruals or driver earnings", async () => {
+    const completedAt = new Date("2001-01-05T12:00:00.000Z");
+    const tag = randomUUID();
+    const selfApprover = await prisma.user.create({ data: { email: `producer-self-${tag}@example.test`, role: "SUPER_ADMIN", status: "ACTIVE" } });
+    const platform = await ensureWalletForOwner({ ownerType: "PLATFORM", ownerId: "platform", currency: "ZAR" });
+    await ensureLedgerAccount({ walletId: platform.id, code: "PLATFORM-COMMISSION-REVENUE-ZAR", purpose: "PLATFORM_REVENUE", category: "REVENUE", currency: "ZAR" });
+    const maxPlan = await prisma.commissionPlan.aggregate({
+      where: { subjectType: "COURIER_ORDER", scopeKey: "GLOBAL:COURIER_ORDER", currency: "ZAR" },
+      _max: { versionNumber: true },
+    });
+    await prisma.commissionPlan.create({
+      data: {
+        publicReference: `CP-SELF-${tag}`,
+        subjectType: "COURIER_ORDER",
+        scopeKey: "GLOBAL:COURIER_ORDER",
+        currency: "ZAR",
+        status: "ACTIVE",
+        versionNumber: (maxPlan._max.versionNumber ?? 0) + 1,
+        basisType: "ORDER_TOTAL",
+        calculationVersion: "producer-proof-v1",
+        effectiveFrom: new Date("2001-01-05T00:00:00Z"),
+        effectiveUntil: new Date("2001-01-06T00:00:00Z"),
+        approvedAt: new Date("2001-01-04T00:00:00Z"),
+        approvedByUserId: selfApprover.id,
+        createdByUserId: selfApprover.id,
+        rules: { create: { publicReference: `CR-SELF-${tag}`, ruleCode: "PLATFORM", allocationType: "PLATFORM_COMMISSION_REVENUE", beneficiaryType: "PLATFORM", calculationMethod: "PERCENTAGE_BPS", rateBasisPoints: 1000, priority: 1, isRequired: true } },
+      },
+    });
+    const s = await createDisposableDriverSettlement();
+    const quote = await prisma.pricingQuote.create({ data: { status: "USED", ownerType: "CUSTOMER", ownerId: s.customer.id, deliveryType: "SAME_DAY", currency: "ZAR", calculationVersion: "producer-proof-v1", inputHash: s.tag, distanceMeters: 1000, rawDistanceKm: "1.0000", billableDistanceKm: "1.0000", subtotal: "100.25", taxRate: "0.0000", taxAmount: "0.00", total: "100.25", inputSnapshot: {}, ruleSnapshot: {}, regionSnapshot: {}, taxSnapshot: {}, expiresAt: completedAt, usedAt: completedAt } });
+    await prisma.order.update({ where: { id: s.order.id }, data: { pricingQuoteId: quote.id } });
+    await prisma.orderAssignment.update({ where: { id: s.assignment.id }, data: { completedAt } });
+    await prisma.proofOfDelivery.update({ where: { id: s.pod.id }, data: { deliveredAt: completedAt } });
+    await expect(produceDriverSettlement(s.order.id)).rejects.toMatchObject({ code: "DRIVER_EARNING_INVALID_SNAPSHOT" });
+    expect(await prisma.commissionAccrual.count({ where: { subjectId: s.order.id } })).toBe(0);
+    expect(await prisma.driverEarning.count({ where: { orderId: s.order.id } })).toBe(0);
   }, 30_000);
 });

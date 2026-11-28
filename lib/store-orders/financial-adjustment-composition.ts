@@ -151,6 +151,7 @@ export class ExistingPhaseFinancialAdjustmentAuthority implements StoreOrderFina
             adjustmentId: adjustment.id,
             adjustmentPublicReference: adjustment.publicReference,
             amount: platformSubsidy,
+            ...(adjustment.storeOrder.isQaAcceptance ? { isQaAcceptance: true } : {}),
           });
           platformSubsidyReversalReference = reversalJournal.reference;
         } catch (error) {
