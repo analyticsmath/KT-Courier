@@ -20,6 +20,16 @@ beforeEach(() => {
 });
 it("uses independently approved measurements only while their vendor evidence is current", async () => { mocks.declaration.mockResolvedValue({ value: { revision: "reviewed-revision" } }); expect(await classifyPersistedCheckoutParcel("checkout", "store")).toMatchObject({ status: "CLASSIFIED", sizeClass: "SMALL" }); mocks.declaration.mockResolvedValue({ value: { revision: "updated-unreviewed-revision" } }); expect(await classifyPersistedCheckoutParcel("checkout", "store")).toMatchObject({ status: "UNKNOWN", reason: "TRUSTED_PACKAGE_SOURCE_MISSING" }); });
 it("fails closed if reviewed vendor evidence disappears", async () => { mocks.declaration.mockResolvedValue(null); expect(await classifyPersistedCheckoutParcel("checkout", "store")).toMatchObject({ status: "UNKNOWN" }); });
+it("refuses parcel classification when the referenced store record is missing", async () => {
+  mocks.store.mockResolvedValue(null);
+  mocks.declaration.mockResolvedValue({ value: { revision: "reviewed-revision" } });
+
+  expect(await classifyPersistedCheckoutParcel("checkout", "store")).toMatchObject({
+    status: "UNKNOWN",
+    reason: "STORE_NOT_FOUND",
+    sizeClass: null,
+  });
+});
 it("isolates QA synthetic packaging from commercial stores and allows matching QA stores only", async () => {
   const qaOnlyVersion = {
     ...structuredClone(version),

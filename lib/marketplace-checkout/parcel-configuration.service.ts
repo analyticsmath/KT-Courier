@@ -199,6 +199,10 @@ export async function actOnTrustedPackageVersion(actorId: string, input: z.infer
 
 /** Reads immutable checkout snapshots; request fields never supply package facts. */
 export async function classifyPersistedCheckoutParcel(checkoutReference: string | undefined, storeId: string) {
+  const storeRow = await prisma.store.findUnique({ where: { id: storeId }, select: { isQaAcceptance: true } });
+  if (!storeRow) {
+    return { sizeClass: null, status: "UNKNOWN" as const, reason: "STORE_NOT_FOUND", packageVersion: null, profileId: null, profileVersion: null };
+  }
   const checkout = checkoutReference ? await prisma.marketplaceCheckout.findUnique({ where: { publicReference: checkoutReference }, select: { reviewVersion: true, lines: { where: { storeReference: storeId }, include: { modifiers: true } } } }) : null;
   const lines = checkout?.lines.filter((line) => line.reviewVersion === checkout.reviewVersion) ?? [];
   if (lines.length) {
@@ -207,7 +211,6 @@ export async function classifyPersistedCheckoutParcel(checkoutReference: string 
       return { sizeClass: null, status: "UNKNOWN" as const, reason: "PACKAGE_SOURCE_REVISION_STALE", packageVersion: null, profileId: null, profileVersion: null };
     }
   }
-  const storeRow = await prisma.store.findUnique({ where: { id: storeId }, select: { isQaAcceptance: true } });
   const versions = await listTrustedPackageVersions();
   // Changed vendor evidence invalidates its old review; declarations never authorize a tariff.
   for (const version of versions) for (const entry of version.packages) {
