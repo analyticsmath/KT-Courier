@@ -144,6 +144,8 @@ describe("Catalog media production locking and environment gating", () => {
 
   it("remains fail-closed in production even if staging is not enabled", () => {
     (process.env as Record<string, string | undefined>).NODE_ENV = "production";
+    process.env.KT_RUNTIME_ENV = "production";
+    process.env.KT_DATABASE_CLASSIFICATION = "production";
     process.env.CATALOG_MEDIA_STORAGE = "filesystem";
     delete process.env.KT_STAGING_DEMO_ENABLED;
     delete process.env.NEXT_PUBLIC_E2E;

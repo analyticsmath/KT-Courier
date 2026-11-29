@@ -16,7 +16,7 @@ function payerNames(name: string | undefined): { first: string; last?: string } 
 function assertCallbackUrl(candidate: string, expectedOrigin: string): string {
   try {
     const url = new URL(candidate);
-    const isHttpAllowed = url.protocol === "http:" && (url.hostname === "localhost" || url.hostname === "127.0.0.1" || process.env.KT_RUNTIME_ENV === "e2e");
+    const isHttpAllowed = url.protocol === "http:" && (url.hostname === "localhost" || url.hostname === "127.0.0.1");
     if (
       (url.protocol !== "https:" && !isHttpAllowed) || url.origin !== expectedOrigin || url.username || url.password || url.hash || candidate.length > 2_048
     ) throw new Error();

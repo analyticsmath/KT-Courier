@@ -21,7 +21,7 @@ export function buildPayfastCallbackUrls(appOrigin: string, paymentPublicReferen
   } catch {
     throw new PaymentError("PAYFAST_CALLBACK_URL_INVALID", "Payfast callback origin is invalid.");
   }
-  const isHttpAllowed = origin.protocol === "http:" && (origin.hostname === "localhost" || origin.hostname === "127.0.0.1" || process.env.KT_RUNTIME_ENV === "e2e");
+  const isHttpAllowed = origin.protocol === "http:" && (origin.hostname === "localhost" || origin.hostname === "127.0.0.1");
   if ((origin.protocol !== "https:" && !isHttpAllowed) || origin.username || origin.password || origin.pathname !== "/" || origin.search || origin.hash) {
     throw new PaymentError("PAYFAST_CALLBACK_URL_INVALID", "Payfast callback origin failed the safety policy.");
   }

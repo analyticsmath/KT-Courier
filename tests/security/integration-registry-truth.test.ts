@@ -5,6 +5,7 @@ describe("Integration Registry Truthfulness", () => {
   afterEach(() => vi.unstubAllEnvs());
 
   function configureProductionPaystack() {
+    vi.stubEnv("KT_RUNTIME_ENV", "production");
     vi.stubEnv("NODE_ENV", "production");
     vi.stubEnv("KT_DATABASE_CLASSIFICATION", "production");
     vi.stubEnv("PAYSTACK_MODE", "live");

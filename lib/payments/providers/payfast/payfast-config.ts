@@ -59,7 +59,7 @@ function resolveOrigin(value: string | undefined): string | null {
   if (!value || value.length > 2_048) return null;
   try {
     const parsed = new URL(value);
-    const isHttpAllowed = parsed.protocol === "http:" && (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || process.env.KT_RUNTIME_ENV === "e2e");
+    const isHttpAllowed = parsed.protocol === "http:" && (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1");
     if (
       (parsed.protocol !== "https:" && !isHttpAllowed)
       || parsed.username

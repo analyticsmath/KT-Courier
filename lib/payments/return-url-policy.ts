@@ -26,7 +26,7 @@ export function buildServerPaymentCallbackUrls(
   } catch {
     throw new PaymentError("PAYMENT_PROVIDER_CONFIGURATION_INVALID", "Server payment callback origin is invalid.");
   }
-  const isHttpAllowed = origin.protocol === "http:" && (origin.hostname === "localhost" || origin.hostname === "127.0.0.1" || process.env.KT_RUNTIME_ENV === "e2e");
+  const isHttpAllowed = origin.protocol === "http:" && (origin.hostname === "localhost" || origin.hostname === "127.0.0.1");
   if ((origin.protocol !== "https:" && !isHttpAllowed) || origin.username || origin.password || origin.pathname !== "/") {
     throw new PaymentError("PAYMENT_PROVIDER_CONFIGURATION_INVALID", "Server payment callback origin failed the safety policy.");
   }

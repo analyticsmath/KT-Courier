@@ -85,6 +85,7 @@ beforeEach(() => {
   state.records.length = 0;
   state.initializeCount = 0;
   state.queue = Promise.resolve();
+  vi.stubEnv("KT_RUNTIME_ENV", "production");
   vi.stubEnv("NODE_ENV", "production");
   vi.stubEnv("KT_DATABASE_CLASSIFICATION", "production");
   vi.stubEnv("PAYSTACK_MODE", "live");
