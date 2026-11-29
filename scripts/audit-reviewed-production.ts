@@ -21,6 +21,24 @@ export { REQUIRED_PROTECTED_AUDIT_TABLES };
 const VOLATILE_OR_EXCLUDED_TABLES = new Set(["_prisma_migrations", "Session", "VerificationToken"]);
 const AUDIT_CHUNK_SIZE = 500;
 const TABLE_IDENT_REGEX = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const DEFAULT_AUDIT_TRANSACTION_TIMEOUT_MS = 180_000;
+const MIN_AUDIT_TRANSACTION_TIMEOUT_MS = 60_000;
+const MAX_AUDIT_TRANSACTION_TIMEOUT_MS = 900_000;
+
+export function resolveAuditTransactionTimeout(value?: string | number): number {
+  if (value === undefined) return DEFAULT_AUDIT_TRANSACTION_TIMEOUT_MS;
+  const timeoutMs = typeof value === "number" ? value : Number(value);
+  if (
+    !Number.isSafeInteger(timeoutMs) ||
+    timeoutMs < MIN_AUDIT_TRANSACTION_TIMEOUT_MS ||
+    timeoutMs > MAX_AUDIT_TRANSACTION_TIMEOUT_MS
+  ) {
+    throw new Error(
+      `AUDIT_TRANSACTION_TIMEOUT_INVALID: timeout must be an integer from ${MIN_AUDIT_TRANSACTION_TIMEOUT_MS} to ${MAX_AUDIT_TRANSACTION_TIMEOUT_MS} milliseconds.`,
+    );
+  }
+  return timeoutMs;
+}
 
 export type TableAuditSummary = Readonly<{
   count: number;
@@ -864,10 +882,12 @@ export async function captureProtectedRowAuditReceipt(options: {
   documentedChangeReference?: string | null;
   documentedChangeReason?: string | null;
   ttlMinutes?: number;
+  transactionTimeoutMs?: number;
   now?: Date;
 }) {
   const env = options.env ?? process.env;
   const now = options.now ?? new Date();
+  const transactionTimeoutMs = resolveAuditTransactionTimeout(options.transactionTimeoutMs);
   if (!/^[a-f0-9]{40}$/.test(options.releaseSha)) {
     throw new Error("AUDIT_RECEIPT_INVALID: 40-character releaseSha is required.");
   }
@@ -931,7 +951,7 @@ export async function captureProtectedRowAuditReceipt(options: {
             <T>(sql: string, params: unknown[] = []) => tx.$queryRawUnsafe<T[]>(sql, ...params),
             { asRole: options.asRole, baseline: introspectionBaseline },
           ),
-        { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 180_000 },
+        { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: transactionTimeoutMs },
       );
     } finally {
       await roPrisma.$disconnect();
@@ -1053,6 +1073,7 @@ if (/(?:^|[\\/])audit-reviewed-production\.ts$/.test(process.argv[1] ?? "") && p
       ? (JSON.parse(readFileSync(baselinePath, "utf8")) as ProtectedAuditReceipt)
       : null;
     const roUrlEnvName = readCliFlag("--readonly-url-env") ?? "KT_AUDIT_READONLY_DATABASE_URL";
+    const transactionTimeoutMs = resolveAuditTransactionTimeout(readCliFlag("--transaction-timeout-ms"));
     const documentedRaw = readCliFlag("--documented-changes");
 
     captureProtectedRowAuditReceipt({
@@ -1073,6 +1094,7 @@ if (/(?:^|[\\/])audit-reviewed-production\.ts$/.test(process.argv[1] ?? "") && p
       documentedOperationalChanges: documentedRaw ? documentedRaw.split(",").map((s) => s.trim()).filter(Boolean) : [],
       documentedChangeReference: readCliFlag("--documented-ref") ?? null,
       documentedChangeReason: readCliFlag("--documented-reason") ?? null,
+      transactionTimeoutMs,
     })
       .then((receipt) => {
         if (outPath) {

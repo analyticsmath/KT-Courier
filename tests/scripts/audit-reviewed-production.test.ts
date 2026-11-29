@@ -5,10 +5,23 @@ import {
   compareProtectedRowAudits,
   evaluatePostgreSqlLeastPrivilege,
   resolveDiscoverableProtectedTables,
+  resolveAuditTransactionTimeout,
   sanitizeAuditOutputForConsole,
 } from "@/scripts/audit-reviewed-production";
 
 describe("protected-row production audit hardening", () => {
+  it("keeps the default transaction timeout and accepts bounded longer scans", () => {
+    expect(resolveAuditTransactionTimeout()).toBe(180_000);
+    expect(resolveAuditTransactionTimeout("600000")).toBe(600_000);
+    expect(resolveAuditTransactionTimeout(900_000)).toBe(900_000);
+  });
+
+  it("rejects audit transaction timeouts outside the safe integer bounds", () => {
+    for (const value of ["59999", "900001", "60000.5", "not-a-number"]) {
+      expect(() => resolveAuditTransactionTimeout(value)).toThrow(/AUDIT_TRANSACTION_TIMEOUT_INVALID/);
+    }
+  });
+
   it("covers all core, finance, ledger, payment, settlement, custody, and policy tables beyond the legacy 17", () => {
     const discovered = [
       ...REQUIRED_PROTECTED_AUDIT_TABLES,
