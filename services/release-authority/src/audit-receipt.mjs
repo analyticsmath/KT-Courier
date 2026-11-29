@@ -615,7 +615,8 @@ export function verifyAuditReceipt(receipt, expected = {}) {
       (exp.vercelDeploymentId && dep.vercelDeploymentId !== exp.vercelDeploymentId) ||
       (exp.webDeploymentId && dep.webDeploymentId !== exp.webDeploymentId) ||
       (exp.operationsDeploymentId && dep.operationsDeploymentId !== exp.operationsDeploymentId) ||
-      (exp.queryDeploymentId && dep.queryDeploymentId !== exp.queryDeploymentId)
+      (exp.queryDeploymentId && dep.queryDeploymentId !== exp.queryDeploymentId) ||
+      (exp.releaseAuthorityDeploymentId && dep.releaseAuthorityDeploymentId !== exp.releaseAuthorityDeploymentId)
     ) {
       reject("PARITY_VERIFICATION_MISMATCH", "Audit receipt deployment IDs do not match requested parity deployments.", 409);
     }

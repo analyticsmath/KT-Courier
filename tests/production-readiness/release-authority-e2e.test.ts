@@ -1,9 +1,10 @@
 import { createServer } from "node:http";
 import { PGlite } from "@electric-sql/pglite";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { verifyProductionParityRemote } from "@/lib/production-readiness/verification-adapters.server";
 import { captureProtectedRowAuditReceipt } from "@/scripts/audit-reviewed-production";
 import { createReleaseAuthorityHandler } from "@/services/release-authority/src/app.mjs";
+import { collectVerifiedReleaseContext } from "@/services/release-authority/src/collectors.mjs";
 import {
   REQUIRED_PROTECTED_AUDIT_TABLES,
   computeAuditReceiptDigest,
@@ -38,7 +39,50 @@ describe("release-authority Postgres store, read-only audit verification, and pa
     webDeploymentId: "545fd6ec-13d6-4d33-9f31-073f1ea3440e",
     operationsDeploymentId: "98beae70-56e2-426f-87e2-955c56fda0e5",
     queryDeploymentId: "266e4ccf-ac8e-4bff-8362-a925597debe0",
+    releaseAuthorityDeploymentId: "d931ef12-ad8c-4188-aa79-a087ce91260d",
   };
+
+  it("requires a scoped Railway OAuth workspace-viewer credential instead of a generic API token", async () => {
+    const fetchImpl = vi.fn();
+    await expect(
+      collectVerifiedReleaseContext(
+        { commitSha: releaseSha },
+        {
+          env: {
+            VERCEL_TOKEN: "legacy_vercel_token",
+            VERCEL_READONLY_ACCESS_TOKEN: "vercel_read_only",
+            VERCEL_TEAM_ID: "team_0IBgTAc3EsQ6Pgloay5fuKHN",
+            VERCEL_PROJECT_ID: "prj_vlJrGktEcTIOCMZTAj6QTnrZEev2",
+            RAILWAY_API_TOKEN: "broad_or_untyped_token",
+            RAILWAY_DEPLOYMENT_ID: deployments.releaseAuthorityDeploymentId,
+            KT_PRODUCTION_ORIGIN: "https://ktcouriers.com",
+          },
+          fetchImpl,
+        },
+      ),
+    ).rejects.toMatchObject({ code: "INDEPENDENT_AUTHORITY_UNAVAILABLE", status: 503 });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("requires the Railway-provided runtime deployment ID before querying release infrastructure", async () => {
+    const fetchImpl = vi.fn();
+    await expect(
+      collectVerifiedReleaseContext(
+        { commitSha: releaseSha },
+        {
+          env: {
+            VERCEL_TOKEN: "vercel_viewer_token",
+            VERCEL_TEAM_ID: "team_0IBgTAc3EsQ6Pgloay5fuKHN",
+            VERCEL_PROJECT_ID: "prj_vlJrGktEcTIOCMZTAj6QTnrZEev2",
+            RAILWAY_OAUTH_ACCESS_TOKEN: "railway_workspace_viewer_token",
+            KT_PRODUCTION_ORIGIN: "https://ktcouriers.com",
+          },
+          fetchImpl,
+        },
+      ),
+    ).rejects.toMatchObject({ code: "INDEPENDENT_AUTHORITY_UNAVAILABLE", status: 503 });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
 
   it("captures genuine PGlite read-only baseline/candidate receipts, enforces least-privilege & diff proofs, and blocks falsified parity refs", async () => {
     const authDb = new PGlite();
@@ -67,6 +111,7 @@ describe("release-authority Postgres store, read-only audit verification, and pa
       ttlMinutes: 120,
       now: new Date(now.getTime() - 15 * 60_000),
     });
+    expect(baseline.deployments.releaseAuthorityDeploymentId).toBe(deployments.releaseAuthorityDeploymentId);
     expect(baseline.databaseIdentity.leastPrivilegeVerified).toBe(true);
     expect(baseline.comparison.baselinePresent).toBe(false);
     expect(baseline.comparison.eligibleForParity).toBe(false);
@@ -155,7 +200,8 @@ describe("release-authority Postgres store, read-only audit verification, and pa
         VERCEL_TOKEN: "v_tok",
         VERCEL_TEAM_ID: "team_0IBgTAc3EsQ6Pgloay5fuKHN",
         VERCEL_PROJECT_ID: "prj_vlJrGktEcTIOCMZTAj6QTnrZEev2",
-        RAILWAY_API_TOKEN: "r_tok",
+        RAILWAY_OAUTH_ACCESS_TOKEN: "r_tok",
+        RAILWAY_DEPLOYMENT_ID: deployments.releaseAuthorityDeploymentId,
         KT_PRODUCTION_ORIGIN: "https://127.0.0.1",
       },
       fetchImpl: async (url, init) => {
@@ -179,6 +225,7 @@ describe("release-authority Postgres store, read-only audit verification, and pa
           }), { status: 200 });
         }
         if (target.includes("backboard.railway.com")) {
+          expect(new Headers(init?.headers).get("authorization")).toBe("Bearer r_tok");
           const requestBody = JSON.parse(String(init?.body ?? "{}"));
           const variables = requestBody.variables ?? {};
           const query = String(requestBody.query ?? "");
@@ -207,6 +254,7 @@ describe("release-authority Postgres store, read-only audit verification, and pa
                             { node: { serviceName: "web", latestDeployment: { id: deployments.webDeploymentId, status: "SUCCESS", meta: { commitHash: releaseSha } } } },
                             { node: { serviceName: "operations", latestDeployment: { id: deployments.operationsDeploymentId, status: "SUCCESS", meta: { commitHash: releaseSha } } } },
                             { node: { serviceName: "query-storefront-categories", latestDeployment: { id: deployments.queryDeploymentId, status: "SUCCESS", meta: { commitHash: releaseSha } } } },
+                            { node: { serviceName: "release-authority", latestDeployment: { id: deployments.releaseAuthorityDeploymentId, status: "SUCCESS", meta: { commitHash: releaseSha } } } },
                           ],
                         },
                       },
@@ -362,6 +410,9 @@ describe("release-authority Postgres store, read-only audit verification, and pa
       );
       expect(parity.vercelSha).toBe(releaseSha);
       expect(parity.querySha).toBe(releaseSha);
+      expect(parity.releaseAuthoritySha).toBe(releaseSha);
+      expect(parity.releaseAuthorityStatus).toBe("SUCCESS");
+      expect(parity.releaseAuthorityDeploymentId).toBe(deployments.releaseAuthorityDeploymentId);
       expect(parity.leastPrivilege).toBe(true);
       expect(parity.auditBaselinePresent).toBe(true);
       expect(parity.auditInventoryComplete).toBe(true);

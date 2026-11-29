@@ -412,6 +412,9 @@ describe("acceptance provenance & timing verification", () => {
       operationsStatus: "SUCCESS",
       querySha: releaseSha,
       queryStatus: "SUCCESS",
+      releaseAuthorityDeploymentId: "d931ef12-ad8c-4188-aa79-a087ce91260d",
+      releaseAuthoritySha: releaseSha,
+      releaseAuthorityStatus: "SUCCESS",
       auditReference: "audit-receipt-002",
       auditReleaseSha: releaseSha,
       auditDatabase: "kt_prod",
@@ -442,6 +445,9 @@ describe("acceptance provenance & timing verification", () => {
       { auditBaselinePresent: false },
       { auditInventoryComplete: false },
       { auditParityEligible: false },
+      { releaseAuthoritySha: "b".repeat(40) },
+      { releaseAuthorityStatus: "FAILED" },
+      { releaseAuthorityDeploymentId: "" },
       { auditExpiresAt: "2026-10-07T00:08:00.000Z" },
     ]) {
       await expect(

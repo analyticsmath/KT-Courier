@@ -505,6 +505,9 @@ export type VerifiedParityInfo = Readonly<{
   operationsStatus: string;
   querySha: string;
   queryStatus: string;
+  releaseAuthorityDeploymentId: string;
+  releaseAuthoritySha: string;
+  releaseAuthorityStatus: string;
   auditReleaseSha: string;
   auditReference?: string;
   auditBaselineReference?: string | null;
@@ -951,6 +954,9 @@ export async function verifyAcceptanceProvenanceWithAdapters(
     verifiedParity.operationsStatus !== "SUCCESS" ||
     verifiedParity.querySha !== evidence.releaseSha ||
     verifiedParity.queryStatus !== "SUCCESS" ||
+    !verifiedParity.releaseAuthorityDeploymentId ||
+    verifiedParity.releaseAuthoritySha !== evidence.releaseSha ||
+    verifiedParity.releaseAuthorityStatus !== "SUCCESS" ||
     verifiedParity.auditReleaseSha !== evidence.releaseSha ||
     verifiedParity.leastPrivilege !== true ||
     verifiedParity.auditInventoryComplete !== true ||
@@ -963,7 +969,7 @@ export async function verifyAcceptanceProvenanceWithAdapters(
     auditExpMs <= now.getTime() ||
     !/^[a-f0-9]{64}$/.test(verifiedParity.auditDigest)
   ) {
-    throw new PlatformError("PARITY_VERIFICATION_MISMATCH", "Deployment SHAs or protected-row audit receipt failed independent verification.", 409);
+    throw new PlatformError("PARITY_VERIFICATION_MISMATCH", "Vercel or Railway deployment parity, or the protected-row audit receipt, failed independent verification.", 409);
   }
   return { verificationMode: "SERVER_VERIFIED", provenanceDigest: verifiedParity.auditDigest };
 }

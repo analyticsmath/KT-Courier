@@ -98,6 +98,7 @@ function buildValidTestAuditReceipt(options: {
       webDeploymentId: options.webDeploymentId,
       operationsDeploymentId: options.operationsDeploymentId,
       queryDeploymentId: options.queryDeploymentId,
+      releaseAuthorityDeploymentId: "d931ef12-ad8c-4188-aa79-a087ce91260d",
     },
     databaseIdentity: {
       database: "kt_prod",
@@ -186,6 +187,7 @@ describe("production readiness API, verification adapters, and parity guards", (
               web: { id: parityInput.webDeploymentId, status: "SUCCESS", meta: { commitHash: releaseSha }, service: { name: "web" } },
               operations: { id: parityInput.operationsDeploymentId, status: "SUCCESS", meta: { commitHash: releaseSha }, service: { name: "operations" } },
               query: { id: parityInput.queryDeploymentId, status: "SUCCESS", meta: { commitHash: releaseSha }, service: { name: "wrong-service" } },
+              releaseAuthority: { id: "d931ef12-ad8c-4188-aa79-a087ce91260d", status: "SUCCESS", meta: { commitHash: releaseSha }, service: { name: "release-authority" } },
             },
           }),
           { status: 200 },
@@ -212,7 +214,8 @@ describe("production readiness API, verification adapters, and parity guards", (
           VERCEL_TOKEN: "vercel_tok",
           VERCEL_TEAM_ID: vercelTeamId,
           VERCEL_PROJECT_ID: vercelProjectId,
-          RAILWAY_API_TOKEN: "rail_tok",
+          RAILWAY_OAUTH_ACCESS_TOKEN: "rail_tok",
+          RAILWAY_DEPLOYMENT_ID: "d931ef12-ad8c-4188-aa79-a087ce91260d",
           PAYMENT_APP_ORIGIN: "https://127.0.0.1",
         },
         allowLoopbackForTest: true,
@@ -226,7 +229,8 @@ describe("production readiness API, verification adapters, and parity guards", (
           VERCEL_TOKEN: "vercel_tok",
           VERCEL_TEAM_ID: vercelTeamId,
           VERCEL_PROJECT_ID: vercelProjectId,
-          RAILWAY_API_TOKEN: "rail_tok",
+          RAILWAY_OAUTH_ACCESS_TOKEN: "rail_tok",
+          RAILWAY_DEPLOYMENT_ID: "d931ef12-ad8c-4188-aa79-a087ce91260d",
           PAYMENT_APP_ORIGIN: "https://127.0.0.1",
         },
         allowLoopbackForTest: true,
@@ -248,6 +252,7 @@ describe("production readiness API, verification adapters, and parity guards", (
               web: { id: parityInput.webDeploymentId, status: "SUCCESS", meta: { commitHash: releaseSha }, service: { name: "web" } },
               operations: { id: parityInput.operationsDeploymentId, status: "SUCCESS", meta: { commitHash: releaseSha }, service: { name: "operations" } },
               query: { id: parityInput.queryDeploymentId, status: "SUCCESS", meta: { commitHash: releaseSha }, service: { name: "query-storefront-categories" } },
+              releaseAuthority: { id: "d931ef12-ad8c-4188-aa79-a087ce91260d", status: "SUCCESS", meta: { commitHash: releaseSha }, service: { name: "release-authority" } },
             },
           }),
           { status: 200 },
@@ -276,7 +281,8 @@ describe("production readiness API, verification adapters, and parity guards", (
           VERCEL_TOKEN: "vercel_tok",
           VERCEL_TEAM_ID: vercelTeamId,
           VERCEL_PROJECT_ID: vercelProjectId,
-          RAILWAY_API_TOKEN: "rail_tok",
+          RAILWAY_OAUTH_ACCESS_TOKEN: "rail_tok",
+          RAILWAY_DEPLOYMENT_ID: "d931ef12-ad8c-4188-aa79-a087ce91260d",
           PAYMENT_APP_ORIGIN: "https://127.0.0.1",
         },
         allowLoopbackForTest: true,
@@ -291,7 +297,8 @@ describe("production readiness API, verification adapters, and parity guards", (
         VERCEL_TOKEN: "vercel_tok",
         VERCEL_TEAM_ID: vercelTeamId,
         VERCEL_PROJECT_ID: vercelProjectId,
-        RAILWAY_API_TOKEN: "rail_tok",
+        RAILWAY_OAUTH_ACCESS_TOKEN: "rail_tok",
+        RAILWAY_DEPLOYMENT_ID: "d931ef12-ad8c-4188-aa79-a087ce91260d",
         PAYMENT_APP_ORIGIN: "https://127.0.0.1",
       },
       allowLoopbackForTest: true,
@@ -301,11 +308,38 @@ describe("production readiness API, verification adapters, and parity guards", (
     });
     expect(result.querySha).toBe(releaseSha);
     expect(result.queryStatus).toBe("SUCCESS");
+    expect(result.releaseAuthorityDeploymentId).toBe("d931ef12-ad8c-4188-aa79-a087ce91260d");
+    expect(result.releaseAuthoritySha).toBe(releaseSha);
+    expect(result.releaseAuthorityStatus).toBe("SUCCESS");
     expect(result.leastPrivilege).toBe(true);
     expect(result.auditBaselinePresent).toBe(true);
     expect(result.auditInventoryComplete).toBe(true);
     expect(result.auditParityEligible).toBe(true);
     expect(result.auditDigest).toBe(validReceipt.receiptDigest);
+
+    const wrongReleaseAuthorityShaFetch = vi.fn(async (url: string | URL | Request) => {
+      const response = await goodFetch(url);
+      if (!String(url).includes("backboard.railway.com")) return response;
+      const payload = await response.json() as { data: { releaseAuthority: { meta: { commitHash: string } } } };
+      payload.data.releaseAuthority.meta.commitHash = "b".repeat(40);
+      return new Response(JSON.stringify(payload), { status: 200 });
+    }) as unknown as typeof fetch;
+    await expect(
+      verifyProductionParityRemote(parityInput, {
+        env: {
+          VERCEL_TOKEN: "vercel_tok",
+          VERCEL_TEAM_ID: vercelTeamId,
+          VERCEL_PROJECT_ID: vercelProjectId,
+          RAILWAY_OAUTH_ACCESS_TOKEN: "rail_tok",
+          RAILWAY_DEPLOYMENT_ID: "d931ef12-ad8c-4188-aa79-a087ce91260d",
+          PAYMENT_APP_ORIGIN: "https://127.0.0.1",
+        },
+        allowLoopbackForTest: true,
+        now: reviewNow,
+        fetchImpl: wrongReleaseAuthorityShaFetch,
+        auditReceiptResolver: async () => validReceipt,
+      }),
+    ).rejects.toMatchObject({ code: "PARITY_VERIFICATION_MISMATCH", status: 409 });
 
     // App client still rejects incomplete/unprivileged external verifier responses even on HTTP 200
     await expect(
@@ -324,6 +358,9 @@ describe("production readiness API, verification adapters, and parity guards", (
               operationsStatus: "SUCCESS",
               querySha: releaseSha,
               queryStatus: "SUCCESS",
+              releaseAuthorityDeploymentId: "d931ef12-ad8c-4188-aa79-a087ce91260d",
+              releaseAuthoritySha: releaseSha,
+              releaseAuthorityStatus: "SUCCESS",
               auditReleaseSha: releaseSha,
               auditReference: "audit-ref-01",
               auditDatabase: "kt_prod",
@@ -356,6 +393,9 @@ describe("production readiness API, verification adapters, and parity guards", (
         operationsStatus: "SUCCESS",
         querySha: releaseSha,
         queryStatus: "SUCCESS",
+        releaseAuthorityDeploymentId: "d931ef12-ad8c-4188-aa79-a087ce91260d",
+        releaseAuthoritySha: releaseSha,
+        releaseAuthorityStatus: "SUCCESS",
         auditReference: "audit-ref-01",
         auditReleaseSha: releaseSha,
         auditDatabase: "kt_prod",

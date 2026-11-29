@@ -856,6 +856,7 @@ export async function captureProtectedRowAuditReceipt(options: {
     webDeploymentId: string;
     operationsDeploymentId: string;
     queryDeploymentId: string;
+    releaseAuthorityDeploymentId?: string;
   };
   auditorPrincipal: string;
   reviewerPrincipal?: string | null;
@@ -940,6 +941,17 @@ export async function captureProtectedRowAuditReceipt(options: {
   const resolvedClassification: "production" | "isolated_test" =
     options.classification ??
     (env.KT_DATABASE_CLASSIFICATION?.trim().toLowerCase() === "production" ? "production" : "isolated_test");
+  const releaseAuthorityDeploymentId = options.deployments.releaseAuthorityDeploymentId?.trim() ?? "";
+  if (resolvedClassification === "production" && !releaseAuthorityDeploymentId) {
+    throw new Error("AUDIT_RELEASE_AUTHORITY_DEPLOYMENT_ID_REQUIRED: Production audit receipts must bind the Railway Release Authority deployment.");
+  }
+  if (
+    resolvedClassification === "production" &&
+    verifiedBaseline &&
+    !verifiedBaseline.deployments.releaseAuthorityDeploymentId
+  ) {
+    throw new Error("AUDIT_BASELINE_DEPLOYMENT_UNBOUND: Production comparison requires a baseline bound to its Release Authority deployment.");
+  }
 
   const observedAt = now.toISOString();
   const ttlMinutes = Math.max(5, Math.min(24 * 60, options.ttlMinutes ?? 180));
@@ -982,6 +994,7 @@ export async function captureProtectedRowAuditReceipt(options: {
       webDeploymentId: options.deployments.webDeploymentId,
       operationsDeploymentId: options.deployments.operationsDeploymentId,
       queryDeploymentId: options.deployments.queryDeploymentId,
+      ...(releaseAuthorityDeploymentId ? { releaseAuthorityDeploymentId } : {}),
     },
     databaseIdentity: {
       database: core.databaseMeta.database,
@@ -1053,6 +1066,7 @@ if (/(?:^|[\\/])audit-reviewed-production\.ts$/.test(process.argv[1] ?? "") && p
         webDeploymentId: readCliFlag("--web-id") ?? "",
         operationsDeploymentId: readCliFlag("--operations-id") ?? "",
         queryDeploymentId: readCliFlag("--query-id") ?? "",
+        releaseAuthorityDeploymentId: readCliFlag("--release-authority-id") ?? "",
       },
       auditorPrincipal: readCliFlag("--auditor") ?? "ops-auditor",
       reviewerPrincipal: readCliFlag("--reviewer") ?? null,

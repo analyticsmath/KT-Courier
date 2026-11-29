@@ -70,6 +70,7 @@ const EXPECTED_RAILWAY_SERVICE_NAMES = Object.freeze({
   web: "web",
   operations: "operations",
   query: "query-storefront-categories",
+  releaseAuthority: "release-authority",
 });
 
 function extractCommitSha(meta) {
@@ -347,6 +348,7 @@ async function collectVercelAndRailway({
   webDeploymentId,
   operationsDeploymentId,
   queryDeploymentId,
+  releaseAuthorityDeploymentId,
   vercelToken,
   vercelTeamId,
   vercelProjectId,
@@ -372,6 +374,7 @@ async function collectVercelAndRailway({
       webDeploymentId,
       operationsDeploymentId,
       queryDeploymentId,
+      releaseAuthorityDeploymentId,
       railwayToken,
       fetchImpl,
     }),
@@ -440,6 +443,9 @@ async function collectVercelAndRailway({
     railwayQuery: {
       ...railway.query,
     },
+    railwayReleaseAuthority: {
+      ...railway.releaseAuthority,
+    },
     railwayScope: railway.scope,
   };
 }
@@ -506,6 +512,7 @@ async function collectRailwayProductionDeployments({
   webDeploymentId,
   operationsDeploymentId,
   queryDeploymentId,
+  releaseAuthorityDeploymentId,
   railwayToken,
   fetchImpl,
 }) {
@@ -598,6 +605,7 @@ async function collectRailwayProductionDeployments({
     web: webDeploymentId,
     operations: operationsDeploymentId,
     query: queryDeploymentId,
+    releaseAuthority: releaseAuthorityDeploymentId,
   };
   const results = {};
   for (const [key, serviceName] of Object.entries(EXPECTED_RAILWAY_SERVICE_NAMES)) {
@@ -649,7 +657,11 @@ function assertReleaseDeploymentParity(deployments, releaseSha) {
     deployments.railwayQuery.id &&
     deployments.railwayQuery.sha === releaseSha &&
     deployments.railwayQuery.status === "SUCCESS" &&
-    deployments.railwayQuery.serviceName === EXPECTED_RAILWAY_SERVICE_NAMES.query;
+    deployments.railwayQuery.serviceName === EXPECTED_RAILWAY_SERVICE_NAMES.query &&
+    deployments.railwayReleaseAuthority.id &&
+    deployments.railwayReleaseAuthority.sha === releaseSha &&
+    deployments.railwayReleaseAuthority.status === "SUCCESS" &&
+    deployments.railwayReleaseAuthority.serviceName === EXPECTED_RAILWAY_SERVICE_NAMES.releaseAuthority;
   if (!matchesRelease) {
     throw Object.assign(new Error("Vercel or Railway production deployment does not match the exact release SHA and configured production identities."), {
       code: "DEPLOYMENT_PARITY_MISMATCH",
@@ -762,12 +774,13 @@ export async function collectVerifiedReleaseContext(params, options = {}) {
   const vercelToken = (env.VERCEL_TOKEN ?? "").trim();
   const vercelTeamId = (env.VERCEL_TEAM_ID ?? "").trim();
   const vercelProjectId = (env.VERCEL_PROJECT_ID ?? "").trim();
-  const railwayToken = (env.RAILWAY_API_TOKEN ?? "").trim();
+  const railwayToken = (env.RAILWAY_OAUTH_ACCESS_TOKEN ?? "").trim();
+  const releaseAuthorityDeploymentId = (env.RAILWAY_DEPLOYMENT_ID ?? "").trim();
   const appOrigin = (env.KT_PRODUCTION_ORIGIN ?? env.PAYMENT_APP_ORIGIN ?? "").trim();
 
-  if (!vercelToken || !vercelTeamId || !vercelProjectId || !railwayToken || !appOrigin) {
+  if (!vercelToken || !vercelTeamId || !vercelProjectId || !railwayToken || !releaseAuthorityDeploymentId || !appOrigin) {
     throw Object.assign(
-      new Error("Release authority Vercel token/team/project, Railway token, and KT_PRODUCTION_ORIGIN must be configured."),
+      new Error("Release authority Vercel token/team/project, Railway OAuth workspace-viewer token, runtime deployment ID, and KT_PRODUCTION_ORIGIN must be configured."),
       { code: "INDEPENDENT_AUTHORITY_UNAVAILABLE", status: 503 },
     );
   }
@@ -799,6 +812,7 @@ export async function collectVerifiedReleaseContext(params, options = {}) {
       webDeploymentId: params.webDeploymentId,
       operationsDeploymentId: params.operationsDeploymentId,
       queryDeploymentId: params.queryDeploymentId,
+      releaseAuthorityDeploymentId,
       vercelToken,
       vercelTeamId,
       vercelProjectId,
@@ -819,6 +833,7 @@ export async function collectVerifiedReleaseContext(params, options = {}) {
         webDeploymentId: params.webDeploymentId,
         operationsDeploymentId: params.operationsDeploymentId,
         queryDeploymentId: params.queryDeploymentId,
+        releaseAuthorityDeploymentId,
       },
       env,
       nowMs,
@@ -923,11 +938,12 @@ export async function verifyParityRemote(input, options = {}) {
   const vercelToken = (env.VERCEL_TOKEN ?? "").trim();
   const vercelTeamId = (env.VERCEL_TEAM_ID ?? "").trim();
   const vercelProjectId = (env.VERCEL_PROJECT_ID ?? "").trim();
-  const railwayToken = (env.RAILWAY_API_TOKEN ?? "").trim();
+  const railwayToken = (env.RAILWAY_OAUTH_ACCESS_TOKEN ?? "").trim();
+  const releaseAuthorityDeploymentId = (env.RAILWAY_DEPLOYMENT_ID ?? "").trim();
   const appOrigin = (env.KT_PRODUCTION_ORIGIN ?? env.PAYMENT_APP_ORIGIN ?? "").trim();
 
-  if (!vercelToken || !vercelTeamId || !vercelProjectId || !railwayToken || !appOrigin) {
-    throw Object.assign(new Error("Parity collector credentials and Vercel team/project identity are unavailable."), { code: "PARITY_VERIFICATION_UNAVAILABLE", status: 503 });
+  if (!vercelToken || !vercelTeamId || !vercelProjectId || !railwayToken || !releaseAuthorityDeploymentId || !appOrigin) {
+    throw Object.assign(new Error("Parity collector credentials, Railway runtime deployment ID, and Vercel team/project identity are unavailable."), { code: "PARITY_VERIFICATION_UNAVAILABLE", status: 503 });
   }
   assertConfiguredProductionIdentity({
     vercelTeamId,
@@ -947,6 +963,7 @@ export async function verifyParityRemote(input, options = {}) {
       webDeploymentId: input.webDeploymentId,
       operationsDeploymentId: input.operationsDeploymentId,
       queryDeploymentId: input.queryDeploymentId,
+      releaseAuthorityDeploymentId,
       vercelToken,
       vercelTeamId,
       vercelProjectId,
@@ -963,6 +980,7 @@ export async function verifyParityRemote(input, options = {}) {
         webDeploymentId: input.webDeploymentId,
         operationsDeploymentId: input.operationsDeploymentId,
         queryDeploymentId: input.queryDeploymentId,
+        releaseAuthorityDeploymentId,
       },
       env,
       nowMs,
@@ -991,6 +1009,9 @@ export async function verifyParityRemote(input, options = {}) {
     operationsStatus: deployments.railwayOperations.status,
     querySha: deployments.railwayQuery.sha,
     queryStatus: deployments.railwayQuery.status,
+    releaseAuthorityDeploymentId: deployments.railwayReleaseAuthority.id,
+    releaseAuthoritySha: deployments.railwayReleaseAuthority.sha,
+    releaseAuthorityStatus: deployments.railwayReleaseAuthority.status,
     auditReleaseSha: verifiedAudit.releaseSha,
     auditReference: verifiedAudit.receiptReference,
     auditBaselineReference: verifiedAudit.baselineReference,

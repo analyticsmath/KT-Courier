@@ -38,6 +38,7 @@ function buildMockUpstreamFetch(commitSha, treeSha, deploymentOverrides = {}) {
   const railwayWebId = deploymentOverrides.railwayWebId ?? "545fd6ec-13d6-4d33-9f31-073f1ea3440e";
   const railwayOperationsId = deploymentOverrides.railwayOperationsId ?? "98beae70-56e2-426f-87e2-955c56fda0e5";
   const railwayQueryId = deploymentOverrides.railwayQueryId ?? "266e4ccf-ac8e-4bff-8362-a925597debe0";
+  const railwayReleaseAuthorityId = deploymentOverrides.railwayReleaseAuthorityId ?? "d931ef12-ad8c-4188-aa79-a087ce91260d";
   const certJobs = [
     "quality",
     "postgres (docker:migration-smoke)",
@@ -210,6 +211,7 @@ function buildMockUpstreamFetch(commitSha, treeSha, deploymentOverrides = {}) {
                     { node: { serviceName: "web", latestDeployment: { id: railwayWebId, status: "SUCCESS", meta: { commitHash: deploymentOverrides.railwayWebSha ?? commitSha } } } },
                     { node: { serviceName: "operations", latestDeployment: { id: railwayOperationsId, status: "SUCCESS", meta: { commitHash: commitSha } } } },
                     { node: { serviceName: "query-storefront-categories", latestDeployment: { id: railwayQueryId, status: "SUCCESS", meta: { commitHash: commitSha } } } },
+                    { node: { serviceName: "release-authority", latestDeployment: { id: railwayReleaseAuthorityId, status: "SUCCESS", meta: { commitHash: deploymentOverrides.railwayReleaseAuthoritySha ?? commitSha } } } },
                   ],
                 },
               },
@@ -292,6 +294,7 @@ function buildDomainInputs(nowMs, commitSha, receiptReference = `audit-${commitS
       webDeploymentId: "545fd6ec-13d6-4d33-9f31-073f1ea3440e",
       operationsDeploymentId: "98beae70-56e2-426f-87e2-955c56fda0e5",
       queryDeploymentId: "266e4ccf-ac8e-4bff-8362-a925597debe0",
+      releaseAuthorityDeploymentId: "d931ef12-ad8c-4188-aa79-a087ce91260d",
     },
     databaseIdentity: {
       database: "kt_prod",
@@ -382,7 +385,8 @@ async function exerciseFullServiceLifecycle(store, { name }) {
       VERCEL_TOKEN: "vercel_service_collector_token",
       VERCEL_TEAM_ID: "team_0IBgTAc3EsQ6Pgloay5fuKHN",
       VERCEL_PROJECT_ID: "prj_vlJrGktEcTIOCMZTAj6QTnrZEev2",
-      RAILWAY_API_TOKEN: "railway_service_collector_token",
+      RAILWAY_OAUTH_ACCESS_TOKEN: "railway_service_collector_token",
+      RAILWAY_DEPLOYMENT_ID: "d931ef12-ad8c-4188-aa79-a087ce91260d",
       KT_PRODUCTION_ORIGIN: "https://127.0.0.1",
     },
   });
@@ -611,7 +615,8 @@ test("services/release-authority executes end-to-end via durable file store and 
               VERCEL_TOKEN: "ver_tok",
               VERCEL_TEAM_ID: "team_0IBgTAc3EsQ6Pgloay5fuKHN",
               VERCEL_PROJECT_ID: "prj_vlJrGktEcTIOCMZTAj6QTnrZEev2",
-              RAILWAY_API_TOKEN: "rail_tok",
+              RAILWAY_OAUTH_ACCESS_TOKEN: "rail_tok",
+              RAILWAY_DEPLOYMENT_ID: "d931ef12-ad8c-4188-aa79-a087ce91260d",
               KT_PRODUCTION_ORIGIN: "https://127.0.0.1",
             },
             allowLoopbackForTest: true,
@@ -641,7 +646,8 @@ test("services/release-authority executes end-to-end via durable file store and 
         VERCEL_TOKEN: "ver_tok",
         VERCEL_TEAM_ID: "team_0IBgTAc3EsQ6Pgloay5fuKHN",
         VERCEL_PROJECT_ID: "prj_vlJrGktEcTIOCMZTAj6QTnrZEev2",
-        RAILWAY_API_TOKEN: "rail_tok",
+        RAILWAY_OAUTH_ACCESS_TOKEN: "rail_tok",
+        RAILWAY_DEPLOYMENT_ID: "d931ef12-ad8c-4188-aa79-a087ce91260d",
         KT_PRODUCTION_ORIGIN: "https://127.0.0.1",
       },
       allowLoopbackForTest: true,
@@ -649,6 +655,9 @@ test("services/release-authority executes end-to-end via durable file store and 
     };
     const collected = await collectVerifiedReleaseContext(directCollectionParams, directCollectionOptions);
     assert.equal(collected.deployments.railwayQuery.serviceName, "query-storefront-categories");
+    assert.equal(collected.deployments.railwayReleaseAuthority.serviceName, "release-authority");
+    assert.equal(collected.deployments.railwayReleaseAuthority.id, directCollectionOptions.env.RAILWAY_DEPLOYMENT_ID);
+    assert.equal(collected.deployments.railwayReleaseAuthority.sha, commitSha);
     assert.equal(collected.deployments.vercel.activeAlias, "ktcouriers.com");
     assert.deepEqual(collected.deployments.railwayScope, {
       workspaceId: "73e99dc3-eba2-4269-8767-16a11364ddca",
@@ -690,6 +699,13 @@ test("services/release-authority executes end-to-end via durable file store and 
     await assert.rejects(
       () => collectVerifiedReleaseContext(directCollectionParams, {
         ...directCollectionOptions,
+        fetchImpl: buildMockUpstreamFetch(commitSha, treeSha, { railwayReleaseAuthoritySha: "b".repeat(40) }),
+      }),
+      (err) => err?.code === "DEPLOYMENT_PARITY_MISMATCH",
+    );
+    await assert.rejects(
+      () => collectVerifiedReleaseContext(directCollectionParams, {
+        ...directCollectionOptions,
         env: { ...directCollectionOptions.env, VERCEL_PROJECT_ID: "prj_unrelated" },
       }),
       (err) => err?.code === "DEPLOYMENT_PARITY_MISMATCH",
@@ -717,7 +733,8 @@ test("services/release-authority executes end-to-end via durable file store and 
           VERCEL_TOKEN: "ver_tok",
           VERCEL_TEAM_ID: "team_0IBgTAc3EsQ6Pgloay5fuKHN",
           VERCEL_PROJECT_ID: "prj_vlJrGktEcTIOCMZTAj6QTnrZEev2",
-          RAILWAY_API_TOKEN: "rail_tok",
+          RAILWAY_OAUTH_ACCESS_TOKEN: "rail_tok",
+          RAILWAY_DEPLOYMENT_ID: "d931ef12-ad8c-4188-aa79-a087ce91260d",
           KT_PRODUCTION_ORIGIN: "https://127.0.0.1",
           GITHUB_APP_ID: "424242",
           GITHUB_APP_INSTALLATION_ID: "999",

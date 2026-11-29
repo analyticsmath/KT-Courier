@@ -142,19 +142,21 @@ async function queryVercelDeployment(
 }
 
 async function queryRailwayDeployments(
-  ids: Readonly<{ webDeploymentId: string; operationsDeploymentId: string; queryDeploymentId: string }>,
+  ids: Readonly<{ webDeploymentId: string; operationsDeploymentId: string; queryDeploymentId: string; releaseAuthorityDeploymentId: string }>,
   token: string,
   fetchImpl: typeof fetch,
 ): Promise<{
   web: { sha: string; status: string; serviceName: string };
   operations: { sha: string; status: string; serviceName: string };
   query: { sha: string; status: string; serviceName: string };
+  releaseAuthority: { sha: string; status: string; serviceName: string };
 }> {
   const graphql = `
-    query DeploymentParity($webId: String!, $opsId: String!, $queryId: String!) {
+    query DeploymentParity($webId: String!, $opsId: String!, $queryId: String!, $releaseAuthorityId: String!) {
       web: deployment(id: $webId) { id status meta service { name } }
       operations: deployment(id: $opsId) { id status meta service { name } }
       query: deployment(id: $queryId) { id status meta service { name } }
+      releaseAuthority: deployment(id: $releaseAuthorityId) { id status meta service { name } }
     }
   `;
   const response = await fetchImpl("https://backboard.railway.com/graphql/v2", {
@@ -170,6 +172,7 @@ async function queryRailwayDeployments(
         webId: ids.webDeploymentId,
         opsId: ids.operationsDeploymentId,
         queryId: ids.queryDeploymentId,
+        releaseAuthorityId: ids.releaseAuthorityDeploymentId,
       },
     }),
     redirect: "error",
@@ -182,8 +185,8 @@ async function queryRailwayDeployments(
     data?: Record<string, { id?: string; status?: string; meta?: Record<string, unknown>; service?: { name?: string } } | null>;
     errors?: Array<{ message?: string }>;
   };
-  if (json.errors?.length || !json.data?.web || !json.data?.operations || !json.data?.query) {
-    throw new PlatformError("PARITY_VERIFICATION_UNAVAILABLE", "Railway API did not return all three service deployments.", 409);
+  if (json.errors?.length || !json.data?.web || !json.data?.operations || !json.data?.query || !json.data?.releaseAuthority) {
+    throw new PlatformError("PARITY_VERIFICATION_UNAVAILABLE", "Railway API did not return all four required service deployments.", 409);
   }
   const parseNode = (
     node: { id?: string; status?: string; meta?: Record<string, unknown>; service?: { name?: string } },
@@ -202,6 +205,7 @@ async function queryRailwayDeployments(
     web: parseNode(json.data.web, ids.webDeploymentId),
     operations: parseNode(json.data.operations, ids.operationsDeploymentId),
     query: parseNode(json.data.query, ids.queryDeploymentId),
+    releaseAuthority: parseNode(json.data.releaseAuthority, ids.releaseAuthorityDeploymentId),
   };
 }
 
@@ -286,6 +290,10 @@ export async function verifyProductionParityRemote(
       typeof data.webSha !== "string" ||
       typeof data.operationsSha !== "string" ||
       typeof data.querySha !== "string" ||
+      typeof data.releaseAuthorityDeploymentId !== "string" ||
+      !data.releaseAuthorityDeploymentId.trim() ||
+      typeof data.releaseAuthoritySha !== "string" ||
+      typeof data.releaseAuthorityStatus !== "string" ||
       typeof data.auditReleaseSha !== "string" ||
       !/^[a-f0-9]{40}$/.test(data.auditReleaseSha) ||
       typeof data.auditReference !== "string" ||
@@ -335,6 +343,9 @@ export async function verifyProductionParityRemote(
       operationsStatus: String(data.operationsStatus ?? ""),
       querySha: data.querySha,
       queryStatus: String(data.queryStatus ?? ""),
+      releaseAuthorityDeploymentId: data.releaseAuthorityDeploymentId,
+      releaseAuthoritySha: data.releaseAuthoritySha,
+      releaseAuthorityStatus: data.releaseAuthorityStatus,
       auditReference: data.auditReference,
       auditBaselineReference: typeof data.auditBaselineReference === "string" ? data.auditBaselineReference : null,
       auditReleaseSha: data.auditReleaseSha,
@@ -365,12 +376,13 @@ export async function verifyProductionParityRemote(
   const vercelToken = env.VERCEL_TOKEN?.trim();
   const vercelTeamId = env.VERCEL_TEAM_ID?.trim();
   const vercelProjectId = env.VERCEL_PROJECT_ID?.trim();
-  const railwayToken = env.RAILWAY_API_TOKEN?.trim();
+  const railwayToken = env.RAILWAY_OAUTH_ACCESS_TOKEN?.trim();
+  const releaseAuthorityDeploymentId = env.RAILWAY_DEPLOYMENT_ID?.trim();
   const appOrigin = (env.PAYMENT_APP_ORIGIN ?? env.NEXT_PUBLIC_APP_URL ?? "").trim();
-  if (!vercelToken || !vercelTeamId || !vercelProjectId || !railwayToken || !appOrigin) {
+  if (!vercelToken || !vercelTeamId || !vercelProjectId || !railwayToken || !releaseAuthorityDeploymentId || !appOrigin) {
     throw new PlatformError(
       "PARITY_VERIFICATION_UNAVAILABLE",
-      "Server parity credentials and Vercel team/project identity are not configured.",
+      "Server parity credentials, Railway runtime deployment ID, and Vercel team/project identity are not configured.",
       409,
     );
   }
@@ -386,6 +398,7 @@ export async function verifyProductionParityRemote(
         webDeploymentId: input.webDeploymentId,
         operationsDeploymentId: input.operationsDeploymentId,
         queryDeploymentId: input.queryDeploymentId,
+        releaseAuthorityDeploymentId,
       },
       railwayToken,
       fetchImpl,
@@ -419,13 +432,28 @@ export async function verifyProductionParityRemote(
   if (
     railway.web.serviceName !== "web" ||
     railway.operations.serviceName !== "operations" ||
-    railway.query.serviceName !== "query-storefront-categories"
+    railway.query.serviceName !== "query-storefront-categories" ||
+    railway.releaseAuthority.serviceName !== "release-authority"
   ) {
     throw new PlatformError(
       "PARITY_VERIFICATION_MISMATCH",
-      "Railway deployment IDs must match the web, operations, and query-storefront-categories services.",
+      "Railway deployment IDs must match web, operations, query-storefront-categories, and release-authority services.",
       409,
     );
+  }
+  if (
+    vercel.sha !== input.releaseSha ||
+    vercel.state !== "READY" ||
+    railway.web.sha !== input.releaseSha ||
+    railway.web.status !== "SUCCESS" ||
+    railway.operations.sha !== input.releaseSha ||
+    railway.operations.status !== "SUCCESS" ||
+    railway.query.sha !== input.releaseSha ||
+    railway.query.status !== "SUCCESS" ||
+    railway.releaseAuthority.sha !== input.releaseSha ||
+    railway.releaseAuthority.status !== "SUCCESS"
+  ) {
+    throw new PlatformError("PARITY_VERIFICATION_MISMATCH", "Vercel or Railway production deployments do not match the exact release SHA and successful state.", 409);
   }
 
   let verifiedReceipt: ReturnType<typeof verifyAuditReceipt>;
@@ -438,6 +466,7 @@ export async function verifyProductionParityRemote(
         webDeploymentId: input.webDeploymentId,
         operationsDeploymentId: input.operationsDeploymentId,
         queryDeploymentId: input.queryDeploymentId,
+        releaseAuthorityDeploymentId,
       },
       database: expectedDatabase,
       classification: expectedClassification,
@@ -462,6 +491,9 @@ export async function verifyProductionParityRemote(
     operationsStatus: railway.operations.status,
     querySha: railway.query.sha,
     queryStatus: railway.query.status,
+    releaseAuthorityDeploymentId,
+    releaseAuthoritySha: railway.releaseAuthority.sha,
+    releaseAuthorityStatus: railway.releaseAuthority.status,
     auditReference: verifiedReceipt.receiptReference,
     auditBaselineReference: verifiedReceipt.baselineReference ?? null,
     auditReleaseSha: verifiedReceipt.releaseSha,
