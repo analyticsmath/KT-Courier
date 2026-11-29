@@ -13,6 +13,7 @@ playwright-report
 .env.*
 !.env.example
 !.env.docker.example
+/db.json
 Dockerfile*
 docker-compose*.yml
 compose*.yml

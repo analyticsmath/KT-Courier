@@ -63,6 +63,7 @@ yarn-error.log*
 !/artifacts/gate4-*
 
 # local audit scratch files
+/db.json
 route_report.json
 components_report.json
 discovery_files.txt

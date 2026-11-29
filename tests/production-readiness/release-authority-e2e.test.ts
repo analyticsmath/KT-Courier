@@ -153,30 +153,64 @@ describe("release-authority Postgres store, read-only audit verification, and pa
       env: {
         NODE_ENV: "production",
         VERCEL_TOKEN: "v_tok",
-        VERCEL_TEAM_ID: "team_kt_courier_test",
-        VERCEL_PROJECT_ID: "prj_kt_courier_test",
+        VERCEL_TEAM_ID: "team_0IBgTAc3EsQ6Pgloay5fuKHN",
+        VERCEL_PROJECT_ID: "prj_vlJrGktEcTIOCMZTAj6QTnrZEev2",
         RAILWAY_API_TOKEN: "r_tok",
         KT_PRODUCTION_ORIGIN: "https://127.0.0.1",
       },
-      fetchImpl: async (url) => {
+      fetchImpl: async (url, init) => {
         const target = String(url);
-        if (target.includes("api.vercel.com")) {
+        if (target.includes("api.vercel.com/v13/deployments")) {
           return new Response(JSON.stringify({
             id: deployments.vercelDeploymentId,
-            projectId: "prj_kt_courier_test",
-            ownerId: "team_kt_courier_test",
+            projectId: "prj_vlJrGktEcTIOCMZTAj6QTnrZEev2",
+            ownerId: "team_0IBgTAc3EsQ6Pgloay5fuKHN",
             readyState: "READY",
+            target: "production",
             meta: { githubCommitSha: releaseSha },
           }), { status: 200 });
         }
+        if (target.includes("api.vercel.com/v4/aliases/ktcouriers.com")) {
+          return new Response(JSON.stringify({
+            alias: "ktcouriers.com",
+            projectId: "prj_vlJrGktEcTIOCMZTAj6QTnrZEev2",
+            deploymentId: deployments.vercelDeploymentId,
+            deletedAt: null,
+          }), { status: 200 });
+        }
         if (target.includes("backboard.railway.com")) {
+          const requestBody = JSON.parse(String(init?.body ?? "{}"));
+          const variables = requestBody.variables ?? {};
+          const query = String(requestBody.query ?? "");
           return new Response(
             JSON.stringify({
-              data: {
-                web: { id: deployments.webDeploymentId, status: "SUCCESS", meta: { commitHash: releaseSha }, service: { name: "web" } },
-                operations: { id: deployments.operationsDeploymentId, status: "SUCCESS", meta: { commitHash: releaseSha }, service: { name: "operations" } },
-                query: { id: deployments.queryDeploymentId, status: "SUCCESS", meta: { commitHash: releaseSha }, service: { name: "query-storefront-categories" } },
-              },
+              data: query.includes("WorkspaceProjects")
+                ? {
+                    projects: {
+                      edges: [{ node: { id: variables.workspaceId === "73e99dc3-eba2-4269-8767-16a11364ddca" ? "e9554aaa-1b53-4595-8731-e8c2885ac594" : "project-outside-workspace" } }],
+                      pageInfo: { hasNextPage: false, endCursor: null },
+                    },
+                  }
+                : query.includes("ProjectEnvironments")
+                  ? {
+                      environments: {
+                        edges: [{ node: { id: variables.projectId === "e9554aaa-1b53-4595-8731-e8c2885ac594" ? "2226be2a-86f7-4590-a7b4-72aa54dccf52" : "environment-outside-project" } }],
+                        pageInfo: { hasNextPage: false, endCursor: null },
+                      },
+                    }
+                  : {
+                      environment: {
+                        id: variables.environmentId === "2226be2a-86f7-4590-a7b4-72aa54dccf52" ? variables.environmentId : "environment-not-found",
+                        name: "production",
+                        serviceInstances: {
+                          edges: [
+                            { node: { serviceName: "web", latestDeployment: { id: deployments.webDeploymentId, status: "SUCCESS", meta: { commitHash: releaseSha } } } },
+                            { node: { serviceName: "operations", latestDeployment: { id: deployments.operationsDeploymentId, status: "SUCCESS", meta: { commitHash: releaseSha } } } },
+                            { node: { serviceName: "query-storefront-categories", latestDeployment: { id: deployments.queryDeploymentId, status: "SUCCESS", meta: { commitHash: releaseSha } } } },
+                          ],
+                        },
+                      },
+                    },
             }),
             { status: 200 },
           );

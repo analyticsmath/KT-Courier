@@ -29,7 +29,15 @@ import { createDurableFileStore, createPostgresStore } from "../../services/rele
 
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 
-function buildMockUpstreamFetch(commitSha, treeSha) {
+function buildMockUpstreamFetch(commitSha, treeSha, deploymentOverrides = {}) {
+  const vercelProjectId = "prj_vlJrGktEcTIOCMZTAj6QTnrZEev2";
+  const vercelTeamId = "team_0IBgTAc3EsQ6Pgloay5fuKHN";
+  const railwayWorkspaceId = "73e99dc3-eba2-4269-8767-16a11364ddca";
+  const railwayProjectId = "e9554aaa-1b53-4595-8731-e8c2885ac594";
+  const railwayEnvironmentId = deploymentOverrides.railwayEnvironmentId ?? "2226be2a-86f7-4590-a7b4-72aa54dccf52";
+  const railwayWebId = deploymentOverrides.railwayWebId ?? "545fd6ec-13d6-4d33-9f31-073f1ea3440e";
+  const railwayOperationsId = deploymentOverrides.railwayOperationsId ?? "98beae70-56e2-426f-87e2-955c56fda0e5";
+  const railwayQueryId = deploymentOverrides.railwayQueryId ?? "266e4ccf-ac8e-4bff-8362-a925597debe0";
   const certJobs = [
     "quality",
     "postgres (docker:migration-smoke)",
@@ -81,7 +89,7 @@ function buildMockUpstreamFetch(commitSha, treeSha) {
     "docker-runtime",
   ].map((name) => ({ name, conclusion: "success" }));
 
-  return async (url) => {
+  return async (url, init = {}) => {
     const target = String(url);
     if (target.endsWith(`/git/commits/${commitSha}`)) {
       return new Response(JSON.stringify({ tree: { sha: treeSha } }), { status: 200 });
@@ -151,8 +159,8 @@ function buildMockUpstreamFetch(commitSha, treeSha) {
       return new Response(
         JSON.stringify({
           id: "dpl_5Dq9XL1B5eSp3VneVKh2mBqyg9rR",
-          projectId: "prj_kt_courier_test",
-          ownerId: "team_kt_courier_test",
+          projectId: vercelProjectId,
+          ownerId: vercelTeamId,
           readyState: "READY",
           target: "production",
           meta: { githubCommitSha: commitSha },
@@ -160,13 +168,52 @@ function buildMockUpstreamFetch(commitSha, treeSha) {
         { status: 200 },
       );
     }
+    if (target.includes("api.vercel.com/v4/aliases/ktcouriers.com")) {
+      const aliasUrl = new URL(target);
+      return new Response(
+        JSON.stringify({
+          alias: "ktcouriers.com",
+          projectId: aliasUrl.searchParams.get("projectId") === vercelProjectId ? vercelProjectId : "prj_unrelated",
+          deploymentId: deploymentOverrides.vercelAliasDeploymentId ?? "dpl_5Dq9XL1B5eSp3VneVKh2mBqyg9rR",
+          deletedAt: null,
+        }),
+        { status: 200 },
+      );
+    }
     if (target.includes("backboard.railway.com/graphql/v2")) {
+      const requestBody = JSON.parse(String(init.body ?? "{}"));
+      const variables = requestBody.variables ?? {};
+      const isWorkspaceProjectQuery = String(requestBody.query ?? "").includes("WorkspaceProjects");
+      const isProjectEnvironmentQuery = String(requestBody.query ?? "").includes("ProjectEnvironments");
+      const isEnvironmentDeploymentQuery = String(requestBody.query ?? "").includes("ProductionEnvironmentDeployments");
       return new Response(
         JSON.stringify({
           data: {
-            web: { id: "545fd6ec-13d6-4d33-9f31-073f1ea3440e", status: "SUCCESS", meta: { commitHash: commitSha }, service: { name: "web" } },
-            operations: { id: "98beae70-56e2-426f-87e2-955c56fda0e5", status: "SUCCESS", meta: { commitHash: commitSha }, service: { name: "operations" } },
-            query: { id: "266e4ccf-ac8e-4bff-8362-a925597debe0", status: "SUCCESS", meta: { commitHash: commitSha }, service: { name: "query-storefront-categories" } },
+            ...(isWorkspaceProjectQuery ? {
+              projects: {
+                edges: [{ node: { id: variables.workspaceId === railwayWorkspaceId ? deploymentOverrides.railwayWorkspaceProjectId ?? railwayProjectId : "project-outside-workspace" } }],
+                pageInfo: { hasNextPage: false, endCursor: null },
+              },
+            } : {}),
+            ...(isProjectEnvironmentQuery ? {
+              environments: {
+                edges: [{ node: { id: variables.projectId === railwayProjectId ? deploymentOverrides.railwayProjectEnvironmentId ?? railwayEnvironmentId : "environment-outside-project" } }],
+                pageInfo: { hasNextPage: false, endCursor: null },
+              },
+            } : {}),
+            ...(isEnvironmentDeploymentQuery ? {
+              environment: {
+                id: variables.environmentId === railwayEnvironmentId ? railwayEnvironmentId : "environment-not-found",
+                name: "production",
+                serviceInstances: {
+                  edges: [
+                    { node: { serviceName: "web", latestDeployment: { id: railwayWebId, status: "SUCCESS", meta: { commitHash: deploymentOverrides.railwayWebSha ?? commitSha } } } },
+                    { node: { serviceName: "operations", latestDeployment: { id: railwayOperationsId, status: "SUCCESS", meta: { commitHash: commitSha } } } },
+                    { node: { serviceName: "query-storefront-categories", latestDeployment: { id: railwayQueryId, status: "SUCCESS", meta: { commitHash: commitSha } } } },
+                  ],
+                },
+              },
+            } : {}),
           },
         }),
         { status: 200 },
@@ -333,8 +380,8 @@ async function exerciseFullServiceLifecycle(store, { name }) {
     env: {
       GITHUB_RELEASE_READ_TOKEN: "ghp_service_collector_token",
       VERCEL_TOKEN: "vercel_service_collector_token",
-      VERCEL_TEAM_ID: "team_kt_courier_test",
-      VERCEL_PROJECT_ID: "prj_kt_courier_test",
+      VERCEL_TEAM_ID: "team_0IBgTAc3EsQ6Pgloay5fuKHN",
+      VERCEL_PROJECT_ID: "prj_vlJrGktEcTIOCMZTAj6QTnrZEev2",
       RAILWAY_API_TOKEN: "railway_service_collector_token",
       KT_PRODUCTION_ORIGIN: "https://127.0.0.1",
     },
@@ -562,8 +609,8 @@ test("services/release-authority executes end-to-end via durable file store and 
             env: {
               GITHUB_RELEASE_READ_TOKEN: "ghp_tok",
               VERCEL_TOKEN: "ver_tok",
-              VERCEL_TEAM_ID: "team_kt_courier_test",
-              VERCEL_PROJECT_ID: "prj_kt_courier_test",
+              VERCEL_TEAM_ID: "team_0IBgTAc3EsQ6Pgloay5fuKHN",
+              VERCEL_PROJECT_ID: "prj_vlJrGktEcTIOCMZTAj6QTnrZEev2",
               RAILWAY_API_TOKEN: "rail_tok",
               KT_PRODUCTION_ORIGIN: "https://127.0.0.1",
             },
@@ -574,37 +621,79 @@ test("services/release-authority executes end-to-end via durable file store and 
       (err) => err?.code === "AUDIT_STORE_UNAVAILABLE",
     );
 
-    const collected = await collectVerifiedReleaseContext(
-      {
-        commitSha,
-        evidenceReference: "collect-direct-01",
-        ciRunId: 45352739658,
-        certificationRunId: 45352739746,
-        vercelDeploymentId: "dpl_5Dq9XL1B5eSp3VneVKh2mBqyg9rR",
-        webDeploymentId: "545fd6ec-13d6-4d33-9f31-073f1ea3440e",
-        operationsDeploymentId: "98beae70-56e2-426f-87e2-955c56fda0e5",
-        queryDeploymentId: "266e4ccf-ac8e-4bff-8362-a925597debe0",
-        ...directInputs,
-        auditReference: directInputs.auditReceipt.receiptReference,
+    const directCollectionParams = {
+      commitSha,
+      evidenceReference: "collect-direct-01",
+      ciRunId: 45352739658,
+      certificationRunId: 45352739746,
+      vercelDeploymentId: "dpl_5Dq9XL1B5eSp3VneVKh2mBqyg9rR",
+      webDeploymentId: "545fd6ec-13d6-4d33-9f31-073f1ea3440e",
+      operationsDeploymentId: "98beae70-56e2-426f-87e2-955c56fda0e5",
+      queryDeploymentId: "266e4ccf-ac8e-4bff-8362-a925597debe0",
+      ...directInputs,
+      auditReference: directInputs.auditReceipt.receiptReference,
+    };
+    const directCollectionOptions = {
+      store: pgStore,
+      now: () => new Date("2026-11-24T12:00:00.000Z"),
+      env: {
+        GITHUB_RELEASE_READ_TOKEN: "ghp_tok",
+        VERCEL_TOKEN: "ver_tok",
+        VERCEL_TEAM_ID: "team_0IBgTAc3EsQ6Pgloay5fuKHN",
+        VERCEL_PROJECT_ID: "prj_vlJrGktEcTIOCMZTAj6QTnrZEev2",
+        RAILWAY_API_TOKEN: "rail_tok",
+        KT_PRODUCTION_ORIGIN: "https://127.0.0.1",
       },
-      {
-        store: pgStore,
-        now: () => new Date("2026-11-24T12:00:00.000Z"),
-        env: {
-          GITHUB_RELEASE_READ_TOKEN: "ghp_tok",
-          VERCEL_TOKEN: "ver_tok",
-          VERCEL_TEAM_ID: "team_kt_courier_test",
-          VERCEL_PROJECT_ID: "prj_kt_courier_test",
-          RAILWAY_API_TOKEN: "rail_tok",
-          KT_PRODUCTION_ORIGIN: "https://127.0.0.1",
-        },
-        allowLoopbackForTest: true,
-        fetchImpl: buildMockUpstreamFetch(commitSha, treeSha),
-      },
-    );
+      allowLoopbackForTest: true,
+      fetchImpl: buildMockUpstreamFetch(commitSha, treeSha),
+    };
+    const collected = await collectVerifiedReleaseContext(directCollectionParams, directCollectionOptions);
     assert.equal(collected.deployments.railwayQuery.serviceName, "query-storefront-categories");
+    assert.equal(collected.deployments.vercel.activeAlias, "ktcouriers.com");
+    assert.deepEqual(collected.deployments.railwayScope, {
+      workspaceId: "73e99dc3-eba2-4269-8767-16a11364ddca",
+      projectId: "e9554aaa-1b53-4595-8731-e8c2885ac594",
+      environmentId: "2226be2a-86f7-4590-a7b4-72aa54dccf52",
+      environmentName: "production",
+    });
     assert.equal(collected.auditReceipt.reference, directInputs.auditReceipt.receiptReference);
     assert.equal(collected.auditReceipt.leastPrivilege, true);
+
+    await assert.rejects(
+      () => collectVerifiedReleaseContext(directCollectionParams, {
+        ...directCollectionOptions,
+        fetchImpl: buildMockUpstreamFetch(commitSha, treeSha, { vercelAliasDeploymentId: "dpl_historical_success" }),
+      }),
+      (err) => err?.code === "DEPLOYMENT_PARITY_MISMATCH",
+    );
+    await assert.rejects(
+      () => collectVerifiedReleaseContext(directCollectionParams, {
+        ...directCollectionOptions,
+        fetchImpl: buildMockUpstreamFetch(commitSha, treeSha, { railwayProjectEnvironmentId: "wrong-environment" }),
+      }),
+      (err) => err?.code === "DEPLOYMENT_PARITY_MISMATCH",
+    );
+    await assert.rejects(
+      () => collectVerifiedReleaseContext(directCollectionParams, {
+        ...directCollectionOptions,
+        fetchImpl: buildMockUpstreamFetch(commitSha, treeSha, { railwayWorkspaceProjectId: "project-outside-workspace" }),
+      }),
+      (err) => err?.code === "DEPLOYMENT_PARITY_MISMATCH",
+    );
+    await assert.rejects(
+      () => collectVerifiedReleaseContext(directCollectionParams, {
+        ...directCollectionOptions,
+        fetchImpl: buildMockUpstreamFetch(commitSha, treeSha, { railwayWebSha: "b".repeat(40) }),
+      }),
+      (err) => err?.code === "DEPLOYMENT_PARITY_MISMATCH",
+    );
+    await assert.rejects(
+      () => collectVerifiedReleaseContext(directCollectionParams, {
+        ...directCollectionOptions,
+        env: { ...directCollectionOptions.env, VERCEL_PROJECT_ID: "prj_unrelated" },
+      }),
+      (err) => err?.code === "DEPLOYMENT_PARITY_MISMATCH",
+    );
 
     // Confirm restricted GitHub App access can verify artifacts without a fine-grained PAT.
     const { privateKey: appPrivateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -626,8 +715,8 @@ test("services/release-authority executes end-to-end via durable file store and 
         now: () => new Date("2026-11-24T12:00:00.000Z"),
         env: {
           VERCEL_TOKEN: "ver_tok",
-          VERCEL_TEAM_ID: "team_kt_courier_test",
-          VERCEL_PROJECT_ID: "prj_kt_courier_test",
+          VERCEL_TEAM_ID: "team_0IBgTAc3EsQ6Pgloay5fuKHN",
+          VERCEL_PROJECT_ID: "prj_vlJrGktEcTIOCMZTAj6QTnrZEev2",
           RAILWAY_API_TOKEN: "rail_tok",
           KT_PRODUCTION_ORIGIN: "https://127.0.0.1",
           GITHUB_APP_ID: "424242",

@@ -57,6 +57,21 @@ const REQUIRED_CERTIFICATION_JOBS = Object.freeze([
   "Release authorization status (informational)",
 ]);
 
+const EXPECTED_PRODUCTION_INFRASTRUCTURE = Object.freeze({
+  origin: "https://ktcouriers.com",
+  vercelTeamId: "team_0IBgTAc3EsQ6Pgloay5fuKHN",
+  vercelProjectId: "prj_vlJrGktEcTIOCMZTAj6QTnrZEev2",
+  railwayWorkspaceId: "73e99dc3-eba2-4269-8767-16a11364ddca",
+  railwayProjectId: "e9554aaa-1b53-4595-8731-e8c2885ac594",
+  railwayEnvironmentId: "2226be2a-86f7-4590-a7b4-72aa54dccf52",
+});
+
+const EXPECTED_RAILWAY_SERVICE_NAMES = Object.freeze({
+  web: "web",
+  operations: "operations",
+  query: "query-storefront-categories",
+});
+
 function extractCommitSha(meta) {
   if (!meta || typeof meta !== "object") return "";
   for (const key of ["commitHash", "githubCommitSha", "RAILWAY_GIT_COMMIT_SHA", "VERCEL_GIT_COMMIT_SHA", "sha"]) {
@@ -339,41 +354,43 @@ async function collectVercelAndRailway({
   fetchImpl,
 }) {
   const teamQuery = vercelTeamId ? `?teamId=${encodeURIComponent(vercelTeamId)}` : "";
-  const graphql = `
-    query ReleaseAuthorityParity($webId: String!, $opsId: String!, $queryId: String!) {
-      web: deployment(id: $webId) { id status meta service { name } }
-      operations: deployment(id: $opsId) { id status meta service { name } }
-      query: deployment(id: $queryId) { id status meta service { name } }
-    }
-  `;
+  const aliasQuery = new URLSearchParams({ teamId: vercelTeamId, projectId: vercelProjectId });
+  const vercelAliasUrl = `https://api.vercel.com/v4/aliases/${encodeURIComponent("ktcouriers.com")}?${aliasQuery}`;
 
-  const [vercelRes, railwayRes] = await Promise.all([
+  const [vercelRes, vercelAliasRes, railway] = await Promise.all([
     fetchImpl(`https://api.vercel.com/v13/deployments/${encodeURIComponent(vercelDeploymentId)}${teamQuery}`, {
       headers: { authorization: `Bearer ${vercelToken}`, accept: "application/json" },
       redirect: "error",
       signal: AbortSignal.timeout(10_000),
     }),
-    fetchImpl("https://backboard.railway.com/graphql/v2", {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${railwayToken}`,
-        "content-type": "application/json",
-        accept: "application/json",
-      },
-      body: JSON.stringify({
-        query: graphql,
-        variables: { webId: webDeploymentId, opsId: operationsDeploymentId, queryId: queryDeploymentId },
-      }),
+    fetchImpl(vercelAliasUrl, {
+      headers: { authorization: `Bearer ${vercelToken}`, accept: "application/json" },
       redirect: "error",
       signal: AbortSignal.timeout(10_000),
     }),
+    collectRailwayProductionDeployments({
+      webDeploymentId,
+      operationsDeploymentId,
+      queryDeploymentId,
+      railwayToken,
+      fetchImpl,
+    }),
   ]);
 
-  if (!vercelRes.ok || !railwayRes.ok) {
-    throw Object.assign(new Error("Unable to query Vercel or Railway deployment status."), { code: "UPSTREAM_UNREACHABLE", status: 502 });
+  if (!vercelRes.ok) {
+    throw Object.assign(new Error("Unable to query the configured Vercel deployment."), { code: "UPSTREAM_UNREACHABLE", status: 502 });
+  }
+  if (!vercelAliasRes.ok) {
+    if (vercelAliasRes.status === 404) {
+      throw Object.assign(new Error("The configured production domain is not actively assigned to a Vercel deployment."), {
+        code: "DEPLOYMENT_PARITY_MISMATCH",
+        status: 409,
+      });
+    }
+    throw Object.assign(new Error("Unable to query the configured Vercel production alias."), { code: "UPSTREAM_UNREACHABLE", status: 502 });
   }
 
-  const [vercelJson, railwayJson] = await Promise.all([vercelRes.json(), railwayRes.json()]);
+  const [vercelJson, vercelAlias] = await Promise.all([vercelRes.json(), vercelAliasRes.json()]);
   const vercelSha = extractCommitSha(vercelJson.meta) || String(vercelJson.gitSource?.sha ?? "");
   const observedVercelId = String(vercelJson.id ?? "");
   const observedVercelProjectId = String(vercelJson.projectId ?? vercelJson.project?.id ?? "");
@@ -390,9 +407,18 @@ async function collectVercelAndRailway({
       status: 409,
     });
   }
-  const rData = railwayJson?.data;
-  if (railwayJson?.errors?.length || !rData?.web || !rData?.operations || !rData?.query) {
-    throw Object.assign(new Error("Railway response missing one or more required services."), { code: "DEPLOYMENT_PARITY_MISMATCH", status: 409 });
+
+  if (
+    String(vercelAlias.alias ?? "").toLowerCase().replace(/\.$/, "") !== "ktcouriers.com" ||
+    String(vercelAlias.projectId ?? "") !== EXPECTED_PRODUCTION_INFRASTRUCTURE.vercelProjectId ||
+    String(vercelAlias.deploymentId ?? vercelAlias.deployment?.id ?? "") !== observedVercelId ||
+    (vercelAlias.deletedAt !== undefined && vercelAlias.deletedAt !== null) ||
+    Boolean(vercelAlias.redirect)
+  ) {
+    throw Object.assign(new Error("The active KT Couriers production alias does not resolve to the configured Vercel deployment."), {
+      code: "DEPLOYMENT_PARITY_MISMATCH",
+      status: 409,
+    });
   }
 
   return {
@@ -401,26 +427,266 @@ async function collectVercelAndRailway({
       sha: vercelSha,
       state: String(vercelJson.readyState ?? ""),
       target: String(vercelJson.target ?? ""),
+      projectId: observedVercelProjectId,
+      teamId: observedVercelOwnerId,
+      activeAlias: String(vercelAlias.alias),
     },
     railwayWeb: {
-      id: String(rData.web.id ?? webDeploymentId),
-      sha: extractCommitSha(rData.web.meta),
-      status: String(rData.web.status ?? ""),
-      serviceName: String(rData.web.service?.name ?? ""),
+      ...railway.web,
     },
     railwayOperations: {
-      id: String(rData.operations.id ?? operationsDeploymentId),
-      sha: extractCommitSha(rData.operations.meta),
-      status: String(rData.operations.status ?? ""),
-      serviceName: String(rData.operations.service?.name ?? ""),
+      ...railway.operations,
     },
     railwayQuery: {
-      id: String(rData.query.id ?? queryDeploymentId),
-      sha: extractCommitSha(rData.query.meta),
-      status: String(rData.query.status ?? ""),
-      serviceName: String(rData.query.service?.name ?? ""),
+      ...railway.query,
+    },
+    railwayScope: railway.scope,
+  };
+}
+
+async function queryRailwayGraphql({ query, variables, railwayToken, fetchImpl }) {
+  const response = await fetchImpl("https://backboard.railway.com/graphql/v2", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${railwayToken}`,
+      "content-type": "application/json",
+      accept: "application/json",
+    },
+    body: JSON.stringify({ query, variables }),
+    redirect: "error",
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) {
+    throw Object.assign(new Error("Unable to query Railway production deployment metadata."), { code: "UPSTREAM_UNREACHABLE", status: 502 });
+  }
+  const payload = await response.json();
+  if (payload?.errors?.length || !payload?.data) {
+    throw Object.assign(new Error("Railway did not authorize or return the required read-only deployment metadata."), {
+      code: "UPSTREAM_UNREACHABLE",
+      status: 502,
+    });
+  }
+  return payload.data;
+}
+
+async function railwayConnectionContains({ query, variables, connectionKey, expectedId, railwayToken, fetchImpl }) {
+  let after = null;
+  for (let page = 0; page < 100; page += 1) {
+    const data = await queryRailwayGraphql({
+      query,
+      variables: { ...variables, first: 100, after },
+      railwayToken,
+      fetchImpl,
+    });
+    const connection = data?.[connectionKey];
+    if (!Array.isArray(connection?.edges)) {
+      throw Object.assign(new Error("Railway did not return the requested workspace or environment membership."), {
+        code: "DEPLOYMENT_PARITY_MISMATCH",
+        status: 409,
+      });
+    }
+    if (connection.edges.some((edge) => String(edge?.node?.id ?? "") === expectedId)) return true;
+    if (connection.pageInfo?.hasNextPage !== true) return false;
+    const nextCursor = connection.pageInfo?.endCursor;
+    if (typeof nextCursor !== "string" || !nextCursor || nextCursor === after) {
+      throw Object.assign(new Error("Railway returned an invalid cursor while verifying production infrastructure membership."), {
+        code: "UPSTREAM_UNREACHABLE",
+        status: 502,
+      });
+    }
+    after = nextCursor;
+  }
+  throw Object.assign(new Error("Railway production infrastructure membership exceeded the bounded pagination limit."), {
+    code: "UPSTREAM_UNREACHABLE",
+    status: 502,
+  });
+}
+
+async function collectRailwayProductionDeployments({
+  webDeploymentId,
+  operationsDeploymentId,
+  queryDeploymentId,
+  railwayToken,
+  fetchImpl,
+}) {
+  const workspaceProjectsQuery = `
+    query WorkspaceProjects($workspaceId: String!, $first: Int!, $after: String) {
+      projects(workspaceId: $workspaceId, first: $first, after: $after) {
+        edges { node { id } }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  `;
+  const projectEnvironmentsQuery = `
+    query ProjectEnvironments($projectId: String!, $first: Int!, $after: String) {
+      environments(projectId: $projectId, isEphemeral: false, first: $first, after: $after) {
+        edges { node { id } }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  `;
+  const environmentDeploymentsQuery = `
+    query ProductionEnvironmentDeployments($environmentId: String!) {
+      environment(id: $environmentId) {
+        id
+        name
+        serviceInstances {
+          edges {
+            node {
+              serviceName
+              latestDeployment { id status meta }
+            }
+          }
+        }
+      }
+    }
+  `;
+
+  const [projectInWorkspace, environmentInProject, environmentData] = await Promise.all([
+    railwayConnectionContains({
+      query: workspaceProjectsQuery,
+      variables: { workspaceId: EXPECTED_PRODUCTION_INFRASTRUCTURE.railwayWorkspaceId },
+      connectionKey: "projects",
+      expectedId: EXPECTED_PRODUCTION_INFRASTRUCTURE.railwayProjectId,
+      railwayToken,
+      fetchImpl,
+    }),
+    railwayConnectionContains({
+      query: projectEnvironmentsQuery,
+      variables: { projectId: EXPECTED_PRODUCTION_INFRASTRUCTURE.railwayProjectId },
+      connectionKey: "environments",
+      expectedId: EXPECTED_PRODUCTION_INFRASTRUCTURE.railwayEnvironmentId,
+      railwayToken,
+      fetchImpl,
+    }),
+    queryRailwayGraphql({
+      query: environmentDeploymentsQuery,
+      variables: { environmentId: EXPECTED_PRODUCTION_INFRASTRUCTURE.railwayEnvironmentId },
+      railwayToken,
+      fetchImpl,
+    }),
+  ]);
+
+  const environment = environmentData?.environment;
+  if (
+    !projectInWorkspace ||
+    !environmentInProject ||
+    String(environment?.id ?? "") !== EXPECTED_PRODUCTION_INFRASTRUCTURE.railwayEnvironmentId ||
+    !Array.isArray(environment?.serviceInstances?.edges)
+  ) {
+    throw Object.assign(new Error("Railway project, workspace, or production environment does not match the configured KT Couriers infrastructure."), {
+      code: "DEPLOYMENT_PARITY_MISMATCH",
+      status: 409,
+    });
+  }
+
+  const deploymentsByService = new Map();
+  for (const edge of environment.serviceInstances.edges) {
+    const serviceName = String(edge?.node?.serviceName ?? "");
+    const deployment = edge?.node?.latestDeployment;
+    if (!serviceName || !deployment?.id) continue;
+    if (deploymentsByService.has(serviceName)) {
+      throw Object.assign(new Error("Railway returned duplicate production service instances for a required service."), {
+        code: "DEPLOYMENT_PARITY_MISMATCH",
+        status: 409,
+      });
+    }
+    deploymentsByService.set(serviceName, deployment);
+  }
+
+  const requested = {
+    web: webDeploymentId,
+    operations: operationsDeploymentId,
+    query: queryDeploymentId,
+  };
+  const results = {};
+  for (const [key, serviceName] of Object.entries(EXPECTED_RAILWAY_SERVICE_NAMES)) {
+    const deployment = deploymentsByService.get(serviceName);
+    if (!deployment || String(deployment.id) !== String(requested[key])) {
+      throw Object.assign(new Error(`Railway latest production deployment for ${serviceName} does not match the supplied deployment identity.`), {
+        code: "DEPLOYMENT_PARITY_MISMATCH",
+        status: 409,
+      });
+    }
+    results[key] = {
+      id: String(deployment.id),
+      sha: extractCommitSha(deployment.meta),
+      status: String(deployment.status ?? ""),
+      serviceName,
+    };
+  }
+
+  return {
+    ...results,
+    scope: {
+      workspaceId: EXPECTED_PRODUCTION_INFRASTRUCTURE.railwayWorkspaceId,
+      projectId: EXPECTED_PRODUCTION_INFRASTRUCTURE.railwayProjectId,
+      environmentId: EXPECTED_PRODUCTION_INFRASTRUCTURE.railwayEnvironmentId,
+      environmentName: String(environment.name ?? ""),
     },
   };
+}
+
+function assertReleaseDeploymentParity(deployments, releaseSha) {
+  const matchesRelease =
+    deployments.vercel.sha === releaseSha &&
+    deployments.vercel.state === "READY" &&
+    deployments.vercel.target === "production" &&
+    deployments.vercel.activeAlias === "ktcouriers.com" &&
+    deployments.vercel.projectId === EXPECTED_PRODUCTION_INFRASTRUCTURE.vercelProjectId &&
+    deployments.vercel.teamId === EXPECTED_PRODUCTION_INFRASTRUCTURE.vercelTeamId &&
+    deployments.railwayScope.workspaceId === EXPECTED_PRODUCTION_INFRASTRUCTURE.railwayWorkspaceId &&
+    deployments.railwayScope.projectId === EXPECTED_PRODUCTION_INFRASTRUCTURE.railwayProjectId &&
+    deployments.railwayScope.environmentId === EXPECTED_PRODUCTION_INFRASTRUCTURE.railwayEnvironmentId &&
+    deployments.railwayWeb.id &&
+    deployments.railwayWeb.sha === releaseSha &&
+    deployments.railwayWeb.status === "SUCCESS" &&
+    deployments.railwayWeb.serviceName === EXPECTED_RAILWAY_SERVICE_NAMES.web &&
+    deployments.railwayOperations.id &&
+    deployments.railwayOperations.sha === releaseSha &&
+    deployments.railwayOperations.status === "SUCCESS" &&
+    deployments.railwayOperations.serviceName === EXPECTED_RAILWAY_SERVICE_NAMES.operations &&
+    deployments.railwayQuery.id &&
+    deployments.railwayQuery.sha === releaseSha &&
+    deployments.railwayQuery.status === "SUCCESS" &&
+    deployments.railwayQuery.serviceName === EXPECTED_RAILWAY_SERVICE_NAMES.query;
+  if (!matchesRelease) {
+    throw Object.assign(new Error("Vercel or Railway production deployment does not match the exact release SHA and configured production identities."), {
+      code: "DEPLOYMENT_PARITY_MISMATCH",
+      status: 409,
+    });
+  }
+}
+
+function assertConfiguredProductionIdentity({ vercelTeamId, vercelProjectId, appOrigin, allowLoopbackForTest }) {
+  let parsedOrigin;
+  try {
+    parsedOrigin = new URL(appOrigin);
+  } catch {
+    throw Object.assign(new Error("The configured KT Couriers production origin is invalid."), {
+      code: "DEPLOYMENT_PARITY_MISMATCH",
+      status: 409,
+    });
+  }
+  const normalizedOrigin = parsedOrigin.origin;
+  const localTestHost = ["127.0.0.1", "::1", "localhost"].includes(parsedOrigin.hostname.replace(/^\[|\]$/g, ""));
+  const isTestLoopback = allowLoopbackForTest === true && localTestHost;
+  if (
+    vercelTeamId !== EXPECTED_PRODUCTION_INFRASTRUCTURE.vercelTeamId ||
+    vercelProjectId !== EXPECTED_PRODUCTION_INFRASTRUCTURE.vercelProjectId ||
+    parsedOrigin.protocol !== "https:" ||
+    parsedOrigin.username !== "" ||
+    parsedOrigin.password !== "" ||
+    parsedOrigin.pathname !== "/" ||
+    parsedOrigin.search !== "" ||
+    parsedOrigin.hash !== "" ||
+    (normalizedOrigin !== EXPECTED_PRODUCTION_INFRASTRUCTURE.origin && !isTestLoopback)
+  ) {
+    throw Object.assign(new Error("Release Authority provider configuration does not match the verified KT Couriers production identities."), {
+      code: "DEPLOYMENT_PARITY_MISMATCH",
+      status: 409,
+    });
+  }
 }
 
 async function loadAndVerifyStoredAuditReceipt({
@@ -505,6 +771,12 @@ export async function collectVerifiedReleaseContext(params, options = {}) {
       { code: "INDEPENDENT_AUTHORITY_UNAVAILABLE", status: 503 },
     );
   }
+  assertConfiguredProductionIdentity({
+    vercelTeamId,
+    vercelProjectId,
+    appOrigin,
+    allowLoopbackForTest: options.allowLoopbackForTest,
+  });
   const githubHeaders = await resolveGithubHeaders({ env, fetchImpl });
 
   const readyUrl = await assertSafeTargetUrl(`${appOrigin.replace(/\/$/, "")}/api/infrastructure/ready`, {
@@ -552,6 +824,7 @@ export async function collectVerifiedReleaseContext(params, options = {}) {
       nowMs,
     }),
   ]);
+  assertReleaseDeploymentParity(deployments, params.commitSha);
 
   if (!readyRes.ok) {
     throw Object.assign(new Error("Production health check returned non-200 status."), { code: "HEALTH_CHECK_FAILED", status: 409 });
@@ -656,6 +929,12 @@ export async function verifyParityRemote(input, options = {}) {
   if (!vercelToken || !vercelTeamId || !vercelProjectId || !railwayToken || !appOrigin) {
     throw Object.assign(new Error("Parity collector credentials and Vercel team/project identity are unavailable."), { code: "PARITY_VERIFICATION_UNAVAILABLE", status: 503 });
   }
+  assertConfiguredProductionIdentity({
+    vercelTeamId,
+    vercelProjectId,
+    appOrigin,
+    allowLoopbackForTest: options.allowLoopbackForTest,
+  });
 
   const readyUrl = await assertSafeTargetUrl(`${appOrigin.replace(/\/$/, "")}/api/infrastructure/ready`, {
     allowLoopbackForTest: options.allowLoopbackForTest === true,
@@ -689,6 +968,7 @@ export async function verifyParityRemote(input, options = {}) {
       nowMs,
     }),
   ]);
+  assertReleaseDeploymentParity(deployments, input.releaseSha);
 
   if (!readyRes.ok) {
     throw Object.assign(new Error("Health endpoint failed."), { code: "HEALTH_CHECK_FAILED", status: 409 });
