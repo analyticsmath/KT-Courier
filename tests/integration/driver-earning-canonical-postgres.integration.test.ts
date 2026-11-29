@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { prisma } from "@/lib/db/prisma";
 import { createDisposableDriverSettlement } from "@/scripts/e2e-driver-settlement-fixture";
@@ -96,7 +96,7 @@ describe("real courier settlement producer on isolated PostgreSQL", () => {
     const platform = await ensureWalletForOwner({ ownerType: "PLATFORM", ownerId: "platform", currency: "ZAR" });
     await ensureLedgerAccount({ walletId: platform.id, code: "PLATFORM-COMMISSION-REVENUE-ZAR", purpose: "PLATFORM_REVENUE", category: "REVENUE", currency: "ZAR" });
     await prisma.commissionPlan.create({ data: { publicReference: `CP-PRODUCER-${tag}`, subjectType: "COURIER_ORDER", scopeKey: "GLOBAL:COURIER_ORDER", currency: "ZAR", status: "ACTIVE", versionNumber: 1, basisType: "ORDER_TOTAL", calculationVersion: "producer-proof-v1", effectiveFrom: new Date("2001-01-01T00:00:00Z"), effectiveUntil: new Date("2001-01-02T00:00:00Z"), approvedAt: new Date("2000-12-01T00:00:00Z"), approvedByUserId: reviewer.id, createdByUserId: creator.id, rules: { create: { publicReference: `CR-PRODUCER-${tag}`, ruleCode: "PLATFORM", allocationType: "PLATFORM_COMMISSION_REVENUE", beneficiaryType: "PLATFORM", calculationMethod: "PERCENTAGE_BPS", rateBasisPoints: 1000, priority: 1, isRequired: true } } } });
-    async function source(options: { paymentAmount?: string } = {}) {
+    async function source(options: { paymentAmount?: string; paymentStatus?: "SUCCEEDED" | "PROCESSING" } = {}) {
       const s = await createDisposableDriverSettlement(options);
       const quote = await prisma.pricingQuote.create({ data: { status: "USED", ownerType: "CUSTOMER", ownerId: s.customer.id, deliveryType: "SAME_DAY", currency: "ZAR", calculationVersion: "producer-proof-v1", inputHash: s.tag, distanceMeters: 1000, rawDistanceKm: "1.0000", billableDistanceKm: "1.0000", subtotal: "100.25", taxRate: "0.0000", taxAmount: "0.00", total: "100.25", inputSnapshot: {}, ruleSnapshot: {}, regionSnapshot: {}, taxSnapshot: {}, expiresAt: completedAt, usedAt: completedAt } });
       await prisma.order.update({ where: { id: s.order.id }, data: { pricingQuoteId: quote.id } });
@@ -105,14 +105,28 @@ describe("real courier settlement producer on isolated PostgreSQL", () => {
       return s;
     }
     const s = await source();
+    const planAtCompletion = await prisma.commissionPlan.findMany({
+      where: {
+        subjectType: "COURIER_ORDER",
+        scopeKey: "GLOBAL:COURIER_ORDER",
+        status: "ACTIVE",
+        currency: "ZAR",
+        effectiveFrom: { lte: completedAt },
+        OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: completedAt } }],
+      },
+    });
+    expect(planAtCompletion).toHaveLength(1);
     const results = await Promise.all([produceDriverSettlement(s.order.id), produceDriverSettlement(s.order.id)]);
     expect(new Set(results.map(r => r.publicReference)).size).toBe(1);
     const earning = await prisma.driverEarning.findFirstOrThrow({ where: { orderId: s.order.id } });
+    const expectedOperationId = `driver-settlement:${createHash("sha256").update(s.order.id).digest("hex")}:v1`;
+    expect(earning.creationIdempotencyKey).toBe(expectedOperationId);
     expect(earning.amount.toFixed(2)).toBe("90.22");
     expect(earning.attributedCommissionAmount.toFixed(2)).toBe("10.03");
     expect(earning.releaseEligibleAt).toBeNull();
     expect(await prisma.commissionAccrual.count({ where: { subjectId: s.order.id } })).toBe(1);
     expect(await prisma.driverEarning.count({ where: { orderId: s.order.id } })).toBe(1);
+    await expect(produceDriverSettlement(s.order.id)).resolves.toMatchObject({ publicReference: earning.publicReference, replayed: true });
     const failed = await source();
     const identifier = `producer_failure_${randomUUID().replaceAll("-", "")}`;
     await prisma.$executeRawUnsafe(`CREATE FUNCTION "${identifier}"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW."orderId" = '${failed.order.id}' THEN RAISE EXCEPTION 'PRODUCER_EARNING_WRITE_FAILURE'; END IF; RETURN NEW; END $$`);
@@ -129,6 +143,11 @@ describe("real courier settlement producer on isolated PostgreSQL", () => {
     const unfunded = await source({ paymentAmount: "50.00" });
     await expect(produceDriverSettlement(unfunded.order.id)).rejects.toMatchObject({ code: "DRIVER_EARNING_PAYMENT_INVALID" });
     expect(await prisma.commissionAccrual.count({ where: { subjectId: unfunded.order.id } })).toBe(0);
+    const paymentless = await source({ paymentStatus: "PROCESSING" });
+    expect(await prisma.payment.count({ where: { orderId: paymentless.order.id, status: "SUCCEEDED" } })).toBe(0);
+    await expect(produceDriverSettlement(paymentless.order.id)).rejects.toMatchObject({ code: "DRIVER_EARNING_INVALID_SNAPSHOT" });
+    expect(await prisma.commissionAccrual.count({ where: { subjectId: paymentless.order.id } })).toBe(0);
+    expect(await prisma.driverEarning.count({ where: { orderId: paymentless.order.id } })).toBe(0);
     // Synthetic isolated PostgreSQL proof: the actual worker path must produce,
     // clear and release the exact liability without external transfers.
     const automatic = await source();
@@ -162,6 +181,83 @@ describe("real courier settlement producer on isolated PostgreSQL", () => {
         if (prior) await prisma.systemSetting.update({ where: { key }, data: { value: prior.value! } });
         else await prisma.systemSetting.deleteMany({ where: { key } });
       }
+    }
+  }, 30_000);
+
+  it("rejects missing, overlapping, and expired historical global plans without accrual", async () => {
+    const activePlans = await prisma.commissionPlan.findMany({
+      where: { subjectType: "COURIER_ORDER", scopeKey: "GLOBAL:COURIER_ORDER", currency: "ZAR", status: "ACTIVE" },
+      select: { effectiveFrom: true },
+    });
+    const earliestActiveStart = activePlans.reduce<number | null>((earliest, plan) =>
+      earliest === null || plan.effectiveFrom.getTime() < earliest ? plan.effectiveFrom.getTime() : earliest, null);
+    const missingAt = new Date((earliestActiveStart ?? Date.UTC(2001, 0, 1)) - 365 * 86_400_000);
+    const overlapAt = new Date(missingAt.getTime() + 86_400_000);
+    const expiredAt = new Date(missingAt.getTime() + 3 * 86_400_000);
+    const maker = await prisma.user.create({ data: { email: `producer-plan-maker-${randomUUID()}@example.test`, role: "SUPER_ADMIN", status: "ACTIVE" } });
+    const reviewer = await prisma.user.create({ data: { email: `producer-plan-reviewer-${randomUUID()}@example.test`, role: "SUPER_ADMIN", status: "ACTIVE" } });
+    const maxPlan = await prisma.commissionPlan.aggregate({
+      where: { subjectType: "COURIER_ORDER", scopeKey: "GLOBAL:COURIER_ORDER", currency: "ZAR" },
+      _max: { versionNumber: true },
+    });
+    let versionNumber = maxPlan._max.versionNumber ?? 0;
+
+    async function historicalSource(completedAt: Date) {
+      const s = await createDisposableDriverSettlement();
+      const quote = await prisma.pricingQuote.create({ data: { status: "USED", ownerType: "CUSTOMER", ownerId: s.customer.id, deliveryType: "SAME_DAY", currency: "ZAR", calculationVersion: "producer-plan-window-v1", inputHash: s.tag, distanceMeters: 1000, rawDistanceKm: "1.0000", billableDistanceKm: "1.0000", subtotal: "100.25", taxRate: "0.0000", taxAmount: "0.00", total: "100.25", inputSnapshot: {}, ruleSnapshot: {}, regionSnapshot: {}, taxSnapshot: {}, expiresAt: completedAt, usedAt: completedAt } });
+      await prisma.order.update({ where: { id: s.order.id }, data: { pricingQuoteId: quote.id } });
+      await prisma.orderAssignment.update({ where: { id: s.assignment.id }, data: { completedAt } });
+      await prisma.proofOfDelivery.update({ where: { id: s.pod.id }, data: { deliveredAt: completedAt } });
+      return s;
+    }
+
+    async function activePlan(publicReference: string, effectiveFrom: Date, effectiveUntil: Date | null) {
+      versionNumber += 1;
+      return prisma.commissionPlan.create({
+        data: {
+          publicReference,
+          subjectType: "COURIER_ORDER",
+          scopeKey: "GLOBAL:COURIER_ORDER",
+          currency: "ZAR",
+          status: "ACTIVE",
+          versionNumber,
+          basisType: "ORDER_TOTAL",
+          calculationVersion: "producer-plan-window-v1",
+          effectiveFrom,
+          effectiveUntil,
+          approvedAt: new Date(effectiveFrom.getTime() - 86_400_000),
+          approvedByUserId: reviewer.id,
+          createdByUserId: maker.id,
+          rules: { create: { publicReference: `${publicReference}-RULE`, ruleCode: "PLATFORM", allocationType: "PLATFORM_COMMISSION_REVENUE", beneficiaryType: "PLATFORM", calculationMethod: "PERCENTAGE_BPS", rateBasisPoints: 1000, priority: 1, isRequired: true } },
+        },
+      });
+    }
+
+    const missing = await historicalSource(missingAt);
+    await expect(produceDriverSettlement(missing.order.id)).rejects.toMatchObject({ code: "DRIVER_EARNING_INVALID_SNAPSHOT" });
+
+    const overlap = await historicalSource(overlapAt);
+    await activePlan(`CP-OVERLAP-A-${randomUUID()}`, new Date(overlapAt.getTime() - 86_400_000), new Date(overlapAt.getTime() + 86_400_000));
+    await expect(activePlan(`CP-OVERLAP-B-${randomUUID()}`, new Date(overlapAt.getTime() - 1), new Date(overlapAt.getTime() + 86_400_000)))
+      .rejects.toThrow("active commission plan effective periods overlap");
+    expect(await prisma.commissionPlan.count({
+      where: {
+        subjectType: "COURIER_ORDER",
+        scopeKey: "GLOBAL:COURIER_ORDER",
+        currency: "ZAR",
+        status: "ACTIVE",
+        effectiveFrom: { lte: overlapAt },
+        OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: overlapAt } }],
+      },
+    })).toBe(1);
+
+    const expired = await historicalSource(expiredAt);
+    await activePlan(`CP-EXPIRED-${randomUUID()}`, new Date(expiredAt.getTime() - 86_400_000), expiredAt);
+    await expect(produceDriverSettlement(expired.order.id)).rejects.toMatchObject({ code: "DRIVER_EARNING_INVALID_SNAPSHOT" });
+
+    for (const orderId of [missing.order.id, overlap.order.id, expired.order.id]) {
+      expect(await prisma.commissionAccrual.count({ where: { subjectId: orderId } })).toBe(0);
+      expect(await prisma.driverEarning.count({ where: { orderId } })).toBe(0);
     }
   }, 30_000);
 
