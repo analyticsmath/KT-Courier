@@ -1,9 +1,26 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import yaml from "js-yaml";
+import { discoveredBrowserTests } from "./phase1-browser-plan.mjs";
+import {
+  ciBrowserCertificationArgs,
+  ciBrowserPlaywrightArgs,
+  REQUIRED_CI_BROWSER_SELECTIONS,
+  REQUIRED_CI_STOREFRONT_INTEGRATION,
+} from "./e2e-runner-policy.mjs";
+import {
+  validateCiBrowserPreflight,
+  validateCiBrowserStageReceipt,
+  validatePostgres18CiStageReceipt,
+  validateCiStorefrontIntegrationReceipt,
+} from "./verify-ci-stage-receipt.mjs";
+import { POSTGRES18_COMPATIBILITY_STAGES, validateVitestReport } from "./verify-postgres18-compatibility.mjs";
 
+const repositoryRoot = fileURLToPath(new URL("..", import.meta.url));
 const source = readFileSync(new URL("../.github/workflows/production-certification.yml", import.meta.url), "utf8");
 const workflow = yaml.load(source);
 const ciSource = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
@@ -115,4 +132,388 @@ test("manual production authorization is separate, protected and cannot be infer
   const attempt = spawnSync(process.execPath, ["scripts/verify-release-authorization.mjs"], { encoding: "utf8", env: { ...process.env, RELEASE_SHA: "a".repeat(40), EVIDENCE_REFERENCE: "fixture" } });
   assert.equal(attempt.status, 1);
   assert.match(attempt.stderr, /RELEASE_NOT_AUTHORIZED/);
+});
+
+test("all fourteen supported formerly deferred CI jobs are unconditional without changing the 24-job inventory", () => {
+  const unconditionalJobs = [
+    "payment-foundation-integration",
+    "payment-foundation-e2e",
+    "withdrawal-integration",
+    "withdrawal-e2e",
+    "refund-integration",
+    "refund-e2e",
+    "store-earning-integration",
+    "store-earning-e2e",
+    "driver-earning-integration",
+    "driver-earning-e2e",
+    "e2e-chromium",
+    "storefront-integration",
+    "storefront-e2e",
+    "storefront-accessibility",
+  ];
+  assert.equal(Object.keys(ciWorkflow.jobs).length, 24);
+  for (const name of unconditionalJobs) {
+    assert.ok(ciWorkflow.jobs[name], "missing active CI job " + name);
+    assert.equal("if" in ciWorkflow.jobs[name], false, name + " must be unconditional");
+  }
+  assert.doesNotMatch(ciSource, /ENABLE_DEFERRED_/);
+  assert.doesNotMatch(ciSource, /ENABLE_DEFERRED_PAYFAST_/);
+  const checkoutCount = Object.values(ciWorkflow.jobs).flatMap((job) => job.steps.filter((step) => step.uses === "actions/checkout@v4")).length;
+  assert.equal(checkoutCount, 24);
+});
+
+test("required browser jobs use explicit file/project selections, preflight discovery and unique strict receipts", () => {
+  const workflowSelections = [
+    ["paymentFoundation", "payment-foundation-e2e", "Read-only Paystack payment foundation E2E"],
+    ["driverEarning", "driver-earning-e2e", "Driver and finance earning Chromium flows with failure traces only"],
+    ["e2eChromium", "e2e-chromium", "Complete Chromium, mobile and keyboard plan with exact receipt"],
+  ];
+  const config = readFileSync(new URL("../playwright.config.ts", import.meta.url), "utf8");
+  for (const [key, jobName, commandTitle] of workflowSelections) {
+    const selection = REQUIRED_CI_BROWSER_SELECTIONS[key];
+    const job = ciWorkflow.jobs[jobName];
+    const command = job.steps.find((step) => step.name === commandTitle);
+    assert.equal(command?.run, "node scripts/certification-command.mjs test:e2e " + ciBrowserCertificationArgs(selection).join(" "));
+    assert.ok(job.steps.some((step) => step.run === "node scripts/verify-ci-stage-receipt.mjs preflight " + key));
+    assert.ok(job.steps.some((step) => step.run === "node scripts/verify-ci-stage-receipt.mjs " + key));
+    assert.ok(job.steps.some((step) => step.uses === "actions/upload-artifact@v4" && String(step.with?.path).includes(selection.receiptFile)));
+    for (const spec of selection.specs) {
+      const basename = path.basename(spec);
+      assert.ok(config.includes(basename.replace(".spec.ts", "\\.spec\\.ts")), basename + " must be enrolled in Playwright");
+    }
+  }
+
+  const storefrontJob = ciWorkflow.jobs["storefront-accessibility"];
+  for (const key of ["storefrontAccessibility", "storefrontKeyboard"]) {
+    const selection = REQUIRED_CI_BROWSER_SELECTIONS[key];
+    const command = storefrontJob.steps.find((step) => step.run === "node scripts/certification-command.mjs test:e2e " + ciBrowserCertificationArgs(selection).join(" "));
+    assert.ok(command, key + " explicit runner command");
+    assert.ok(storefrontJob.steps.some((step) => step.run?.includes("node scripts/verify-ci-stage-receipt.mjs preflight " + key)));
+    assert.ok(storefrontJob.steps.some((step) => step.run === "node scripts/verify-ci-stage-receipt.mjs " + key));
+    assert.ok(storefrontJob.steps.some((step) => step.uses === "actions/upload-artifact@v4" && String(step.with?.path).includes(selection.receiptFile)));
+    assert.ok(config.includes(path.basename(selection.specs[0]).replace(".spec.ts", "\\.spec\\.ts")));
+  }
+  assert.doesNotMatch(ciSource, /--pass-with-no-tests/);
+  assert.doesNotMatch(ciSource, /--grep "driver earning"|--grep "storefront accessibility"/);
+});
+
+test("discovery verifies exact browser files, projects, titles and full multi-project inventory", () => {
+  const outputRoot = path.join(repositoryRoot, "output", "production-closure");
+  mkdirSync(outputRoot, { recursive: true });
+  const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: repositoryRoot, encoding: "utf8" });
+  const tree = spawnSync("git", ["rev-parse", "HEAD^{tree}"], { cwd: repositoryRoot, encoding: "utf8" });
+  assert.equal(head.status, 0);
+  assert.equal(tree.status, 0);
+  const safeEnvironment = {
+    ...process.env,
+    NODE_ENV: "test",
+    KT_RUNTIME_ENV: "e2e",
+    KT_NETWORK_DISABLED: "true",
+    KT_LOCAL_STOREFRONT_VALIDATION: "true",
+    DATABASE_URL: "postgresql://disposable:disposable_only@127.0.0.1:5432/kt_browser_discovery_test?schema=public",
+    DIRECT_URL: "postgresql://disposable:disposable_only@127.0.0.1:5432/kt_browser_discovery_test?schema=public",
+    PAYSTACK_MODE: "disabled",
+    PAYSTACK_ACTIVE: "false",
+    PAYSTACK_SECRET_KEY: "",
+    PAYSTACK_PUBLIC_KEY: "",
+    PLAYWRIGHT_BASE_URL: "http://127.0.0.1:3200",
+  };
+
+  for (const [key, selection] of Object.entries(REQUIRED_CI_BROWSER_SELECTIONS)) {
+    const reportPath = path.join(outputRoot, "ci-playwright-discovery-regression-" + key + ".json");
+    const args = [...ciBrowserPlaywrightArgs(selection), "--list", "--reporter=json"];
+    const result = spawnSync(process.execPath, [path.join("node_modules", "playwright", "cli.js"), "test", ...args], {
+      cwd: repositoryRoot,
+      env: { ...safeEnvironment, PLAYWRIGHT_JSON_OUTPUT_FILE: reportPath },
+      encoding: "utf8",
+      timeout: 60_000,
+    });
+    assert.equal(result.status, 0, key + " discovery must pass without building the app: " + result.stderr + result.stdout);
+    const report = JSON.parse(readFileSync(reportPath, "utf8"));
+    assert.equal(discoveredBrowserTests(report), selection.expectedTests, key + " discovered count");
+    assert.equal(report.errors?.length ?? 0, 0, key + " discovery errors");
+    const preflight = validateCiBrowserPreflight(key, report, head.stdout.trim(), tree.stdout.trim(), args);
+    assert.equal(preflight.discoveredTests, selection.expectedTests);
+    assert.equal(preflight.discoveredFiles.length, selection.expectedFiles);
+    assert.equal(preflight.discoveredProjects.length, selection.projects.length);
+    assert.equal(preflight.testInventory.length, selection.expectedTests);
+    writeFileSync(path.join(outputRoot, "ci-playwright-inventory-regression-" + key + ".json"), JSON.stringify(preflight, null, 2));
+  }
+});
+
+test("wrong-project or misspelled browser selection fails at preflight before container setup", () => {
+  const outputRoot = path.join(repositoryRoot, "output", "production-closure");
+  mkdirSync(outputRoot, { recursive: true });
+  const reportPath = path.join(outputRoot, "ci-playwright-discovery-wrong-project.json");
+  const result = spawnSync(process.execPath, [
+    path.join("node_modules", "playwright", "cli.js"),
+    "test",
+    "tests/e2e/payment-foundation-admin.spec.ts",
+    "--project=keyboard",
+    "--list",
+    "--reporter=json",
+  ], {
+    cwd: repositoryRoot,
+    env: {
+      ...process.env,
+      NODE_ENV: "test",
+      KT_RUNTIME_ENV: "e2e",
+      KT_NETWORK_DISABLED: "true",
+      DATABASE_URL: "postgresql://disposable:disposable_only@127.0.0.1:5432/kt_browser_discovery_test?schema=public",
+      PLAYWRIGHT_BASE_URL: "http://127.0.0.1:3200",
+      PLAYWRIGHT_JSON_OUTPUT_FILE: reportPath,
+    },
+    encoding: "utf8",
+    timeout: 60_000,
+  });
+  assert.notEqual(result.status, 0);
+  assert.doesNotMatch(result.stdout + result.stderr, /--pass-with-no-tests/);
+});
+
+test("strict CI receipt verification rejects missing, narrowed, skipped, flaky, stale or dirty stages", () => {
+  const key = "paymentFoundation";
+  const selection = REQUIRED_CI_BROWSER_SELECTIONS[key];
+  const sha = "a".repeat(40);
+  const tree = "b".repeat(40);
+  const receipt = {
+    command: "test:e2e",
+    arguments: ciBrowserCertificationArgs(selection),
+    commitSha: sha,
+    sourceTreeSha: tree,
+    sourceBinding: "EXACT_COMMIT",
+    initialWorkingTreeClean: true,
+    endingWorkingTreeClean: true,
+    process: { exitCode: 0 },
+    testsExpected: selection.expectedTests,
+    testsExecuted: selection.expectedTests,
+    testsPassed: selection.expectedTests,
+    testsFailed: 0,
+    testsSkipped: 0,
+    testsFlaky: 0,
+    executions: [{ runner: "playwright", expected: selection.expectedTests, passed: selection.expectedTests, failed: 0, skipped: 0, flaky: 0 }],
+    status: "PASS",
+  };
+  const runtime = {
+    command: ["node", "node_modules/playwright/cli.js", "test", ...ciBrowserPlaywrightArgs(selection)],
+    commitSha: sha,
+    sourceTreeSha: tree,
+    process: { exitCode: 0 },
+    environment: { networkDisabled: true, paystack: "test-mode dummy fixture only; no external provider access" },
+    status: "PASS",
+  };
+  const harness = {
+    commitSha: sha,
+    sourceTreeSha: tree,
+    process: { exitCode: 0 },
+    cleanup: "PASS",
+    environment: { networkDisabled: true },
+    status: "PASS",
+  };
+  const preflight = {
+    stage: key,
+    commitSha: sha,
+    sourceTreeSha: tree,
+    discoveredTests: selection.expectedTests,
+    discoveredFiles: ["payment-foundation-admin.spec.ts"],
+    status: "PASS",
+  };
+  assert.equal(validateCiBrowserStageReceipt(key, receipt, sha, tree, runtime, harness, preflight).selection, selection);
+
+  const rejects = (change, message) => {
+    const alteredReceipt = structuredClone(receipt);
+    const alteredRuntime = structuredClone(runtime);
+    const alteredHarness = structuredClone(harness);
+    let alteredPreflight = structuredClone(preflight);
+    change(alteredReceipt, alteredRuntime, alteredHarness, (next) => { alteredPreflight = next; });
+    assert.throws(() => validateCiBrowserStageReceipt(key, alteredReceipt, sha, tree, alteredRuntime, alteredHarness, alteredPreflight), message);
+  };
+  rejects((r) => { r.testsExpected = 0; r.testsExecuted = 0; r.testsPassed = 0; }, /discovery count changed|zero/i);
+  rejects((r) => { r.testsExpected -= 1; r.testsExecuted -= 1; r.testsPassed -= 1; }, /preflight test count changed|discovery count changed|executed test count/i);
+  rejects((r) => { r.testsSkipped = 1; }, /skipped/i);
+  rejects((r) => { r.testsFlaky = 1; }, /flaky/i);
+  rejects((r) => { r.sourceTreeSha = "c".repeat(40); }, /tree/i);
+  rejects((r) => { r.initialWorkingTreeClean = false; }, /dirty/i);
+  rejects((r) => { r.process.exitCode = 1; r.status = "FAIL"; }, /process.*failed/i);
+  rejects((r, rt) => { rt.command[4] = "--project=keyboard"; }, /runtime receipt/i);
+  rejects((r, rt, h, setPreflight) => { setPreflight(null); }, /discovery receipt/i);
+  assert.throws(() => validateCiBrowserPreflight(key, { errors: [], suites: [] }, sha, tree, []), /missing or invalid/i);
+});
+
+test("storefront integration stays on a strict disposable PostgreSQL service and fails receipt validation on unsafe config", () => {
+  const job = ciWorkflow.jobs["storefront-integration"];
+  const postgres = job.services.postgres;
+  assert.equal(postgres.image, "postgres:16-alpine");
+  assert.deepEqual(postgres.env, {
+    POSTGRES_USER: "disposable",
+    POSTGRES_PASSWORD: "disposable_only",
+    POSTGRES_DB: "kt_launch_test",
+  });
+  assert.deepEqual(postgres.ports, ["5432:5432"]);
+  assert.match(postgres.options, /pg_isready -U disposable -d kt_launch_test/);
+  assert.equal(job.env.DATABASE_URL, "postgresql://disposable:disposable_only@localhost:5432/kt_launch_test?schema=public");
+  assert.equal(job.env.DIRECT_URL, job.env.DATABASE_URL);
+  assert.equal(job.env.KT_RUNTIME_ENV, "e2e");
+  assert.equal(job.env.KT_ALLOW_ISOLATED_POSTGRES_TESTS, "1");
+  assert.equal(job.env.KT_STOREFRONT_INTEGRATION_APPROVED, "true");
+  assert.equal(job.env.KT_NETWORK_DISABLED, "true");
+  assert.equal(job.env.NO_PROXY, "*");
+  const steps = job.steps;
+  const generate = steps.findIndex((step) => step.run === "npx prisma generate");
+  const migrate = steps.findIndex((step) => step.run === "npx prisma migrate deploy");
+  const integration = steps.findIndex((step) => step.run === "node scripts/certification-command.mjs test:integration:storefront");
+  const verify = steps.findIndex((step) => step.run === "node scripts/verify-ci-stage-receipt.mjs storefrontIntegration");
+  assert.ok(generate >= 0 && generate < migrate && migrate < integration && integration < verify);
+  assert.ok(steps.some((step) => step.uses === "actions/upload-artifact@v4" && String(step.with?.path).includes(REQUIRED_CI_STOREFRONT_INTEGRATION.receiptFile)));
+
+  const sha = "d".repeat(40);
+  const tree = "e".repeat(40);
+  const receipt = {
+    command: REQUIRED_CI_STOREFRONT_INTEGRATION.command,
+    arguments: [],
+    commitSha: sha,
+    sourceTreeSha: tree,
+    sourceBinding: "EXACT_COMMIT",
+    initialWorkingTreeClean: true,
+    endingWorkingTreeClean: true,
+    process: { exitCode: 0 },
+    testsExpected: REQUIRED_CI_STOREFRONT_INTEGRATION.expectedTests,
+    testsExecuted: REQUIRED_CI_STOREFRONT_INTEGRATION.expectedTests,
+    testsPassed: REQUIRED_CI_STOREFRONT_INTEGRATION.expectedTests,
+    testsFailed: 0,
+    testsSkipped: 0,
+    testsFlaky: 0,
+    executions: [{ runner: "vitest", testFiles: { passed: 11, expected: 11 } }],
+    environment: { runtimeEnvironment: "e2e", networkDisabled: true, databaseHostClass: "loopback" },
+    status: "PASS",
+  };
+  assert.equal(validateCiStorefrontIntegrationReceipt(receipt, sha, tree), receipt);
+  const remoteDatabase = structuredClone(receipt);
+  remoteDatabase.environment.databaseHostClass = "configured-non-loopback";
+  assert.throws(() => validateCiStorefrontIntegrationReceipt(remoteDatabase, sha, tree), /loopback/i);
+  const missingFileEvidence = structuredClone(receipt);
+  missingFileEvidence.executions[0].testFiles.expected = 10;
+  assert.throws(() => validateCiStorefrontIntegrationReceipt(missingFileEvidence, sha, tree), /file receipt/i);
+});
+
+test("PostgreSQL 18 payment and storefront evidence runs inside the existing 24-job CI inventory", () => {
+  const paymentJob = ciWorkflow.jobs["payment-foundation-integration"];
+  assert.equal(paymentJob.env.POSTGRES_IMAGE, "postgres:18-alpine");
+  assert.equal(paymentJob.env.KT_EXPECTED_POSTGRES_MAJOR, "18");
+  assert.equal(paymentJob.env.KT_PG18_COMPATIBILITY_APPROVED, "true");
+  assert.equal(paymentJob.env.KT_VITEST_JSON_REPORT_PATH, "output/production-closure/pg18-payment-foundation-vitest.json");
+  assert.ok(paymentJob.steps.some((step) => step.run === "node scripts/certification-command.mjs test:integration:payment-foundation"));
+  assert.ok(paymentJob.steps.some((step) => step.run === "node scripts/verify-ci-stage-receipt.mjs postgres18PaymentFoundation"));
+  assert.ok(paymentJob.steps.some((step) => step.uses === "actions/upload-artifact@v4" && String(step.with?.path).includes("pg18-payment-foundation-compatibility.json")));
+
+  const compose = readFileSync(new URL("../compose.yml", import.meta.url), "utf8");
+  assert.match(compose, /image: \$\{POSTGRES_IMAGE:-postgres:16-alpine\}/);
+
+  const storefrontJob = ciWorkflow.jobs["storefront-integration"];
+  assert.equal(storefrontJob.services.postgres.image, "postgres:16-alpine");
+  assert.equal(storefrontJob.services.postgres18.image, "postgres:18-alpine");
+  assert.deepEqual(storefrontJob.services.postgres18.ports, ["5433:5432"]);
+  assert.equal(storefrontJob.services.postgres18.env.POSTGRES_DB, "kt_launch_test_pg18");
+  const pg18Migrate = storefrontJob.steps.findIndex((step) => step.name === "Migrate isolated PostgreSQL 18 storefront database");
+  const pg18Integration = storefrontJob.steps.findIndex((step) => step.name === "Run storefront integration suite on PostgreSQL 18");
+  const pg18Receipt = storefrontJob.steps.findIndex((step) => step.run === "node scripts/verify-ci-stage-receipt.mjs postgres18Storefront");
+  assert.ok(pg18Migrate >= 0 && pg18Migrate < pg18Integration && pg18Integration < pg18Receipt);
+  assert.match(storefrontJob.steps[pg18Migrate].env.DATABASE_URL, /localhost:5433\/kt_launch_test_pg18/);
+  assert.equal(storefrontJob.steps[pg18Integration].env.KT_EXPECTED_POSTGRES_MAJOR, "18");
+  assert.equal(storefrontJob.steps[pg18Integration].env.KT_PG18_COMPATIBILITY_APPROVED, "true");
+  assert.ok(storefrontJob.steps.some((step) => step.uses === "actions/upload-artifact@v4" && String(step.with?.path).includes("pg18-storefront-compatibility.json")));
+  assert.equal(Object.keys(ciWorkflow.jobs).length, 24);
+
+  const sha = "1".repeat(40);
+  const tree = "2".repeat(40);
+  const expectations = [
+    ["postgres18PaymentFoundation", "paymentFoundation", "test:integration:payment-foundation", 7, 4],
+    ["postgres18Storefront", "storefront", "test:integration:storefront", 37, 11],
+  ];
+  for (const [stageName, compatibilityStage, command, tests, files] of expectations) {
+    const commandReceipt = {
+      command,
+      arguments: [],
+      commitSha: sha,
+      sourceTreeSha: tree,
+      sourceBinding: "EXACT_COMMIT",
+      initialWorkingTreeClean: true,
+      endingWorkingTreeClean: true,
+      process: { exitCode: 0 },
+      testsExpected: tests,
+      testsExecuted: tests,
+      testsPassed: tests,
+      testsFailed: 0,
+      testsSkipped: 0,
+      testsFlaky: 0,
+      executions: [{ runner: "vitest", testFiles: { passed: files, expected: files } }],
+      environment: { databaseHostClass: "loopback", networkDisabled: true },
+      status: "PASS",
+    };
+    const compatibilityReceipt = {
+      stage: compatibilityStage,
+      status: "PASS",
+      verification: "ISOLATED_POSTGRESQL_18_COMPATIBILITY",
+      commitSha: sha,
+      sourceTreeSha: tree,
+      sourceBinding: "EXACT_COMMIT",
+      initialWorkingTreeClean: true,
+      endingWorkingTreeClean: true,
+      database: {
+        postgresMajor: 18,
+        serverVersionNum: 180000,
+        extensions: ["btree_gist", "pg_trgm", "unaccent"],
+        migrationCount: 1,
+        migrationHistorySha256: "a".repeat(64),
+        prismaClientVersion: "5.22.0",
+        prismaEngineVersion: "test-engine",
+      },
+      testSummary: { testsExpected: tests, testsPassed: tests, testsFailed: 0, testsSkipped: 0, files: Array(files).fill("test.integration.test.ts"), inventory: Array(tests).fill({ status: "passed" }) },
+    };
+    assert.ok(validatePostgres18CiStageReceipt(stageName, commandReceipt, compatibilityReceipt, sha, tree));
+    const wrongMajor = structuredClone(compatibilityReceipt);
+    wrongMajor.database.postgresMajor = 16;
+    assert.throws(() => validatePostgres18CiStageReceipt(stageName, commandReceipt, wrongMajor, sha, tree), /not from PostgreSQL 18/i);
+    const skipped = structuredClone(commandReceipt);
+    skipped.testsSkipped = 1;
+    assert.throws(() => validatePostgres18CiStageReceipt(stageName, skipped, compatibilityReceipt, sha, tree), /skipped/i);
+  }
+});
+
+test("PostgreSQL 18 Vitest receipt pins the active financial and storefront file inventories", () => {
+  const buildReport = (stage) => {
+    const config = POSTGRES18_COMPATIBILITY_STAGES[stage];
+    const testsPerFile = Math.floor(config.expectedTests / config.expectedFiles.length);
+    const remainder = config.expectedTests % config.expectedFiles.length;
+    let index = 0;
+    return {
+      numTotalTests: config.expectedTests,
+      numPassedTests: config.expectedTests,
+      numFailedTests: 0,
+      numPendingTests: 0,
+      numTodoTests: 0,
+      testResults: config.expectedFiles.map((file, fileIndex) => ({
+        name: "D:/isolated/tests/integration/" + file,
+        status: "passed",
+        assertionResults: Array.from({ length: testsPerFile + (fileIndex < remainder ? 1 : 0) }, () => ({ fullName: "PG18 invariant " + index++, status: "passed" })),
+      })),
+    };
+  };
+
+  for (const stage of ["paymentFoundation", "storefront"]) {
+    const config = POSTGRES18_COMPATIBILITY_STAGES[stage];
+    const summary = validateVitestReport(config, buildReport(stage));
+    assert.equal(summary.testsPassed, config.expectedTests);
+    assert.deepEqual(summary.files, config.expectedFiles);
+    assert.equal(summary.inventory.length, config.expectedTests);
+    for (const change of [
+      (report) => { report.numPassedTests -= 1; },
+      (report) => { report.numPendingTests = 1; },
+      (report) => { report.testResults[0].status = "failed"; },
+      (report) => { report.testResults[0].name = "unexpected.integration.test.ts"; },
+    ]) {
+      const altered = structuredClone(buildReport(stage));
+      change(altered);
+      assert.throws(() => validateVitestReport(config, altered));
+    }
+  }
 });

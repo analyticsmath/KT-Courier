@@ -1,33 +1,30 @@
-# KT-Courier — CI Qualification & Release Truth Matrix
+# KT Courier — CI Qualification & Release Truth Matrix
 
-## 1. Always-Required CI Steps (Deterministic, Credential-Independent)
+## Mandatory CI on main
 
-The following qualification checks run unconditionally on every push/PR without external credentials:
+.github/workflows/ci.yml defines 24 jobs. Every job checks out the exact event SHA; workflow permissions are read-only; provider calls are disabled and email uses the console provider. The 14 supported domain jobs below are unconditional. ENABLE_DEFERRED_* variables do not control current CI execution.
 
-- **Lint & Syntax**: `npm run lint`
-- **TypeScript Static Verification**: `npm run typecheck`
-- **Prisma Schema Validation**: `npx prisma validate`
-- **Unit & Security Core Tests**: `npm run test:coverage`
-- **Database Migration Safety Check**: `npm run migrations:check`
-- **Standalone Next.js Build**: `npm run build`
-- **Docker Compose Validation**: `npm run docker:config`
-- **Docker Image Build**: `npm run docker:build`
+| Area | Required jobs |
+| :--- | :--- |
+| Payment foundation | payment-foundation-integration, payment-foundation-e2e |
+| Withdrawal | withdrawal-integration, withdrawal-e2e |
+| Refund | refund-integration, refund-e2e |
+| Store earnings | store-earning-integration, store-earning-e2e |
+| Driver earnings | driver-earning-integration, driver-earning-e2e |
+| Storefront | e2e-chromium, storefront-integration, storefront-e2e, storefront-accessibility |
 
----
+Payment foundation, driver earnings, storefront accessibility, keyboard navigation, and the full Chromium/mobile/keyboard run use explicit selectors, a --list preflight, exact reviewed case counts, a zero skip/flaky check, and a source-bound receipt. The list and execution receipts are separate by stage.
 
-## 2. Deferred / External Qualification Steps
+Storefront integration uses an ephemeral PostgreSQL 16 service, a loopback-only disposable database URL, explicit Prisma generation and migrations, the safe Postgres runner, and an exact-source receipt. It does not use a production database or provider credentials.
 
-The following integration jobs are conditionally deferred using GitHub Actions variables:
+PostgreSQL 18 compatibility is exercised separately in the same CI inventory: the payment foundation Compose runner uses PostgreSQL 18 for payment schema, migration, lifecycle and invariant coverage; the storefront job preserves its PostgreSQL 16 result and runs the same 37-test/11-file suite against a separate PostgreSQL 18 service. Exact-source receipts include the applied migration history, required `btree_gist`/`pg_trgm`/`unaccent` extensions, Prisma client/engine versions, and actual test file/title inventory. These isolated runs are compatibility evidence only, not proof against either production database.
 
-| CI Variable | Target Verification Suite | Reason for Deferral |
-| :--- | :--- | :--- |
-| `ENABLE_DEFERRED_PAYMENT_VALIDATION` | `npm run db:verify:payments` | Requires live/sandbox PayFast credentials. |
-| `ENABLE_DEFERRED_PAYFAST_VALIDATION` | `npm run test:integration:payfast` | Requires active PayFast merchant sandbox account. |
-| `ENABLE_DEFERRED_PAYFAST_CONFIRMATION_VALIDATION` | `npm run test:integration:payfast-confirmation` | Requires external ITN callback endpoint. |
-| `ENABLE_DEFERRED_WITHDRAWAL_VALIDATION` | `npm run test:integration:withdrawals` | Requires banking/payout sandbox. |
-| `ENABLE_DEFERRED_REFUND_VALIDATION` | `npm run test:integration:refunds` | Requires refund gateway endpoint. |
-| `ENABLE_DEFERRED_STORE_EARNING_VALIDATION` | `npm run test:integration:store-earnings` | Requires multi-day maturity simulations. |
-| `ENABLE_DEFERRED_DRIVER_EARNING_VALIDATION` | `npm run test:integration:driver-earnings` | Requires driver trip simulation fixtures. |
-| `ENABLE_DEFERRED_STOREFRONT_VALIDATION` | `npm run test:integration:storefront` | Requires storefront publication snapshots. |
+PayFast positive-path jobs and their controls are retired. Paystack is the supported provider. Historical PayFast rows remain available to read-only history and integrity checks.
 
-> **Release Rule**: A green GitHub Actions run where deferred variables are `false` confirms deterministic build and source safety. Full release qualification is completed by the owner running external live qualification suites with real credentials.
+## Certification and release authority
+
+The primary readiness collector retains its existing 10-job named subset for compatibility with historical receipts. It also requires a completed successful CI run for the exact main SHA. Since all current CI jobs are unconditional, a failure in any of the 24 jobs makes the run ineligible. Engineering Certification remains a separate 26-job workflow with its own PostgreSQL, browser, recovery, and artifact evidence.
+
+A green CI run proves the recorded engineering checks passed. It does not authorize commercial operation, publish provider credentials, accept live payments, or satisfy production backup/restore and independent business acceptance.
+
+The PostgreSQL 16 and PostgreSQL 18 results remain separate evidence. Neither isolated version is represented as a test against a production database.

@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { sanitizeDbUrl, validateSafePostgresEnv } from "../../scripts/safe-postgres-runner.mjs";
+import { runSafePostgresIntegrationSuite, sanitizeDbUrl, validateSafePostgresEnv, vitestJsonReporterArgs } from "../../scripts/safe-postgres-runner.mjs";
 
 describe("safe-postgres-runner safety validation", () => {
+  it("only enables a JSON test inventory at an ignored production-closure output path", () => {
+    expect(vitestJsonReporterArgs({})).toEqual([]);
+    expect(vitestJsonReporterArgs({ KT_VITEST_JSON_REPORT_PATH: "output/production-closure/pg18-storefront-vitest.json" })).toEqual([
+      "--reporter=default",
+      "--reporter=json",
+      expect.stringMatching(/--outputFile\.json=.*pg18-storefront-vitest\.json$/),
+    ]);
+    expect(() => vitestJsonReporterArgs({ KT_VITEST_JSON_REPORT_PATH: "output/production-closure/../../workflow.yml" })).toThrow(/under output\/production-closure/i);
+  });
+
   it("blocks missing opt-in environment variable", () => {
     const env: NodeJS.ProcessEnv = {
       DATABASE_URL: "postgresql://user:pass@localhost:5432/kt_phase2_test",
@@ -86,6 +96,24 @@ describe("safe-postgres-runner safety validation", () => {
     expect(result.ok).toBe(true);
     expect(result.sanitizedUrl).not.toContain("secret_pass");
     expect(result.sanitizedUrl).toContain("****");
+  });
+
+  it("fails closed before Vitest when the approved loopback database is unreachable", async () => {
+    const result = await runSafePostgresIntegrationSuite({
+      suiteKey: "STOREFRONT",
+      configFile: "vitest.storefront-integration.config.ts",
+      runnerMode: "test",
+      env: {
+        KT_ALLOW_ISOLATED_POSTGRES_TESTS: "1",
+        KT_STOREFRONT_INTEGRATION_APPROVED: "true",
+        NODE_ENV: "test",
+        DATABASE_URL: "postgresql://disposable:disposable_only@127.0.0.1:1/kt_launch_test",
+      },
+    });
+    expect(result).toMatchObject({
+      exitCode: 2,
+      status: "STOREFRONT_INTEGRATION_STATUS=BLOCKED_DATABASE_UNAVAILABLE",
+    });
   });
 
   it("never spawns migration, seed, reset or docker CLI commands", async () => {

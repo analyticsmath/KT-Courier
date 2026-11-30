@@ -3,6 +3,92 @@ export const PHASE1_FULL_CHROMIUM_TIMEOUT_MS = 120 * 60 * 1000;
 export const PHASE2_3_DIRECTED_TIMEOUT_MS = 45 * 60 * 1000;
 export const PHASE2_3_DIRECTED_EXPECTED_TESTS = 47;
 
+export const REQUIRED_CI_BROWSER_SELECTIONS = Object.freeze({
+  paymentFoundation: Object.freeze({
+    specs: Object.freeze(["tests/e2e/payment-foundation-admin.spec.ts"]),
+    projects: Object.freeze(["chromium"]),
+    expectedTests: 5,
+    expectedFiles: 1,
+    expectedTitles: Object.freeze([
+      "authorized admin filters Paystack and paginates an isolated 21-payment ZAR fixture",
+      "payment detail shows safe Paystack attempt and lifecycle evidence",
+      "Payment Providers reports the isolated Paystack sandbox and supported redirect checkout",
+      "payments API denies explicit DENY, non-admin role and anonymous access",
+      "payment inspection has no mutation controls, effects or provider-secret projections",
+    ]),
+    outputDirectory: "payment-foundation-focused",
+    receiptFile: "ci-browser-payment-foundation.json",
+  }),
+  driverEarning: Object.freeze({
+    specs: Object.freeze(["tests/e2e/driver-earnings.spec.ts", "tests/e2e/driver-earnings-finance-admin.spec.ts"]),
+    projects: Object.freeze(["chromium"]),
+    expectedTests: 6,
+    expectedFiles: 2,
+    expectedTitles: Object.freeze([
+      "finance inspects canonical driver evidence and unreviewed reversal remains refused at 1440px",
+      "finance inspects canonical driver evidence and unreviewed reversal remains refused at 390px",
+      "driver finance endpoints deny wrong roles, explicit DENY and anonymous access",
+      "driver reads exact accrual/release history and rejects foreign earnings at 1440px",
+      "driver reads exact accrual/release history and rejects foreign earnings at 390px",
+      "driver financial reads deny inactive eligibility, wrong roles and anonymous requests",
+    ]),
+    outputDirectory: "driver-earnings-focused",
+    receiptFile: "ci-browser-driver-earning.json",
+  }),
+  storefrontAccessibility: Object.freeze({
+    specs: Object.freeze(["tests/e2e/storefront-accessibility.spec.ts"]),
+    projects: Object.freeze(["chromium"]),
+    expectedTests: 2,
+    expectedFiles: 1,
+    expectedTitles: Object.freeze([
+      "product quantity controls work with keyboard and announce persisted cart at 1440px",
+      "product quantity controls work with keyboard and announce persisted cart at 390px",
+    ]),
+    outputDirectory: "storefront-accessibility-focused",
+    receiptFile: "ci-browser-storefront-accessibility.json",
+  }),
+  storefrontKeyboard: Object.freeze({
+    specs: Object.freeze(["tests/e2e/keyboard-navigation.spec.ts"]),
+    projects: Object.freeze(["keyboard"]),
+    expectedTests: 1,
+    expectedFiles: 1,
+    expectedTitles: Object.freeze([
+      "keyboard-only journey navigates shop, search, product, cart and checkout contact using Tab, Enter and Space",
+    ]),
+    outputDirectory: "storefront-keyboard-focused",
+    receiptFile: "ci-browser-storefront-keyboard.json",
+  }),
+  e2eChromium: Object.freeze({
+    specs: Object.freeze([]),
+    projects: Object.freeze(["chromium", "mobile", "keyboard"]),
+    expectedTests: 180,
+    expectedFiles: 52,
+    outputDirectory: null,
+    receiptFile: "ci-browser-e2e-chromium.json",
+  }),
+});
+
+export const REQUIRED_CI_STOREFRONT_INTEGRATION = Object.freeze({
+  command: "test:integration:storefront",
+  expectedTests: 37,
+  expectedFiles: 11,
+  receiptFile: "ci-storefront-integration.json",
+});
+
+export function ciBrowserPlaywrightArgs(selection) {
+  return [
+    ...selection.specs,
+    ...selection.projects.map((project) => "--project=" + project),
+    "--retries=0",
+    "--workers=1",
+    ...(selection.outputDirectory ? ["--output=test-results/" + selection.outputDirectory] : []),
+  ];
+}
+
+export function ciBrowserCertificationArgs(selection) {
+  return ["--", ...ciBrowserPlaywrightArgs(selection)];
+}
+
 export const PHASE2_3_DIRECTED_SPECS = Object.freeze([
   "tests/e2e/customer-wallet-refunds.spec.ts",
   "tests/e2e/refund-finance-admin.spec.ts",

@@ -307,10 +307,14 @@ jobs:
         run: npm run test:integration:webhook-concurrency
 
   payment-foundation-integration:
-    if: ${{ vars.ENABLE_DEFERRED_PAYMENT_VALIDATION == 'true' }}
     runs-on: ubuntu-latest
     env:
       KT_SMOKE_PROJECT_NAME: kt-couriers-payment-ci-${{ github.run_id }}
+      POSTGRES_IMAGE: postgres:18-alpine
+      KT_EXPECTED_POSTGRES_MAJOR: '18'
+      KT_PG18_COMPATIBILITY_APPROVED: 'true'
+      KT_VITEST_JSON_REPORT_PATH: output/production-closure/pg18-payment-foundation-vitest.json
+      KT_PG18_RECEIPT_PATH: output/production-closure/pg18-payment-foundation-compatibility.json
     steps:
       - uses: actions/checkout@v4
         with: {ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'}
@@ -320,10 +324,25 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Disposable PostgreSQL payment foundation tests
-        run: npm run test:integration:payment-foundation
+        run: node scripts/certification-command.mjs test:integration:payment-foundation
+      - name: Verify exact PostgreSQL 18 payment receipt
+        run: node scripts/verify-ci-stage-receipt.mjs postgres18PaymentFoundation
+      - name: Upload PostgreSQL 18 payment compatibility evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-postgres18-payment-foundation-receipt
+          path: |
+            output/production-closure/pg18-payment-foundation-vitest.json
+            output/production-closure/pg18-payment-foundation-compatibility.json
+            output/production-closure/ci-postgres18-payment-foundation.json
+            output/production-closure/test-integration-payment-foundation.json
+            output/production-closure/command-receipts/*payment-foundation*.json
+            output/production-closure/command-receipts/*payment-foundation*.log
+          if-no-files-found: error
+          retention-days: 30
 
   payment-foundation-e2e:
-    if: ${{ vars.ENABLE_DEFERRED_PAYMENT_VALIDATION == 'true' }}
     runs-on: ubuntu-latest
     env:
       PLAYWRIGHT_BROWSER_CHANNEL: chromium
@@ -335,12 +354,25 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: Preflight exact payment foundation selection
+        run: node scripts/verify-ci-stage-receipt.mjs preflight paymentFoundation
       - run: node node_modules/playwright/cli.js install --with-deps chromium
-      - name: Read-only payment foundation E2E
-        run: npm run test:e2e -- --grep "read-only payment foundation admin"
+      - name: Read-only Paystack payment foundation E2E
+        run: node scripts/certification-command.mjs test:e2e -- tests/e2e/payment-foundation-admin.spec.ts --project=chromium --retries=0 --workers=1 --output=test-results/payment-foundation-focused
+      - name: Verify exact payment foundation selection and receipt
+        run: node scripts/verify-ci-stage-receipt.mjs paymentFoundation
+      - name: Upload strict payment foundation receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-payment-foundation-e2e-receipt
+          path: |
+            output/production-closure/ci-browser-discovery-paymentFoundation.json
+            output/production-closure/ci-browser-payment-foundation.json
+          if-no-files-found: error
+          retention-days: 30
 
   withdrawal-integration:
-    if: ${{ vars.ENABLE_DEFERRED_WITHDRAWAL_VALIDATION == 'true' }}
     runs-on: ubuntu-latest
     env:
       KT_SMOKE_PROJECT_NAME: kt-couriers-withdrawal-ci-${{ github.run_id }}
@@ -357,7 +389,6 @@ jobs:
         run: npm run test:integration:withdrawals
 
   withdrawal-e2e:
-    if: ${{ vars.ENABLE_DEFERRED_WITHDRAWAL_VALIDATION == 'true' }}
     runs-on: ubuntu-latest
     env:
       PLAYWRIGHT_BROWSER_CHANNEL: chromium
@@ -376,7 +407,6 @@ jobs:
         run: npm run test:e2e -- --grep "withdrawal"
 
   refund-integration:
-    if: ${{ vars.ENABLE_DEFERRED_REFUND_VALIDATION == 'true' }}
     runs-on: ubuntu-latest
     env:
       KT_SMOKE_PROJECT_NAME: kt-couriers-refund-${{ github.run_id }}
@@ -393,7 +423,6 @@ jobs:
         run: npm run test:integration:refunds
 
   refund-e2e:
-    if: ${{ vars.ENABLE_DEFERRED_REFUND_VALIDATION == 'true' }}
     runs-on: ubuntu-latest
     env:
       PLAYWRIGHT_BROWSER_CHANNEL: chromium
@@ -412,7 +441,6 @@ jobs:
         run: npm run test:e2e -- --grep "refund"
 
   store-earning-integration:
-    if: ${{ vars.ENABLE_DEFERRED_STORE_EARNING_VALIDATION == 'true' }}
     runs-on: ubuntu-latest
     env:
       KT_SMOKE_PROJECT_NAME: kt-couriers-store-earning-${{ github.run_id }}
@@ -431,7 +459,6 @@ jobs:
         run: npm run test:integration:store-earnings
 
   store-earning-e2e:
-    if: ${{ vars.ENABLE_DEFERRED_STORE_EARNING_VALIDATION == 'true' }}
     runs-on: ubuntu-latest
     env:
       PLAYWRIGHT_BROWSER_CHANNEL: chromium
@@ -452,7 +479,6 @@ jobs:
         run: npm run test:e2e -- --grep "store earning"
 
   driver-earning-integration:
-    if: ${{ vars.ENABLE_DEFERRED_DRIVER_EARNING_VALIDATION == 'true' }}
     runs-on: ubuntu-latest
     env:
       KT_SMOKE_PROJECT_NAME: kt-couriers-driver-earning-${{ github.run_id }}
@@ -471,7 +497,6 @@ jobs:
         run: npm run test:integration:driver-earnings
 
   driver-earning-e2e:
-    if: ${{ vars.ENABLE_DEFERRED_DRIVER_EARNING_VALIDATION == 'true' }}
     runs-on: ubuntu-latest
     env:
       PLAYWRIGHT_BROWSER_CHANNEL: chromium
@@ -487,9 +512,23 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: Preflight exact driver earning selection
+        run: node scripts/verify-ci-stage-receipt.mjs preflight driverEarning
       - run: node node_modules/playwright/cli.js install --with-deps chromium
       - name: Driver and finance earning Chromium flows with failure traces only
-        run: npm run test:e2e -- --grep "driver earning"
+        run: node scripts/certification-command.mjs test:e2e -- tests/e2e/driver-earnings.spec.ts tests/e2e/driver-earnings-finance-admin.spec.ts --project=chromium --retries=0 --workers=1 --output=test-results/driver-earnings-focused
+      - name: Verify exact driver earning selection and receipt
+        run: node scripts/verify-ci-stage-receipt.mjs driverEarning
+      - name: Upload strict driver earning receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-driver-earning-e2e-receipt
+          path: |
+            output/production-closure/ci-browser-discovery-driverEarning.json
+            output/production-closure/ci-browser-driver-earning.json
+          if-no-files-found: error
+          retention-days: 30
 
   docker-runtime:
     runs-on: ubuntu-latest
@@ -506,7 +545,6 @@ jobs:
       - run: npm run docker:smoke
 
   e2e-chromium:
-    if: ${{ vars.ENABLE_DEFERRED_STOREFRONT_VALIDATION == 'true' }}
     runs-on: ubuntu-latest
     env:
       PLAYWRIGHT_BROWSER_CHANNEL: chromium
@@ -518,13 +556,52 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: Preflight exact Chromium, mobile and keyboard inventory
+        run: node scripts/verify-ci-stage-receipt.mjs preflight e2eChromium
       - run: node node_modules/playwright/cli.js install --with-deps chromium
-      - run: npm run test:e2e
+      - name: Complete Chromium, mobile and keyboard plan with exact receipt
+        run: node scripts/certification-command.mjs test:e2e -- --project=chromium --project=mobile --project=keyboard --retries=0 --workers=1
+      - name: Verify complete multi-project browser inventory and receipt
+        run: node scripts/verify-ci-stage-receipt.mjs e2eChromium
+      - name: Upload full browser receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-full-browser-e2e-receipt
+          path: |
+            output/production-closure/ci-browser-discovery-e2eChromium.json
+            output/production-closure/ci-browser-e2e-chromium.json
+          if-no-files-found: error
+          retention-days: 30
 
   storefront-integration:
-    if: ${{ vars.ENABLE_DEFERRED_STOREFRONT_VALIDATION == 'true' }}
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: disposable
+          POSTGRES_PASSWORD: disposable_only
+          POSTGRES_DB: kt_launch_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U disposable -d kt_launch_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      postgres18:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: disposable
+          POSTGRES_PASSWORD: disposable_only
+          POSTGRES_DB: kt_launch_test_pg18
+        ports: ['5433:5432']
+        options: >-
+          --health-cmd "pg_isready -U disposable -d kt_launch_test_pg18"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     env:
+      DATABASE_URL: postgresql://disposable:disposable_only@localhost:5432/kt_launch_test?schema=public
+      DIRECT_URL: postgresql://disposable:disposable_only@localhost:5432/kt_launch_test?schema=public
+      KT_RUNTIME_ENV: e2e
+      KT_ALLOW_ISOLATED_POSTGRES_TESTS: '1'
       KT_STOREFRONT_INTEGRATION_APPROVED: "true"
       KT_SMOKE_PROJECT_NAME: kt-couriers-storefront-${{ github.run_id }}
       KT_NETWORK_DISABLED: "true"
@@ -537,11 +614,54 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: Generate Prisma client for disposable PostgreSQL
+        run: npx prisma generate
+      - name: Migrate disposable storefront database
+        run: npx prisma migrate deploy
       - name: Disposable PostgreSQL storefront integration
-        run: npm run test:integration:storefront
+        run: node scripts/certification-command.mjs test:integration:storefront
+      - name: Verify exact storefront database receipt
+        run: node scripts/verify-ci-stage-receipt.mjs storefrontIntegration
+      - name: Upload strict storefront integration receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-storefront-integration-receipt
+          path: output/production-closure/ci-storefront-integration.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Migrate isolated PostgreSQL 18 storefront database
+        env:
+          DATABASE_URL: postgresql://disposable:disposable_only@localhost:5433/kt_launch_test_pg18?schema=public
+          DIRECT_URL: postgresql://disposable:disposable_only@localhost:5433/kt_launch_test_pg18?schema=public
+        run: npx prisma migrate deploy
+      - name: Run storefront integration suite on PostgreSQL 18
+        env:
+          DATABASE_URL: postgresql://disposable:disposable_only@localhost:5433/kt_launch_test_pg18?schema=public
+          DIRECT_URL: postgresql://disposable:disposable_only@localhost:5433/kt_launch_test_pg18?schema=public
+          KT_EXPECTED_POSTGRES_MAJOR: '18'
+          KT_PG18_COMPATIBILITY_APPROVED: 'true'
+          KT_VITEST_JSON_REPORT_PATH: output/production-closure/pg18-storefront-vitest.json
+          KT_PG18_RECEIPT_PATH: output/production-closure/pg18-storefront-compatibility.json
+        run: node scripts/certification-command.mjs test:integration:storefront
+      - name: Verify exact PostgreSQL 18 storefront receipt
+        run: node scripts/verify-ci-stage-receipt.mjs postgres18Storefront
+      - name: Upload PostgreSQL 18 storefront compatibility evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-postgres18-storefront-receipt
+          path: |
+            output/production-closure/pg18-storefront-vitest.json
+            output/production-closure/pg18-storefront-compatibility.json
+            output/production-closure/ci-postgres18-storefront.json
+            output/production-closure/test-integration-storefront.json
+            output/production-closure/command-receipts/*storefront*.json
+            output/production-closure/command-receipts/*storefront*.log
+          if-no-files-found: error
+          retention-days: 30
 
   storefront-e2e:
-    if: ${{ vars.ENABLE_DEFERRED_STOREFRONT_VALIDATION == 'true' }}
     runs-on: ubuntu-latest
     env:
       PLAYWRIGHT_BROWSER_CHANNEL: chromium
@@ -560,7 +680,6 @@ jobs:
         run: npm run test:e2e -- --grep "storefront"
 
   storefront-accessibility:
-    if: ${{ vars.ENABLE_DEFERRED_STOREFRONT_VALIDATION == 'true' }}
     runs-on: ubuntu-latest
     env:
       PLAYWRIGHT_BROWSER_CHANNEL: chromium
@@ -574,6 +693,28 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: Preflight exact accessibility and keyboard selections
+        run: |
+          node scripts/verify-ci-stage-receipt.mjs preflight storefrontAccessibility
+          node scripts/verify-ci-stage-receipt.mjs preflight storefrontKeyboard
       - run: node node_modules/playwright/cli.js install --with-deps chromium
       - name: Storefront keyboard and accessibility flows
-        run: npm run test:e2e -- --grep "storefront accessibility"
+        run: node scripts/certification-command.mjs test:e2e -- tests/e2e/storefront-accessibility.spec.ts --project=chromium --retries=0 --workers=1 --output=test-results/storefront-accessibility-focused
+      - name: Verify exact storefront accessibility selection and receipt
+        run: node scripts/verify-ci-stage-receipt.mjs storefrontAccessibility
+      - name: Keyboard-only storefront execution journey
+        run: node scripts/certification-command.mjs test:e2e -- tests/e2e/keyboard-navigation.spec.ts --project=keyboard --retries=0 --workers=1 --output=test-results/storefront-keyboard-focused
+      - name: Verify exact keyboard selection and receipt
+        run: node scripts/verify-ci-stage-receipt.mjs storefrontKeyboard
+      - name: Upload strict storefront browser receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-storefront-accessibility-receipts
+          path: |
+            output/production-closure/ci-browser-discovery-storefrontAccessibility.json
+            output/production-closure/ci-browser-discovery-storefrontKeyboard.json
+            output/production-closure/ci-browser-storefront-accessibility.json
+            output/production-closure/ci-browser-storefront-keyboard.json
+          if-no-files-found: error
+          retention-days: 30

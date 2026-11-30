@@ -64,6 +64,7 @@ export default defineConfig({
         /withdrawal-owner\.spec\.ts/,
         /withdrawal-finance-admin\.spec\.ts/,
         /phase-a-p0-closure\.spec\.ts/,
+        /payment-foundation-admin\.spec\.ts/,
         /phase-b-eft-and-session\.spec\.ts/,
         /vendor-onboarding-v005-v008\.spec\.ts/,
         /checkout-saved-address-l01\.spec\.ts/,

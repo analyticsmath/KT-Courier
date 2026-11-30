@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { mkdirSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import process from "node:process";
@@ -153,6 +154,21 @@ export function checkDatabaseTcpConnection(hostname, port, timeoutMs = 2000) {
   });
 }
 
+/** @param {Record<string, string | undefined>} [env] */
+export function vitestJsonReporterArgs(env = process.env) {
+  const requestedPath = env.KT_VITEST_JSON_REPORT_PATH;
+  if (!requestedPath) return [];
+
+  const reportRoot = path.resolve("output/production-closure");
+  const reportPath = path.resolve(requestedPath);
+  const relativePath = path.relative(reportRoot, reportPath);
+  if (!relativePath || relativePath.startsWith("..") || path.isAbsolute(relativePath) || !reportPath.endsWith(".json")) {
+    throw new Error("Vitest JSON report path must be a JSON file under output/production-closure.");
+  }
+  mkdirSync(path.dirname(reportPath), { recursive: true });
+  return ["--reporter=default", "--reporter=json", `--outputFile.json=${reportPath}`];
+}
+
 /**
  * Executes a PostgreSQL integration test runner safely.
  * Does NOT create, drop, reset, migrate, seed, or start Docker containers.
@@ -194,7 +210,7 @@ export async function runSafePostgresIntegrationSuite({
 
   const result = spawnSync(
     process.execPath,
-    [path.join("node_modules", "vitest", "vitest.mjs"), "run", "--config", configFile],
+    [path.join("node_modules", "vitest", "vitest.mjs"), "run", "--config", configFile, ...vitestJsonReporterArgs(env)],
     {
       cwd: process.cwd(),
       env: { ...env, DATABASE_URL: env.DATABASE_URL },

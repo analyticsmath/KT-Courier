@@ -1,4 +1,6 @@
-# Payfast Confirmation Deferred Integration Validation
+# Historical PayFast Confirmation Integration Validation
+
+> **Retired scope:** This file records historical Phase 12 test design only. PayFast is not an active payment provider; no PayFast positive-path CI jobs or workflow controls are present. Do not treat this scaffolding as current release evidence or re-enable it. Current payment acceptance uses the isolated Paystack suite.
 
 The Phase 12 live runner is `npm run test:integration:payfast-confirmation`. It is scaffolding only and was not executed during implementation.
 
@@ -8,6 +10,6 @@ Tests inject deterministic DNS, source address, query-validation result, and clo
 
 Browser scaffolding uses controlled local notification fixtures for return-before-ITN, verified notification, duplicate delivery, webhook/reconciliation admin inspection, explicit permission denial, and visible/storage/URL/JSON secret safety. It must run Chromium only with traces on failure and no external Payfast request.
 
-Deferred CI jobs `payfast-confirmation-integration` and `payfast-confirmation-e2e` require `ENABLE_DEFERRED_PAYFAST_CONFIRMATION_VALIDATION=true`. They must not be enabled until the architect authorizes the consolidated gate.
+The former CI jobs and their workflow variable have been removed. Historical data remains read-only; no current automated payment path depends on this scaffolding.
 
 Before execution, validate the migration against a clean bootstrap and canonical migration chain, generate Prisma Client, typecheck/build, confirm the reverse-proxy contract, and verify the environment is disposable. Never reset or delete the canonical database or retained volume.

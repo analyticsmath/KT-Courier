@@ -5,7 +5,7 @@ x-shadow-db-url: &container_shadow_database_url postgresql://${POSTGRES_USER:-kt
 
 services:
   db:
-    image: postgres:16-alpine
+    image: ${POSTGRES_IMAGE:-postgres:16-alpine}
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-kt_courier_dev}
