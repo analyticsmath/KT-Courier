@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
   REQUIRED_PROTECTED_AUDIT_TABLES,
   buildAuditReceiptDigest,
   compareProtectedRowAudits,
+  computeDeterministicBoundedTableHashWithQuery,
   evaluatePostgreSqlLeastPrivilege,
   resolveDiscoverableProtectedTables,
   resolveAuditTransactionTimeout,
@@ -10,6 +12,31 @@ import {
 } from "@/scripts/audit-reviewed-production";
 
 describe("protected-row production audit hardening", () => {
+  it("counts rows while hashing the same bounded read instead of issuing a separate count query", async () => {
+    const rows = [{ id: "1", row_json: '{"id":"1"}' }, { id: "2", row_json: '{"id":"2"}' }];
+    const queries: string[] = [];
+    const query = async <T>(sql: string): Promise<T[]> => {
+      queries.push(sql);
+      return rows as T[];
+    };
+
+    const result = await computeDeterministicBoundedTableHashWithQuery(query, "User", true);
+
+    expect(queries).toHaveLength(1);
+    expect(queries[0]).toContain('SELECT "id"::text AS id');
+    expect(queries[0]).not.toMatch(/count\s*\(/i);
+    expect(result).toEqual({
+      count: 2,
+      hash: createHash("sha256").update('{"id":"1"}\n{"id":"2"}').digest("hex"),
+    });
+  });
+
+  it("preserves the empty-table digest when the bounded row read returns no rows", async () => {
+    const result = await computeDeterministicBoundedTableHashWithQuery(async <T>() => [] as T[], "User", true);
+
+    expect(result).toEqual({ count: 0, hash: createHash("sha256").update("").digest("hex") });
+  });
+
   it("keeps the default transaction timeout and accepts bounded longer scans", () => {
     expect(resolveAuditTransactionTimeout()).toBe(180_000);
     expect(resolveAuditTransactionTimeout("600000")).toBe(600_000);

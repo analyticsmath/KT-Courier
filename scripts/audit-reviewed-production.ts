@@ -171,22 +171,15 @@ export function compareProtectedRowAudits(
 
 type SqlQueryFn = <T = Record<string, unknown>>(sql: string, params?: unknown[]) => Promise<T[]>;
 
-async function computeDeterministicBoundedTableHashWithQuery(
+export async function computeDeterministicBoundedTableHashWithQuery(
   query: SqlQueryFn,
   tableName: string,
   hasIdColumn: boolean,
 ): Promise<TableAuditSummary> {
   const quotedTable = `"public"."${tableName.replace(/"/g, "\"\"")}"`;
-  const [{ count }] = await query<{ count: number }>(`SELECT count(*)::int AS count FROM ${quotedTable}`);
-  if (count === 0) {
-    return {
-      count: 0,
-      hash: createHash("sha256").update("").digest("hex"),
-    };
-  }
-
   const hasher = createHash("sha256");
   let firstRow = true;
+  let count = 0;
 
   if (hasIdColumn) {
     let lastId: string | null = null;
@@ -202,6 +195,7 @@ async function computeDeterministicBoundedTableHashWithQuery(
               [lastId, AUDIT_CHUNK_SIZE],
             );
       if (batch.length === 0) break;
+      count += batch.length;
       for (const row of batch) {
         if (!firstRow) hasher.update("\n");
         hasher.update(row.row_json, "utf8");
@@ -218,6 +212,7 @@ async function computeDeterministicBoundedTableHashWithQuery(
         [AUDIT_CHUNK_SIZE, offset],
       );
       if (batch.length === 0) break;
+      count += batch.length;
       for (const row of batch) {
         if (!firstRow) hasher.update("\n");
         hasher.update(row.row_json, "utf8");
