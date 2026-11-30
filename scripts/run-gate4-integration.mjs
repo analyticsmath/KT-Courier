@@ -2,7 +2,8 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
-import { validateSafePostgresEnv, checkDatabaseTcpConnection } from "./safe-postgres-runner.mjs";
+import { createHash } from "node:crypto";
+import { validateSafePostgresEnv, checkDatabaseTcpConnection, vitestJsonReporterArgs } from "./safe-postgres-runner.mjs";
 import { runGate4DatabaseContractCensusStage, runGate4FixtureBootstrapStage, fixtureRegistrations } from "./gate4-fixture-bootstrap.mjs";
 
 export const gate4Suites = [
@@ -19,14 +20,30 @@ export const gate4Suites = [
   "tests/integration/gate4/final-invariant-scan.integration.test.ts",
 ];
 
-export function buildGate4VitestArgs(suitePath, configPath = "vitest.gate4.config.ts") {
-  return [
+export function gate4VitestReportPath(reportBasePath, suitePath) {
+  if (typeof reportBasePath !== "string" || !reportBasePath.endsWith(".json")) {
+    throw new Error("Gate 4 report base must be a JSON path under output/production-closure.");
+  }
+  const reportRoot = path.resolve("output/production-closure");
+  const basePath = path.resolve(reportBasePath);
+  const relativeBasePath = path.relative(reportRoot, basePath);
+  if (!relativeBasePath || relativeBasePath.startsWith("..") || path.isAbsolute(relativeBasePath)) {
+    throw new Error("Gate 4 report base must be under output/production-closure.");
+  }
+  return path.join(path.dirname(basePath), `${path.basename(basePath, ".json")}-${path.basename(suitePath, ".ts")}.json`);
+}
+
+export function buildGate4VitestArgs(suitePath, configPath = "vitest.gate4.config.ts", reportBasePath = process.env.KT_VITEST_JSON_REPORT_PATH) {
+  const args = [
     path.join("node_modules", "vitest", "vitest.mjs"),
     "run",
     "--config",
     configPath,
     suitePath,
   ];
+  if (!reportBasePath) return args;
+  const reportPath = gate4VitestReportPath(reportBasePath, suitePath);
+  return [...args, ...vitestJsonReporterArgs({ KT_VITEST_JSON_REPORT_PATH: reportPath })];
 }
 
 export function classifyGate4Failure(code, outputText = "") {
@@ -267,6 +284,38 @@ async function main() {
   console.log(`Final invariant scan: ${overallExitCode === 0 ? "PASSED" : "FAILED"}`);
   console.log(`GATE 4 INTEGRATION SUITE FINAL RESULT: ${overallExitCode === 0 ? "PASSED" : "FAILED"}`);
   console.log("=========================================================================");
+
+  const reportBasePath = process.env.KT_VITEST_JSON_REPORT_PATH;
+  if (reportBasePath) {
+    const reportRoot = path.resolve("output/production-closure");
+    const absoluteBasePath = path.resolve(reportBasePath);
+    const relativeBasePath = path.relative(reportRoot, absoluteBasePath);
+    if (!relativeBasePath || relativeBasePath.startsWith("..") || path.isAbsolute(relativeBasePath) || !absoluteBasePath.endsWith(".json")) {
+      throw new Error("Gate 4 report index must be a JSON path under output/production-closure.");
+    }
+    const suites = gate4Suites.map((suite) => {
+      const reportPath = gate4VitestReportPath(reportBasePath, suite);
+      const reportExists = fs.existsSync(reportPath);
+      const reportSha256 = reportExists ? createHash("sha256").update(fs.readFileSync(reportPath)).digest("hex") : null;
+      return {
+        suite,
+        status: results.find((result) => result.suite === suite)?.status ?? "NOT_RUN",
+        reportPath: path.relative(process.cwd(), reportPath).replaceAll("\\", "/"),
+        reportSha256,
+      };
+    });
+    fs.mkdirSync(path.dirname(absoluteBasePath), { recursive: true });
+    fs.writeFileSync(absoluteBasePath, JSON.stringify({
+      schemaVersion: 1,
+      type: "GATE4_VITEST_REPORT_INDEX",
+      expectedSuites: gate4Suites,
+      suites,
+    }, null, 2));
+    if (suites.some((suite) => suite.status !== "PASSED" || !suite.reportSha256)) {
+      overallExitCode = 1;
+      console.error("Gate 4 per-suite Vitest evidence is incomplete.");
+    }
+  }
 
   process.exit(overallExitCode);
 }

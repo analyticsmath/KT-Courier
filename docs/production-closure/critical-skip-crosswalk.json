@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "repository": "analyticsmath/KT-Courier",
+  "branch": "main",
+  "browserEvidence": {
+    "workflow": "CI",
+    "job": "e2e-chromium",
+    "receiptFile": "ci-browser-e2e-chromium.json",
+    "stage": "e2eChromium",
+    "inventorySource": "REQUIRED_CI_BROWSER_SELECTIONS.e2eChromium.criticalTestInventory"
+  },
+  "releaseCriticalTests": [
+    { "file": "tests/e2e/keyboard-navigation.spec.ts", "kind": "playwright", "stage": "e2eChromium" },
+    { "file": "tests/e2e/marketplace-checkout-guest.spec.ts", "kind": "playwright", "stage": "e2eChromium" },
+    { "file": "tests/e2e/mobile-viewport.spec.ts", "kind": "playwright", "stage": "e2eChromium" },
+    { "file": "tests/integration/catalog-postgres-real.integration.test.ts", "kind": "vitest", "command": "test:integration:catalog" },
+    { "file": "tests/integration/dashboard-addresses.integration.test.ts", "kind": "vitest", "command": "test:integration:closure" },
+    { "file": "tests/integration/email-delivery-recovery.integration.test.ts", "kind": "vitest", "command": "test:integration:closure" },
+    { "file": "tests/integration/gate4/admin-audit-atomicity.integration.test.ts", "kind": "vitest", "command": "docker:gate4" },
+    { "file": "tests/integration/gate4/checkout-and-inventory-concurrency.integration.test.ts", "kind": "vitest", "command": "docker:gate4" },
+    { "file": "tests/integration/gate4/earnings-settlement-withdrawal.integration.test.ts", "kind": "vitest", "command": "docker:gate4" },
+    { "file": "tests/integration/gate4/final-invariant-scan.integration.test.ts", "kind": "vitest", "command": "docker:gate4" },
+    { "file": "tests/integration/gate4/fulfilment-concurrency.integration.test.ts", "kind": "vitest", "command": "docker:gate4" },
+    { "file": "tests/integration/gate4/identity-and-tenant.integration.test.ts", "kind": "vitest", "command": "docker:gate4" },
+    { "file": "tests/integration/gate4/ledger-conservation.integration.test.ts", "kind": "vitest", "command": "docker:gate4" },
+    { "file": "tests/integration/gate4/outbox-concurrency.integration.test.ts", "kind": "vitest", "command": "docker:gate4" },
+    { "file": "tests/integration/gate4/payment-webhook-idempotency.integration.test.ts", "kind": "vitest", "command": "docker:gate4" },
+    { "file": "tests/integration/gate4/refund-concurrency.integration.test.ts", "kind": "vitest", "command": "docker:gate4" },
+    { "file": "tests/integration/gate4/transaction-retry.integration.test.ts", "kind": "vitest", "command": "docker:gate4" },
+    { "file": "tests/integration/marketplace-checkout-postgres-real.integration.test.ts", "kind": "vitest", "command": "test:integration:marketplace-checkout" },
+    { "file": "tests/integration/parcel-wallet-split-retry-postgres.integration.test.ts", "kind": "vitest", "command": "test:integration:closure" },
+    { "file": "tests/integration/paystack-webhook-concurrency.integration.test.ts", "kind": "vitest", "command": "test:integration:closure" },
+    { "file": "tests/integration/reviewed-client-initialization.integration.test.ts", "kind": "vitest", "command": "test:integration:closure" },
+    { "file": "tests/integration/store-order-postgres-real.integration.test.ts", "kind": "vitest", "command": "test:integration:store-orders" },
+    { "file": "tests/integration/storefront-postgres-real.integration.test.ts", "kind": "vitest", "command": "test:integration:storefront" }
+  ],
+  "supportingHelpers": [
+    {
+      "file": "tests/integration/catalog-integration-guard.ts",
+      "kind": "vitest-supporting-guard",
+      "command": "test:integration:catalog",
+      "requiredCallers": [
+        "tests/integration/catalog-import.integration.test.ts",
+        "tests/integration/catalog-inventory.integration.test.ts",
+        "tests/integration/catalog-invariants.integration.test.ts",
+        "tests/integration/catalog-media.integration.test.ts",
+        "tests/integration/catalog-moderation.integration.test.ts",
+        "tests/integration/catalog-price.integration.test.ts",
+        "tests/integration/catalog-product.integration.test.ts",
+        "tests/integration/catalog-taxonomy.integration.test.ts"
+      ]
+    }
+  ],
+  "scopeRules": [
+    {
+      "pattern": "promoter|subscription|advertising",
+      "classification": "DEFERRED_OPTIONAL_INACTIVE",
+      "disposition": "NOT_APPLICABLE_APPROVED_SCOPE",
+      "authority": "User release instruction dated 2026-11-30, section 9: keep optional advertising, promoter, and subscription features excluded unless separately authorized."
+    },
+    {
+      "pattern": "payfast",
+      "classification": "LEGACY_COMPATIBILITY",
+      "disposition": "NOT_APPLICABLE_APPROVED_SCOPE",
+      "authority": "User release instruction dated 2026-11-30, section 1: PayFast is retired; no positive-path CI dependency."
+    },
+    {
+      "pattern": "tests/phase26/",
+      "classification": "DEFERRED_OPTIONAL_INACTIVE",
+      "disposition": "BLOCKED_EXTERNAL_AUTHORIZATION",
+      "authority": "Source-locked optional recruitment per OPTIONAL_RECRUITMENT_EXCLUSION.md; independent product-owner acceptance is not recorded."
+    },
+    {
+      "pattern": "home-cinematic-regression",
+      "classification": "DEFERRED_OPTIONAL_INACTIVE",
+      "disposition": "BLOCKED_EXTERNAL_AUTHORIZATION",
+      "authority": "No independent visual-scope exclusion decision is recorded for this marked file."
+    }
+  ]
+}

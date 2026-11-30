@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { sanitize } from "./docker-common.mjs";
 import { certificationEnvironmentProfile, certificationTestCounts, exactCertificationSource, hasFlakyCriticalTests, hasSkippedCriticalTests, verifyCertificationHead } from "./certification-output.mjs";
@@ -24,6 +25,13 @@ child.on("close", (code, signal) => {
   const skipped = hasSkippedCriticalTests(plain);
   const flaky = hasFlakyCriticalTests(plain);
   const counts = certificationTestCounts(plain);
+  const vitestJsonReportPath = process.env.KT_VITEST_JSON_REPORT_PATH || null;
+  const vitestJsonReportAbsolutePath = vitestJsonReportPath ? path.resolve(vitestJsonReportPath) : null;
+  const vitestJsonReportRoot = path.resolve("output", "production-closure");
+  const vitestJsonReportRelativePath = vitestJsonReportAbsolutePath ? path.relative(vitestJsonReportRoot, vitestJsonReportAbsolutePath) : null;
+  const vitestJsonReportSha256 = vitestJsonReportAbsolutePath && vitestJsonReportRelativePath && !vitestJsonReportRelativePath.startsWith("..") && !path.isAbsolute(vitestJsonReportRelativePath) && existsSync(vitestJsonReportAbsolutePath)
+    ? createHash("sha256").update(readFileSync(vitestJsonReportAbsolutePath)).digest("hex")
+    : null;
   mkdirSync("output/production-closure", { recursive: true });
   const ended = Date.now();
   const endedAt = new Date(ended).toISOString();
@@ -44,6 +52,8 @@ child.on("close", (code, signal) => {
     fullCommand,
     commitSha,
     sourceTreeSha,
+    workflowRunId: /^\d+$/.test(process.env.GITHUB_RUN_ID ?? "") ? Number(process.env.GITHUB_RUN_ID) : null,
+    workflowRunAttempt: /^\d+$/.test(process.env.GITHUB_RUN_ATTEMPT ?? "") ? Number(process.env.GITHUB_RUN_ATTEMPT) : null,
     sourceBinding: exactSource ? "EXACT_COMMIT" : "UNCOMMITTED_OR_CHANGED_SOURCE",
     initialWorkingTreeClean,
     endingWorkingTreeClean: endingStatus.status === 0 && !endingStatus.stdout.trim(),
@@ -55,6 +65,8 @@ child.on("close", (code, signal) => {
     skippedCriticalTestsDetected: skipped,
     flakyCriticalTestsDetected: flaky,
     environment: certificationEnvironmentProfile(process.env, command),
+    vitestJsonReportPath,
+    vitestJsonReportSha256,
     stdoutPath,
     status,
   };

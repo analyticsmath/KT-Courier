@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, mkdirSync } from "node:fs";
 import { assertSuccess, findAvailableLoopbackPort, runCompose, runDocker, safeError, safeLog, waitForServiceHealth } from "./docker-common.mjs";
+import { vitestJsonReporterArgs } from "./safe-postgres-runner.mjs";
 const projectName = `kt-couriers-closure-${Date.now()}-${process.pid}`;
 const port = await findAvailableLoopbackPort();
 const env = { ...process.env, NODE_ENV: "test", KT_RUNTIME_ENV: "e2e", KT_ALLOW_ISOLATED_POSTGRES_TESTS: "1", KT_NETWORK_DISABLED: "true", EMAIL_PROVIDER: "console", PAYSTACK_ACTIVE: "false", POSTGRES_DB: "kt_launch_test", POSTGRES_USER: "kt_closure_test", POSTGRES_PASSWORD: "disposable_closure_only", POSTGRES_PORT: String(port), DATABASE_URL: `postgresql://kt_closure_test:disposable_closure_only@127.0.0.1:${port}/kt_launch_test?schema=public`, SHADOW_DATABASE_URL: `postgresql://kt_closure_test:disposable_closure_only@127.0.0.1:${port}/kt_launch_test_shadow?schema=public`, KT_DATABASE_CLASSIFICATION: "development" };
@@ -29,6 +30,7 @@ files.push("tests/integration/verified-payment-consumer-concurrency.integration.
 files.push("tests/integration/business-support-denial.integration.test.ts");
 files.push("tests/phase-b/privacy-dsar-retention-postgres.test.ts", "tests/phase-b/privacy-location-security-postgres.test.ts", "tests/phase-b/privacy-policy-final-postgres.test.ts", "tests/phase-b/privacy-marketing-cookie-preferences-postgres.test.ts");
 files.push("tests/integration/catalog-product-import.integration.test.ts");
+files.push("tests/integration/reviewed-client-initialization.integration.test.ts");
 files.push("tests/integration/ordinary-referral-queue.integration.test.ts");
 files.push("tests/integration/report-cancellation-postgres.integration.test.ts");
 files.push("tests/integration/promotion-expiry-postgres.integration.test.ts");
@@ -62,10 +64,13 @@ try {
   if (await waitForServiceHealth("db", { projectName, env, timeoutMs: 120000 }) !== "healthy") throw new Error("Disposable database unhealthy.");
   assertSuccess(runCompose(["run", "--build", "--rm", "migrate"], { projectName, env }), "Disposable migrations");
   mkdirSync("output/production-closure", { recursive: true });
-  const report = "output/production-closure/postgres.json";
-  const result = spawnSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run", "--config", "vitest.integration.config.ts", ...selectedFiles, "--reporter=default", "--reporter=json", `--outputFile.json=${report}`], { env, stdio: "inherit", shell: false });
+  const reportEnv = {
+    ...env,
+    KT_VITEST_JSON_REPORT_PATH: env.KT_VITEST_JSON_REPORT_PATH || "output/production-closure/postgres.json",
+  };
+  const result = spawnSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run", "--config", "vitest.integration.config.ts", ...selectedFiles, ...vitestJsonReporterArgs(reportEnv)], { env, stdio: "inherit", shell: false });
   if (result.status !== 0) throw new Error("Closure PostgreSQL tests failed.");
-  const summary = JSON.parse(readFileSync(report, "utf8"));
+  const summary = JSON.parse(readFileSync(reportEnv.KT_VITEST_JSON_REPORT_PATH, "utf8"));
   if (!summary.numTotalTests || summary.numPendingTests || summary.numTodoTests || summary.testResults.some((suite) => suite.assertionResults.some((test) => ["pending", "todo", "skipped", "disabled"].includes(test.status)))) throw new Error("Release-critical tests were skipped or not discovered.");
   safeLog(`Closure PostgreSQL proof: ${summary.numPassedTests} passed; zero skipped.`);
 } catch (error) { failed = true; safeError(error instanceof Error ? error.message : "Closure integration failed."); }

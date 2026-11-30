@@ -5,6 +5,7 @@ export interface ConsoleMonitor {
   consoleErrors: string[];
   hydrationErrors: string[];
   http500s: string[];
+  failedRequests: string[];
   assertClean: () => void;
 }
 
@@ -13,6 +14,7 @@ export function attachConsoleMonitor(page: Page): ConsoleMonitor {
   const consoleErrors: string[] = [];
   const hydrationErrors: string[] = [];
   const http500s: string[] = [];
+  const failedRequests: string[] = [];
 
   page.on("pageerror", (err) => {
     pageErrors.push(err);
@@ -35,14 +37,24 @@ export function attachConsoleMonitor(page: Page): ConsoleMonitor {
     }
   });
 
+  page.on("requestfailed", (request) => {
+    const url = new URL(request.url());
+    const failure = request.failure()?.errorText ?? "unknown failure";
+    failedRequests.push(`${request.method()} ${url.origin}${url.pathname} (${failure})`);
+  });
+
   return {
     pageErrors,
     consoleErrors,
     hydrationErrors,
     http500s,
+    failedRequests,
     assertClean() {
       expect(pageErrors, "Uncaught page errors").toEqual([]);
-      expect(consoleErrors, "Unexpected console errors").toEqual([]);
+      expect(
+        consoleErrors,
+        `Unexpected console errors; failed requests: ${failedRequests.join("; ") || "none"}`,
+      ).toEqual([]);
       expect(hydrationErrors, "React hydration errors").toEqual([]);
       expect(http500s, "Unexpected HTTP 500 responses").toEqual([]);
     },

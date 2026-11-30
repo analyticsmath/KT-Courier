@@ -13,8 +13,10 @@ import {
   REQUIRED_CI_STOREFRONT_INTEGRATION,
 } from "./e2e-runner-policy.mjs";
 import {
+  validateReviewedBrowserInventory,
   validateCiBrowserPreflight,
   validateCiBrowserStageReceipt,
+  validatePostgres16PaymentFoundationReceipt,
   validatePostgres18CiStageReceipt,
   validateCiStorefrontIntegrationReceipt,
 } from "./verify-ci-stage-receipt.mjs";
@@ -152,6 +154,12 @@ test("all fourteen supported formerly deferred CI jobs are unconditional without
     "storefront-accessibility",
   ];
   assert.equal(Object.keys(ciWorkflow.jobs).length, 24);
+  for (const [name, job] of Object.entries(ciWorkflow.jobs)) {
+    assert.equal("if" in job, false, name + " must not hide behind a job condition");
+    assert.equal("needs" in job, false, name + " must not be skipped by a failed dependency");
+    assert.equal("continue-on-error" in job, false, name + " must fail the workflow on errors");
+    assert.equal(job.steps.some((step) => "continue-on-error" in step), false, name + " steps must not suppress errors");
+  }
   for (const name of unconditionalJobs) {
     assert.ok(ciWorkflow.jobs[name], "missing active CI job " + name);
     assert.equal("if" in ciWorkflow.jobs[name], false, name + " must be unconditional");
@@ -160,6 +168,22 @@ test("all fourteen supported formerly deferred CI jobs are unconditional without
   assert.doesNotMatch(ciSource, /ENABLE_DEFERRED_PAYFAST_/);
   const checkoutCount = Object.values(ciWorkflow.jobs).flatMap((job) => job.steps.filter((step) => step.uses === "actions/checkout@v4")).length;
   assert.equal(checkoutCount, 24);
+});
+
+test("critical closure tests run on disposable PostgreSQL and emit unique execution inventory reports", () => {
+  const closureSource = readFileSync(new URL("./disposable-closure-tests.mjs", import.meta.url), "utf8");
+  assert.match(closureSource, /tests\/integration\/reviewed-client-initialization\.integration\.test\.ts/);
+  assert.match(closureSource, /KT_VITEST_JSON_REPORT_PATH/);
+
+  const postgresMatrix = workflow.jobs.postgres;
+  assert.ok(postgresMatrix.strategy.matrix.command.includes("test:integration:closure"));
+  assert.ok(postgresMatrix.strategy.matrix.command.includes("docker:gate4"));
+  const matrixCommand = postgresMatrix.steps.find((step) => step.run === "node scripts/certification-command.mjs ${{ matrix.command }}");
+  assert.match(matrixCommand?.env?.KT_VITEST_JSON_REPORT_PATH, /critical-postgres-\$\{\{ strategy\.job-index \}\}\.json/);
+
+  const gate4Runner = readFileSync(new URL("./run-gate4-integration.mjs", import.meta.url), "utf8");
+  assert.match(gate4Runner, /GATE4_VITEST_REPORT_INDEX/);
+  assert.match(gate4Runner, /reportSha256/);
 });
 
 test("required browser jobs use explicit file/project selections, preflight discovery and unique strict receipts", () => {
@@ -241,6 +265,38 @@ test("discovery verifies exact browser files, projects, titles and full multi-pr
   }
 });
 
+test("critical guest, mobile and keyboard browser cases remain in the reviewed full-suite inventory", () => {
+  const selection = REQUIRED_CI_BROWSER_SELECTIONS.e2eChromium;
+  const inventory = [];
+  for (const critical of selection.criticalTestInventory) {
+    for (const title of critical.expectedTitles) {
+      inventory.push({ file: critical.file, project: critical.project, title });
+    }
+  }
+
+  const additionalFiles = Array.from({ length: selection.expectedFiles - selection.criticalTestInventory.length }, (_, index) => `additional-${index + 1}.spec.ts`);
+  for (let index = 0; inventory.length < selection.expectedTests; index += 1) {
+    inventory.push({
+      file: additionalFiles[index % additionalFiles.length],
+      project: selection.projects[index % selection.projects.length],
+      title: `Reviewed unrelated browser case ${index + 1}`,
+    });
+  }
+
+  assert.equal(inventory.length, selection.expectedTests);
+  assert.equal(validateReviewedBrowserInventory(selection, inventory).files.length, selection.expectedFiles);
+
+  const missingGuestCase = structuredClone(inventory);
+  const guestCaseIndex = missingGuestCase.findIndex((item) => item.file === "marketplace-checkout-guest.spec.ts");
+  missingGuestCase[guestCaseIndex].title = "unreviewed guest checkout case";
+  assert.throws(() => validateReviewedBrowserInventory(selection, missingGuestCase), /Critical browser file\/project\/title inventory changed/);
+
+  const wrongKeyboardProject = structuredClone(inventory);
+  const keyboardCase = wrongKeyboardProject.find((item) => item.file === "keyboard-navigation.spec.ts");
+  keyboardCase.project = "unreviewed-project";
+  assert.throws(() => validateReviewedBrowserInventory(selection, wrongKeyboardProject), /wrong Playwright projects/);
+});
+
 test("wrong-project or misspelled browser selection fails at preflight before container setup", () => {
   const outputRoot = path.join(repositoryRoot, "output", "production-closure");
   mkdirSync(outputRoot, { recursive: true });
@@ -280,6 +336,8 @@ test("strict CI receipt verification rejects missing, narrowed, skipped, flaky, 
     arguments: ciBrowserCertificationArgs(selection),
     commitSha: sha,
     sourceTreeSha: tree,
+    workflowRunId: 46358179798,
+    workflowRunAttempt: 2,
     sourceBinding: "EXACT_COMMIT",
     initialWorkingTreeClean: true,
     endingWorkingTreeClean: true,
@@ -313,8 +371,13 @@ test("strict CI receipt verification rejects missing, narrowed, skipped, flaky, 
     stage: key,
     commitSha: sha,
     sourceTreeSha: tree,
+    workflowRunId: receipt.workflowRunId,
+    workflowRunAttempt: receipt.workflowRunAttempt,
     discoveredTests: selection.expectedTests,
     discoveredFiles: ["payment-foundation-admin.spec.ts"],
+    discoveredProjects: ["chromium"],
+    discoveredTitles: [...selection.expectedTitles].sort(),
+    testInventory: selection.expectedTitles.map((title) => ({ file: "payment-foundation-admin.spec.ts", project: "chromium", title })),
     status: "PASS",
   };
   assert.equal(validateCiBrowserStageReceipt(key, receipt, sha, tree, runtime, harness, preflight).selection, selection);
@@ -336,6 +399,21 @@ test("strict CI receipt verification rejects missing, narrowed, skipped, flaky, 
   rejects((r) => { r.process.exitCode = 1; r.status = "FAIL"; }, /process.*failed/i);
   rejects((r, rt) => { rt.command[4] = "--project=keyboard"; }, /runtime receipt/i);
   rejects((r, rt, h, setPreflight) => { setPreflight(null); }, /discovery receipt/i);
+  rejects((r, rt, h, setPreflight) => {
+    const changed = structuredClone(preflight);
+    changed.workflowRunAttempt -= 1;
+    setPreflight(changed);
+  }, /another workflow run or attempt/i);
+  rejects((r, rt, h, setPreflight) => {
+    const changed = structuredClone(preflight);
+    changed.testInventory[0].title = "unreviewed payment admin case";
+    setPreflight(changed);
+  }, /missing, duplicated, or unexpected test titles/i);
+  rejects((r, rt, h, setPreflight) => {
+    const changed = structuredClone(preflight);
+    changed.discoveredTitles[0] = "unreviewed payment admin case";
+    setPreflight(changed);
+  }, /summary does not match its exact test inventory/i);
   assert.throws(() => validateCiBrowserPreflight(key, { errors: [], suites: [] }, sha, tree, []), /missing or invalid/i);
 });
 
@@ -397,16 +475,30 @@ test("storefront integration stays on a strict disposable PostgreSQL service and
 
 test("PostgreSQL 18 payment and storefront evidence runs inside the existing 24-job CI inventory", () => {
   const paymentJob = ciWorkflow.jobs["payment-foundation-integration"];
-  assert.equal(paymentJob.env.POSTGRES_IMAGE, "postgres:18-alpine");
-  assert.equal(paymentJob.env.KT_EXPECTED_POSTGRES_MAJOR, "18");
-  assert.equal(paymentJob.env.KT_PG18_COMPATIBILITY_APPROVED, "true");
-  assert.equal(paymentJob.env.KT_VITEST_JSON_REPORT_PATH, "output/production-closure/pg18-payment-foundation-vitest.json");
-  assert.ok(paymentJob.steps.some((step) => step.run === "node scripts/certification-command.mjs test:integration:payment-foundation"));
-  assert.ok(paymentJob.steps.some((step) => step.run === "node scripts/verify-ci-stage-receipt.mjs postgres18PaymentFoundation"));
+  const paymentBaseline = paymentJob.steps.find((step) => step.name === "Disposable PostgreSQL 16 payment foundation baseline");
+  const paymentBaselineVerify = paymentJob.steps.findIndex((step) => step.run === "node scripts/verify-ci-stage-receipt.mjs postgres16PaymentFoundation");
+  const paymentBaselineArtifact = paymentJob.steps.findIndex((step) => step.with?.name === "ci-postgres16-payment-foundation-receipt");
+  const paymentPg18 = paymentJob.steps.find((step) => step.name === "Disposable PostgreSQL 18 payment compatibility suite");
+  const paymentPg18Verify = paymentJob.steps.findIndex((step) => step.run === "node scripts/verify-ci-stage-receipt.mjs postgres18PaymentFoundation");
+  assert.equal(paymentBaseline?.env.POSTGRES_IMAGE, "postgres:16-alpine");
+  assert.equal(paymentBaseline?.env.POSTGRES_DATA_VOLUME_TARGET, "/var/lib/postgresql/data");
+  assert.equal(paymentBaseline?.env.KT_EXPECTED_POSTGRES_MAJOR, "16");
+  assert.equal(paymentBaseline?.env.KT_VITEST_JSON_REPORT_PATH, "output/production-closure/pg16-payment-foundation-vitest.json");
+  assert.ok(paymentBaseline?.run === "node scripts/certification-command.mjs test:integration:payment-foundation");
+  assert.ok(paymentBaselineVerify > 0 && paymentBaselineVerify < paymentBaselineArtifact);
+  assert.ok(paymentBaselineArtifact < paymentJob.steps.findIndex((step) => step === paymentPg18));
+  assert.equal(paymentPg18?.env.POSTGRES_IMAGE, "postgres:18-alpine");
+  assert.equal(paymentPg18?.env.POSTGRES_DATA_VOLUME_TARGET, "/var/lib/postgresql");
+  assert.equal(paymentPg18?.env.KT_EXPECTED_POSTGRES_MAJOR, "18");
+  assert.equal(paymentPg18?.env.KT_PG18_COMPATIBILITY_APPROVED, "true");
+  assert.equal(paymentPg18?.env.KT_VITEST_JSON_REPORT_PATH, "output/production-closure/pg18-payment-foundation-vitest.json");
+  assert.equal(paymentPg18?.run, "node scripts/certification-command.mjs test:integration:payment-foundation");
+  assert.ok(paymentPg18Verify > paymentJob.steps.findIndex((step) => step === paymentPg18));
   assert.ok(paymentJob.steps.some((step) => step.uses === "actions/upload-artifact@v4" && String(step.with?.path).includes("pg18-payment-foundation-compatibility.json")));
 
   const compose = readFileSync(new URL("../compose.yml", import.meta.url), "utf8");
   assert.match(compose, /image: \$\{POSTGRES_IMAGE:-postgres:16-alpine\}/);
+  assert.match(compose, /kt_couriers_postgres_baselined_clean:\$\{POSTGRES_DATA_VOLUME_TARGET:-\/var\/lib\/postgresql\/data\}/);
 
   const storefrontJob = ciWorkflow.jobs["storefront-integration"];
   assert.equal(storefrontJob.services.postgres.image, "postgres:16-alpine");
@@ -425,11 +517,47 @@ test("PostgreSQL 18 payment and storefront evidence runs inside the existing 24-
 
   const sha = "1".repeat(40);
   const tree = "2".repeat(40);
+  const paymentPg16Stage = POSTGRES18_COMPATIBILITY_STAGES.paymentFoundation;
+  const paymentPg16Report = {
+    numTotalTests: paymentPg16Stage.expectedTests,
+    numPassedTests: paymentPg16Stage.expectedTests,
+    numFailedTests: 0,
+    numPendingTests: 0,
+    numTodoTests: 0,
+    testResults: paymentPg16Stage.expectedFiles.map((file, index) => ({
+      name: "D:/isolated/tests/integration/" + file,
+      status: "passed",
+      assertionResults: Array.from({ length: index < 3 ? 2 : 1 }, (_, caseIndex) => ({ fullName: "Payment baseline invariant " + index + "/" + caseIndex, status: "passed" })),
+    })),
+  };
+  const paymentPg16Receipt = {
+    command: "test:integration:payment-foundation",
+    arguments: [],
+    commitSha: sha,
+    sourceTreeSha: tree,
+    sourceBinding: "EXACT_COMMIT",
+    initialWorkingTreeClean: true,
+    endingWorkingTreeClean: true,
+    process: { exitCode: 0 },
+    testsExpected: 7,
+    testsExecuted: 7,
+    testsPassed: 7,
+    testsFailed: 0,
+    testsSkipped: 0,
+    testsFlaky: 0,
+    executions: [{ runner: "vitest", testFiles: { passed: 4, expected: 4 } }],
+    environment: { runtimeEnvironment: "e2e", networkDisabled: true, databaseHostClass: "loopback" },
+    status: "PASS",
+  };
+  assert.equal(validatePostgres16PaymentFoundationReceipt(paymentPg16Receipt, paymentPg16Report, "POSTGRES_SERVER_VERSION_NUM=160007", sha, tree).postgresServerVersionNum, 160007);
+  assert.throws(() => validatePostgres16PaymentFoundationReceipt(paymentPg16Receipt, paymentPg16Report, "POSTGRES_SERVER_VERSION_NUM=180007", sha, tree), /PostgreSQL 16/i);
+
   const expectations = [
     ["postgres18PaymentFoundation", "paymentFoundation", "test:integration:payment-foundation", 7, 4],
     ["postgres18Storefront", "storefront", "test:integration:storefront", 37, 11],
   ];
   for (const [stageName, compatibilityStage, command, tests, files] of expectations) {
+    const stageConfig = POSTGRES18_COMPATIBILITY_STAGES[compatibilityStage];
     const commandReceipt = {
       command,
       arguments: [],
@@ -467,7 +595,18 @@ test("PostgreSQL 18 payment and storefront evidence runs inside the existing 24-
         prismaClientVersion: "5.22.0",
         prismaEngineVersion: "test-engine",
       },
-      testSummary: { testsExpected: tests, testsPassed: tests, testsFailed: 0, testsSkipped: 0, files: Array(files).fill("test.integration.test.ts"), inventory: Array(tests).fill({ status: "passed" }) },
+      testSummary: {
+        testsExpected: tests,
+        testsPassed: tests,
+        testsFailed: 0,
+        testsSkipped: 0,
+        files: stageConfig.expectedFiles,
+        inventory: Array.from({ length: tests }, (_, index) => ({
+          file: stageConfig.expectedFiles[index % stageConfig.expectedFiles.length],
+          title: `PG18 invariant ${index + 1}`,
+          status: "passed",
+        })),
+      },
     };
     assert.ok(validatePostgres18CiStageReceipt(stageName, commandReceipt, compatibilityReceipt, sha, tree));
     const wrongMajor = structuredClone(compatibilityReceipt);
@@ -476,10 +615,28 @@ test("PostgreSQL 18 payment and storefront evidence runs inside the existing 24-
     const skipped = structuredClone(commandReceipt);
     skipped.testsSkipped = 1;
     assert.throws(() => validatePostgres18CiStageReceipt(stageName, skipped, compatibilityReceipt, sha, tree), /skipped/i);
+    const alteredFiles = structuredClone(compatibilityReceipt);
+    alteredFiles.testSummary.files[0] = "unexpected.integration.test.ts";
+    assert.throws(() => validatePostgres18CiStageReceipt(stageName, commandReceipt, alteredFiles, sha, tree), /file inventory/i);
+    const unpassedCase = structuredClone(compatibilityReceipt);
+    unpassedCase.testSummary.inventory[0].status = "skipped";
+    assert.throws(() => validatePostgres18CiStageReceipt(stageName, commandReceipt, unpassedCase, sha, tree), /per-test inventory/i);
+    const wrongSource = structuredClone(compatibilityReceipt);
+    wrongSource.sourceTreeSha = "b".repeat(40);
+    assert.throws(() => validatePostgres18CiStageReceipt(stageName, commandReceipt, wrongSource, sha, tree), /another source/i);
+    const dirtyCheckout = structuredClone(compatibilityReceipt);
+    dirtyCheckout.endingWorkingTreeClean = false;
+    assert.throws(() => validatePostgres18CiStageReceipt(stageName, commandReceipt, dirtyCheckout, sha, tree), /dirty checkout/i);
+    assert.throws(() => validatePostgres18CiStageReceipt(stageName, commandReceipt, null, sha, tree), /missing or failed/i);
   }
 });
 
 test("PostgreSQL 18 Vitest receipt pins the active financial and storefront file inventories", () => {
+  const editorialIntegration = readFileSync(new URL("../tests/integration/storefront-editorial-atomicity.integration.test.ts", import.meta.url), "utf8");
+  assert.ok(editorialIntegration.includes('url.pathname === "/kt_launch_test_pg18"'));
+  assert.ok(editorialIntegration.includes('process.env.KT_EXPECTED_POSTGRES_MAJOR === "18"'));
+  assert.ok(editorialIntegration.includes('process.env.KT_PG18_COMPATIBILITY_APPROVED === "true"'));
+
   const buildReport = (stage) => {
     const config = POSTGRES18_COMPATIBILITY_STAGES[stage];
     const testsPerFile = Math.floor(config.expectedTests / config.expectedFiles.length);
@@ -505,6 +662,7 @@ test("PostgreSQL 18 Vitest receipt pins the active financial and storefront file
     assert.equal(summary.testsPassed, config.expectedTests);
     assert.deepEqual(summary.files, config.expectedFiles);
     assert.equal(summary.inventory.length, config.expectedTests);
+    assert.ok(summary.inventory.every((item) => item.status === "passed" && config.expectedFiles.includes(item.file) && item.title));
     for (const change of [
       (report) => { report.numPassedTests -= 1; },
       (report) => { report.numPendingTests = 1; },

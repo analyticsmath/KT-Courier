@@ -7,7 +7,7 @@ import { isRetryableTransactionError, calculateBackoff } from "@/lib/db/transact
 import { registerFaultInjectionHook, triggerFaultInjectionCheckpoint, clearAllFaultInjectionHooks } from "@/lib/db/fault-injection";
 import { assertDisposableGate4Identity } from "../../../scripts/docker-common.mjs";
 import { constructGate4DatabaseUrl } from "../../../scripts/docker-gate4-integration.mjs";
-import { gate4Suites, buildGate4VitestArgs, classifyGate4Failure, runStaticDiscoveryPreflight } from "../../../scripts/run-gate4-integration.mjs";
+import { gate4Suites, buildGate4VitestArgs, gate4VitestReportPath, classifyGate4Failure, runStaticDiscoveryPreflight } from "../../../scripts/run-gate4-integration.mjs";
 
 describe("Gate 4 — Fast Harness Unit Tests (Non-Database)", () => {
   it("sanitizes passwords from database URLs for safe logging", () => {
@@ -190,6 +190,18 @@ describe("Gate 4 — Fast Harness Unit Tests (Non-Database)", () => {
     expect(args).toContain("--config");
     expect(args).toContain("vitest.gate4.config.ts");
     expect(args).toContain(suite);
+  });
+
+  it("writes one hashed-report target per Gate 4 suite and refuses paths outside the evidence root", () => {
+    const basePath = "output/production-closure/critical-postgres-19.json";
+    const reports = gate4Suites.map((suite) => gate4VitestReportPath(basePath, suite));
+    expect(new Set(reports).size).toBe(gate4Suites.length);
+    expect(path.basename(reports[0])).toBe("critical-postgres-19-identity-and-tenant.integration.test.json");
+    expect(() => gate4VitestReportPath("output/other.json", gate4Suites[0])).toThrow(/under output\/production-closure/);
+    const args = buildGate4VitestArgs(gate4Suites[0], "vitest.gate4.config.ts", basePath);
+    expect(args).toContain("--reporter=default");
+    expect(args).toContain("--reporter=json");
+    expect(args).toContain(`--outputFile.json=${reports[0]}`);
   });
 
   it("classifies no-test-files exit output as GATE4_TEST_DISCOVERY_FAILURE", () => {

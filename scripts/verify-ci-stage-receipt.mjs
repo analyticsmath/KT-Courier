@@ -9,6 +9,7 @@ import {
   REQUIRED_CI_BROWSER_SELECTIONS,
   REQUIRED_CI_STOREFRONT_INTEGRATION,
 } from "./e2e-runner-policy.mjs";
+import { POSTGRES18_COMPATIBILITY_STAGES, validateVitestReport } from "./verify-postgres18-compatibility.mjs";
 
 const mode = process.argv[2];
 const stageName = mode === "preflight" ? process.argv[3] : mode;
@@ -62,6 +63,32 @@ function browserInventory(suites, output = []) {
   return output;
 }
 
+export function validateReviewedBrowserInventory(selection, inventory) {
+  requireCondition(Array.isArray(inventory) && inventory.length === selection.expectedTests, "Browser test inventory does not match the reviewed count.");
+  const files = [...new Set(inventory.map((item) => item.file))].sort();
+  const projects = [...new Set(inventory.map((item) => item.project))].sort();
+  const titles = inventory.map((item) => item.title).sort();
+  const expectedFiles = selection.specs.length
+    ? selection.specs.map((spec) => path.basename(spec)).sort()
+    : null;
+
+  requireCondition(files.length === selection.expectedFiles, "Browser inventory file count changed.");
+  requireCondition(!expectedFiles || sameArray(files, expectedFiles), "Browser inventory selected missing or unexpected files.");
+  requireCondition(sameArray(projects, [...selection.projects].sort()), "Browser inventory selected the wrong Playwright projects.");
+  requireCondition(!selection.expectedTitles || sameArray(titles, [...selection.expectedTitles].sort()), "Browser inventory selected missing, duplicated, or unexpected test titles.");
+
+  for (const critical of selection.criticalTestInventory ?? []) {
+    const criticalTitles = inventory
+      .filter((item) => item.file === critical.file && item.project === critical.project)
+      .map((item) => item.title)
+      .sort();
+    requireCondition(critical.expectedTitles.length === critical.expectedTests, `Reviewed critical browser case count is malformed for ${critical.file}.`);
+    requireCondition(sameArray(criticalTitles, [...critical.expectedTitles].sort()), `Critical browser file/project/title inventory changed for ${critical.file} (${critical.project}).`);
+  }
+
+  return { files, projects, titles };
+}
+
 export function validateCiBrowserPreflight(stageName, report, expectedSha, expectedTree, actualArguments) {
   const selection = REQUIRED_CI_BROWSER_SELECTIONS[stageName];
   requireCondition(Boolean(selection), "Unknown required browser discovery stage.");
@@ -70,19 +97,13 @@ export function validateCiBrowserPreflight(stageName, report, expectedSha, expec
   const discoveredTests = discoveredBrowserTests(report);
   const inventory = browserInventory(report.suites).sort((left, right) =>
     (left.file + "\0" + left.project + "\0" + left.title).localeCompare(right.file + "\0" + right.project + "\0" + right.title));
-  const discoveredFiles = [...new Set(inventory.map((item) => item.file))].sort();
-  const discoveredProjects = [...new Set(inventory.map((item) => item.project))].sort();
-  const discoveredTitles = inventory.map((item) => item.title).sort();
-  const expectedFiles = selection.specs.length
-    ? selection.specs.map((spec) => path.basename(spec)).sort()
-    : null;
-  const expectedProjects = [...selection.projects].sort();
+  const reviewedInventory = validateReviewedBrowserInventory(selection, inventory);
+  const discoveredFiles = reviewedInventory.files;
+  const discoveredProjects = reviewedInventory.projects;
+  const discoveredTitles = reviewedInventory.titles;
 
   requireCondition(discoveredTests === selection.expectedTests, "Browser discovery count changed or was zero.");
-  requireCondition(discoveredFiles.length === selection.expectedFiles, "Browser discovery file count changed.");
-  requireCondition(!expectedFiles || sameArray(discoveredFiles, expectedFiles), "Browser discovery selected missing or unexpected files.");
-  requireCondition(sameArray(discoveredProjects, expectedProjects), "Browser discovery selected the wrong Playwright projects.");
-  requireCondition(!selection.expectedTitles || sameArray(discoveredTitles, [...selection.expectedTitles].sort()), "Browser discovery selected missing, duplicated, or unexpected test titles.");
+  requireCondition(inventory.length === discoveredTests, "Browser discovery report and test inventory counts differ.");
   requireCondition(sameArray(actualArguments, [...ciBrowserPlaywrightArgs(selection), "--list", "--reporter=json"]), "Browser discovery did not use the reviewed project/file selection.");
 
   return {
@@ -90,6 +111,8 @@ export function validateCiBrowserPreflight(stageName, report, expectedSha, expec
     stage: stageName,
     commitSha: expectedSha,
     sourceTreeSha: expectedTree,
+    workflowRunId: /^\d+$/.test(process.env.GITHUB_RUN_ID ?? "") ? Number(process.env.GITHUB_RUN_ID) : null,
+    workflowRunAttempt: /^\d+$/.test(process.env.GITHUB_RUN_ATTEMPT ?? "") ? Number(process.env.GITHUB_RUN_ATTEMPT) : null,
     command: [process.execPath, path.join("node_modules", "playwright", "cli.js"), "test", ...actualArguments],
     expectedTests: selection.expectedTests,
     discoveredTests,
@@ -119,7 +142,10 @@ export function validateCiBrowserStageReceipt(stageName, receipt, expectedSha, e
   verifyCounts(receipt, selection.expectedTests, selection.expectedFiles);
   requireCondition(preflightReceipt?.stage === stageName && preflightReceipt?.status === "PASS", "The exact browser discovery receipt is missing or failed.");
   requireCondition(preflightReceipt?.commitSha === expectedSha && preflightReceipt?.sourceTreeSha === expectedTree, "Browser discovery receipt is bound to another source.");
-  requireCondition(preflightReceipt?.discoveredTests === selection.expectedTests && preflightReceipt?.discoveredFiles?.length === selection.expectedFiles, "Executed inventory does not match the reviewed preflight count.");
+  requireCondition(preflightReceipt?.workflowRunId === receipt?.workflowRunId && preflightReceipt?.workflowRunAttempt === receipt?.workflowRunAttempt, "Browser discovery receipt is from another workflow run or attempt.");
+  requireCondition(preflightReceipt?.discoveredTests === selection.expectedTests, "Executed inventory does not match the reviewed preflight count.");
+  const reviewedInventory = validateReviewedBrowserInventory(selection, preflightReceipt?.testInventory);
+  requireCondition(sameArray(preflightReceipt.discoveredFiles, reviewedInventory.files) && sameArray(preflightReceipt.discoveredProjects, reviewedInventory.projects) && sameArray(preflightReceipt.discoveredTitles, reviewedInventory.titles), "Browser discovery summary does not match its exact test inventory.");
   requireCondition(sameArray(receipt.arguments, ciBrowserCertificationArgs(selection)), "Certification wrapper did not execute the reviewed file/project selection.");
   requireCondition(sameArray(runtimeReceipt?.command?.slice(3).map((value) => value.replaceAll("\\", "/")), ciBrowserPlaywrightArgs(selection)), "Playwright runtime receipt does not match the reviewed file/project selection.");
   requireCondition(runtimeReceipt?.commitSha === expectedSha && runtimeReceipt?.sourceTreeSha === expectedTree && runtimeReceipt?.status === "PASS" && runtimeReceipt?.process?.exitCode === 0, "Playwright runtime receipt is missing, failed, or bound to another source.");
@@ -138,6 +164,20 @@ export function validateCiStorefrontIntegrationReceipt(receipt, expectedSha, exp
   const last = receipt.executions?.at(-1);
   requireCondition(last?.runner === "vitest" && last.testFiles?.expected === REQUIRED_CI_STOREFRONT_INTEGRATION.expectedFiles, "Storefront integration test-file receipt is incomplete.");
   return receipt;
+}
+
+export function validatePostgres16PaymentFoundationReceipt(receipt, report, commandLog, expectedSha, expectedTree) {
+  const stage = POSTGRES18_COMPATIBILITY_STAGES.paymentFoundation;
+  verifySource(receipt, expectedSha, expectedTree);
+  requireCondition(receipt.command === "test:integration:payment-foundation", "PostgreSQL 16 receipt targets the wrong integration suite.");
+  requireCondition(sameArray(receipt.arguments, []), "PostgreSQL 16 payment suite received unexpected selection arguments.");
+  verifyCounts(receipt, stage.expectedTests, stage.expectedFiles.length);
+  requireCondition(receipt.environment?.runtimeEnvironment === "e2e" && receipt.environment?.networkDisabled === true && receipt.environment?.databaseHostClass === "loopback", "PostgreSQL 16 payment baseline did not use the isolated offline loopback profile.");
+  requireCondition(receipt.executions?.at(-1)?.runner === "vitest", "PostgreSQL 16 payment baseline omitted its executed test count receipt.");
+  const testSummary = validateVitestReport(stage, report);
+  const serverVersion = commandLog.match(/^POSTGRES_SERVER_VERSION_NUM=(\d+)\s*$/m)?.[1];
+  requireCondition(serverVersion && Math.floor(Number(serverVersion) / 10_000) === 16, "Payment baseline did not execute on PostgreSQL 16.");
+  return { testSummary, postgresServerVersionNum: Number(serverVersion) };
 }
 
 export function validatePostgres18CiStageReceipt(stageName, commandReceipt, compatibilityReceipt, expectedSha, expectedTree) {
@@ -160,7 +200,11 @@ export function validatePostgres18CiStageReceipt(stageName, commandReceipt, comp
   requireCondition(["btree_gist", "pg_trgm", "unaccent"].every((extension) => compatibilityReceipt.database?.extensions?.includes(extension)), "PostgreSQL 18 receipt omits required extension evidence.");
   requireCondition(Number.isInteger(compatibilityReceipt.database?.migrationCount) && compatibilityReceipt.database.migrationCount > 0 && /^[a-f0-9]{64}$/.test(compatibilityReceipt.database?.migrationHistorySha256 ?? ""), "PostgreSQL 18 receipt omits migration history evidence.");
   requireCondition(typeof compatibilityReceipt.database?.prismaClientVersion === "string" && typeof compatibilityReceipt.database?.prismaEngineVersion === "string", "PostgreSQL 18 receipt omits Prisma client and engine versions.");
-  requireCondition(compatibilityReceipt.testSummary?.testsExpected === expectations.tests && compatibilityReceipt.testSummary?.testsPassed === expectations.tests && compatibilityReceipt.testSummary?.testsFailed === 0 && compatibilityReceipt.testSummary?.testsSkipped === 0 && compatibilityReceipt.testSummary?.files?.length === expectations.files && compatibilityReceipt.testSummary?.inventory?.length === expectations.tests, "PostgreSQL 18 executed inventory is incomplete or did not pass.");
+  const expectedFiles = POSTGRES18_COMPATIBILITY_STAGES[expectations.stage].expectedFiles;
+  const testSummary = compatibilityReceipt.testSummary;
+  requireCondition(testSummary?.testsExpected === expectations.tests && testSummary?.testsPassed === expectations.tests && testSummary?.testsFailed === 0 && testSummary?.testsSkipped === 0, "PostgreSQL 18 executed test counts are incomplete or did not pass.");
+  requireCondition(sameArray(testSummary?.files, expectedFiles), "PostgreSQL 18 executed file inventory does not match the reviewed baseline.");
+  requireCondition(testSummary?.inventory?.length === expectations.tests && testSummary.inventory.every((item) => expectedFiles.includes(item.file) && item.status === "passed" && typeof item.title === "string" && item.title.length > 0), "PostgreSQL 18 per-test inventory is incomplete, unexpected, or not fully passed.");
   return { commandReceipt, compatibilityReceipt };
 }
 
@@ -216,6 +260,17 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const destination = path.join(outputRoot, REQUIRED_CI_STOREFRONT_INTEGRATION.receiptFile);
     writeFileSync(destination, JSON.stringify({ ...receipt, verification: "EXACT_SOURCE_STRICT_CI_STAGE" }, null, 2));
     console.log("CI_STAGE_RECEIPT=" + destination);
+  } else if (stageName === "postgres16PaymentFoundation") {
+    const receipt = JSON.parse(readFileSync(path.join(outputRoot, "test-integration-payment-foundation.json"), "utf8"));
+    const reportPath = path.join(outputRoot, "pg16-payment-foundation-vitest.json");
+    requireCondition(existsSync(reportPath), "PostgreSQL 16 payment Vitest inventory is missing.");
+    const logPath = path.resolve(receipt.stdoutPath ?? "");
+    const logRelative = path.relative(outputRoot, logPath);
+    requireCondition(logRelative && !logRelative.startsWith("..") && !path.isAbsolute(logRelative) && existsSync(logPath), "PostgreSQL 16 payment command log is missing or outside the evidence output root.");
+    const evidence = validatePostgres16PaymentFoundationReceipt(receipt, JSON.parse(readFileSync(reportPath, "utf8")), readFileSync(logPath, "utf8"), expectedSha, expectedTree);
+    const destination = path.join(outputRoot, "ci-postgres16-payment-foundation.json");
+    writeFileSync(destination, JSON.stringify({ ...receipt, verification: "EXACT_SOURCE_POSTGRESQL_16_BASELINE", postgresServerVersionNum: evidence.postgresServerVersionNum, testSummary: evidence.testSummary }, null, 2));
+    console.log("CI_STAGE_RECEIPT=" + destination);
   } else if (["postgres18PaymentFoundation", "postgres18Storefront"].includes(stageName)) {
     const outputName = stageName === "postgres18PaymentFoundation" ? "payment-foundation" : "storefront";
     const commandName = stageName === "postgres18PaymentFoundation" ? "test-integration-payment-foundation.json" : "test-integration-storefront.json";
@@ -238,6 +293,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     writeFileSync(destination, JSON.stringify({
       ...receipt,
       stage: stageName,
+      workflowRunId: /^\d+$/.test(process.env.GITHUB_RUN_ID ?? "") ? Number(process.env.GITHUB_RUN_ID) : null,
+      workflowRunAttempt: /^\d+$/.test(process.env.GITHUB_RUN_ATTEMPT ?? "") ? Number(process.env.GITHUB_RUN_ATTEMPT) : null,
       verification: "EXACT_SOURCE_STRICT_CI_STAGE",
       runtimeReceiptPath,
       runtimeReceipt,

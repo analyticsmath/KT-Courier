@@ -310,11 +310,9 @@ jobs:
     runs-on: ubuntu-latest
     env:
       KT_SMOKE_PROJECT_NAME: kt-couriers-payment-ci-${{ github.run_id }}
-      POSTGRES_IMAGE: postgres:18-alpine
-      KT_EXPECTED_POSTGRES_MAJOR: '18'
-      KT_PG18_COMPATIBILITY_APPROVED: 'true'
-      KT_VITEST_JSON_REPORT_PATH: output/production-closure/pg18-payment-foundation-vitest.json
-      KT_PG18_RECEIPT_PATH: output/production-closure/pg18-payment-foundation-compatibility.json
+      KT_RUNTIME_ENV: e2e
+      KT_NETWORK_DISABLED: 'true'
+      EMAIL_PROVIDER: console
     steps:
       - uses: actions/checkout@v4
         with: {ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'}
@@ -323,7 +321,35 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - name: Disposable PostgreSQL payment foundation tests
+      - name: Disposable PostgreSQL 16 payment foundation baseline
+        env:
+          POSTGRES_IMAGE: postgres:16-alpine
+          POSTGRES_DATA_VOLUME_TARGET: /var/lib/postgresql/data
+          KT_EXPECTED_POSTGRES_MAJOR: '16'
+          KT_VITEST_JSON_REPORT_PATH: output/production-closure/pg16-payment-foundation-vitest.json
+        run: node scripts/certification-command.mjs test:integration:payment-foundation
+      - name: Verify exact PostgreSQL 16 payment baseline receipt
+        run: node scripts/verify-ci-stage-receipt.mjs postgres16PaymentFoundation
+      - name: Upload PostgreSQL 16 payment baseline evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-postgres16-payment-foundation-receipt
+          path: |
+            output/production-closure/pg16-payment-foundation-vitest.json
+            output/production-closure/ci-postgres16-payment-foundation.json
+            output/production-closure/command-receipts/*payment-foundation*.json
+            output/production-closure/command-receipts/*payment-foundation*.log
+          if-no-files-found: error
+          retention-days: 30
+      - name: Disposable PostgreSQL 18 payment compatibility suite
+        env:
+          POSTGRES_IMAGE: postgres:18-alpine
+          POSTGRES_DATA_VOLUME_TARGET: /var/lib/postgresql
+          KT_EXPECTED_POSTGRES_MAJOR: '18'
+          KT_PG18_COMPATIBILITY_APPROVED: 'true'
+          KT_VITEST_JSON_REPORT_PATH: output/production-closure/pg18-payment-foundation-vitest.json
+          KT_PG18_RECEIPT_PATH: output/production-closure/pg18-payment-foundation-compatibility.json
         run: node scripts/certification-command.mjs test:integration:payment-foundation
       - name: Verify exact PostgreSQL 18 payment receipt
         run: node scripts/verify-ci-stage-receipt.mjs postgres18PaymentFoundation

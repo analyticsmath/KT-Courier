@@ -1,6 +1,7 @@
 import { expect, test as baseTest } from "@playwright/test";
 import { attachConsoleMonitor } from "./fixtures/console-monitor";
 import { openAccessibleCheckout } from "./fixtures/accessibility-checkout";
+import { installOfflineStorefrontCategoryMediaFixture } from "./fixtures/offline-storefront-category-media";
 
 const isLocalValidationServerAvailable = Boolean(
   process.env.PLAYWRIGHT_BASE_URL || process.env.KT_LOCAL_STOREFRONT_VALIDATION === "true"
@@ -19,6 +20,7 @@ test.describe("Keyboard-Only Execution Journey", () => {
 
   test("keyboard-only journey navigates shop, search, product, cart and checkout contact using Tab, Enter and Space", async ({ page }) => {
     const monitor = attachConsoleMonitor(page);
+    await installOfflineStorefrontCategoryMediaFixture(page);
 
     // 1. Open storefront via keyboard focus
     await page.goto("/shop");

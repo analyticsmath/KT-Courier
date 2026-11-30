@@ -35,7 +35,15 @@ try {
   if (runDocker(["info"]).status !== 0) throw new Error("Docker is unavailable.");
   const started = await startDisposableComposeWithPortRetry({ projectName, buildEnv });
   env = started.env;
-  if (await waitForServiceHealth("db", { projectName, env, timeoutMs: 150_000 }) !== "healthy") throw new Error("Disposable database did not become healthy.");
+  const databaseHealth = await waitForServiceHealth("db", { projectName, env, timeoutMs: 150_000 });
+  if (databaseHealth !== "healthy") {
+    const serviceStatus = compose(["ps", "--all"]);
+    const databaseLogs = compose(["logs", "--no-color", "--tail=80", "db"]);
+    safeError(`Disposable payment database health status: ${databaseHealth}`);
+    if (serviceStatus.stdout || serviceStatus.stderr) safeError(serviceStatus.stdout + serviceStatus.stderr);
+    if (databaseLogs.stdout || databaseLogs.stderr) safeError(databaseLogs.stdout + databaseLogs.stderr);
+    throw new Error("Disposable database did not become healthy.");
+  }
   const versionResult = compose(["exec", "-T", "db", "psql", "-U", env.POSTGRES_USER, "-d", env.POSTGRES_DB, "-Atc", "SELECT current_setting('server_version_num')"]);
   if (versionResult.status !== 0) throw new Error("Disposable payment foundation PostgreSQL version could not be verified.");
   const serverVersionNum = Number(versionResult.stdout.trim());

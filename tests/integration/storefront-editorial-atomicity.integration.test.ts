@@ -10,7 +10,9 @@ describe("canonical editorial transactions on disposable PostgreSQL", () => {
   let author = ""; let reviewer = "";
   beforeAll(async () => {
     const url = new URL(process.env.DATABASE_URL ?? "postgres://localhost/absent");
-    if (process.env.NODE_ENV === "production" || process.env.KT_ALLOW_ISOLATED_POSTGRES_TESTS !== "1" || url.pathname !== "/kt_launch_test" || !["localhost", "127.0.0.1"].includes(url.hostname)) throw new Error("Disposable closure database required.");
+    const approvedPg16Database = url.pathname === "/kt_launch_test";
+    const approvedPg18Database = url.pathname === "/kt_launch_test_pg18" && process.env.KT_EXPECTED_POSTGRES_MAJOR === "18" && process.env.KT_PG18_COMPATIBILITY_APPROVED === "true";
+    if (process.env.NODE_ENV === "production" || process.env.KT_ALLOW_ISOLATED_POSTGRES_TESTS !== "1" || (!approvedPg16Database && !approvedPg18Database) || !["localhost", "127.0.0.1"].includes(url.hostname)) throw new Error("Disposable closure database required.");
     for (const role of ["author", "reviewer"]) {
       const user = await prisma.user.create({ data: { email: `${prefix}-${role}@example.test`, role: "SUPER_ADMIN", status: "ACTIVE" } });
       if (role === "author") author = user.id; else reviewer = user.id;
