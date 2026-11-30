@@ -33,3 +33,19 @@ scope review excludes 22 recruitment placeholders; 19 active critical
 placeholders remain open. The two Phase 26 screening/retention placeholders were
 already marked optional. All 24 Phase 26 placeholders remain visible as
 `EXCLUDED_WITH_SCOPE`, never `PASS`, in `TEST_DEFERRALS.md`.
+
+## Explicit launch-scope authorization
+
+The user expressly authorized the following release-scope decision in the KT
+Couriers conversation:
+
+> I authorize excluding the optional Phase 26 HR recruitment programme from the immediate KT Couriers production launch. Keep normal driver onboarding and employee management fully operational. Record the decision and resolve the 24 associated scope exclusions.
+
+This decision applies to the 24 exact recruitment files listed in
+`critical-skip-crosswalk.json`. They are `NOT_APPLICABLE_APPROVED_SCOPE`, not
+passed tests. The false recruitment source lock remains mandatory. Ordinary
+driver registration, document and vehicle review, employee management,
+permissions, dispatch, custody, financial operations, GPS and POD remain in
+active launch scope. Any future recruitment activation requires separate
+approval and functional certification. This decision is not independent
+production release authorization and grants no deployment or financial authority.

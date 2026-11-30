@@ -443,8 +443,8 @@
         "tests/phase26/integration/screening-rules.integration.test.ts"
       ],
       "classification": "DEFERRED_OPTIONAL_INACTIVE",
-      "disposition": "BLOCKED_EXTERNAL_AUTHORIZATION",
-      "authority": "Source-locked optional recruitment per OPTIONAL_RECRUITMENT_EXCLUSION.md; independent product-owner acceptance is not recorded."
+      "disposition": "NOT_APPLICABLE_APPROVED_SCOPE",
+      "authority": "Explicit user authorization in the KT Couriers conversation: exclude the optional Phase 26 HR recruitment programme from the immediate production launch. Keep normal driver onboarding and employee management fully operational. Limited to the 24 listed files while the recruitment production source lock remains false; no functional pass or commercial release authorization is implied. See OPTIONAL_RECRUITMENT_EXCLUSION.md."
     },
     {
       "files": [
