@@ -62,7 +62,7 @@ try {
   if (paymentTests.status !== 0) throw new Error("Payment integration tests failed.");
   if (localNode([path.join("scripts", "verify-payment-invariants.mjs")]).status !== 0) throw new Error("Payment invariant verification failed.");
   if (env.KT_PG18_COMPATIBILITY_APPROVED === "true") {
-    const compatibility = localNode([path.join("scripts", "verify-postgres18-compatibility.mjs"), "payment-foundation"]);
+    const compatibility = localNode([path.join("scripts", "verify-postgres18-compatibility.mjs"), "paymentFoundation"]);
     if (compatibility.status !== 0) throw new Error("PostgreSQL 18 payment compatibility verification failed.");
   }
 } catch (error) { failed = true; safeError(error instanceof Error ? error.message : String(error)); }

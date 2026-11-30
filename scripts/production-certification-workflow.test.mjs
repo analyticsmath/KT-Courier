@@ -568,6 +568,8 @@ test("PostgreSQL 18 payment and storefront evidence runs inside the existing 24-
   assert.equal(paymentPg18?.env.KT_PG18_COMPATIBILITY_APPROVED, "true");
   assert.equal(paymentPg18?.env.KT_VITEST_JSON_REPORT_PATH, "output/production-closure/pg18-payment-foundation-vitest.json");
   assert.equal(paymentPg18?.run, "node scripts/certification-command.mjs test:integration:payment-foundation");
+  const paymentFoundationRunner = readFileSync(new URL("../scripts/payment-foundation-integration-test.mjs", import.meta.url), "utf8");
+  assert.match(paymentFoundationRunner, /verify-postgres18-compatibility\.mjs"\),\s*"paymentFoundation"\]/);
   assert.ok(paymentPg18Verify > paymentJob.steps.findIndex((step) => step === paymentPg18));
   assert.ok(paymentJob.steps.some((step) => step.uses === "actions/upload-artifact@v4" && String(step.with?.path).includes("pg18-payment-foundation-compatibility.json")));
 
