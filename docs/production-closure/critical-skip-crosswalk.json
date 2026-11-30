@@ -451,8 +451,8 @@
         "tests/e2e/home-cinematic-regression.spec.ts"
       ],
       "classification": "DEFERRED_OPTIONAL_INACTIVE",
-      "disposition": "BLOCKED_EXTERNAL_AUTHORIZATION",
-      "authority": "No independent visual-scope exclusion decision is recorded for this marked file."
+      "disposition": "NOT_APPLICABLE_APPROVED_SCOPE",
+      "authority": "Explicit developer release-scope instruction in the KT Couriers conversation: cinematic homepage regression is optional UI/UX work and must not gate production launch. Applies only to this animation regression spec; functional homepage, accessibility, navigation, commerce and media safety tests remain required."
     }
   ],
   "reviewedBaseline": {

@@ -30,7 +30,7 @@ test("scope decisions remain explicit exclusions, never test passes", () => {
   assert.equal(dispositionForScope({ file: "tests/e2e/store-subscription.spec.ts", classification: "DEFERRED_OPTIONAL_INACTIVE" }).disposition, "NOT_APPLICABLE_APPROVED_SCOPE");
   assert.equal(dispositionForScope({ file: "tests/e2e/payfast-checkout.spec.ts", classification: "LEGACY_COMPATIBILITY" }).disposition, "NOT_APPLICABLE_APPROVED_SCOPE");
   assert.equal(dispositionForScope({ file: "tests/phase26/e2e/careers-browse.e2e.spec.ts", classification: "DEFERRED_OPTIONAL_INACTIVE" }).disposition, "BLOCKED_EXTERNAL_AUTHORIZATION");
-  assert.equal(dispositionForScope({ file: "tests/e2e/home-cinematic-regression.spec.ts", classification: "DEFERRED_OPTIONAL_INACTIVE" }).disposition, "BLOCKED_EXTERNAL_AUTHORIZATION");
+  assert.equal(dispositionForScope({ file: "tests/e2e/home-cinematic-regression.spec.ts", classification: "DEFERRED_OPTIONAL_INACTIVE" }).disposition, "NOT_APPLICABLE_APPROVED_SCOPE");
   assert.equal(dispositionForScope({ file: "tests/e2e/admin-promoters-experimental.spec.ts", classification: "DEFERRED_OPTIONAL_INACTIVE" }).disposition, "BLOCKED_EXTERNAL_AUTHORIZATION");
 });
 
