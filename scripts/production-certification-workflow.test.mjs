@@ -69,7 +69,7 @@ test("CI tests the pull request head with read-only credentials and offline prov
       .filter(step => step.uses === "actions/checkout@v4")
       .map(step => ({ jobName, step })),
   );
-  assert.equal(checkoutSteps.length, 28);
+  assert.equal(checkoutSteps.length, 24);
   for (const { jobName, step } of checkoutSteps) {
     assert.equal(step.with?.ref, "${{ env.KT_CERTIFICATION_HEAD_SHA }}", jobName);
   }
@@ -78,6 +78,9 @@ test("CI tests the pull request head with read-only credentials and offline prov
   assert.equal(ciWorkflow.env.EMAIL_PROVIDER, "console");
   assert.equal(ciWorkflow.env.PAYSTACK_ACTIVE, "false");
   assert.doesNotMatch(ciSource, /secrets\./);
+  // PayFast is a retired provider; no legacy positive-path workflow jobs or toggles may return.
+  assert.doesNotMatch(ciSource, /payfast/i);
+  assert.doesNotMatch(source, /payfast/i);
 });
 
 test("five-product journey has a dedicated exact-count receipt and retains full acceptance", () => {
