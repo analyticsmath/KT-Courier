@@ -1,4 +1,12 @@
-import { defineConfig, devices } from "@playwright/test";
+import { defineConfig, devices, type ReporterDescription } from "@playwright/test";
+
+const reporters: ReporterDescription[] = [
+  ["list"],
+  ["./scripts/e2e-failure-reporter.mjs"],
+];
+if (process.env.PLAYWRIGHT_JSON_OUTPUT_FILE) {
+  reporters.push(["json", { outputFile: process.env.PLAYWRIGHT_JSON_OUTPUT_FILE }]);
+}
 
 export default defineConfig({
   testDir: "tests/e2e",
@@ -6,7 +14,7 @@ export default defineConfig({
   workers: 1,
   retries: 0,
   forbidOnly: true,
-  reporter: [["list"], ["./scripts/e2e-failure-reporter.mjs"]],
+  reporter: reporters,
   use: {
     actionTimeout: 15_000,
     baseURL: process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:3200",

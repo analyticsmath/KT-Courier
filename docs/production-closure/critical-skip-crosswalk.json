@@ -7,32 +7,298 @@
     "job": "e2e-chromium",
     "receiptFile": "ci-browser-e2e-chromium.json",
     "stage": "e2eChromium",
-    "inventorySource": "REQUIRED_CI_BROWSER_SELECTIONS.e2eChromium.criticalTestInventory"
+    "executionReportFile": "ci-browser-e2e-chromium-execution.json",
+    "inventorySource": "Playwright JSON execution report compared with exact preflight file/project/title inventory"
   },
   "releaseCriticalTests": [
-    { "file": "tests/e2e/keyboard-navigation.spec.ts", "kind": "playwright", "stage": "e2eChromium" },
-    { "file": "tests/e2e/marketplace-checkout-guest.spec.ts", "kind": "playwright", "stage": "e2eChromium" },
-    { "file": "tests/e2e/mobile-viewport.spec.ts", "kind": "playwright", "stage": "e2eChromium" },
-    { "file": "tests/integration/catalog-postgres-real.integration.test.ts", "kind": "vitest", "command": "test:integration:catalog" },
-    { "file": "tests/integration/dashboard-addresses.integration.test.ts", "kind": "vitest", "command": "test:integration:closure" },
-    { "file": "tests/integration/email-delivery-recovery.integration.test.ts", "kind": "vitest", "command": "test:integration:closure" },
-    { "file": "tests/integration/gate4/admin-audit-atomicity.integration.test.ts", "kind": "vitest", "command": "docker:gate4" },
-    { "file": "tests/integration/gate4/checkout-and-inventory-concurrency.integration.test.ts", "kind": "vitest", "command": "docker:gate4" },
-    { "file": "tests/integration/gate4/earnings-settlement-withdrawal.integration.test.ts", "kind": "vitest", "command": "docker:gate4" },
-    { "file": "tests/integration/gate4/final-invariant-scan.integration.test.ts", "kind": "vitest", "command": "docker:gate4" },
-    { "file": "tests/integration/gate4/fulfilment-concurrency.integration.test.ts", "kind": "vitest", "command": "docker:gate4" },
-    { "file": "tests/integration/gate4/identity-and-tenant.integration.test.ts", "kind": "vitest", "command": "docker:gate4" },
-    { "file": "tests/integration/gate4/ledger-conservation.integration.test.ts", "kind": "vitest", "command": "docker:gate4" },
-    { "file": "tests/integration/gate4/outbox-concurrency.integration.test.ts", "kind": "vitest", "command": "docker:gate4" },
-    { "file": "tests/integration/gate4/payment-webhook-idempotency.integration.test.ts", "kind": "vitest", "command": "docker:gate4" },
-    { "file": "tests/integration/gate4/refund-concurrency.integration.test.ts", "kind": "vitest", "command": "docker:gate4" },
-    { "file": "tests/integration/gate4/transaction-retry.integration.test.ts", "kind": "vitest", "command": "docker:gate4" },
-    { "file": "tests/integration/marketplace-checkout-postgres-real.integration.test.ts", "kind": "vitest", "command": "test:integration:marketplace-checkout" },
-    { "file": "tests/integration/parcel-wallet-split-retry-postgres.integration.test.ts", "kind": "vitest", "command": "test:integration:closure" },
-    { "file": "tests/integration/paystack-webhook-concurrency.integration.test.ts", "kind": "vitest", "command": "test:integration:closure" },
-    { "file": "tests/integration/reviewed-client-initialization.integration.test.ts", "kind": "vitest", "command": "test:integration:closure" },
-    { "file": "tests/integration/store-order-postgres-real.integration.test.ts", "kind": "vitest", "command": "test:integration:store-orders" },
-    { "file": "tests/integration/storefront-postgres-real.integration.test.ts", "kind": "vitest", "command": "test:integration:storefront" }
+    {
+      "file": "tests/e2e/keyboard-navigation.spec.ts",
+      "kind": "playwright",
+      "stage": "e2eChromium",
+      "project": "keyboard",
+      "expectedTests": 1,
+      "expectedTitles": [
+        "keyboard-only journey navigates shop, search, product, cart and checkout contact using Tab, Enter and Space"
+      ]
+    },
+    {
+      "file": "tests/e2e/marketplace-checkout-guest.spec.ts",
+      "kind": "playwright",
+      "stage": "e2eChromium",
+      "project": "chromium",
+      "expectedTests": 11,
+      "expectedTitles": [
+        "browser return route with fake parameters does not alter payment state or confirm order",
+        "cart or address modification invalidates previous review acknowledgement",
+        "checkout creation from active cart initializes canonical checkout reference and store groups",
+        "checkout review calculates expected totals against fixture prices",
+        "contact details submission persists valid contact and rejects invalid input",
+        "delivery address submission updates checkout address snapshot and rejects client fee manipulation",
+        "delivery quote retrieval returns source-backed quote evidence",
+        "payment preparation requires review and preserves the unpaid checkout",
+        "repeated unreviewed payment commands return the same rejection",
+        "review acknowledgement updates accepted state and blocks unacknowledged progression",
+        "unauthorized checkout access from different context returns safe access denial"
+      ]
+    },
+    {
+      "file": "tests/e2e/mobile-viewport.spec.ts",
+      "kind": "playwright",
+      "stage": "e2eChromium",
+      "project": "mobile",
+      "expectedTests": 5,
+      "expectedTitles": [
+        "cart view on mobile viewport renders totals without clipping",
+        "checkout contact form on mobile viewport displays focused fields without obscuring",
+        "checkout review on mobile viewport displays wrapped totals correctly",
+        "product detail and variant selection on mobile viewport remains operable",
+        "storefront navigation on mobile viewport has no horizontal overflow"
+      ]
+    },
+    {
+      "file": "tests/integration/catalog-postgres-real.integration.test.ts",
+      "kind": "vitest",
+      "command": "test:integration:catalog",
+      "expectedTitles": [
+        "Catalogue Real PostgreSQL Integration enforces unique constraint on publicReference",
+        "Catalogue Real PostgreSQL Integration inserts and projects a catalog product in PostgreSQL",
+        "Catalogue Real PostgreSQL Integration rolls back transaction cleanly upon error"
+      ],
+      "expectedTests": 3
+    },
+    {
+      "file": "tests/integration/dashboard-addresses.integration.test.ts",
+      "kind": "vitest",
+      "command": "test:integration:closure",
+      "expectedTitles": [
+        "dashboard address persistence in isolated PostgreSQL cannot read or mutate another customer's pin",
+        "dashboard address persistence in isolated PostgreSQL clears stale authority for older API clients editing street text without coordinate fields",
+        "dashboard address persistence in isolated PostgreSQL explicitly clears both old coordinates and place authority on text-only editing",
+        "dashboard address persistence in isolated PostgreSQL persists the store pickup point and clears it when changed to an unmapped address",
+        "dashboard address persistence in isolated PostgreSQL preserves a pin when only default/contact metadata changes",
+        "dashboard address persistence in isolated PostgreSQL removes old optional details when replacing an address with a newly selected pin",
+        "dashboard address persistence in isolated PostgreSQL saves and reloads the exact dropoff point with seven-decimal precision"
+      ],
+      "expectedTests": 7
+    },
+    {
+      "file": "tests/integration/email-delivery-recovery.integration.test.ts",
+      "kind": "vitest",
+      "command": "test:integration:closure",
+      "expectedTitles": [
+        "email interruption recovery on isolated PostgreSQL allows only one atomic sender claim and durable attempt",
+        "email interruption recovery on isolated PostgreSQL does not let a late response overwrite a newer attempt",
+        "email interruption recovery on isolated PostgreSQL expires an interrupted token without calling a provider",
+        "email interruption recovery on isolated PostgreSQL recovers encrypted security email using the original provider key and no plaintext persisted evidence",
+        "email interruption recovery on isolated PostgreSQL recovers one stale attempt once across competing workers",
+        "email interruption recovery on isolated PostgreSQL requires a durable reconciliation case outside the safe replay window",
+        "email interruption recovery on isolated PostgreSQL restores a committed provider receipt instead of replaying the send",
+        "email interruption recovery on isolated PostgreSQL rolls back late finalization when two claims share the same clock timestamp",
+        "email interruption recovery on isolated PostgreSQL rolls back the sending claim if its durable attempt cannot commit"
+      ],
+      "expectedTests": 9
+    },
+    {
+      "file": "tests/integration/gate4/admin-audit-atomicity.integration.test.ts",
+      "kind": "vitest",
+      "command": "docker:gate4",
+      "expectedTitles": [
+        "Gate 4 — Administrative Operation and Immutable Audit Atomicity Suite G4-ADM-001 [Atomic Commit]: Successful administrative action mutates target aggregate and writes audit record in 1 transaction",
+        "Gate 4 — Administrative Operation and Immutable Audit Atomicity Suite G4-ADM-001 [Atomic Rollback]: Injected audit record failure causes target administrative mutation to roll back completely"
+      ],
+      "expectedTests": 2
+    },
+    {
+      "file": "tests/integration/gate4/checkout-and-inventory-concurrency.integration.test.ts",
+      "kind": "vitest",
+      "command": "docker:gate4",
+      "expectedTitles": [
+        "Gate 4 — Catalogue, Inventory and Checkout Concurrency Suite G4-CAT-001 [Concurrency & Oversell]: 5 concurrent checkouts for 1 available item yield exactly 1 winner",
+        "Gate 4 — Catalogue, Inventory and Checkout Concurrency Suite G4-CAT-001 [Rollback]: Failure after inventory decrement rolls back stock level change completely",
+        "Gate 4 — Catalogue, Inventory and Checkout Concurrency Suite G4-CAT-002 [Idempotency]: Concurrent duplicate checkout submissions produce exactly 1 MarketplaceCheckout row"
+      ],
+      "expectedTests": 3
+    },
+    {
+      "file": "tests/integration/gate4/earnings-settlement-withdrawal.integration.test.ts",
+      "kind": "vitest",
+      "command": "docker:gate4",
+      "expectedTitles": [
+        "Gate 4 — Earnings, Settlements and Withdrawals Suite G4-LED-002 [Store Earning Exactly Once]: Duplicate accruals for same store order return existing store earning",
+        "Gate 4 — Earnings, Settlements and Withdrawals Suite G4-LED-002 [Withdrawal Over-Reservation]: Two concurrent $80 withdrawals against a $100 balance yield 1 success and 1 fail"
+      ],
+      "expectedTests": 2
+    },
+    {
+      "file": "tests/integration/gate4/final-invariant-scan.integration.test.ts",
+      "kind": "vitest",
+      "command": "docker:gate4",
+      "expectedTitles": [
+        "Gate 4 — Final Global Transactional Invariant Scan Suite SCAN-00: Non-vacuity verification — Gate 4 database is materially populated with test entities",
+        "Gate 4 — Final Global Transactional Invariant Scan Suite SCAN-01: Zero unbalanced ledger journals (total debits = total credits for every journal)",
+        "Gate 4 — Final Global Transactional Invariant Scan Suite SCAN-02: Zero duplicate idempotency keys in ledger journals",
+        "Gate 4 — Final Global Transactional Invariant Scan Suite SCAN-03: Zero inventory levels with negative available or negative reserved stock",
+        "Gate 4 — Final Global Transactional Invariant Scan Suite SCAN-04: Zero orders with multiple active ACCEPTED order assignments",
+        "Gate 4 — Final Global Transactional Invariant Scan Suite SCAN-05: Zero wallets with negative available balances",
+        "Gate 4 — Final Global Transactional Invariant Scan Suite SCAN-06: Zero duplicate driver earnings for the same driver creation idempotency key",
+        "Gate 4 — Final Global Transactional Invariant Scan Suite SCAN-07: Zero notification deliveries in DELIVERED status without valid messageId"
+      ],
+      "expectedTests": 8
+    },
+    {
+      "file": "tests/integration/gate4/fulfilment-concurrency.integration.test.ts",
+      "kind": "vitest",
+      "command": "docker:gate4",
+      "expectedTitles": [
+        "Gate 4 — Fulfilment, Dispatch and Driver Concurrency Suite G4-FUL-001 [Concurrency]: 5 drivers attempt to accept the same available order assignment simultaneously",
+        "Gate 4 — Fulfilment, Dispatch and Driver Concurrency Suite G4-FUL-002 [Idempotency]: Duplicate delivery completion calls execute idempotently without duplicate earnings"
+      ],
+      "expectedTests": 2
+    },
+    {
+      "file": "tests/integration/gate4/identity-and-tenant.integration.test.ts",
+      "kind": "vitest",
+      "command": "docker:gate4",
+      "expectedTitles": [
+        "Gate 4 — Identity, Authorization and Tenant Isolation Integration Suite G4-ID-001 [Negative]: denies cross-tenant product modification attempt",
+        "Gate 4 — Identity, Authorization and Tenant Isolation Integration Suite G4-ID-001 [Positive]: permits Store operator to query store details",
+        "Gate 4 — Identity, Authorization and Tenant Isolation Integration Suite G4-ID-001 [Rollback]: forced security event audit failure rolls back protected tenant user update",
+        "Gate 4 — Identity, Authorization and Tenant Isolation Integration Suite verifies disposable database environment safety prerequisites"
+      ],
+      "expectedTests": 4
+    },
+    {
+      "file": "tests/integration/gate4/ledger-conservation.integration.test.ts",
+      "kind": "vitest",
+      "command": "docker:gate4",
+      "expectedTitles": [
+        "Gate 4 — Ledger Financial Conservation Suite G4-LED-001 [Concurrent Posting Isolation]: 5 concurrent journal postings maintain numerical integrity",
+        "Gate 4 — Ledger Financial Conservation Suite G4-LED-001 [Net Zero Conservation]: Multi-entry journal postings enforce strict debit/credit equality",
+        "Gate 4 — Ledger Financial Conservation Suite G4-LED-001 [Unbalanced Rejection]: Unbalanced journal payload is rejected before commit"
+      ],
+      "expectedTests": 3
+    },
+    {
+      "file": "tests/integration/gate4/outbox-concurrency.integration.test.ts",
+      "kind": "vitest",
+      "command": "docker:gate4",
+      "expectedTitles": [
+        "Gate 4 — Outbox Processing and Worker Claim Concurrency Suite G4-OUT-001 [SKIP LOCKED Worker Claim]: 10 concurrent workers claim pending deliveries using FOR UPDATE SKIP LOCKED without collision"
+      ],
+      "expectedTests": 1
+    },
+    {
+      "file": "tests/integration/gate4/payment-webhook-idempotency.integration.test.ts",
+      "kind": "vitest",
+      "command": "docker:gate4",
+      "expectedTitles": [
+        "Gate 4 — Payment Webhook and Payment State Idempotency Suite G4-PAY-001 [Idempotency]: Duplicate payment ITN webhooks arrive concurrently and process idempotently",
+        "Gate 4 — Payment Webhook and Payment State Idempotency Suite G4-PAY-002 [Out-of-Order]: Older non-terminal event arriving after terminal SUCCEEDED does not regress status"
+      ],
+      "expectedTests": 2
+    },
+    {
+      "file": "tests/integration/gate4/refund-concurrency.integration.test.ts",
+      "kind": "vitest",
+      "command": "docker:gate4",
+      "expectedTitles": [
+        "Gate 4 — Refund Concurrency and Ceiling Invariants Suite G4-PAY-003 [Refund Ceiling Race]: Two concurrent $60 refunds on a $100 payment result in 1 success and 1 rejection"
+      ],
+      "expectedTests": 1
+    },
+    {
+      "file": "tests/integration/gate4/transaction-retry.integration.test.ts",
+      "kind": "vitest",
+      "command": "docker:gate4",
+      "expectedTitles": [
+        "Gate 4 — Transaction Retry and Fault Injection Suite G4-RET-01 [Fault Injection Checkpoint]: Fault injection BEFORE_TRANSACTION_RETURN forces transaction rollback",
+        "Gate 4 — Transaction Retry and Fault Injection Suite G4-RET-01 [Non-Retryable Exception]: Business validation exception is NOT retried and fails fast",
+        "Gate 4 — Transaction Retry and Fault Injection Suite G4-RET-01 [Transaction Retry]: Automatically retries transient P2034 error and succeeds on second attempt",
+        "Gate 4 — Transaction Retry and Fault Injection Suite verifies isRetryableTransactionError handles P2034, 40001, 40P01"
+      ],
+      "expectedTests": 4
+    },
+    {
+      "file": "tests/integration/marketplace-checkout-postgres-real.integration.test.ts",
+      "kind": "vitest",
+      "command": "test:integration:marketplace-checkout",
+      "expectedTitles": [
+        "Marketplace Checkout Real PostgreSQL & Concurrency Integration canonical reservation races for the final database unit, then releases durable stock",
+        "Marketplace Checkout Real PostgreSQL & Concurrency Integration concurrent canonical cart mutations commit one receipt and reject the stale writer",
+        "Marketplace Checkout Real PostgreSQL & Concurrency Integration creates a guest cart and records operation receipts in PostgreSQL",
+        "Marketplace Checkout Real PostgreSQL & Concurrency Integration enforces operation receipt uniqueness per cart",
+        "Marketplace Checkout Real PostgreSQL & Concurrency Integration mutates the current CUSTOMER cart after an older checkout locks its cart",
+        "Marketplace Checkout Real PostgreSQL & Concurrency Integration mutates the current GUEST cart after an older checkout locks its cart"
+      ],
+      "expectedTests": 6
+    },
+    {
+      "file": "tests/integration/parcel-wallet-split-retry-postgres.integration.test.ts",
+      "kind": "vitest",
+      "command": "test:integration:closure",
+      "expectedTitles": [
+        "§5.1 Parcel partial-wallet retry, concurrency, webhook, and reserve recovery (PostgreSQL) 1. creates partial wallet+card payment, replays sequentially (including normalized wallet format), and rejects changed walletAmount/actor/foreign-order",
+        "§5.1 Parcel partial-wallet retry, concurrency, webhook, and reserve recovery (PostgreSQL) 2. converges two concurrent same-key split-wallet requests and rejects different-key concurrent request on the same order",
+        "§5.1 Parcel partial-wallet retry, concurrency, webhook, and reserve recovery (PostgreSQL) 3. prevents double wallet reservation on concurrent wallet reserve collision across two orders",
+        "§5.1 Parcel partial-wallet retry, concurrency, webhook, and reserve recovery (PostgreSQL) 4. holds wallet reservation on unknown gateway result, replays same session key, and blocks duplicate charge or premature release",
+        "§5.1 Parcel partial-wallet retry, concurrency, webhook, and reserve recovery (PostgreSQL) 5. completes split wallet+card on signed webhook, consumes reserve once, confirms order once, and is idempotent under webhook replay",
+        "§5.1 Parcel partial-wallet retry, concurrency, webhook, and reserve recovery (PostgreSQL) 6. releases wallet reservation on conclusive provider failure/cancellation and preserves full-wallet and provider-only flows"
+      ],
+      "expectedTests": 6
+    },
+    {
+      "file": "tests/integration/paystack-webhook-concurrency.integration.test.ts",
+      "kind": "vitest",
+      "command": "test:integration:closure",
+      "expectedTitles": [
+        "Phase 1: Real PostgreSQL Webhook Concurrency & Durability Integration 1. real inbox rows are created and two concurrent claimers run with zero overlap",
+        "Phase 1: Real PostgreSQL Webhook Concurrency & Durability Integration 2. expired leases are reclaimable; non-expired leases are not",
+        "Phase 1: Real PostgreSQL Webhook Concurrency & Durability Integration 3. nextAttemptAt backoff is strictly respected",
+        "Phase 1: Real PostgreSQL Webhook Concurrency & Durability Integration 4. duplicate invocation cannot duplicate the financial side effect",
+        "Phase 1: Real PostgreSQL Webhook Concurrency & Durability Integration 5. Test Suite A: concurrent webhook workers race to apply charge.success, yielding exactly 1 APPLIED and 1 journal",
+        "Phase 1: Real PostgreSQL Webhook Concurrency & Durability Integration 6. Test Suite B1: concurrent dispute vs manual payout on in-flight withdrawal serializes cleanly to RECOVERY_RECEIVABLE",
+        "Phase 1: Real PostgreSQL Webhook Concurrency & Durability Integration 7. Test Suite B2: dispute intercepts pre-provider approved withdrawal, cancelling withdrawal and holding dispute funds"
+      ],
+      "expectedTests": 7
+    },
+    {
+      "file": "tests/integration/reviewed-client-initialization.integration.test.ts",
+      "kind": "vitest",
+      "command": "test:integration:closure",
+      "expectedTitles": [
+        "reviewed client initialization on isolated PostgreSQL publishes the actual canonical policies and confirmed tariff once, leaving parcel examples as drafts"
+      ],
+      "expectedTests": 1,
+      "executionProfile": {
+        "databaseName": "kt_launch_client_initialization_test",
+        "databaseHostClass": "loopback",
+        "runtimeEnvironment": "e2e",
+        "networkDisabled": true,
+        "isolatedPostgresTestsAllowed": true,
+        "migrationsDeployed": true
+      }
+    },
+    {
+      "file": "tests/integration/store-order-postgres-real.integration.test.ts",
+      "kind": "vitest",
+      "command": "test:integration:store-orders",
+      "expectedTitles": [
+        "Store Order Real PostgreSQL & Duplicate Finalization Integration concurrency: duplicate finalization returns existing order evidence without duplicating orders",
+        "Store Order Real PostgreSQL & Duplicate Finalization Integration creates a marketplace order split into exactly one store order per seller group"
+      ],
+      "expectedTests": 2
+    },
+    {
+      "file": "tests/integration/storefront-postgres-real.integration.test.ts",
+      "kind": "vitest",
+      "command": "test:integration:storefront",
+      "expectedTitles": [
+        "Storefront Real PostgreSQL Integration creates and queries a storefront store document projection",
+        "Storefront Real PostgreSQL Integration enforces unique constraint on storePublicReference and slug",
+        "Storefront Real PostgreSQL Integration performs projection search queries with JSON filtering"
+      ],
+      "expectedTests": 3
+    }
   ],
   "supportingHelpers": [
     {
@@ -40,41 +306,169 @@
       "kind": "vitest-supporting-guard",
       "command": "test:integration:catalog",
       "requiredCallers": [
-        "tests/integration/catalog-import.integration.test.ts",
-        "tests/integration/catalog-inventory.integration.test.ts",
-        "tests/integration/catalog-invariants.integration.test.ts",
-        "tests/integration/catalog-media.integration.test.ts",
-        "tests/integration/catalog-moderation.integration.test.ts",
-        "tests/integration/catalog-price.integration.test.ts",
-        "tests/integration/catalog-product.integration.test.ts",
-        "tests/integration/catalog-taxonomy.integration.test.ts"
+        {
+          "file": "tests/integration/catalog-import.integration.test.ts",
+          "expectedTests": 3,
+          "expectedTitles": [
+            "canonical catalog import staging persists one bound upload job and denies changed metadata and non-CSV input",
+            "canonical catalog import staging records parsed row errors and refuses unvalidated, invalid and foreign apply without publishing",
+            "canonical catalog import staging refuses an incomplete legacy payload without manufacturing successful draft application"
+          ]
+        },
+        {
+          "file": "tests/integration/catalog-inventory.integration.test.ts",
+          "expectedTests": 4,
+          "expectedTitles": [
+            "canonical catalog inventory permits only one competing version to mutate stock and writes one coherent receipt",
+            "canonical catalog inventory posts receipt and damage once, denies negative and foreign stock, and conserves projections",
+            "canonical catalog inventory previews and atomically posts CSV receipts once with payload-bound replay",
+            "canonical catalog inventory rejects stale or foreign rows atomically without partial stock or receipts"
+          ]
+        },
+        {
+          "file": "tests/integration/catalog-invariants.integration.test.ts",
+          "expectedTests": 2,
+          "expectedTitles": [
+            "canonical catalog publication invariants builds a private preview from real decoded media and persists append-only snapshot/event evidence",
+            "canonical catalog publication invariants denies a public snapshot from a draft product without changing financial or publication state"
+          ]
+        },
+        {
+          "file": "tests/integration/catalog-media.integration.test.ts",
+          "expectedTests": 8,
+          "expectedTitles": [
+            "catalog media integration commits decoded READY evidence and a single completion receipt",
+            "catalog media integration denies foreign upload and archive without mutating the owned asset",
+            "catalog media integration persists one upload intent and denies changed-request replay",
+            "catalog media integration quarantines unavailable bytes without claiming completion",
+            "catalog media integration rejects a stale archive version without changing committed history",
+            "catalog media integration rejects disguised SVG bytes without READY or completion evidence",
+            "catalog media integration replaces branding atomically and removes it without reviving the prior image",
+            "catalog media integration serializes duplicate completion without quarantining the winning READY asset"
+          ]
+        },
+        {
+          "file": "tests/integration/catalog-moderation.integration.test.ts",
+          "expectedTests": 2,
+          "expectedTitles": [
+            "canonical catalog moderation persists submission, requests changes, resubmission and approval with exact replay authority",
+            "canonical catalog moderation requires genuine READY media before submission and denies direct draft approval"
+          ]
+        },
+        {
+          "file": "tests/integration/catalog-price.integration.test.ts",
+          "expectedTests": 2,
+          "expectedTitles": [
+            "canonical catalog prices persists exact cents, denies foreign/stale writes and preserves immutable active price facts",
+            "canonical catalog prices rejects overlapping active periods and duplicate store SKU without a new price or offer"
+          ]
+        },
+        {
+          "file": "tests/integration/catalog-product.integration.test.ts",
+          "expectedTests": 3,
+          "expectedTitles": [
+            "canonical catalog product persistence creates a private draft, default variant and atomic event/operation authority",
+            "canonical catalog product persistence replays updates once and denies foreign, stale and changed commands",
+            "canonical catalog product persistence rolls back a failed receipt together with the draft and its events"
+          ]
+        },
+        {
+          "file": "tests/integration/catalog-taxonomy.integration.test.ts",
+          "expectedTests": 2,
+          "expectedTitles": [
+            "canonical catalog taxonomy persists a parent/child path and denies cycles without events",
+            "canonical catalog taxonomy requires reviewed transitions and preserves immutable active schemas"
+          ]
+        }
       ]
     }
   ],
   "scopeRules": [
     {
-      "pattern": "promoter|subscription|advertising",
+      "files": [
+        "tests/e2e/admin-promoter-programs.spec.ts",
+        "tests/e2e/admin-promoters.spec.ts",
+        "tests/e2e/customer-subscription.spec.ts",
+        "tests/e2e/promoter-accessibility.spec.ts",
+        "tests/e2e/promoter-disputes.spec.ts",
+        "tests/e2e/promoter-earnings.spec.ts",
+        "tests/e2e/promoter-links.spec.ts",
+        "tests/e2e/promoter-onboarding.spec.ts",
+        "tests/e2e/promoter-programs.spec.ts",
+        "tests/e2e/promoter-referrals.spec.ts",
+        "tests/e2e/promoter-withdrawals.spec.ts",
+        "tests/e2e/store-subscription.spec.ts",
+        "tests/e2e/subscription-accessibility.spec.ts",
+        "tests/e2e/subscription-admin.spec.ts",
+        "tests/e2e/subscription-billing.spec.ts",
+        "tests/e2e/subscription-cancellation.spec.ts"
+      ],
       "classification": "DEFERRED_OPTIONAL_INACTIVE",
       "disposition": "NOT_APPLICABLE_APPROVED_SCOPE",
       "authority": "User release instruction dated 2026-11-30, section 9: keep optional advertising, promoter, and subscription features excluded unless separately authorized."
     },
     {
-      "pattern": "payfast",
+      "files": [
+        "tests/e2e/payfast-checkout.spec.ts"
+      ],
       "classification": "LEGACY_COMPATIBILITY",
       "disposition": "NOT_APPLICABLE_APPROVED_SCOPE",
       "authority": "User release instruction dated 2026-11-30, section 1: PayFast is retired; no positive-path CI dependency."
     },
     {
-      "pattern": "tests/phase26/",
+      "files": [
+        "tests/phase26/e2e/admin-applications.e2e.spec.ts",
+        "tests/phase26/e2e/admin-checks.e2e.spec.ts",
+        "tests/phase26/e2e/admin-handoffs.e2e.spec.ts",
+        "tests/phase26/e2e/admin-interviews.e2e.spec.ts",
+        "tests/phase26/e2e/admin-offers.e2e.spec.ts",
+        "tests/phase26/e2e/admin-openings.e2e.spec.ts",
+        "tests/phase26/e2e/admin-reconciliation.e2e.spec.ts",
+        "tests/phase26/e2e/admin-requisitions.e2e.spec.ts",
+        "tests/phase26/e2e/applicant-registration.e2e.spec.ts",
+        "tests/phase26/e2e/application-wizard.e2e.spec.ts",
+        "tests/phase26/e2e/careers-browse.e2e.spec.ts",
+        "tests/phase26/integration/applicant-submission.integration.test.ts",
+        "tests/phase26/integration/background-checks.integration.test.ts",
+        "tests/phase26/integration/driver-handoff.integration.test.ts",
+        "tests/phase26/integration/employee-handoff.integration.test.ts",
+        "tests/phase26/integration/human-review-assignment.integration.test.ts",
+        "tests/phase26/integration/interview-scheduling.integration.test.ts",
+        "tests/phase26/integration/offer-headcount.integration.test.ts",
+        "tests/phase26/integration/opening-publishing.integration.test.ts",
+        "tests/phase26/integration/privacy-consents.integration.test.ts",
+        "tests/phase26/integration/reconciliation-recovery.integration.test.ts",
+        "tests/phase26/integration/requisition-approval.integration.test.ts",
+        "tests/phase26/integration/retention-schedules.integration.test.ts",
+        "tests/phase26/integration/screening-rules.integration.test.ts"
+      ],
       "classification": "DEFERRED_OPTIONAL_INACTIVE",
       "disposition": "BLOCKED_EXTERNAL_AUTHORIZATION",
       "authority": "Source-locked optional recruitment per OPTIONAL_RECRUITMENT_EXCLUSION.md; independent product-owner acceptance is not recorded."
     },
     {
-      "pattern": "home-cinematic-regression",
+      "files": [
+        "tests/e2e/home-cinematic-regression.spec.ts"
+      ],
       "classification": "DEFERRED_OPTIONAL_INACTIVE",
       "disposition": "BLOCKED_EXTERNAL_AUTHORIZATION",
       "authority": "No independent visual-scope exclusion decision is recorded for this marked file."
     }
-  ]
+  ],
+  "reviewedBaseline": {
+    "sourceSha": "362332e10c1acc87904dbac48ff6fa7a7de816d5",
+    "sourceTreeSha": "3eff2b34ea254bef4d917953255f9ab023e9290a",
+    "ciRunId": 46367328373,
+    "certificationRunId": 46367328420,
+    "runAttempt": 1,
+    "artifactDigests": {
+      "ci-full-browser-e2e-receipt": "sha256:5aab6f01df988600f8f556db764dde9ed29737ad408b6598e59bbb7505edef20",
+      "postgres-14": "sha256:7e1f938ba30942ce8e5e3cada83048d5fb0e589ff25d37638851e6626a4563b9",
+      "postgres-15": "sha256:1bdc9abbb9947068560b1589559c25b6aa353eb11805c3505a7215fd90c1bd80",
+      "postgres-16": "sha256:fc8e44d79afdf8a61df30d0eaf5d78c33b8ff9b7a3ab1ee1a29b69b91d24f3e6",
+      "postgres-17": "sha256:c54e2b5bdb7b42a00df0473af321ea8e03c22b35574801ab2b9f2a56805688b7",
+      "postgres-18": "sha256:230b06d7408d39439d8f0f0410fb10f1f3d62e4202f35ffd651b911a5ba97238",
+      "postgres-19": "sha256:92d2fc8782a9f8776dd92576ebbd94b414b17fe4851f0a392d6789494b7e9d76"
+    }
+  }
 }

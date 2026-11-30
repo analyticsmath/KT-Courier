@@ -311,6 +311,7 @@ jobs:
     env:
       KT_SMOKE_PROJECT_NAME: kt-couriers-payment-ci-${{ github.run_id }}
       KT_RUNTIME_ENV: e2e
+      KT_ALLOW_ISOLATED_POSTGRES_TESTS: '1'
       KT_NETWORK_DISABLED: 'true'
       EMAIL_PROVIDER: console
     steps:
@@ -384,6 +385,8 @@ jobs:
         run: node scripts/verify-ci-stage-receipt.mjs preflight paymentFoundation
       - run: node node_modules/playwright/cli.js install --with-deps chromium
       - name: Read-only Paystack payment foundation E2E
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: output/production-closure/ci-browser-payment-foundation-execution.json
         run: node scripts/certification-command.mjs test:e2e -- tests/e2e/payment-foundation-admin.spec.ts --project=chromium --retries=0 --workers=1 --output=test-results/payment-foundation-focused
       - name: Verify exact payment foundation selection and receipt
         run: node scripts/verify-ci-stage-receipt.mjs paymentFoundation
@@ -395,6 +398,7 @@ jobs:
           path: |
             output/production-closure/ci-browser-discovery-paymentFoundation.json
             output/production-closure/ci-browser-payment-foundation.json
+            output/production-closure/ci-browser-payment-foundation-execution.json
           if-no-files-found: error
           retention-days: 30
 
@@ -542,6 +546,8 @@ jobs:
         run: node scripts/verify-ci-stage-receipt.mjs preflight driverEarning
       - run: node node_modules/playwright/cli.js install --with-deps chromium
       - name: Driver and finance earning Chromium flows with failure traces only
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: output/production-closure/ci-browser-driver-earning-execution.json
         run: node scripts/certification-command.mjs test:e2e -- tests/e2e/driver-earnings.spec.ts tests/e2e/driver-earnings-finance-admin.spec.ts --project=chromium --retries=0 --workers=1 --output=test-results/driver-earnings-focused
       - name: Verify exact driver earning selection and receipt
         run: node scripts/verify-ci-stage-receipt.mjs driverEarning
@@ -553,6 +559,7 @@ jobs:
           path: |
             output/production-closure/ci-browser-discovery-driverEarning.json
             output/production-closure/ci-browser-driver-earning.json
+            output/production-closure/ci-browser-driver-earning-execution.json
           if-no-files-found: error
           retention-days: 30
 
@@ -586,6 +593,8 @@ jobs:
         run: node scripts/verify-ci-stage-receipt.mjs preflight e2eChromium
       - run: node node_modules/playwright/cli.js install --with-deps chromium
       - name: Complete Chromium, mobile and keyboard plan with exact receipt
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: output/production-closure/ci-browser-e2e-chromium-execution.json
         run: node scripts/certification-command.mjs test:e2e -- --project=chromium --project=mobile --project=keyboard --retries=0 --workers=1
       - name: Verify complete multi-project browser inventory and receipt
         run: node scripts/verify-ci-stage-receipt.mjs e2eChromium
@@ -597,6 +606,7 @@ jobs:
           path: |
             output/production-closure/ci-browser-discovery-e2eChromium.json
             output/production-closure/ci-browser-e2e-chromium.json
+            output/production-closure/ci-browser-e2e-chromium-execution.json
           if-no-files-found: error
           retention-days: 30
 
@@ -645,6 +655,8 @@ jobs:
       - name: Migrate disposable storefront database
         run: npx prisma migrate deploy
       - name: Disposable PostgreSQL storefront integration
+        env:
+          KT_VITEST_JSON_REPORT_PATH: output/production-closure/pg16-storefront-vitest.json
         run: node scripts/certification-command.mjs test:integration:storefront
       - name: Verify exact storefront database receipt
         run: node scripts/verify-ci-stage-receipt.mjs storefrontIntegration
@@ -653,7 +665,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ci-storefront-integration-receipt
-          path: output/production-closure/ci-storefront-integration.json
+          path: |
+            output/production-closure/pg16-storefront-vitest.json
+            output/production-closure/ci-storefront-integration.json
           if-no-files-found: error
           retention-days: 30
       - name: Migrate isolated PostgreSQL 18 storefront database
@@ -725,10 +739,14 @@ jobs:
           node scripts/verify-ci-stage-receipt.mjs preflight storefrontKeyboard
       - run: node node_modules/playwright/cli.js install --with-deps chromium
       - name: Storefront keyboard and accessibility flows
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: output/production-closure/ci-browser-storefront-accessibility-execution.json
         run: node scripts/certification-command.mjs test:e2e -- tests/e2e/storefront-accessibility.spec.ts --project=chromium --retries=0 --workers=1 --output=test-results/storefront-accessibility-focused
       - name: Verify exact storefront accessibility selection and receipt
         run: node scripts/verify-ci-stage-receipt.mjs storefrontAccessibility
       - name: Keyboard-only storefront execution journey
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: output/production-closure/ci-browser-storefront-keyboard-execution.json
         run: node scripts/certification-command.mjs test:e2e -- tests/e2e/keyboard-navigation.spec.ts --project=keyboard --retries=0 --workers=1 --output=test-results/storefront-keyboard-focused
       - name: Verify exact keyboard selection and receipt
         run: node scripts/verify-ci-stage-receipt.mjs storefrontKeyboard
@@ -742,5 +760,7 @@ jobs:
             output/production-closure/ci-browser-discovery-storefrontKeyboard.json
             output/production-closure/ci-browser-storefront-accessibility.json
             output/production-closure/ci-browser-storefront-keyboard.json
+            output/production-closure/ci-browser-storefront-accessibility-execution.json
+            output/production-closure/ci-browser-storefront-keyboard-execution.json
           if-no-files-found: error
           retention-days: 30

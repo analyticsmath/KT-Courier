@@ -99,6 +99,7 @@ export function certificationEnvironmentProfile(env = process.env, command = "")
     runtimeEnvironment: ["development", "test", "e2e", "production"].includes(env.KT_RUNTIME_ENV) ? env.KT_RUNTIME_ENV : "unset-or-other",
     networkDisabled: env.KT_NETWORK_DISABLED === "true",
     databaseHostClass,
+    isolatedPostgresTestsAllowed: env.KT_ALLOW_ISOLATED_POSTGRES_TESTS === "1" || env.KT_ALLOW_ISOLATED_POSTGRES_TESTS === "true",
     emailProvider: env.EMAIL_PROVIDER === "console" ? "console" : "unset-or-other",
     paystackMode: env.PAYSTACK_MODE === "test" ? "test" : env.PAYSTACK_ACTIVE === "false" ? "disabled" : "unset-or-other",
   };

@@ -10,10 +10,17 @@ const legacyCompose = readFileSync(path.join(root, "docker-compose.dev.yml"), "u
 describe("Compose configuration consistency", () => {
   it("uses the canonical db service, new baselined volume, and host/container port split", () => {
     expect(compose).toMatch(/\n  db:\n/);
-    expect(compose).toContain("kt_couriers_postgres_baselined_clean:/var/lib/postgresql/data");
+    expect(compose).toContain("kt_couriers_postgres_baselined_clean:${POSTGRES_DATA_VOLUME_TARGET:-/var/lib/postgresql/data}");
     expect(compose).not.toContain("kt_couriers_postgres_data:/var/lib/postgresql/data");
     expect(compose).toContain("@db:5432/");
     expect(composeDev).toContain("${POSTGRES_PORT:-5433}:5432");
+  });
+
+  it("supports the PostgreSQL 18 volume mount while preserving PostgreSQL 16 defaults", () => {
+    expect(compose).toContain("${POSTGRES_DATA_VOLUME_TARGET:-/var/lib/postgresql/data}");
+    const ci = readFileSync(path.join(root, ".github", "workflows", "ci.yml"), "utf8").replaceAll("\r\n", "\n");
+    expect(ci).toContain("POSTGRES_IMAGE: postgres:16-alpine\n          POSTGRES_DATA_VOLUME_TARGET: /var/lib/postgresql/data");
+    expect(ci).toContain("POSTGRES_IMAGE: postgres:18-alpine\n          POSTGRES_DATA_VOLUME_TARGET: /var/lib/postgresql");
   });
 
   it("keeps the legacy filename as a non-conflicting compatibility include", () => {

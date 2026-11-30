@@ -14,10 +14,12 @@ import {
 } from "./e2e-runner-policy.mjs";
 import {
   validateReviewedBrowserInventory,
+  validateCiBrowserExecutionReport,
   validateCiBrowserPreflight,
   validateCiBrowserStageReceipt,
   validatePostgres16PaymentFoundationReceipt,
   validatePostgres18CiStageReceipt,
+  validateCiStorefrontIntegrationReport,
   validateCiStorefrontIntegrationReceipt,
 } from "./verify-ci-stage-receipt.mjs";
 import { POSTGRES18_COMPATIBILITY_STAGES, validateVitestReport } from "./verify-postgres18-compatibility.mjs";
@@ -28,6 +30,28 @@ const workflow = yaml.load(source);
 const ciSource = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
 const ciWorkflow = yaml.load(ciSource);
 const vercelConfig = JSON.parse(readFileSync(new URL("../vercel.json", import.meta.url), "utf8"));
+
+function successfulBrowserExecutionReport(preflight) {
+  const suitesByFile = new Map();
+  for (const item of preflight.testInventory) {
+    if (!suitesByFile.has(item.file)) suitesByFile.set(item.file, { title: item.file, file: item.file, specs: [], suites: [] });
+    suitesByFile.get(item.file).specs.push({
+      title: item.title,
+      file: item.file,
+      tests: [{
+        projectId: item.project,
+        projectName: item.project,
+        expectedStatus: "passed",
+        status: "expected",
+        results: [{ status: "passed", retry: 0 }],
+      }],
+    });
+  }
+  return {
+    stats: { expected: preflight.expectedTests, skipped: 0, unexpected: 0, flaky: 0 },
+    suites: [...suitesByFile.values()],
+  };
+}
 
 test("every main update and PR is eligible, with dispatch and release tags preserved", () => {
   assert.deepEqual(workflow.on.pull_request.branches, ["main"]);
@@ -174,6 +198,14 @@ test("critical closure tests run on disposable PostgreSQL and emit unique execut
   const closureSource = readFileSync(new URL("./disposable-closure-tests.mjs", import.meta.url), "utf8");
   assert.match(closureSource, /tests\/integration\/reviewed-client-initialization\.integration\.test\.ts/);
   assert.match(closureSource, /KT_VITEST_JSON_REPORT_PATH/);
+  assert.match(closureSource, /const databaseName = "kt_launch_client_initialization_test"/);
+  assert.match(closureSource, /CREATE DATABASE \$\{databaseName\} OWNER/);
+  assert.match(closureSource, /DIRECT_URL: databaseUrl/);
+  assert.match(closureSource, /"migrate", "deploy"/);
+  assert.match(closureSource, /reviewed-client-initialization-vitest\.json/);
+  assert.match(closureSource, /evidenceProfiles/);
+  const initializationTest = readFileSync(new URL("../tests/integration/reviewed-client-initialization.integration.test.ts", import.meta.url), "utf8");
+  assert.match(initializationTest, /databaseUrl\.pathname === "\/kt_launch_client_initialization_test"/);
 
   const postgresMatrix = workflow.jobs.postgres;
   assert.ok(postgresMatrix.strategy.matrix.command.includes("test:integration:closure"));
@@ -198,9 +230,11 @@ test("required browser jobs use explicit file/project selections, preflight disc
     const job = ciWorkflow.jobs[jobName];
     const command = job.steps.find((step) => step.name === commandTitle);
     assert.equal(command?.run, "node scripts/certification-command.mjs test:e2e " + ciBrowserCertificationArgs(selection).join(" "));
+    assert.equal(command?.env?.PLAYWRIGHT_JSON_OUTPUT_FILE, "output/production-closure/" + selection.executionReportFile);
     assert.ok(job.steps.some((step) => step.run === "node scripts/verify-ci-stage-receipt.mjs preflight " + key));
     assert.ok(job.steps.some((step) => step.run === "node scripts/verify-ci-stage-receipt.mjs " + key));
     assert.ok(job.steps.some((step) => step.uses === "actions/upload-artifact@v4" && String(step.with?.path).includes(selection.receiptFile)));
+    assert.ok(job.steps.some((step) => step.uses === "actions/upload-artifact@v4" && String(step.with?.path).includes(selection.executionReportFile)));
     for (const spec of selection.specs) {
       const basename = path.basename(spec);
       assert.ok(config.includes(basename.replace(".spec.ts", "\\.spec\\.ts")), basename + " must be enrolled in Playwright");
@@ -212,11 +246,14 @@ test("required browser jobs use explicit file/project selections, preflight disc
     const selection = REQUIRED_CI_BROWSER_SELECTIONS[key];
     const command = storefrontJob.steps.find((step) => step.run === "node scripts/certification-command.mjs test:e2e " + ciBrowserCertificationArgs(selection).join(" "));
     assert.ok(command, key + " explicit runner command");
+    assert.equal(command.env.PLAYWRIGHT_JSON_OUTPUT_FILE, "output/production-closure/" + selection.executionReportFile);
     assert.ok(storefrontJob.steps.some((step) => step.run?.includes("node scripts/verify-ci-stage-receipt.mjs preflight " + key)));
     assert.ok(storefrontJob.steps.some((step) => step.run === "node scripts/verify-ci-stage-receipt.mjs " + key));
     assert.ok(storefrontJob.steps.some((step) => step.uses === "actions/upload-artifact@v4" && String(step.with?.path).includes(selection.receiptFile)));
+    assert.ok(storefrontJob.steps.some((step) => step.uses === "actions/upload-artifact@v4" && String(step.with?.path).includes(selection.executionReportFile)));
     assert.ok(config.includes(path.basename(selection.specs[0]).replace(".spec.ts", "\\.spec\\.ts")));
   }
+  assert.match(config, /reporters\.push\(\["json", \{ outputFile: process\.env\.PLAYWRIGHT_JSON_OUTPUT_FILE \}\]\)/);
   assert.doesNotMatch(ciSource, /--pass-with-no-tests/);
   assert.doesNotMatch(ciSource, /--grep "driver earning"|--grep "storefront accessibility"/);
 });
@@ -261,6 +298,8 @@ test("discovery verifies exact browser files, projects, titles and full multi-pr
     assert.equal(preflight.discoveredFiles.length, selection.expectedFiles);
     assert.equal(preflight.discoveredProjects.length, selection.projects.length);
     assert.equal(preflight.testInventory.length, selection.expectedTests);
+    const execution = successfulBrowserExecutionReport(preflight);
+    assert.equal(validateCiBrowserExecutionReport(key, execution, preflight).passed, selection.expectedTests, key + " executed inventory");
     writeFileSync(path.join(outputRoot, "ci-playwright-inventory-regression-" + key + ".json"), JSON.stringify(preflight, null, 2));
   }
 });
@@ -373,6 +412,7 @@ test("strict CI receipt verification rejects missing, narrowed, skipped, flaky, 
     sourceTreeSha: tree,
     workflowRunId: receipt.workflowRunId,
     workflowRunAttempt: receipt.workflowRunAttempt,
+    expectedTests: selection.expectedTests,
     discoveredTests: selection.expectedTests,
     discoveredFiles: ["payment-foundation-admin.spec.ts"],
     discoveredProjects: ["chromium"],
@@ -380,15 +420,17 @@ test("strict CI receipt verification rejects missing, narrowed, skipped, flaky, 
     testInventory: selection.expectedTitles.map((title) => ({ file: "payment-foundation-admin.spec.ts", project: "chromium", title })),
     status: "PASS",
   };
-  assert.equal(validateCiBrowserStageReceipt(key, receipt, sha, tree, runtime, harness, preflight).selection, selection);
+  const execution = successfulBrowserExecutionReport(preflight);
+  assert.equal(validateCiBrowserStageReceipt(key, receipt, sha, tree, runtime, harness, preflight, execution).selection, selection);
 
   const rejects = (change, message) => {
     const alteredReceipt = structuredClone(receipt);
     const alteredRuntime = structuredClone(runtime);
     const alteredHarness = structuredClone(harness);
     let alteredPreflight = structuredClone(preflight);
-    change(alteredReceipt, alteredRuntime, alteredHarness, (next) => { alteredPreflight = next; });
-    assert.throws(() => validateCiBrowserStageReceipt(key, alteredReceipt, sha, tree, alteredRuntime, alteredHarness, alteredPreflight), message);
+    let alteredExecution = structuredClone(execution);
+    change(alteredReceipt, alteredRuntime, alteredHarness, (next) => { alteredPreflight = next; }, (next) => { alteredExecution = next; });
+    assert.throws(() => validateCiBrowserStageReceipt(key, alteredReceipt, sha, tree, alteredRuntime, alteredHarness, alteredPreflight, alteredExecution), message);
   };
   rejects((r) => { r.testsExpected = 0; r.testsExecuted = 0; r.testsPassed = 0; }, /discovery count changed|zero/i);
   rejects((r) => { r.testsExpected -= 1; r.testsExecuted -= 1; r.testsPassed -= 1; }, /preflight test count changed|discovery count changed|executed test count/i);
@@ -414,6 +456,16 @@ test("strict CI receipt verification rejects missing, narrowed, skipped, flaky, 
     changed.discoveredTitles[0] = "unreviewed payment admin case";
     setPreflight(changed);
   }, /summary does not match its exact test inventory/i);
+  rejects((r, rt, h, setPreflight, setExecution) => {
+    const changed = successfulBrowserExecutionReport(preflight);
+    changed.suites[0].specs[0].tests[0].results[0].status = "failed";
+    setExecution(changed);
+  }, /skipped, failed, retried, or incomplete/i);
+  rejects((r, rt, h, setPreflight, setExecution) => {
+    const changed = successfulBrowserExecutionReport(preflight);
+    changed.suites[0].specs.pop();
+    setExecution(changed);
+  }, /reviewed count|inventory count|file count/i);
   assert.throws(() => validateCiBrowserPreflight(key, { errors: [], suites: [] }, sha, tree, []), /missing or invalid/i);
 });
 
@@ -445,6 +497,19 @@ test("storefront integration stays on a strict disposable PostgreSQL service and
 
   const sha = "d".repeat(40);
   const tree = "e".repeat(40);
+  const storefrontConfig = POSTGRES18_COMPATIBILITY_STAGES.storefront;
+  const report = {
+    numTotalTests: storefrontConfig.expectedTests,
+    numPassedTests: storefrontConfig.expectedTests,
+    numFailedTests: 0,
+    numPendingTests: 0,
+    numTodoTests: 0,
+    testResults: storefrontConfig.expectedFiles.map((file, fileIndex) => ({
+      name: "D:/isolated/tests/integration/" + file,
+      status: "passed",
+      assertionResults: Array.from({ length: fileIndex < 4 ? 4 : 3 }, (_, testIndex) => ({ fullName: "Storefront invariant " + fileIndex + "/" + testIndex, status: "passed" })),
+    })),
+  };
   const receipt = {
     command: REQUIRED_CI_STOREFRONT_INTEGRATION.command,
     arguments: [],
@@ -461,16 +526,25 @@ test("storefront integration stays on a strict disposable PostgreSQL service and
     testsSkipped: 0,
     testsFlaky: 0,
     executions: [{ runner: "vitest", testFiles: { passed: 11, expected: 11 } }],
-    environment: { runtimeEnvironment: "e2e", networkDisabled: true, databaseHostClass: "loopback" },
+    environment: { runtimeEnvironment: "e2e", networkDisabled: true, databaseHostClass: "loopback", isolatedPostgresTestsAllowed: true },
+    vitestJsonReportPath: "output/production-closure/pg16-storefront-vitest.json",
+    vitestJsonReportSha256: "f".repeat(64),
     status: "PASS",
   };
   assert.equal(validateCiStorefrontIntegrationReceipt(receipt, sha, tree), receipt);
+  assert.equal(validateCiStorefrontIntegrationReport(receipt, report).testsPassed, storefrontConfig.expectedTests);
   const remoteDatabase = structuredClone(receipt);
   remoteDatabase.environment.databaseHostClass = "configured-non-loopback";
   assert.throws(() => validateCiStorefrontIntegrationReceipt(remoteDatabase, sha, tree), /loopback/i);
   const missingFileEvidence = structuredClone(receipt);
   missingFileEvidence.executions[0].testFiles.expected = 10;
   assert.throws(() => validateCiStorefrontIntegrationReceipt(missingFileEvidence, sha, tree), /file receipt/i);
+  const missingIsolatedApproval = structuredClone(receipt);
+  missingIsolatedApproval.environment.isolatedPostgresTestsAllowed = false;
+  assert.throws(() => validateCiStorefrontIntegrationReceipt(missingIsolatedApproval, sha, tree), /approval flag/i);
+  const missingExecutedCase = structuredClone(report);
+  missingExecutedCase.numTotalTests -= 1;
+  assert.throws(() => validateCiStorefrontIntegrationReport(receipt, missingExecutedCase), /test count/i);
 });
 
 test("PostgreSQL 18 payment and storefront evidence runs inside the existing 24-job CI inventory", () => {
@@ -481,6 +555,7 @@ test("PostgreSQL 18 payment and storefront evidence runs inside the existing 24-
   const paymentPg18 = paymentJob.steps.find((step) => step.name === "Disposable PostgreSQL 18 payment compatibility suite");
   const paymentPg18Verify = paymentJob.steps.findIndex((step) => step.run === "node scripts/verify-ci-stage-receipt.mjs postgres18PaymentFoundation");
   assert.equal(paymentBaseline?.env.POSTGRES_IMAGE, "postgres:16-alpine");
+  assert.equal(paymentJob.env.KT_ALLOW_ISOLATED_POSTGRES_TESTS, "1");
   assert.equal(paymentBaseline?.env.POSTGRES_DATA_VOLUME_TARGET, "/var/lib/postgresql/data");
   assert.equal(paymentBaseline?.env.KT_EXPECTED_POSTGRES_MAJOR, "16");
   assert.equal(paymentBaseline?.env.KT_VITEST_JSON_REPORT_PATH, "output/production-closure/pg16-payment-foundation-vitest.json");
@@ -513,6 +588,9 @@ test("PostgreSQL 18 payment and storefront evidence runs inside the existing 24-
   assert.equal(storefrontJob.steps[pg18Integration].env.KT_EXPECTED_POSTGRES_MAJOR, "18");
   assert.equal(storefrontJob.steps[pg18Integration].env.KT_PG18_COMPATIBILITY_APPROVED, "true");
   assert.ok(storefrontJob.steps.some((step) => step.uses === "actions/upload-artifact@v4" && String(step.with?.path).includes("pg18-storefront-compatibility.json")));
+  const pg16Integration = storefrontJob.steps.find((step) => step.name === "Disposable PostgreSQL storefront integration");
+  assert.equal(pg16Integration?.env.KT_VITEST_JSON_REPORT_PATH, "output/production-closure/pg16-storefront-vitest.json");
+  assert.ok(storefrontJob.steps.some((step) => step.uses === "actions/upload-artifact@v4" && String(step.with?.path).includes("pg16-storefront-vitest.json")));
   assert.equal(Object.keys(ciWorkflow.jobs).length, 24);
 
   const sha = "1".repeat(40);
@@ -527,7 +605,7 @@ test("PostgreSQL 18 payment and storefront evidence runs inside the existing 24-
     testResults: paymentPg16Stage.expectedFiles.map((file, index) => ({
       name: "D:/isolated/tests/integration/" + file,
       status: "passed",
-      assertionResults: Array.from({ length: index < 3 ? 2 : 1 }, (_, caseIndex) => ({ fullName: "Payment baseline invariant " + index + "/" + caseIndex, status: "passed" })),
+      assertionResults: Array.from({ length: index === 0 ? 6 : 2 }, (_, caseIndex) => ({ fullName: "Payment baseline invariant " + index + "/" + caseIndex, status: "passed" })),
     })),
   };
   const paymentPg16Receipt = {
@@ -539,21 +617,21 @@ test("PostgreSQL 18 payment and storefront evidence runs inside the existing 24-
     initialWorkingTreeClean: true,
     endingWorkingTreeClean: true,
     process: { exitCode: 0 },
-    testsExpected: 7,
-    testsExecuted: 7,
-    testsPassed: 7,
+    testsExpected: 12,
+    testsExecuted: 12,
+    testsPassed: 12,
     testsFailed: 0,
     testsSkipped: 0,
     testsFlaky: 0,
     executions: [{ runner: "vitest", testFiles: { passed: 4, expected: 4 } }],
-    environment: { runtimeEnvironment: "e2e", networkDisabled: true, databaseHostClass: "loopback" },
+    environment: { runtimeEnvironment: "e2e", networkDisabled: true, databaseHostClass: "loopback", isolatedPostgresTestsAllowed: true },
     status: "PASS",
   };
   assert.equal(validatePostgres16PaymentFoundationReceipt(paymentPg16Receipt, paymentPg16Report, "POSTGRES_SERVER_VERSION_NUM=160007", sha, tree).postgresServerVersionNum, 160007);
   assert.throws(() => validatePostgres16PaymentFoundationReceipt(paymentPg16Receipt, paymentPg16Report, "POSTGRES_SERVER_VERSION_NUM=180007", sha, tree), /PostgreSQL 16/i);
 
   const expectations = [
-    ["postgres18PaymentFoundation", "paymentFoundation", "test:integration:payment-foundation", 7, 4],
+    ["postgres18PaymentFoundation", "paymentFoundation", "test:integration:payment-foundation", 12, 4],
     ["postgres18Storefront", "storefront", "test:integration:storefront", 37, 11],
   ];
   for (const [stageName, compatibilityStage, command, tests, files] of expectations) {
@@ -574,7 +652,7 @@ test("PostgreSQL 18 payment and storefront evidence runs inside the existing 24-
       testsSkipped: 0,
       testsFlaky: 0,
       executions: [{ runner: "vitest", testFiles: { passed: files, expected: files } }],
-      environment: { databaseHostClass: "loopback", networkDisabled: true },
+      environment: { runtimeEnvironment: "e2e", databaseHostClass: "loopback", networkDisabled: true, isolatedPostgresTestsAllowed: true },
       status: "PASS",
     };
     const compatibilityReceipt = {

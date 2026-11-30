@@ -11,7 +11,7 @@ export const POSTGRES18_COMPATIBILITY_STAGES = Object.freeze({
   paymentFoundation: {
     reportPath: "output/production-closure/pg18-payment-foundation-vitest.json",
     receiptPath: "output/production-closure/pg18-payment-foundation-compatibility.json",
-    expectedTests: 7,
+    expectedTests: 12,
     expectedFiles: [
       "payment-attempt.integration.test.ts",
       "payment-concurrency.integration.test.ts",

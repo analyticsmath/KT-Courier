@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync, mkdirSync } from "node:fs";
+import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { assertSuccess, findAvailableLoopbackPort, runCompose, runDocker, safeError, safeLog, waitForServiceHealth } from "./docker-common.mjs";
 import { vitestJsonReporterArgs } from "./safe-postgres-runner.mjs";
 const projectName = `kt-couriers-closure-${Date.now()}-${process.pid}`;
@@ -30,7 +31,6 @@ files.push("tests/integration/verified-payment-consumer-concurrency.integration.
 files.push("tests/integration/business-support-denial.integration.test.ts");
 files.push("tests/phase-b/privacy-dsar-retention-postgres.test.ts", "tests/phase-b/privacy-location-security-postgres.test.ts", "tests/phase-b/privacy-policy-final-postgres.test.ts", "tests/phase-b/privacy-marketing-cookie-preferences-postgres.test.ts");
 files.push("tests/integration/catalog-product-import.integration.test.ts");
-files.push("tests/integration/reviewed-client-initialization.integration.test.ts");
 files.push("tests/integration/ordinary-referral-queue.integration.test.ts");
 files.push("tests/integration/report-cancellation-postgres.integration.test.ts");
 files.push("tests/integration/promotion-expiry-postgres.integration.test.ts");
@@ -68,9 +68,61 @@ try {
     ...env,
     KT_VITEST_JSON_REPORT_PATH: env.KT_VITEST_JSON_REPORT_PATH || "output/production-closure/postgres.json",
   };
-  const result = spawnSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run", "--config", "vitest.integration.config.ts", ...selectedFiles, ...vitestJsonReporterArgs(reportEnv)], { env, stdio: "inherit", shell: false });
+  const finalReportPath = path.resolve(reportEnv.KT_VITEST_JSON_REPORT_PATH);
+  const isolatedInitialization = selection.length === 0;
+  const mainReportPath = isolatedInitialization
+    ? path.resolve("output/production-closure/closure-main-vitest.json")
+    : finalReportPath;
+  const mainReportEnv = { ...reportEnv, KT_VITEST_JSON_REPORT_PATH: mainReportPath };
+  const result = spawnSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run", "--config", "vitest.integration.config.ts", ...selectedFiles, ...vitestJsonReporterArgs(mainReportEnv)], { env: mainReportEnv, stdio: "inherit", shell: false });
   if (result.status !== 0) throw new Error("Closure PostgreSQL tests failed.");
-  const summary = JSON.parse(readFileSync(reportEnv.KT_VITEST_JSON_REPORT_PATH, "utf8"));
+  const mainSummary = JSON.parse(readFileSync(mainReportPath, "utf8"));
+  let summary = mainSummary;
+  if (isolatedInitialization) {
+    const databaseName = "kt_launch_client_initialization_test";
+    assertSuccess(runCompose(["exec", "-T", "db", "psql", "-v", "ON_ERROR_STOP=1", "-U", env.POSTGRES_USER, "-d", "postgres", "-c", `CREATE DATABASE ${databaseName} OWNER ${env.POSTGRES_USER}`], { projectName, env }), "Reviewed client initialization disposable database creation");
+    const databaseUrl = `postgresql://${env.POSTGRES_USER}:${env.POSTGRES_PASSWORD}@127.0.0.1:${port}/${databaseName}?schema=public`;
+    const initializationEnv = {
+      ...env,
+      DATABASE_URL: databaseUrl,
+      DIRECT_URL: databaseUrl,
+      SHADOW_DATABASE_URL: `postgresql://${env.POSTGRES_USER}:${env.POSTGRES_PASSWORD}@127.0.0.1:${port}/${databaseName}_shadow?schema=public`,
+      KT_ALLOW_ISOLATED_POSTGRES_TESTS: "1",
+      KT_NETWORK_DISABLED: "true",
+    };
+    const migration = spawnSync(process.execPath, ["node_modules/prisma/build/index.js", "migrate", "deploy"], { cwd: process.cwd(), env: initializationEnv, stdio: "inherit", shell: false, timeout: 240_000 });
+    assertSuccess(migration, "Reviewed client initialization isolated database migrations");
+    const initializationReportPath = path.resolve("output/production-closure/reviewed-client-initialization-vitest.json");
+    const initializationReportEnv = { ...initializationEnv, KT_VITEST_JSON_REPORT_PATH: initializationReportPath };
+    const initializationResult = spawnSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run", "--config", "vitest.integration.config.ts", "tests/integration/reviewed-client-initialization.integration.test.ts", ...vitestJsonReporterArgs(initializationReportEnv)], { cwd: process.cwd(), env: initializationReportEnv, stdio: "inherit", shell: false, timeout: 180_000 });
+    if (initializationResult.status !== 0) throw new Error("Reviewed client initialization PostgreSQL test failed in its isolated database.");
+    const initializationSummary = JSON.parse(readFileSync(initializationReportPath, "utf8"));
+    if (initializationSummary.numTotalTests !== 1 || initializationSummary.numPassedTests !== 1 || initializationSummary.numFailedTests !== 0 || initializationSummary.numPendingTests !== 0 || initializationSummary.numTodoTests !== 0) throw new Error("Reviewed client initialization must execute and pass its exact single case without skips.");
+    const evidenceProfiles = {
+      "tests/integration/reviewed-client-initialization.integration.test.ts": {
+        databaseName,
+        databaseHostClass: "loopback",
+        runtimeEnvironment: initializationEnv.KT_RUNTIME_ENV,
+        networkDisabled: initializationEnv.KT_NETWORK_DISABLED === "true",
+        isolatedPostgresTestsAllowed: initializationEnv.KT_ALLOW_ISOLATED_POSTGRES_TESTS === "1",
+        migrationsDeployed: true,
+      },
+    };
+    summary = {
+      ...mainSummary,
+      numTotalTests: mainSummary.numTotalTests + initializationSummary.numTotalTests,
+      numPassedTests: mainSummary.numPassedTests + initializationSummary.numPassedTests,
+      numFailedTests: mainSummary.numFailedTests + initializationSummary.numFailedTests,
+      numPendingTests: mainSummary.numPendingTests + initializationSummary.numPendingTests,
+      numTodoTests: mainSummary.numTodoTests + initializationSummary.numTodoTests,
+      testResults: [...mainSummary.testResults, ...initializationSummary.testResults],
+      evidenceProfiles,
+    };
+    writeFileSync(finalReportPath, JSON.stringify(summary, null, 2));
+    const passedFiles = summary.testResults.filter((testFile) => testFile.status === "passed").length;
+    console.log(`Test Files ${passedFiles} passed (${summary.testResults.length})`);
+    console.log(`Tests ${summary.numPassedTests} passed (${summary.numTotalTests})`);
+  }
   if (!summary.numTotalTests || summary.numPendingTests || summary.numTodoTests || summary.testResults.some((suite) => suite.assertionResults.some((test) => ["pending", "todo", "skipped", "disabled"].includes(test.status)))) throw new Error("Release-critical tests were skipped or not discovered.");
   safeLog(`Closure PostgreSQL proof: ${summary.numPassedTests} passed; zero skipped.`);
 } catch (error) { failed = true; safeError(error instanceof Error ? error.message : "Closure integration failed."); }

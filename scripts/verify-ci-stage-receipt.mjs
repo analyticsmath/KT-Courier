@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -47,6 +48,13 @@ function verifyCounts(receipt, expectedTests, expectedFiles) {
   }
 }
 
+function verifyIsolatedPostgresEnvironment(receipt, stage) {
+  requireCondition(receipt.environment?.runtimeEnvironment === "e2e", `${stage} did not use the e2e runtime profile.`);
+  requireCondition(receipt.environment?.databaseHostClass === "loopback", `${stage} did not use a loopback database.`);
+  requireCondition(receipt.environment?.networkDisabled === true, `${stage} did not prove offline execution.`);
+  requireCondition(receipt.environment?.isolatedPostgresTestsAllowed === true, `${stage} did not record its isolated PostgreSQL approval flag.`);
+}
+
 function browserInventory(suites, output = []) {
   for (const suite of suites ?? []) {
     for (const spec of suite.specs ?? []) {
@@ -59,6 +67,26 @@ function browserInventory(suites, output = []) {
       }
     }
     browserInventory(suite.suites, output);
+  }
+  return output;
+}
+
+function browserExecutionInventory(suites, output = []) {
+  for (const suite of suites ?? []) {
+    for (const spec of suite.specs ?? []) {
+      for (const testCase of spec.tests ?? []) {
+        output.push({
+          file: path.basename(spec.file ?? suite.file ?? ""),
+          title: spec.title,
+          project: testCase.projectName ?? testCase.projectId ?? null,
+          outcome: testCase.status,
+          expectedStatus: testCase.expectedStatus,
+          resultStatuses: (testCase.results ?? []).map((result) => result.status),
+          retries: (testCase.results ?? []).map((result) => result.retry ?? 0),
+        });
+      }
+    }
+    browserExecutionInventory(suite.suites, output);
   }
   return output;
 }
@@ -135,7 +163,34 @@ function referencedReceipt(logPath, label) {
   return { receiptPath, receipt: JSON.parse(readFileSync(receiptPath, "utf8")) };
 }
 
-export function validateCiBrowserStageReceipt(stageName, receipt, expectedSha, expectedTree, runtimeReceipt, harnessReceipt, preflightReceipt) {
+export function validateCiBrowserExecutionReport(stageName, executionReport, preflightReceipt) {
+  const selection = REQUIRED_CI_BROWSER_SELECTIONS[stageName];
+  requireCondition(Boolean(selection), "Unknown required browser execution stage.");
+  const stats = executionReport?.stats;
+  requireCondition(stats?.expected === selection.expectedTests, "Executed browser report count does not match the reviewed selection.");
+  requireCondition(stats?.skipped === 0 && stats?.unexpected === 0 && stats?.flaky === 0, "Executed browser report has skipped, failed, unexpected, or flaky cases.");
+  const inventory = browserExecutionInventory(executionReport?.suites).sort((left, right) =>
+    (left.file + "\0" + left.project + "\0" + left.title).localeCompare(right.file + "\0" + right.project + "\0" + right.title));
+  const reviewedInventory = validateReviewedBrowserInventory(selection, inventory);
+  const preflightInventory = (preflightReceipt?.testInventory ?? []).map((item) => ({ file: item.file, project: item.project, title: item.title }))
+    .sort((left, right) => (left.file + "\0" + left.project + "\0" + left.title).localeCompare(right.file + "\0" + right.project + "\0" + right.title));
+  const executedSelection = inventory.map(({ file, project, title }) => ({ file, project, title }));
+  requireCondition(JSON.stringify(executedSelection) === JSON.stringify(preflightInventory), "Executed browser inventory differs from exact preflight file/project/title discovery.");
+  requireCondition(inventory.every((item) => item.outcome === "expected" && item.expectedStatus === "passed" && item.resultStatuses.length === 1 && item.resultStatuses[0] === "passed" && item.retries.length === 1 && item.retries[0] === 0), "Executed browser inventory contains a skipped, failed, retried, or incomplete case.");
+  return {
+    expected: selection.expectedTests,
+    passed: inventory.length,
+    failed: 0,
+    skipped: 0,
+    flaky: 0,
+    files: reviewedInventory.files,
+    projects: reviewedInventory.projects,
+    titles: reviewedInventory.titles,
+    testInventory: inventory,
+  };
+}
+
+export function validateCiBrowserStageReceipt(stageName, receipt, expectedSha, expectedTree, runtimeReceipt, harnessReceipt, preflightReceipt, executionReport) {
   const selection = REQUIRED_CI_BROWSER_SELECTIONS[stageName];
   requireCondition(Boolean(selection), "Unknown required browser stage.");
   verifySource(receipt, expectedSha, expectedTree);
@@ -146,13 +201,14 @@ export function validateCiBrowserStageReceipt(stageName, receipt, expectedSha, e
   requireCondition(preflightReceipt?.discoveredTests === selection.expectedTests, "Executed inventory does not match the reviewed preflight count.");
   const reviewedInventory = validateReviewedBrowserInventory(selection, preflightReceipt?.testInventory);
   requireCondition(sameArray(preflightReceipt.discoveredFiles, reviewedInventory.files) && sameArray(preflightReceipt.discoveredProjects, reviewedInventory.projects) && sameArray(preflightReceipt.discoveredTitles, reviewedInventory.titles), "Browser discovery summary does not match its exact test inventory.");
+  const executionSummary = validateCiBrowserExecutionReport(stageName, executionReport, preflightReceipt);
   requireCondition(sameArray(receipt.arguments, ciBrowserCertificationArgs(selection)), "Certification wrapper did not execute the reviewed file/project selection.");
   requireCondition(sameArray(runtimeReceipt?.command?.slice(3).map((value) => value.replaceAll("\\", "/")), ciBrowserPlaywrightArgs(selection)), "Playwright runtime receipt does not match the reviewed file/project selection.");
   requireCondition(runtimeReceipt?.commitSha === expectedSha && runtimeReceipt?.sourceTreeSha === expectedTree && runtimeReceipt?.status === "PASS" && runtimeReceipt?.process?.exitCode === 0, "Playwright runtime receipt is missing, failed, or bound to another source.");
   requireCondition(runtimeReceipt?.environment?.networkDisabled === true && runtimeReceipt?.environment?.paystack === "test-mode dummy fixture only; no external provider access", "Browser receipt does not prove offline test-provider isolation.");
   requireCondition(harnessReceipt?.commitSha === expectedSha && harnessReceipt?.sourceTreeSha === expectedTree && harnessReceipt?.status === "PASS" && harnessReceipt?.process?.exitCode === 0 && harnessReceipt?.cleanup === "PASS", "Disposable browser harness failed, leaked cleanup, or used another source.");
   requireCondition(harnessReceipt?.environment?.networkDisabled === true, "Disposable browser harness did not prove network isolation.");
-  return { selection, runtimeReceipt, harnessReceipt, preflightReceipt };
+  return { selection, runtimeReceipt, harnessReceipt, preflightReceipt, executionSummary };
 }
 
 export function validateCiStorefrontIntegrationReceipt(receipt, expectedSha, expectedTree) {
@@ -160,10 +216,15 @@ export function validateCiStorefrontIntegrationReceipt(receipt, expectedSha, exp
   requireCondition(receipt.command === REQUIRED_CI_STOREFRONT_INTEGRATION.command, "Receipt command is not the storefront integration suite.");
   requireCondition(sameArray(receipt.arguments, []), "Storefront integration received unexpected test-selection arguments.");
   verifyCounts(receipt, REQUIRED_CI_STOREFRONT_INTEGRATION.expectedTests, REQUIRED_CI_STOREFRONT_INTEGRATION.expectedFiles);
-  requireCondition(receipt.environment?.runtimeEnvironment === "e2e" && receipt.environment?.networkDisabled === true && receipt.environment?.databaseHostClass === "loopback", "Storefront integration did not use its isolated loopback database/offline profile.");
+  verifyIsolatedPostgresEnvironment(receipt, "Storefront integration");
   const last = receipt.executions?.at(-1);
   requireCondition(last?.runner === "vitest" && last.testFiles?.expected === REQUIRED_CI_STOREFRONT_INTEGRATION.expectedFiles, "Storefront integration test-file receipt is incomplete.");
+  requireCondition(receipt.vitestJsonReportPath === "output/production-closure/pg16-storefront-vitest.json" && /^[a-f0-9]{64}$/.test(receipt.vitestJsonReportSha256 ?? ""), "Storefront integration JSON report path or hash is missing.");
   return receipt;
+}
+
+export function validateCiStorefrontIntegrationReport(receipt, report) {
+  return validateVitestReport(POSTGRES18_COMPATIBILITY_STAGES.storefront, report);
 }
 
 export function validatePostgres16PaymentFoundationReceipt(receipt, report, commandLog, expectedSha, expectedTree) {
@@ -172,7 +233,7 @@ export function validatePostgres16PaymentFoundationReceipt(receipt, report, comm
   requireCondition(receipt.command === "test:integration:payment-foundation", "PostgreSQL 16 receipt targets the wrong integration suite.");
   requireCondition(sameArray(receipt.arguments, []), "PostgreSQL 16 payment suite received unexpected selection arguments.");
   verifyCounts(receipt, stage.expectedTests, stage.expectedFiles.length);
-  requireCondition(receipt.environment?.runtimeEnvironment === "e2e" && receipt.environment?.networkDisabled === true && receipt.environment?.databaseHostClass === "loopback", "PostgreSQL 16 payment baseline did not use the isolated offline loopback profile.");
+  verifyIsolatedPostgresEnvironment(receipt, "PostgreSQL 16 payment baseline");
   requireCondition(receipt.executions?.at(-1)?.runner === "vitest", "PostgreSQL 16 payment baseline omitted its executed test count receipt.");
   const testSummary = validateVitestReport(stage, report);
   const serverVersion = commandLog.match(/^POSTGRES_SERVER_VERSION_NUM=(\d+)\s*$/m)?.[1];
@@ -182,7 +243,7 @@ export function validatePostgres16PaymentFoundationReceipt(receipt, report, comm
 
 export function validatePostgres18CiStageReceipt(stageName, commandReceipt, compatibilityReceipt, expectedSha, expectedTree) {
   const expectations = {
-    postgres18PaymentFoundation: { command: "test:integration:payment-foundation", stage: "paymentFoundation", tests: 7, files: 4 },
+    postgres18PaymentFoundation: { command: "test:integration:payment-foundation", stage: "paymentFoundation", tests: 12, files: 4 },
     postgres18Storefront: { command: "test:integration:storefront", stage: "storefront", tests: 37, files: 11 },
   }[stageName];
   requireCondition(Boolean(expectations), "Unknown required PostgreSQL 18 compatibility stage.");
@@ -190,7 +251,7 @@ export function validatePostgres18CiStageReceipt(stageName, commandReceipt, comp
   requireCondition(commandReceipt.command === expectations.command, "PostgreSQL 18 command receipt targets the wrong suite.");
   requireCondition(sameArray(commandReceipt.arguments, []), "PostgreSQL 18 suite received unexpected selection arguments.");
   verifyCounts(commandReceipt, expectations.tests, expectations.files);
-  requireCondition(commandReceipt.environment?.databaseHostClass === "loopback" && commandReceipt.environment?.networkDisabled === true, "PostgreSQL 18 suite did not use an offline loopback database.");
+  verifyIsolatedPostgresEnvironment(commandReceipt, "PostgreSQL 18 suite");
 
   requireCondition(compatibilityReceipt?.stage === expectations.stage && compatibilityReceipt?.status === "PASS", "PostgreSQL 18 compatibility receipt is missing or failed.");
   requireCondition(compatibilityReceipt.commitSha === expectedSha && compatibilityReceipt.sourceTreeSha === expectedTree && compatibilityReceipt.sourceBinding === "EXACT_COMMIT", "PostgreSQL 18 receipt is bound to another source.");
@@ -256,9 +317,15 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   } else if (stageName === "storefrontIntegration") {
     const receiptPath = path.join(outputRoot, "test-integration-storefront.json");
     const receipt = JSON.parse(readFileSync(receiptPath, "utf8"));
+    const reportPath = path.resolve(receipt.vitestJsonReportPath ?? "");
+    const reportRelative = path.relative(outputRoot, reportPath);
+    requireCondition(reportRelative && !reportRelative.startsWith("..") && !path.isAbsolute(reportRelative) && existsSync(reportPath), "Storefront integration Vitest report is missing or outside the evidence output root.");
+    const reportBytes = readFileSync(reportPath);
+    requireCondition(createHash("sha256").update(reportBytes).digest("hex") === receipt.vitestJsonReportSha256, "Storefront integration Vitest report hash does not match its command receipt.");
+    const testSummary = validateCiStorefrontIntegrationReport(receipt, JSON.parse(reportBytes.toString("utf8")));
     validateCiStorefrontIntegrationReceipt(receipt, expectedSha, expectedTree);
     const destination = path.join(outputRoot, REQUIRED_CI_STOREFRONT_INTEGRATION.receiptFile);
-    writeFileSync(destination, JSON.stringify({ ...receipt, verification: "EXACT_SOURCE_STRICT_CI_STAGE" }, null, 2));
+    writeFileSync(destination, JSON.stringify({ ...receipt, testSummary, verification: "EXACT_SOURCE_STRICT_CI_STAGE" }, null, 2));
     console.log("CI_STAGE_RECEIPT=" + destination);
   } else if (stageName === "postgres16PaymentFoundation") {
     const receipt = JSON.parse(readFileSync(path.join(outputRoot, "test-integration-payment-foundation.json"), "utf8"));
@@ -288,7 +355,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const { receiptPath: runtimeReceiptPath, receipt: runtimeReceipt } = referencedReceipt(receipt.stdoutPath, "E2E_SELECTION_RECEIPT");
     const { receiptPath: harnessReceiptPath, receipt: harnessReceipt } = referencedReceipt(receipt.stdoutPath, "E2E_HARNESS_RECEIPT");
     const preflightReceipt = JSON.parse(readFileSync(path.join(outputRoot, "ci-browser-discovery-" + stageName + ".json"), "utf8"));
-    validateCiBrowserStageReceipt(stageName, receipt, expectedSha, expectedTree, runtimeReceipt, harnessReceipt, preflightReceipt);
+    const executionReportPath = path.join(outputRoot, selection.executionReportFile);
+    requireCondition(existsSync(executionReportPath), "Executed Playwright JSON report is missing.");
+    const executionReport = JSON.parse(readFileSync(executionReportPath, "utf8"));
+    const executionEvidence = validateCiBrowserStageReceipt(stageName, receipt, expectedSha, expectedTree, runtimeReceipt, harnessReceipt, preflightReceipt, executionReport);
     const destination = path.join(outputRoot, selection.receiptFile);
     writeFileSync(destination, JSON.stringify({
       ...receipt,
@@ -298,6 +368,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       verification: "EXACT_SOURCE_STRICT_CI_STAGE",
       runtimeReceiptPath,
       runtimeReceipt,
+      executionReportPath: path.relative(process.cwd(), executionReportPath).replaceAll("\\", "/"),
+      executionSummary: executionEvidence.executionSummary,
       harnessReceiptPath,
       harnessReceipt,
       preflightReceipt,

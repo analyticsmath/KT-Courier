@@ -19,6 +19,7 @@ function buildEnv(port) {
     POSTGRES_PORT: String(port),
     DATABASE_URL: `postgresql://${database}:${password}@localhost:${port}/${database}?schema=public`,
     SHADOW_DATABASE_URL: `postgresql://${database}:${password}@localhost:${port}/${database}_shadow?schema=public`,
+    KT_ALLOW_ISOLATED_POSTGRES_TESTS: "1",
     EMAIL_PROVIDER: "console",
     KT_ALLOW_DEMO_SEED: "true",
   };

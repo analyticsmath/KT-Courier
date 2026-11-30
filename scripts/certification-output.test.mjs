@@ -84,9 +84,11 @@ test("certification environment receipts classify endpoints without retaining se
     runtimeEnvironment: "e2e",
     networkDisabled: true,
     databaseHostClass: "loopback",
+    isolatedPostgresTestsAllowed: false,
     emailProvider: "console",
     paystackMode: "test",
   });
+  assert.equal(certificationEnvironmentProfile({ KT_ALLOW_ISOLATED_POSTGRES_TESTS: "1" }).isolatedPostgresTestsAllowed, true);
 });
 
 test("certification rejects missing, invalid or mismatched exact checkout identities", () => {
