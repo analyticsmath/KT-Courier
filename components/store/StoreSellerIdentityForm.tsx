@@ -147,7 +147,7 @@ export function StoreSellerIdentityForm({ currentReference }: { currentReference
         <label htmlFor="seller-evidence-reference">Supplied evidence reference</label>
         <Input id="seller-evidence-reference" name="sourceEvidenceReference" value={evidenceReference} onChange={event => setEvidenceReference(event.target.value)} readOnly error={fieldErrors.sourceEvidenceReference} required minLength={8} maxLength={240} placeholder="Assigned automatically after document upload" helpText="Automatically populated after uploading your supporting verification document above. Do not type your shop name here." />
       </div>
-      <details className="sm:col-span-2 rounded-lg border border-[var(--kt-border)] p-3 text-sm">
+      <details open className="sm:col-span-2 rounded-lg border border-[var(--kt-border)] p-3 text-sm">
         <summary className="cursor-pointer font-semibold">Submission version reference (auto-generated unless specified)</summary>
         <div className="mt-2">
           <label>Identity version (optional reference, auto-generated if left blank)<Input name="identityVersion" value={identityVersion} onChange={event => { setIdentityVersionTouched(true); setIdentityVersion(event.target.value); }} error={fieldErrors.identityVersion} maxLength={80} pattern={String.raw`[A-Za-z0-9][A-Za-z0-9_.\-]*`} title="Use letters, numbers, underscores, periods or hyphens, without spaces. Example: PAMMY_BAKES_V1" placeholder="Auto-generated (e.g. PAMMY_BAKES_V1)" helpText="Example: PAMMY_BAKES_V1 — no spaces. Auto-suggested from your trading or legal name, or assigned automatically on the server." /></label>
