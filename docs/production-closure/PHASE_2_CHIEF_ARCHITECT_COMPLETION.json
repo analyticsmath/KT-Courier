@@ -7,7 +7,7 @@
   "branch": "main",
   "originalBaselineSha": "3a401d9b39133f63aa3c273de0bbba5e229259cc",
   "reviewedBaselineSha": "b83e74823493586030cdb9f93c2c37c222b1b68e",
-  "preFreezeVerifiedCandidateSha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce",
+  "preFreezeVerifiedCandidateSha": "e27b4556f6c4b1080ac0fcf8d280a7ce98d52a79",
   "candidateSha": "pending-freeze-commit-sha-recorded-on-push-in-issues-36-40",
   "engineeringStatus": "LOCAL_SUITE_VERIFIED_AWAITING_ORIGIN_MAIN_PUSH_CI",
   "targetVerdictAfterGreenCi": "PHASE_2_ENGINEERING_COMPLETE_EXTERNAL_ACCEPTANCE_PENDING",
@@ -26,7 +26,9 @@
     "0b7996a87e9c515a1d39de716ef195729a4866d9",
     "87579e92d9e611c5b94a8695c76a2f7ea9c0bd60",
     "fdae7ddac9e6ebe9cd85a81006e41ce67779a330",
-    "d3cf7796c1dc359fa6bae50fc35f822be04c41ce"
+    "d3cf7796c1dc359fa6bae50fc35f822be04c41ce",
+    "c8a1c5aa05edbede7a7de7d43bf304ae1dd20916",
+    "e27b4556f6c4b1080ac0fcf8d280a7ce98d52a79"
   ],
   "carryover": [
     {
@@ -81,25 +83,26 @@
     "acceptanceMatrixCount": 54
   },
   "tests": [
-    { "name": "test:coverage (unit suite)", "sha": "87579e92d9e611c5b94a8695c76a2f7ea9c0bd60", "filesPassed": 1209, "testsPassed": 6085, "failed": 0, "skipped": 0, "status": "PASS", "note": "Also re-run on freeze commit prior to push" },
-    { "name": "lint + typecheck + migrations:check + env:verify + npm audit", "sha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce", "failed": 0, "vulnerabilities": 0, "status": "PASS" },
-    { "name": "node contract/workflow/authority suites", "sha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce", "testsPassed": 119, "failed": 0, "skipped": 0, "status": "PASS" },
+    { "name": "test:coverage (unit suite)", "sha": "e27b4556f6c4b1080ac0fcf8d280a7ce98d52a79", "filesPassed": 1209, "testsPassed": 6086, "failed": 0, "skipped": 0, "status": "PASS", "note": "Run cleanly with --maxWorkers=2 and Node 26 --no-experimental-webstorage for jsdom localStorage parity" },
+    { "name": "lint + typecheck + migrations:check + env:verify + npm audit", "sha": "e27b4556f6c4b1080ac0fcf8d280a7ce98d52a79", "failed": 0, "vulnerabilities": 0, "status": "PASS" },
+    { "name": "node contract/workflow/authority suites", "sha": "e27b4556f6c4b1080ac0fcf8d280a7ce98d52a79", "testsPassed": 119, "failed": 0, "skipped": 0, "status": "PASS" },
     { "name": "vitest security/processors/payments/refunds/readiness", "sha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce", "filesPassed": 141, "testsPassed": 872, "failed": 0, "skipped": 0, "status": "PASS" },
-    { "name": "build:e2e-host", "sha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce", "buildId": "QD9EjIGIIJol-3HGOiH58", "routes": 559, "status": "PASS" },
+    { "name": "build:e2e-host", "sha": "e27b4556f6c4b1080ac0fcf8d280a7ce98d52a79", "buildId": "rF-v8Vj4cL3L4dOhb0LqG", "routes": 559, "status": "PASS" },
+    { "name": "dockerignore context check (phase2-required-checks.json)", "sha": "e27b4556f6c4b1080ac0fcf8d280a7ce98d52a79", "status": "PASS" },
     { "name": "test:e2e:qa-operational (host standalone)", "sha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce", "testsPassed": 1, "failed": 0, "skipped": 0, "status": "PASS", "receipt": "output/production-closure/e2e-runtime-1796238350769-18176.json" },
     { "name": "test:e2e store-product-catalog.spec.ts", "sha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce", "testsPassed": 2, "failed": 0, "skipped": 0, "status": "PASS", "receipt": "output/production-closure/e2e-runtime-1796238989915-8716.json" },
     { "name": "test:e2e --project=mobile --project=keyboard", "sha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce", "testsPassed": 6, "failed": 0, "skipped": 0, "status": "PASS", "receipt": "output/production-closure/e2e-runtime-1796239393810-8320.json" },
     { "name": "test:e2e --project=chromium --phase2-canonical", "sha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce", "filesPassed": 20, "testsPassed": 43, "failed": 0, "skipped": 0, "status": "PASS", "receipt": "output/production-closure/phase2-canonical-vitest.json" },
-    { "name": "test:integration:closure:host", "sha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce", "filesPassed": 62, "testsPassed": 330, "failed": 0, "skipped": 0, "status": "PASS", "receipt": "output/production-closure/postgres-host.json" },
-    { "name": "docker:gate4", "sha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce", "suites": 11, "bootstrapScenarios": 13, "failed": 0, "skipped": 0, "status": "PASS" },
-    { "name": "recovery:drill", "sha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce", "status": "PASS" },
+    { "name": "test:integration:closure:host", "sha": "e27b4556f6c4b1080ac0fcf8d280a7ce98d52a79", "filesPassed": 62, "testsPassed": 331, "failed": 0, "skipped": 0, "status": "PASS", "receipt": "output/production-closure/postgres-host.json" },
+    { "name": "docker:gate4", "sha": "e27b4556f6c4b1080ac0fcf8d280a7ce98d52a79", "suites": 11, "bootstrapScenarios": 13, "failed": 0, "skipped": 0, "status": "PASS" },
+    { "name": "recovery:drill", "sha": "e27b4556f6c4b1080ac0fcf8d280a7ce98d52a79", "status": "PASS" },
     { "name": "test:integration:redis-rate-limit", "sha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce", "filesPassed": 1, "testsPassed": 7, "failed": 0, "skipped": 0, "status": "PASS" },
     { "name": "test:integration:bola-authority", "sha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce", "filesPassed": 1, "testsPassed": 10, "failed": 0, "skipped": 0, "status": "PASS" },
-    { "name": "test:integration:migration-upgrade", "sha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce", "historicalMigrations": 62, "totalMigrations": 138, "status": "PASS" }
+    { "name": "test:integration:migration-upgrade", "sha": "e27b4556f6c4b1080ac0fcf8d280a7ce98d52a79", "historicalMigrations": 62, "totalMigrations": 139, "status": "PASS" }
   ],
   "financialInvariantReceipts": [
     { "name": "phase2-canonical-vitest", "path": "output/production-closure/phase2-canonical-vitest.json", "passed": 43, "failed": 0, "skipped": 0 },
-    { "name": "postgres-host-closure", "path": "output/production-closure/postgres-host.json", "passed": 330, "failed": 0, "skipped": 0 },
+    { "name": "postgres-host-closure", "path": "output/production-closure/postgres-host.json", "passed": 331, "failed": 0, "skipped": 0 },
     { "name": "docker-gate4", "suites": 11, "bootstrapScenarios": 13, "finalInvariantScan": "PASS" },
     { "name": "recovery-drill", "dumpRestore": "PASS", "historicalUpgrade": "PASS", "ledgerInvariants": "PASS", "protectedProductionDataTouched": false }
   ],

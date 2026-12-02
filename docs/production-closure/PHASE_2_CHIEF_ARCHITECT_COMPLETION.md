@@ -4,9 +4,9 @@
 - **Repository / Branch**: `analyticsmath/KT-Courier` (`main` exclusively; zero feature/PR/backup branches created)
 - **Original Phase 1 Baseline SHA**: `3a401d9b39133f63aa3c273de0bbba5e229259cc`
 - **Phase 2 Reviewed Baseline (`origin/main`) SHA**: `b83e74823493586030cdb9f93c2c37c222b1b68e`
-- **Pre-Freeze Locally Certified Engineering Candidate SHA**: `d3cf7796c1dc359fa6bae50fc35f822be04c41ce` (host standalone `buildId: QD9EjIGIIJol-3HGOiH58`, tree `10196236f3b6c40570679da6402cd3190e27937e`)
-- **Final Freeze Commit**: This commit adds `PHASE_2_CHIEF_ARCHITECT_COMPLETION.{md,json}` and synchronizes `phase2-requirement-traceability.json` on `main` directly ahead of final verification and push to `origin/main` (per Directive §15.1/§16: no post-certification doc-only commits; live GitHub Actions `CI` 27-job + `Engineering Certification` 28-job run IDs, artifact digests, and final parity telemetry are recorded externally on GitHub Issues `#36` and `#40`).
-- **Pre-Push Engineering Status**: All Phase 2 engineering packages (`P2-CARRY-00..04`, `P2-FIN-01..04`, `P2-COD-01..03`, `P2-COMM-01..02`, `P2-OPS-01..06`, `P2-NOTIFY`, `P2-GOV-01..05`, `P2-SEC-01..03`, `P2-CICD`) implemented and locally verified on disposable PostgreSQL 16 + Redis 7 + Docker E2E with zero failures, zero skipped checks, and zero unresolved engineering defects (`remainingEngineeringDefects: []`).
+- **Pre-Freeze Locally Certified Engineering Candidate SHA**: `e27b4556f6c4b1080ac0fcf8d280a7ce98d52a79` (host standalone `buildId: rF-v8Vj4cL3L4dOhb0LqG`, tree `64f6d618062c70e9da1dfd43d57624394b6ff154`)
+- **Final Freeze Commit**: This commit adds the refreshed `PHASE_2_CHIEF_ARCHITECT_COMPLETION.{md,json}` and synchronized `phase2-requirement-traceability.json` on `main` directly ahead of final verification and push to `origin/main` (per Directive §15.1/§16: no post-certification doc-only commits; live GitHub Actions `CI` 27-job + `Engineering Certification` 28-job run IDs, artifact digests, and final parity telemetry are recorded externally on GitHub Issues `#36` and `#40`).
+- **Pre-Push Engineering Status**: All Phase 2 engineering packages (`P2-CARRY-00..04`, `P2-FIN-01..04`, `P2-COD-01..03`, `P2-COMM-01..02`, `P2-OPS-01..06`, `P2-NOTIFY`, `P2-GOV-01..05`, `P2-SEC-01..03`, `P2-CICD`) implemented and locally verified on disposable PostgreSQL 16 + Redis 7 + Docker context/Gate 4 with zero failures, zero skipped checks, and zero unresolved engineering defects (`remainingEngineeringDefects: []`).
 - **Target Post-CI Engineering Verdict**: `PHASE_2_ENGINEERING_COMPLETE_EXTERNAL_ACCEPTANCE_PENDING` (contingent upon exact-SHA green `CI` 27/27 + `Engineering Certification` 28/28 on `origin/main`, attached externally in `#36`/`#40`).
 - **Commercial Live Status**: `BLOCKED_PENDING_EXTERNAL_APPROVALS` (`KT_COMMERCE_ENABLED` commercial cutover, live Paystack credentials/entitlements, deployed operator QA, and independent two-person approvals remain external gates; `validate-phase3-evidence.mjs` truthfully reports `NO_GO`).
 
@@ -28,7 +28,9 @@
 | 10 | `87579e92` | `chore(p2): remove unused test imports and synchronize Phase 2 traceability register` |
 | 11 | `fdae7dda` | `fix(tests): retire QA carry-over legal document fixtures after test teardown` |
 | 12 | `d3cf7796` | `fix(qa-e2e): align stub certification count to 28 jobs and retry serializable finalization` |
-| 13 | *Freeze commit* | Commit `PHASE_2_CHIEF_ARCHITECT_COMPLETION.{md,json}` + updated `phase2-requirement-traceability.json` cleanly on `main` prior to final verification & push |
+| 13 | `c8a1c5aa` | `docs(closure): add Phase 2 Chief Architect engineering completion report, JSON evidence, and traceability freeze` |
+| 14 | `e27b4556` | `fix(ci,promotions,settlement): set 4096MB E2E build heap, include required-checks JSON in Docker, isolate promotion tests, and track store-funded line discounts` |
+| 15 | *Freeze commit* | Commit refreshed `PHASE_2_CHIEF_ARCHITECT_COMPLETION.{md,json}` + updated `phase2-requirement-traceability.json` cleanly on `main` prior to final verification & push |
 
 ---
 
@@ -59,7 +61,11 @@
   - Wrapped `createPrismaMarketplaceFinalizationRepository.transaction` with `withPaymentDatabaseRetry<T>`.
 - **Notifications & Authorization Inventory (`P2-NOTIFY`, `P2-SEC-02`, `095ce91a`)**:
   - Fixed active admin alert recipient lookup pagination past `100` rows in `lib/notifications/admin-alert-dispatch.service.ts` with regression test `tests/notifications/p1-11-admin-alert-inbox.test.ts`, and refreshed `artifacts/route-action-authorization-inventory.json`.
-- **CI/CD Modernization & Fail-Closed Gates (`P2-CICD`, `0b7996a8`, `d3cf7796`)**:
+- **Commercial Promotion Settlement Basis & CI/Docker Remediation (`P2-COMM-02`, `P2-CICD`, `e27b4556`)**:
+  - Added additive schema/migration `prisma/migrations/20261203010000_settlement_line_allocation_store_promo/migration.sql` (`storeFundedDiscountAmount` on `MarketplaceCheckoutSettlementLineAllocation`, updated `"MarketplaceCheckoutSettlementLineAllocation_amount_check"` to enforce `sellerSettlementBasisAmount = merchandiseBasisAmount + modifierBasisAmount - storeFundedDiscountAmount`), updated `lib/marketplace-checkout/{frozen-seller-settlement-evidence.service.ts,prisma-review-composition.repository.ts,prisma-marketplace-finalization.repository.ts}` and allowlist in `scripts/check-migrations-safety.mjs`, and added regression tests in `tests/marketplace-checkout/frozen-seller-settlement-evidence.test.ts` and `tests/integration/promotion-checkout-postgres.integration.test.ts`.
+  - Isolated shared-DB active promotion campaigns across `tests/integration/{promotion-checkout-postgres,promotion-expiry-postgres,phase-c-domain-closure-postgres}.integration.test.ts` (`ENDED` cleanup in `afterEach`/`finally`/`afterAll`).
+  - Set `KT_E2E_HOST_HEAP_MB: "4096"` in `.github/workflows/ci.yml` (`build-e2e-candidate`) and exposed only `docs/production-closure/phase2-required-checks.json` through `.dockerignore` (`COPY . .` Docker `next build` context).
+- **CI/CD Modernization & Fail-Closed Gates (`P2-CICD`, `0b7996a8`, `d3cf7796`, `e27b4556`)**:
   - Updated `.github/workflows/{ci,production-certification,production-release-authorization,email-focused-verification}.yml` and `docs/production-closure/phase2-required-checks.json` (`Node 24.22.3`, `ubuntu-24.04`, SHA-pinned `node24` actions, `build-e2e-candidate` reuse across `10` CI browser jobs, active `qa-operational` & `browser-mobile-keyboard` gates, `if: always()` fail-closed aggregators via `scripts/ci-aggregate-gate.mjs` & `scripts/phase2-engineering-verification.mjs`, manifest generation via `scripts/write-build-manifest.mjs`, paginated >100 GitHub collectors in `lib/production-readiness/evidence.ts`, `scripts/github-actions-evidence.mjs`, `services/release-authority/src/collectors.mjs`).
   - Full CI audit & workflow diagrams committed in `docs/production-closure/phase2-ci-cd-audit.md`.
 - **Traceability Matrix (`docs/production-closure/phase2-requirement-traceability.json`)**:
@@ -71,26 +77,27 @@
 
 | Suite / Command | Observed SHA | Result / Counts | Skipped / Failed / Flaky |
 | :--- | :--- | :--- | :--- |
-| `npm run test:coverage` (full unit suite) | `87579e92` | `1209` files / `6085` tests PASS (`55.58%` stmts, `51.19%` branch, `55.91%` funcs, `58.72%` lines); re-run on freeze commit before push | `0 / 0 / 0` |
-| `npm run lint` | `d3cf7796` | PASS (`0` errors, `0` warnings) | `0` |
-| `npm run typecheck` | `d3cf7796` | PASS (`next typegen && tsc --noEmit`) | `0` |
-| `npm run migrations:check` | `d3cf7796` | PASS (`137` incremental + `8` archived) | `0` |
-| `npm run env:verify` | `d3cf7796` | PASS (`valid: true`, `errorCount: 0`) | `0` |
-| `npm audit --omit=dev --audit-level=high` | `d3cf7796` | PASS (`found 0 vulnerabilities`) | `0` |
-| `node scripts/validate-phase3-evidence.mjs` | `d3cf7796` | Exit `0` (honest `ENGINEERING_INCOMPLETE`, `NO_GO`) | `0` |
-| `node --test scripts/*.test.mjs tests/scripts/*.node-test.mjs tests/report-phase3-blockers.test.mjs` | `d3cf7796` | `119 / 119` PASS | `0 / 0 / 0` |
+| `npm run test:coverage -- --maxWorkers=2` (full unit suite) | `e27b4556` | `1209` files / `6086` tests PASS (`55.59%` stmts, `51.20%` branch, `55.90%` funcs, `58.73%` lines; Node 26 `--no-experimental-webstorage` for jsdom `localStorage`) | `0 / 0 / 0` |
+| `npm run lint` | `e27b4556` | PASS (`0` errors, `0` warnings) | `0` |
+| `npm run typecheck` | `e27b4556` | PASS (`next typegen && tsc --noEmit`) | `0` |
+| `npm run migrations:check` | `e27b4556` | PASS (`138` incremental + `8` archived) | `0` |
+| `npm run env:verify` | `e27b4556` | PASS (`valid: true`, `runtimeValid: true`) | `0` |
+| `npm audit --omit=dev --audit-level=high` | `e27b4556` | PASS (`found 0 vulnerabilities`) | `0` |
+| `node scripts/validate-phase3-evidence.mjs` | `e27b4556` | Exit `0` (honest `ENGINEERING_INCOMPLETE`, `NO_GO`, `passingSelections: 32`) | `0` |
+| `node --test scripts/*.test.mjs tests/scripts/*.node-test.mjs tests/report-phase3-blockers.test.mjs` | `e27b4556` | `119 / 119` PASS | `0 / 0 / 0` |
 | Vitest domain suites (`security:bola`, `processors`, `payments`, `refunds`, `production-readiness`) | `d3cf7796` | `141` files / `872` tests PASS | `0 / 0 / 0` |
-| `npm run build:e2e-host` | `d3cf7796` | PASS (`buildId: QD9EjIGIIJol-3HGOiH58`, `559` routes) | `0` |
-| `npm run test:e2e:qa-operational` (`KT_E2E_USE_HOST_STANDALONE=true`) | `d3cf7796` | `1` passed (`1.3m` test / `1.6m` harness) | `0 / 0 / 0` |
-| `tests/e2e/store-product-catalog.spec.ts` (`--project=chromium`) | `d3cf7796` | `2` passed (`1440px` + `390px`, `37.0s`) | `0 / 0 / 0` |
-| `npm run test:e2e -- --project=mobile --project=keyboard --retries=0 --workers=1` | `d3cf7796` | `6` passed (`5` mobile + `1` keyboard, `39.8s`) | `0 / 0 / 0` |
-| `npm run test:e2e -- --project=chromium --phase2-canonical` | `d3cf7796` | `20` files / `43` PostgreSQL canonical tests PASS | `0 / 0 / 0` |
-| `npm run recovery:drill` | `d3cf7796` | PASS (`dumpRestore: PASS`, `historicalUpgrade: PASS`, `ledgerInvariants: PASS`, `fixtureCountsAndHashes: MATCH`) | `0` |
+| `npm run build:e2e-host` (`KT_E2E_HOST_HEAP_MB=4096`) | `e27b4556` | PASS (`buildId: rF-v8Vj4cL3L4dOhb0LqG`, `559` routes) | `0` |
+| Docker `.dockerignore` build context inclusion check (`phase2-required-checks.json`) | `e27b4556` | PASS (`DOCKER_CONTEXT_OK`, doc reports still excluded) | `0` |
+| `npm run test:e2e:qa-operational` (`KT_E2E_USE_HOST_STANDALONE=true`) | `d3cf7796` | `1` passed (`1.3m` test / `1.6m` harness; re-run in Linux CI on push) | `0 / 0 / 0` |
+| `tests/e2e/store-product-catalog.spec.ts` (`--project=chromium`) | `d3cf7796` | `2` passed (`1440px` + `390px`, `37.0s`; re-run in Linux CI on push) | `0 / 0 / 0` |
+| `npm run test:e2e -- --project=mobile --project=keyboard --retries=0 --workers=1` | `d3cf7796` | `6` passed (`5` mobile + `1` keyboard, `39.8s`; re-run in Linux CI on push) | `0 / 0 / 0` |
+| `npm run test:e2e -- --project=chromium --phase2-canonical` | `d3cf7796` | `20` files / `43` PostgreSQL canonical tests PASS (re-run in Linux CI on push) | `0 / 0 / 0` |
+| `npm run recovery:drill` | `e27b4556` | PASS (`dumpRestore: PASS`, `historicalUpgrade: PASS`, `ledgerInvariants: PASS`, `fixtureCountsAndHashes: MATCH`) | `0` |
 | `npm run test:integration:redis-rate-limit` | `d3cf7796` | `1` file / `7` tests PASS (fail-closed Redis verification included) | `0 / 0 / 0` |
 | `npm run test:integration:bola-authority` | `d3cf7796` | `1` file / `10` tests PASS (fresh migrated DB) | `0 / 0 / 0` |
-| `npm run test:integration:migration-upgrade` | `d3cf7796` | PASS (`62` historical -> `138` current migrations, triggers preserved) | `0` |
-| `npm run docker:gate4` (with disposable CI `DATABASE_URL`) | `d3cf7796` | PASS (`11` suites, `13/13` bootstrap fixtures, `58` triggers / `28` tables / `11` CHECKs verified) | `0` skips |
-| `npm run test:integration:closure:host` | `d3cf7796` | `62` files / `330` tests PASS (`output/production-closure/postgres-host.json`) | `0 / 0 / 0` |
+| `npm run test:integration:migration-upgrade` | `e27b4556` | PASS (`62` historical -> `139` current migrations, triggers preserved) | `0` |
+| `npm run docker:gate4` (with disposable CI `DATABASE_URL`) | `e27b4556` | PASS (`11` suites, `13/13` bootstrap fixtures, `58` triggers / `28` tables / `11` CHECKs verified) | `0` skips |
+| `npm run test:integration:closure:host` | `e27b4556` | `62` files / `331` tests PASS (`output/production-closure/postgres-host.json`) | `0 / 0 / 0` |
 
 > Remote GitHub Actions `CI` (`27` jobs) and `Engineering Certification` (`28` jobs) execute upon pushing this freeze commit to `origin/main` and are recorded in Issues `#36` and `#40`.
 

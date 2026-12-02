@@ -307,7 +307,7 @@
     { "id": "P2-COD-02", "title": "Driver cash cap exposure (R1000 ceiling), collection & physical exception accounting", "commits": ["6365dcab"], "status": "PASS_DISPOSABLE" },
     { "id": "P2-COD-03", "title": "Daily SAST multi-order bank remittance & independent verification", "commits": ["6365dcab", "8053353c"], "status": "PASS_DISPOSABLE" },
     { "id": "P2-COMM-01", "title": "Ordinary R5 referral (customer/store), 1pt/R1 loyalty (100->R2) & leaderboard", "status": "PASS_DISPOSABLE" },
-    { "id": "P2-COMM-02", "title": "R50 first-store 7-day welcome, coupons, cashback & vendor promotions", "status": "PASS_DISPOSABLE" },
+    { "id": "P2-COMM-02", "title": "R50 first-store 7-day welcome, coupons, cashback & vendor promotions (including storeFundedDiscountAmount line allocation reconciliation)", "commits": ["e27b4556"], "status": "PASS_DISPOSABLE" },
     { "id": "P2-OPS-01", "title": "Driver onboarding, vehicle docs, availability, dispatch, OTP, GPS & POD", "status": "PASS_DISPOSABLE" },
     { "id": "P2-OPS-02", "title": "Complete vendor onboarding, catalog moderation, variants/modifiers & store orders", "status": "PASS_DISPOSABLE" },
     { "id": "P2-OPS-03", "title": "Admin store filters, Recommended ordering, SAST summary drill-through & Top 10", "status": "PASS_DISPOSABLE" },
@@ -323,7 +323,7 @@
     { "id": "P2-SEC-01", "title": "POPIA DSR, consent/preferences, retention legal hold & private media deletion", "status": "PASS_DISPOSABLE" },
     { "id": "P2-SEC-02", "title": "Auth/RBAC/BOLA/CSRF inventory, rate limiting & SQL dump secret audit", "commits": ["095ce91a"], "status": "PASS_DISPOSABLE" },
     { "id": "P2-SEC-03", "title": "Migration smoke, backup/restore drill & all 30+ leased processors health", "status": "PASS_DISPOSABLE" },
-    { "id": "P2-CICD", "title": "Pin Node 24 patch & action SHAs, build reuse, qa-operational + mobile/keyboard jobs, always() gate & CI audit docs", "commits": ["0b7996a8", "d3cf7796"], "status": "PASS_DISPOSABLE" },
+    { "id": "P2-CICD", "title": "Pin Node 24 patch & action SHAs, build reuse (4096MB heap), Docker required-checks JSON allowlist, isolated promotion tests, qa-operational + mobile/keyboard jobs, always() gate & CI audit docs", "commits": ["0b7996a8", "d3cf7796", "e27b4556"], "status": "PASS_DISPOSABLE" },
     { "id": "P2-RELEASE", "title": "Push verified main, GitHub CI parity, Railway/Vercel coordination, readiness reconciliation, #36/#40 updates & closure report", "commits": ["pending-freeze-commit"], "status": "PENDING_ORIGIN_MAIN_PUSH_CI_AND_ISSUE_UPDATES", "evidence": "docs/production-closure/PHASE_2_CHIEF_ARCHITECT_COMPLETION.md; docs/production-closure/PHASE_2_CHIEF_ARCHITECT_COMPLETION.json" }
   ],
   "acceptanceMatrix": [
