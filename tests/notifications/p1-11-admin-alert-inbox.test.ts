@@ -132,6 +132,58 @@ describe("P1-11 Admin & SuperAdmin dashboard alert inbox closure (DEF-11)", () =
     );
   });
 
+  it("paginates active ADMIN and SUPER_ADMIN recipients past 100 users without truncation", async () => {
+    const tx = {
+      notificationEventIntent: { upsert: mocks.intentUpsert },
+      user: { findMany: mocks.userFindMany },
+      notificationInboxItem: { upsert: mocks.inboxUpsert },
+    };
+    const firstPage = Array.from({ length: 100 }, (_, idx) => ({
+      id: `usr_admin_${String(idx + 1).padStart(3, "0")}`,
+      role: idx % 5 === 0 ? UserRole.SUPER_ADMIN : UserRole.ADMIN,
+    }));
+    const secondPage = [
+      { id: "usr_admin_101", role: UserRole.ADMIN },
+      { id: "usr_super_102", role: UserRole.SUPER_ADMIN },
+    ];
+
+    mocks.intentUpsert.mockResolvedValueOnce({
+      id: "intent_paginated",
+      operationId: "admin-alert:PARCEL_ORDER_PAID:KT-2026-1002",
+      safePayload: { kind: "DOMAIN_EVENT", dispatchedAt: null },
+    });
+    mocks.userFindMany
+      .mockResolvedValueOnce(firstPage)
+      .mockResolvedValueOnce(secondPage);
+    mocks.inboxUpsert.mockResolvedValue({});
+
+    await recordAdminAlertIntentInTx(tx as never, {
+      eventType: "PARCEL_ORDER_PAID",
+      aggregateReference: "KT-2026-1002",
+      title: "Parcel order paid (KT-2026-1002)",
+      summary: "Digital payment confirmed in ledger for KT-2026-1002.",
+      adminPath: "/admin/orders",
+    });
+
+    expect(mocks.userFindMany).toHaveBeenCalledTimes(2);
+    expect(mocks.userFindMany).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: { gt: "usr_admin_100" },
+        }),
+        orderBy: { id: "asc" },
+        take: 100,
+      }),
+    );
+    expect(mocks.inboxUpsert).toHaveBeenCalledTimes(102);
+    expect(mocks.inboxUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { messageId: "admin-inbox:admin-alert:PARCEL_ORDER_PAID:KT-2026-1002:usr_super_102" },
+      }),
+    );
+  });
+
   it("projects non-zero unread count for ADMIN shell bell after dispatchAdminAlertsForEvent", async () => {
     mocks.intentUpsert.mockResolvedValueOnce({
       id: "intent_2",

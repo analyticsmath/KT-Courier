@@ -1,13 +1,13 @@
 {
   "summary": {
-    "totalRoutes": 808,
+    "totalRoutes": 810,
     "totalServerActions": 0,
     "publicRoutes": 100,
-    "authenticatedRoutes": 703,
-    "permissionGatedRoutes": 551,
+    "authenticatedRoutes": 705,
+    "permissionGatedRoutes": 552,
     "webhookSignatureRoutes": 5,
-    "rateLimitedRoutes": 250,
-    "generatedAt": "2026-11-27T23:35:19.799Z"
+    "rateLimitedRoutes": 252,
+    "generatedAt": "2026-12-02T16:34:50.622Z"
   },
   "serverActions": [],
   "routes": [
@@ -469,6 +469,26 @@
     },
     {
       "routePath": "app/api/admin/cash-deposits/[id]/review/route.ts",
+      "httpMethods": [
+        "POST"
+      ],
+      "authorizationMechanism": "ADMIN_SESSION_PERMISSION",
+      "requiredRoles": [
+        "ADMIN",
+        "SUPER_ADMIN"
+      ],
+      "requiredPermissions": [
+        "cod_operations.manage"
+      ],
+      "rateLimitingApplied": true,
+      "idempotencyEnforced": false,
+      "bolaOwnershipValidated": true,
+      "originProtection": "DELEGATED_TO_GUARD_HELPER",
+      "remediationStatus": "COMPLIANT",
+      "authorizationEvidence": "Static route inventory; service authority and runtime behavior require separate verification."
+    },
+    {
+      "routePath": "app/api/admin/cash-deposits/batches/[id]/review/route.ts",
       "httpMethods": [
         "POST"
       ],
@@ -10681,6 +10701,24 @@
       "idempotencyEnforced": false,
       "bolaOwnershipValidated": true,
       "originProtection": "ENFORCED_IN_ROUTE",
+      "remediationStatus": "COMPLIANT",
+      "authorizationEvidence": "Static route inventory; service authority and runtime behavior require separate verification."
+    },
+    {
+      "routePath": "app/api/driver/cash/batches/route.ts",
+      "httpMethods": [
+        "GET",
+        "POST"
+      ],
+      "authorizationMechanism": "DRIVER_SESSION",
+      "requiredRoles": [
+        "DRIVER"
+      ],
+      "requiredPermissions": [],
+      "rateLimitingApplied": true,
+      "idempotencyEnforced": true,
+      "bolaOwnershipValidated": false,
+      "originProtection": "DELEGATED_TO_GUARD_HELPER",
       "remediationStatus": "COMPLIANT",
       "authorizationEvidence": "Static route inventory; service authority and runtime behavior require separate verification."
     },

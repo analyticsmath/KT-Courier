@@ -228,35 +228,49 @@ async function materializeAdminInboxAlertsInTx(
   if (typeof userDelegate?.findMany !== "function" || typeof inboxDelegate?.upsert !== "function") {
     return;
   }
-  const admins = await userDelegate.findMany({
-    where: {
-      status: "ACTIVE",
-      role: { in: [UserRole.ADMIN, UserRole.SUPER_ADMIN] },
-    },
-    select: { id: true, role: true },
-    take: 100,
-  });
-  if (!admins.length) return;
   const actionRoute = isSafeInternalRoute(input.adminPath) ? input.adminPath : "/admin/notifications/alerts";
   const safeTitle = sanitizeSafeText(input.title, 140);
   const safeBody = sanitizeSafeText(input.summary, 240);
+  const pageSize = 100;
+  const seenIds = new Set<string>();
+  let cursorId: string | undefined;
 
-  for (const admin of admins) {
-    const messageId = `admin-inbox:${input.operationId}:${admin.id}`;
-    const publicReference = `ninbox_${createHash("sha256").update(messageId).digest("hex").slice(0, 24)}`;
-    await inboxDelegate.upsert({
-      where: { messageId },
-      update: {},
-      create: {
-        publicReference,
-        messageId,
-        ownerUserId: admin.id,
-        title: safeTitle,
-        body: safeBody,
-        actionRoute,
-        state: "UNREAD",
+  while (true) {
+    const page = await userDelegate.findMany({
+      where: {
+        status: "ACTIVE",
+        role: { in: [UserRole.ADMIN, UserRole.SUPER_ADMIN] },
+        ...(cursorId ? { id: { gt: cursorId } } : {}),
       },
+      select: { id: true, role: true },
+      orderBy: { id: "asc" },
+      take: pageSize,
     });
+    if (!Array.isArray(page) || page.length === 0) break;
+
+    let batchAdvanced = false;
+    for (const admin of page) {
+      if (seenIds.has(admin.id)) continue;
+      seenIds.add(admin.id);
+      batchAdvanced = true;
+      cursorId = admin.id;
+      const messageId = `admin-inbox:${input.operationId}:${admin.id}`;
+      const publicReference = `ninbox_${createHash("sha256").update(messageId).digest("hex").slice(0, 24)}`;
+      await inboxDelegate.upsert({
+        where: { messageId },
+        update: {},
+        create: {
+          publicReference,
+          messageId,
+          ownerUserId: admin.id,
+          title: safeTitle,
+          body: safeBody,
+          actionRoute,
+          state: "UNREAD",
+        },
+      });
+    }
+    if (page.length < pageSize || !batchAdvanced) break;
   }
 }
 
