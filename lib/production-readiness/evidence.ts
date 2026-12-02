@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { inflateRawSync } from "node:zlib";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
+import phase2RequiredChecks from "../../docs/production-closure/phase2-required-checks.json";
 import { prisma } from "@/lib/db/prisma";
 import { PlatformError } from "@/lib/client-platform/contracts";
 import { PaystackClient } from "@/lib/payments/providers/paystack/paystack-client";
@@ -415,57 +416,11 @@ export function assertSandboxPaymentAcceptance(payment: SandboxAcceptanceCandida
   }
 }
 
-export const REQUIRED_CERTIFICATION_JOBS = Object.freeze([
-  "quality",
-  "postgres (docker:migration-smoke)",
-  "postgres (test:integration:auth)",
-  "postgres (test:integration:permissions)",
-  "postgres (test:integration:orders)",
-  "postgres (test:integration:pricing)",
-  "postgres (test:integration:dispatch)",
-  "postgres (test:integration:cross-module)",
-  "postgres (test:integration:driver-operations)",
-  "postgres (test:integration:ledger)",
-  "postgres (test:integration:payment-foundation)",
-  "postgres (test:integration:refunds)",
-  "postgres (test:integration:withdrawals)",
-  "postgres (test:integration:store-earnings)",
-  "postgres (test:integration:driver-earnings)",
-  "postgres (test:integration:marketplace-checkout)",
-  "postgres (test:integration:store-orders)",
-  "postgres (test:integration:storefront)",
-  "postgres (test:integration:catalog)",
-  "postgres (test:integration:closure)",
-  "postgres (docker:gate4)",
-  "redis-and-recovery",
-  "recovery",
-  "browser",
-  "Phase 2 automated engineering verification (not live launch approval)",
-  "Release authorization status (informational)",
-] as const);
+export const REQUIRED_CERTIFICATION_JOBS = phase2RequiredChecks.workflows.certification.requiredJobs;
 
-export const REQUIRED_PRIMARY_CI_JOBS = Object.freeze([
-  "quality",
-  "container-build",
-  "migration-smoke",
-  "pricing-integration",
-  "dispatch-integration",
-  "cross-module-integration",
-  "ledger-integration",
-  "Phase 1 Release-Critical Verification (Paystack, Invariants, Security, Processors, Refunds)",
-  "Phase 1 PostgreSQL Webhook Concurrency Integration",
-  "docker-runtime",
-] as const);
+export const REQUIRED_PRIMARY_CI_JOBS = phase2RequiredChecks.workflows.ci.primaryRequiredJobs;
 
-export const REQUIRED_CERTIFICATION_ARTIFACTS = Object.freeze([
-  "certification-quality",
-  ...Array.from({ length: 20 }, (_, i) => `postgres-${i}`),
-  "certification-redis-and-recovery",
-  "certification-recovery",
-  "browser-evidence",
-  "certification-browser-reports",
-  "phase2-automated-engineering",
-] as const);
+export const REQUIRED_CERTIFICATION_ARTIFACTS = phase2RequiredChecks.workflows.certification.requiredArtifacts;
 
 export type ArtifactDownloadStatus =
   | "VERIFIED"
@@ -577,29 +532,50 @@ function buildGithubRateLimitOrUnavailableError(res: Response, context: string):
   );
 }
 
-async function fetchPaginatedGithubJobs(
+type GithubArtifactRow = { name?: string; expired?: boolean; archive_download_url?: string };
+
+async function fetchPaginatedGithubCollection<TItem>(
   baseUrl: string,
+  listKey: "jobs" | "artifacts",
   headers: Record<string, string>,
   fetchImpl: typeof fetch,
-): Promise<GithubJobRow[]> {
-  const allJobs: GithubJobRow[] = [];
-  for (let page = 1; page <= 10; page += 1) {
+  contextLabel: string,
+): Promise<TItem[]> {
+  const items: TItem[] = [];
+  for (let page = 1; page <= 20; page += 1) {
     const res = await fetchImpl(`${baseUrl}?per_page=100&page=${page}`, {
       headers,
       redirect: "error",
       signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) {
-      throw buildGithubRateLimitOrUnavailableError(res, "GitHub Actions jobs");
+      throw buildGithubRateLimitOrUnavailableError(res, contextLabel);
     }
-    const payload = (await res.json()) as { total_count?: number; jobs?: GithubJobRow[] };
-    const pageJobs = payload.jobs ?? [];
-    allJobs.push(...pageJobs);
-    if (pageJobs.length < 100 || (typeof payload.total_count === "number" && allJobs.length >= payload.total_count)) {
+    const payload = (await res.json()) as { total_count?: number } & Record<string, unknown>;
+    const rawList = payload[listKey];
+    const pageItems = Array.isArray(rawList) ? (rawList as TItem[]) : [];
+    items.push(...pageItems);
+    if (pageItems.length < 100 || (typeof payload.total_count === "number" && items.length >= payload.total_count)) {
       break;
     }
   }
-  return allJobs;
+  return items;
+}
+
+async function fetchPaginatedGithubJobs(
+  baseUrl: string,
+  headers: Record<string, string>,
+  fetchImpl: typeof fetch,
+): Promise<GithubJobRow[]> {
+  return fetchPaginatedGithubCollection<GithubJobRow>(baseUrl, "jobs", headers, fetchImpl, "GitHub Actions jobs");
+}
+
+async function fetchPaginatedGithubArtifacts(
+  baseUrl: string,
+  headers: Record<string, string>,
+  fetchImpl: typeof fetch,
+): Promise<GithubArtifactRow[]> {
+  return fetchPaginatedGithubCollection<GithubArtifactRow>(baseUrl, "artifacts", headers, fetchImpl, "certification artifacts");
 }
 
 function extractPrimaryTestCountFromZip(zipBuffer: Buffer): number | null {
@@ -694,7 +670,7 @@ export async function fetchGithubCiRun(
   const attempt = typeof runJson.run_attempt === "number" && runJson.run_attempt > 0 ? runJson.run_attempt : 1;
   const targetSha = releaseSha ?? String(runJson.head_sha ?? "");
 
-  const [jobs, ciRunsRes, artifactsRes] = await Promise.all([
+  const [jobs, ciRunsRes, rawArtifacts] = await Promise.all([
     fetchPaginatedGithubJobs(
       `https://api.github.com/repos/analyticsmath/KT-Courier/actions/runs/${encodeURIComponent(runId)}/attempts/${attempt}/jobs`,
       headers,
@@ -704,9 +680,10 @@ export async function fetchGithubCiRun(
       `https://api.github.com/repos/analyticsmath/KT-Courier/actions/workflows/ci.yml/runs?head_sha=${encodeURIComponent(targetSha)}&branch=main&per_page=20`,
       { headers, redirect: "error", signal: AbortSignal.timeout(10_000) },
     ),
-    fetchImpl(
-      `https://api.github.com/repos/analyticsmath/KT-Courier/actions/runs/${encodeURIComponent(runId)}/artifacts?per_page=100`,
-      { headers, redirect: "error", signal: AbortSignal.timeout(10_000) },
+    fetchPaginatedGithubArtifacts(
+      `https://api.github.com/repos/analyticsmath/KT-Courier/actions/runs/${encodeURIComponent(runId)}/artifacts`,
+      headers,
+      fetchImpl,
     ),
   ]);
 
@@ -763,14 +740,7 @@ export async function fetchGithubCiRun(
     }
   }
 
-  if (!artifactsRes.ok) {
-    throw buildGithubRateLimitOrUnavailableError(artifactsRes, "certification artifacts");
-  }
-
-  const artifactsPayload = (await artifactsRes.json()) as {
-    artifacts?: Array<{ name?: string; expired?: boolean; archive_download_url?: string }>;
-  };
-  const activeArtifacts = (artifactsPayload.artifacts ?? []).filter(
+  const activeArtifacts = rawArtifacts.filter(
     (a) => a.expired !== true && typeof a.name === "string",
   );
   const presentArtifactNames = new Set(activeArtifacts.map((a) => a.name!));

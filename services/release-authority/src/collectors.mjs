@@ -53,6 +53,8 @@ const REQUIRED_CERTIFICATION_JOBS = Object.freeze([
   "redis-and-recovery",
   "recovery",
   "browser",
+  "qa-operational",
+  "browser-mobile-keyboard",
   "Phase 2 automated engineering verification (not live launch approval)",
   "Release authorization status (informational)",
 ]);
@@ -84,28 +86,40 @@ function extractCommitSha(meta) {
   return "";
 }
 
-async function fetchPaginatedGithubJobs(baseUrl, headers, fetchImpl) {
-  const jobs = [];
-  for (let page = 1; page <= 10; page += 1) {
+async function fetchPaginatedGithubCollection(baseUrl, listKey, headers, fetchImpl, onError) {
+  const items = [];
+  for (let page = 1; page <= 20; page += 1) {
     const res = await fetchImpl(`${baseUrl}?per_page=100&page=${page}`, {
       headers,
       redirect: "error",
       signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) {
-      if (res.status === 429 || (res.status === 403 && res.headers?.get?.("x-ratelimit-remaining") === "0")) {
-        throw classifyGithubFailure(res, "workflow jobs");
-      }
-      throw Object.assign(new Error("Failed to query GitHub workflow jobs."), { code: "UPSTREAM_UNREACHABLE", status: 502 });
+      throw onError(res);
     }
     const payload = await res.json();
-    const pageJobs = Array.isArray(payload.jobs) ? payload.jobs : [];
-    jobs.push(...pageJobs);
-    if (pageJobs.length < 100 || (typeof payload.total_count === "number" && jobs.length >= payload.total_count)) {
+    const pageItems = Array.isArray(payload[listKey]) ? payload[listKey] : [];
+    items.push(...pageItems);
+    if (pageItems.length < 100 || (typeof payload.total_count === "number" && items.length >= payload.total_count)) {
       break;
     }
   }
-  return jobs;
+  return items;
+}
+
+async function fetchPaginatedGithubJobs(baseUrl, headers, fetchImpl) {
+  return fetchPaginatedGithubCollection(baseUrl, "jobs", headers, fetchImpl, (res) => {
+    if (res.status === 429 || (res.status === 403 && res.headers?.get?.("x-ratelimit-remaining") === "0")) {
+      return classifyGithubFailure(res, "workflow jobs");
+    }
+    return Object.assign(new Error("Failed to query GitHub workflow jobs."), { code: "UPSTREAM_UNREACHABLE", status: 502 });
+  });
+}
+
+async function fetchPaginatedGithubArtifacts(baseUrl, headers, fetchImpl) {
+  return fetchPaginatedGithubCollection(baseUrl, "artifacts", headers, fetchImpl, (res) =>
+    classifyGithubFailure(res, "certification artifacts"),
+  );
 }
 
 function base64UrlEncode(input) {
@@ -1040,6 +1054,8 @@ const REQUIRED_CERTIFICATION_ARTIFACTS = Object.freeze([
   "certification-recovery",
   "browser-evidence",
   "certification-browser-reports",
+  "certification-qa-operational",
+  "certification-mobile-keyboard",
   "phase2-automated-engineering",
 ]);
 
@@ -1109,7 +1125,7 @@ export async function verifyCiRemote(input, options = {}) {
   }
 
   const attempt = Number(runJson.run_attempt) > 0 ? Number(runJson.run_attempt) : 1;
-  const [certJobs, ciRunsRes, artifactsRes] = await Promise.all([
+  const [certJobs, ciRunsRes, rawArtifacts] = await Promise.all([
     fetchPaginatedGithubJobs(
       `https://api.github.com/repos/${REPOSITORY}/actions/runs/${encodeURIComponent(runId)}/attempts/${attempt}/jobs`,
       headers,
@@ -1119,9 +1135,10 @@ export async function verifyCiRemote(input, options = {}) {
       `https://api.github.com/repos/${REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${encodeURIComponent(releaseSha)}&branch=main&per_page=20`,
       { headers, redirect: "error", signal: AbortSignal.timeout(10_000) },
     ),
-    fetchImpl(
-      `https://api.github.com/repos/${REPOSITORY}/actions/runs/${encodeURIComponent(runId)}/artifacts?per_page=100`,
-      { headers, redirect: "error", signal: AbortSignal.timeout(10_000) },
+    fetchPaginatedGithubArtifacts(
+      `https://api.github.com/repos/${REPOSITORY}/actions/runs/${encodeURIComponent(runId)}/artifacts`,
+      headers,
+      fetchImpl,
     ),
   ]);
 
@@ -1164,12 +1181,7 @@ export async function verifyCiRemote(input, options = {}) {
     }
   }
 
-  if (!artifactsRes.ok) {
-    throw classifyGithubFailure(artifactsRes, "certification artifacts");
-  }
-
-  const artifactsPayload = await artifactsRes.json();
-  const activeArtifacts = (artifactsPayload?.artifacts ?? []).filter(
+  const activeArtifacts = rawArtifacts.filter(
     (a) => a.expired !== true && typeof a.name === "string",
   );
   const presentArtifacts = new Set(activeArtifacts.map((a) => a.name));

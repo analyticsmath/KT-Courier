@@ -16,15 +16,16 @@ jobs:
   authorize:
     if: github.ref == 'refs/heads/main'
     environment: production-release
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: '${{ github.sha }}'
           persist-credentials: false
-      - uses: actions/setup-node@v4
-        with: {node-version: 24}
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
       - name: Verify independently authorized release
         env:
           RELEASE_SHA: '${{ inputs.releaseSha }}'
@@ -36,15 +37,17 @@ jobs:
           RELEASE_AUTHORITY_TOKEN: '${{ secrets.RELEASE_AUTHORITY_TOKEN }}'
           RELEASE_AUTHORITY_TRUST_ANCHORS: '${{ secrets.RELEASE_AUTHORITY_TRUST_ANCHORS }}'
         run: node scripts/verify-release-authorization.mjs
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
         if: failure()
         with:
           name: release-authorization-refusal-${{ github.run_id }}
           path: output/production-closure/release-authorization-refusal.json
           if-no-files-found: warn
-      - uses: actions/upload-artifact@v4
+          retention-days: 30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
         if: success()
         with:
           name: release-authorization-result-${{ github.run_id }}
           path: output/production-closure/release-authorization-result.json
           if-no-files-found: error
+          retention-days: 30

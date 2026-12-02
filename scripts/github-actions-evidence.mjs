@@ -1,90 +1,22 @@
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+
+const REQUIRED_CHECKS = JSON.parse(
+  readFileSync(new URL("../docs/production-closure/phase2-required-checks.json", import.meta.url), "utf8"),
+);
 
 export const CI_WORKFLOW_CONTRACT = Object.freeze({
-  name: "CI",
-  jobs: Object.freeze([
-    "ledger-integration",
-    "dispatch-integration",
-    "Phase 1 Release-Critical Verification (Paystack, Invariants, Security, Processors, Refunds)",
-    "quality",
-    "storefront-e2e",
-    "migration-smoke",
-    "container-build",
-    "docker-runtime",
-    "cross-module-integration",
-    "Phase 1 PostgreSQL Webhook Concurrency Integration",
-    "pricing-integration",
-    "e2e-chromium",
-    "refund-integration",
-    "withdrawal-integration",
-    "storefront-accessibility",
-    "driver-earning-integration",
-    "payment-foundation-e2e",
-    "store-earning-integration",
-    "store-earning-e2e",
-    "payment-foundation-integration",
-    "storefront-integration",
-    "withdrawal-e2e",
-    "refund-e2e",
-    "driver-earning-e2e",
-  ]),
-  artifacts: Object.freeze([
-    "ci-full-browser-e2e-receipt",
-    "ci-payment-foundation-e2e-receipt",
-    "ci-driver-earning-e2e-receipt",
-    "ci-storefront-accessibility-receipts",
-    "ci-storefront-integration-receipt",
-    "ci-postgres16-payment-foundation-receipt",
-    "ci-postgres18-payment-foundation-receipt",
-    "ci-postgres18-storefront-receipt",
-  ]),
+  name: REQUIRED_CHECKS.workflows.ci.name,
+  path: REQUIRED_CHECKS.workflows.ci.path,
+  jobs: Object.freeze([...REQUIRED_CHECKS.workflows.ci.requiredJobs]),
+  artifacts: Object.freeze([...REQUIRED_CHECKS.workflows.ci.requiredArtifacts]),
 });
 
-const certificationMatrixCommands = Object.freeze([
-  "docker:migration-smoke",
-  "test:integration:auth",
-  "test:integration:permissions",
-  "test:integration:orders",
-  "test:integration:pricing",
-  "test:integration:dispatch",
-  "test:integration:cross-module",
-  "test:integration:driver-operations",
-  "test:integration:ledger",
-  "test:integration:payment-foundation",
-  "test:integration:refunds",
-  "test:integration:withdrawals",
-  "test:integration:store-earnings",
-  "test:integration:driver-earnings",
-  "test:integration:marketplace-checkout",
-  "test:integration:store-orders",
-  "test:integration:storefront",
-  "test:integration:catalog",
-  "test:integration:closure",
-  "docker:gate4",
-]);
-
 export const CERTIFICATION_WORKFLOW_CONTRACT = Object.freeze({
-  name: "Engineering Certification",
-  jobs: Object.freeze([
-    ...certificationMatrixCommands.map((command) => `postgres (${command})`),
-    "redis-and-recovery",
-    "recovery",
-    "browser",
-    "quality",
-    "Phase 2 automated engineering verification (not live launch approval)",
-    "Release authorization status (informational)",
-  ]),
-  artifacts: Object.freeze([
-    "certification-quality",
-    "certification-browser-reports",
-    "phase2-automated-engineering",
-    "release-status-{runId}",
-    "postgres-9",
-    "postgres-16",
-    "postgres-17",
-    "postgres-18",
-    "postgres-19",
-  ]),
+  name: REQUIRED_CHECKS.workflows.certification.name,
+  path: REQUIRED_CHECKS.workflows.certification.path,
+  jobs: Object.freeze([...REQUIRED_CHECKS.workflows.certification.requiredJobs]),
+  artifacts: Object.freeze([...REQUIRED_CHECKS.workflows.certification.workflowContractArtifacts]),
 });
 
 function requireCondition(condition, message) {
@@ -102,6 +34,9 @@ export function validateGitHubWorkflowEvidence({ run, jobs, artifacts }, expecte
   requireCondition(run?.id === expected.runId, "GitHub returned a different workflow run");
   requireCondition(run?.run_attempt === expected.runAttempt, "GitHub workflow run attempt does not match the requested attempt");
   requireCondition(run?.name === expected.contract.name, "workflow name does not match the reviewed workflow contract");
+  if (expected.contract.path && run?.path !== undefined) {
+    requireCondition(run.path === expected.contract.path, "workflow path does not match the reviewed workflow contract");
+  }
   requireCondition(run?.event === "push" && run?.head_branch === "main", "workflow run was not a push to main");
   requireCondition(run?.head_sha === expected.expectedSha, "workflow run is bound to another source SHA");
   requireCondition(run?.status === "completed" && run?.conclusion === "success", "workflow run has not completed successfully");
@@ -151,11 +86,45 @@ function ghApi(endpoint) {
   }
 }
 
+export function fetchPaginatedWorkflowList(baseEndpoint, listKey, api = ghApi) {
+  const items = [];
+  let totalCount = null;
+  for (let page = 1; page <= 20; page += 1) {
+    const response = api(`${baseEndpoint}?per_page=100&page=${page}`);
+    requireCondition(
+      response && Number.isSafeInteger(response.total_count) && Array.isArray(response[listKey]),
+      `workflow ${listKey} inventory is missing`,
+    );
+    if (totalCount === null) {
+      totalCount = response.total_count;
+    } else {
+      requireCondition(response.total_count === totalCount, `workflow ${listKey} total_count shifted during pagination`);
+    }
+    const pageItems = response[listKey];
+    items.push(...pageItems);
+    if (items.length >= totalCount || pageItems.length === 0) {
+      break;
+    }
+  }
+  requireCondition(totalCount !== null && items.length === totalCount, `workflow ${listKey} list is incomplete or truncated across pages`);
+  return { total_count: totalCount, items };
+}
+
 export function getGitHubWorkflowEvidence({ runId, runAttempt, expectedSha, contract, repository = "analyticsmath/KT-Courier", api = ghApi }) {
   const encodedRepository = repository.split("/").map(encodeURIComponent).join("/");
   const run = api(`repos/${encodedRepository}/actions/runs/${runId}`);
-  const jobResponse = api(`repos/${encodedRepository}/actions/runs/${runId}/jobs?per_page=100`);
-  const artifactResponse = api(`repos/${encodedRepository}/actions/runs/${runId}/artifacts?per_page=100`);
-  requireCondition(jobResponse?.total_count === jobResponse?.jobs?.length, "workflow job list requires pagination that this closure evaluator does not accept");
-  return validateGitHubWorkflowEvidence({ run, jobs: jobResponse.jobs, artifacts: artifactResponse }, { runId, runAttempt, expectedSha, contract });
+  const { items: jobs } = fetchPaginatedWorkflowList(
+    `repos/${encodedRepository}/actions/runs/${runId}/jobs`,
+    "jobs",
+    api,
+  );
+  const { total_count: artifactTotalCount, items: artifacts } = fetchPaginatedWorkflowList(
+    `repos/${encodedRepository}/actions/runs/${runId}/artifacts`,
+    "artifacts",
+    api,
+  );
+  return validateGitHubWorkflowEvidence(
+    { run, jobs, artifacts: { total_count: artifactTotalCount, artifacts } },
+    { runId, runAttempt, expectedSha, contract },
+  );
 }

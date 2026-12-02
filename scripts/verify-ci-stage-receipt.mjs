@@ -202,10 +202,15 @@ export function validateCiBrowserStageReceipt(stageName, receipt, expectedSha, e
   const reviewedInventory = validateReviewedBrowserInventory(selection, preflightReceipt?.testInventory);
   requireCondition(sameArray(preflightReceipt.discoveredFiles, reviewedInventory.files) && sameArray(preflightReceipt.discoveredProjects, reviewedInventory.projects) && sameArray(preflightReceipt.discoveredTitles, reviewedInventory.titles), "Browser discovery summary does not match its exact test inventory.");
   const executionSummary = validateCiBrowserExecutionReport(stageName, executionReport, preflightReceipt);
-  requireCondition(sameArray(receipt.arguments, ciBrowserCertificationArgs(selection)), "Certification wrapper did not execute the reviewed file/project selection.");
+  const expectedCertificationCommand = selection.certificationCommand ?? "test:e2e";
+  const expectedCertificationArgs = selection.certificationCommand ? [] : ciBrowserCertificationArgs(selection);
+  const expectedPaystackIsolation =
+    selection.expectedPaystackIsolation ?? "test-mode dummy fixture only; no external provider access";
+  requireCondition(receipt.command === expectedCertificationCommand, "Certification wrapper executed the wrong browser command.");
+  requireCondition(sameArray(receipt.arguments, expectedCertificationArgs), "Certification wrapper did not execute the reviewed file/project selection.");
   requireCondition(sameArray(runtimeReceipt?.command?.slice(3).map((value) => value.replaceAll("\\", "/")), ciBrowserPlaywrightArgs(selection)), "Playwright runtime receipt does not match the reviewed file/project selection.");
   requireCondition(runtimeReceipt?.commitSha === expectedSha && runtimeReceipt?.sourceTreeSha === expectedTree && runtimeReceipt?.status === "PASS" && runtimeReceipt?.process?.exitCode === 0, "Playwright runtime receipt is missing, failed, or bound to another source.");
-  requireCondition(runtimeReceipt?.environment?.networkDisabled === true && runtimeReceipt?.environment?.paystack === "test-mode dummy fixture only; no external provider access", "Browser receipt does not prove offline test-provider isolation.");
+  requireCondition(runtimeReceipt?.environment?.networkDisabled === true && runtimeReceipt?.environment?.paystack === expectedPaystackIsolation, "Browser receipt does not prove offline test-provider isolation.");
   requireCondition(harnessReceipt?.commitSha === expectedSha && harnessReceipt?.sourceTreeSha === expectedTree && harnessReceipt?.status === "PASS" && harnessReceipt?.process?.exitCode === 0 && harnessReceipt?.cleanup === "PASS", "Disposable browser harness failed, leaked cleanup, or used another source.");
   requireCondition(harnessReceipt?.environment?.networkDisabled === true, "Disposable browser harness did not prove network isolation.");
   return { selection, runtimeReceipt, harnessReceipt, preflightReceipt, executionSummary };
@@ -351,7 +356,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   } else {
     const selection = REQUIRED_CI_BROWSER_SELECTIONS[stageName];
     requireCondition(Boolean(selection), "Unknown required CI stage.");
-    const receipt = JSON.parse(readFileSync(path.join(outputRoot, "test-e2e.json"), "utf8"));
+    const commandReceiptName = `${(selection.certificationCommand ?? "test:e2e").replaceAll(":", "-")}.json`;
+    const receipt = JSON.parse(readFileSync(path.join(outputRoot, commandReceiptName), "utf8"));
     const { receiptPath: runtimeReceiptPath, receipt: runtimeReceipt } = referencedReceipt(receipt.stdoutPath, "E2E_SELECTION_RECEIPT");
     const { receiptPath: harnessReceiptPath, receipt: harnessReceipt } = referencedReceipt(receipt.stdoutPath, "E2E_HARNESS_RECEIPT");
     const preflightReceipt = JSON.parse(readFileSync(path.join(outputRoot, "ci-browser-discovery-" + stageName + ".json"), "utf8"));

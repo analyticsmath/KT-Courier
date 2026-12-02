@@ -111,6 +111,20 @@ export const REQUIRED_CI_BROWSER_SELECTIONS = Object.freeze({
     executionReportFile: "ci-browser-e2e-chromium-execution.json",
     receiptFile: "ci-browser-e2e-chromium.json",
   }),
+  qaOperational: Object.freeze({
+    certificationCommand: "test:e2e:qa-operational",
+    expectedPaystackIsolation: "isolated QA Paystack sandbox stub sidecar on 127.0.0.1:4299",
+    specs: Object.freeze([]),
+    projects: Object.freeze(["qa-operational"]),
+    expectedTests: 1,
+    expectedFiles: 1,
+    expectedTitles: Object.freeze([
+      "verifies all interactive E01-E07 workflows, negative isolation, RBAC reconciliation, and live GitHub CI acceptance in browser",
+    ]),
+    outputDirectory: null,
+    executionReportFile: "ci-browser-qa-operational-execution.json",
+    receiptFile: "ci-browser-qa-operational.json",
+  }),
 });
 
 export const REQUIRED_CI_STOREFRONT_INTEGRATION = Object.freeze({

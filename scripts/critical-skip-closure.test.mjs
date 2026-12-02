@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import yaml from "js-yaml";
 import {
   dispositionForScope,
   scanCurrentDeferralInventory,
@@ -11,6 +13,8 @@ import {
 import {
   CERTIFICATION_WORKFLOW_CONTRACT,
   CI_WORKFLOW_CONTRACT,
+  fetchPaginatedWorkflowList,
+  getGitHubWorkflowEvidence,
   validateGitHubWorkflowEvidence,
 } from "./github-actions-evidence.mjs";
 
@@ -150,6 +154,7 @@ test("authenticated GitHub evidence binds exact workflow, job, attempt and artif
         id: runId,
         run_attempt: 2,
         name: contract.name,
+        path: contract.path,
         event: "push",
         head_branch: "main",
         head_sha: expectedSha,
@@ -183,5 +188,107 @@ test("authenticated GitHub evidence binds exact workflow, job, attempt and artif
     const missingDigest = structuredClone(evidence);
     missingDigest.artifacts.artifacts[0].digest = null;
     assert.throws(() => validateGitHubWorkflowEvidence(missingDigest, { runId, runAttempt: 2, expectedSha, contract }), /digest/i);
+    const wrongPath = structuredClone(evidence);
+    wrongPath.run.path = ".github/workflows/unreviewed.yml";
+    assert.throws(() => validateGitHubWorkflowEvidence(wrongPath, { runId, runAttempt: 2, expectedSha, contract }), /workflow path/i);
+  }
+});
+
+test("GitHub Actions evidence paginates >100 jobs and >100 artifacts without silent truncation", () => {
+  const expectedSha = "c".repeat(40);
+  const runId = 999888;
+  const paddedArtifacts = [
+    ...CI_WORKFLOW_CONTRACT.artifacts.map((name, index) => ({
+      id: index + 1,
+      name,
+      digest: "sha256:" + String(index + 1).padStart(64, "0"),
+      size_in_bytes: 1024 + index,
+      expired: false,
+    })),
+    ...Array.from({ length: 120 }, (_, i) => ({
+      id: 1000 + i,
+      name: `extra-diagnostic-${i}`,
+      digest: "sha256:" + String(1000 + i).padStart(64, "0"),
+      size_in_bytes: 512,
+      expired: false,
+    })),
+  ];
+
+  const api = (endpoint) => {
+    if (endpoint === `repos/analyticsmath/KT-Courier/actions/runs/${runId}`) {
+      return {
+        id: runId,
+        run_attempt: 1,
+        name: CI_WORKFLOW_CONTRACT.name,
+        path: CI_WORKFLOW_CONTRACT.path,
+        event: "push",
+        head_branch: "main",
+        head_sha: expectedSha,
+        status: "completed",
+        conclusion: "success",
+        html_url: `https://github.com/analyticsmath/KT-Courier/actions/runs/${runId}`,
+      };
+    }
+    if (endpoint.includes("/jobs?per_page=100&page=1")) {
+      return {
+        total_count: CI_WORKFLOW_CONTRACT.jobs.length,
+        jobs: CI_WORKFLOW_CONTRACT.jobs.map((name) => ({ name, status: "completed", conclusion: "success" })),
+      };
+    }
+    if (endpoint.includes("/artifacts?per_page=100&page=1")) {
+      return { total_count: paddedArtifacts.length, artifacts: paddedArtifacts.slice(0, 100) };
+    }
+    if (endpoint.includes("/artifacts?per_page=100&page=2")) {
+      return { total_count: paddedArtifacts.length, artifacts: paddedArtifacts.slice(100) };
+    }
+    throw new Error(`Unexpected endpoint: ${endpoint}`);
+  };
+
+  const evidence = getGitHubWorkflowEvidence({ runId, runAttempt: 1, expectedSha, contract: CI_WORKFLOW_CONTRACT, api });
+  assert.equal(evidence.jobCount, CI_WORKFLOW_CONTRACT.jobs.length);
+  assert.equal(evidence.artifactCount, paddedArtifacts.length);
+
+  assert.throws(
+    () =>
+      fetchPaginatedWorkflowList("repos/analyticsmath/KT-Courier/actions/runs/1/artifacts", "artifacts", (ep) =>
+        ep.includes("page=1")
+          ? { total_count: 105, artifacts: paddedArtifacts.slice(0, 100) }
+          : { total_count: 105, artifacts: [] },
+      ),
+    /incomplete or truncated/i,
+  );
+});
+
+test("phase2-required-checks.json stays synchronized with workflow YAML definitions and runtime pins", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../docs/production-closure/phase2-required-checks.json", import.meta.url), "utf8"));
+  const ci = yaml.load(readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8"));
+  const cert = yaml.load(readFileSync(new URL("../.github/workflows/production-certification.yml", import.meta.url), "utf8"));
+  const releaseAuth = yaml.load(readFileSync(new URL("../.github/workflows/production-release-authorization.yml", import.meta.url), "utf8"));
+  const emailWorkflow = yaml.load(readFileSync(new URL("../.github/workflows/email-focused-verification.yml", import.meta.url), "utf8"));
+
+  const actualCiJobs = Object.entries(ci.jobs).map(([id, job]) => job.name ?? id).sort();
+  assert.deepEqual(actualCiJobs, [...manifest.workflows.ci.requiredJobs].sort());
+  const actualCertJobs = [
+    ...cert.jobs.postgres.strategy.matrix.command.map((cmd) => `postgres (${cmd})`),
+    ...Object.entries(cert.jobs).filter(([id]) => id !== "postgres").map(([id, job]) => job.name ?? id),
+  ].sort();
+  assert.deepEqual(actualCertJobs, [...manifest.workflows.certification.requiredJobs].sort());
+
+  const allowedPins = new Set(Object.values(manifest.actions).map((entry) => entry.uses));
+  for (const wf of [ci, cert, releaseAuth, emailWorkflow]) {
+    for (const [jobName, job] of Object.entries(wf.jobs)) {
+      assert.equal(job["runs-on"], manifest.runtime.runnerImage, `${wf.name}.${jobName} runnerImage`);
+      for (const step of job.steps ?? []) {
+        if (step.uses) {
+          assert.ok(allowedPins.has(step.uses), `Unpinned or mismatched action in ${wf.name}.${jobName}: ${step.uses}`);
+          if (step.uses === manifest.actions.checkout.uses) {
+            assert.equal(step.with?.["persist-credentials"], false, `${wf.name}.${jobName} checkout must disable persist-credentials`);
+          }
+          if (step.uses === manifest.actions.setupNode.uses) {
+            assert.equal(step.with?.["node-version"], manifest.runtime.nodeVersion, `${wf.name}.${jobName} setup-node version`);
+          }
+        }
+      }
+    }
   }
 });

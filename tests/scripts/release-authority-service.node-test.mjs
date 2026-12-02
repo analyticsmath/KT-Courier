@@ -64,6 +64,8 @@ function buildMockUpstreamFetch(commitSha, treeSha, deploymentOverrides = {}) {
     "redis-and-recovery",
     "recovery",
     "browser",
+    "qa-operational",
+    "browser-mobile-keyboard",
     "Phase 2 automated engineering verification (not live launch approval)",
     "Release authorization status (informational)",
   ].map((name) => ({ name, conclusion: "success" }));
@@ -74,6 +76,8 @@ function buildMockUpstreamFetch(commitSha, treeSha, deploymentOverrides = {}) {
     "certification-recovery",
     "browser-evidence",
     "certification-browser-reports",
+    "certification-qa-operational",
+    "certification-mobile-keyboard",
     "phase2-automated-engineering",
   ];
 
@@ -745,7 +749,7 @@ test("services/release-authority executes end-to-end via durable file store and 
       },
     );
     assert.equal(collectedWithoutPat.ciRun.mandatoryJobsSucceeded, true);
-    assert.equal(collectedWithoutPat.certificationRun.jobsPassed, 26);
+    assert.equal(collectedWithoutPat.certificationRun.jobsPassed, 28);
   } finally {
     await db.close();
     rmSync(dataDir, { recursive: true, force: true });
@@ -795,6 +799,8 @@ test("POST /v1/release-authority/ci/verify requires artifact ZIP evidence and ve
     "redis-and-recovery",
     "recovery",
     "browser",
+    "qa-operational",
+    "browser-mobile-keyboard",
     "Phase 2 automated engineering verification (not live launch approval)",
     "Release authorization status (informational)",
   ].map((name) => ({ name, conclusion: "success" }));
@@ -806,6 +812,8 @@ test("POST /v1/release-authority/ci/verify requires artifact ZIP evidence and ve
     "certification-recovery",
     "browser-evidence",
     "certification-browser-reports",
+    "certification-qa-operational",
+    "certification-mobile-keyboard",
     "phase2-automated-engineering",
   ];
   let artifactsList = requiredArtifacts.map((name, idx) => ({
@@ -838,7 +846,7 @@ test("POST /v1/release-authority/ci/verify requires artifact ZIP evidence and ve
       );
     }
     if (target.includes(`/actions/runs/${certRunId}/attempts/1/jobs`)) {
-      return new Response(JSON.stringify({ total_count: 26, jobs: certJobs }), { status: 200 });
+      return new Response(JSON.stringify({ total_count: certJobs.length, jobs: certJobs }), { status: 200 });
     }
     if (target.includes("/actions/workflows/ci.yml/runs")) {
       return new Response(

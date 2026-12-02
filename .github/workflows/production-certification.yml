@@ -22,25 +22,31 @@ env:
   DATABASE_URL: postgresql://disposable:disposable_only@localhost:5432/kt_launch_test?schema=public
 jobs:
   quality:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-        with: {ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}', fetch-depth: 0}
-      - uses: actions/setup-node@v4
-        with: {node-version: 24, cache: npm}
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
+          cache: npm
       - run: npm ci
-      - run: npm audit --omit=dev --audit-level=high
+      - run: npm audit --omit=dev --audit-level=high --fetch-retries=2 --fetch-timeout=30000
       - run: npx prisma generate
       - run: npx prisma validate
       - run: npm run migrations:check
       - run: npm run lint
       - run: npm run build
+      - run: node scripts/write-build-manifest.mjs
       - run: npm run typecheck
       - run: node --test scripts/staging-isolation.test.mjs scripts/phase3-evidence.test.mjs scripts/final-closure-evidence.test.mjs scripts/edge-build-refusal.test.mjs
       - run: node --test scripts/check-closure-engineering-gates.test.mjs tests/report-phase3-blockers.test.mjs tests/scripts/release-attestation.node-test.mjs tests/scripts/release-status.node-test.mjs tests/scripts/release-authorization-entry.node-test.mjs tests/scripts/release-authorization-composition.node-test.mjs tests/scripts/release-authority-service.node-test.mjs
       - run: node scripts/validate-phase3-evidence.mjs
-      - run: node --test scripts/certification-output.test.mjs scripts/critical-skip-closure.test.mjs scripts/production-certification-workflow.test.mjs scripts/phase2-engineering-verification.test.mjs scripts/phase1-browser-plan.test.mjs scripts/e2e-ingress.test.mjs scripts/release-test-deferrals.test.mjs scripts/e2e-standalone-app.test.mjs
+      - run: node --test scripts/certification-output.test.mjs scripts/critical-skip-closure.test.mjs scripts/production-certification-workflow.test.mjs scripts/phase2-engineering-verification.test.mjs scripts/ci-aggregate-gate.test.mjs scripts/phase1-browser-plan.test.mjs scripts/e2e-ingress.test.mjs scripts/release-test-deferrals.test.mjs scripts/e2e-standalone-app.test.mjs
       - run: node --test tests/scripts/phase2-bounded-capacity.node-test.mjs
       - run: node --test tests/scripts/phase3-blocker-actions.node-test.mjs
       - run: node scripts/certification-command.mjs test:coverage
@@ -48,11 +54,15 @@ jobs:
       - run: node scripts/certification-command.mjs test:refunds
       - run: node scripts/certification-command.mjs test:security:bola
       - run: node scripts/certification-command.mjs test:processors
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
         if: always()
-        with: {name: certification-quality, path: 'output/production-closure'}
+        with:
+          name: certification-quality
+          path: 'output/production-closure'
+          if-no-files-found: warn
+          retention-days: 30
   postgres:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     services:
       postgres:
@@ -82,60 +92,85 @@ jobs:
       KT_CATALOG_INTEGRATION_APPROVED: 'true'
       KT_GATE4_INTEGRATION_APPROVED: 'true'
     steps:
-      - uses: actions/checkout@v4
-        with: {ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'}
-      - uses: actions/setup-node@v4
-        with: {node-version: 24, cache: npm}
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
+          cache: npm
       - run: npm ci
       - run: npx prisma generate
       - run: npx prisma migrate deploy
       - run: node scripts/certification-command.mjs ${{ matrix.command }}
         env:
           KT_VITEST_JSON_REPORT_PATH: output/production-closure/critical-postgres-${{ strategy.job-index }}.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
         if: always()
-        with: {name: 'postgres-${{ strategy.job-index }}', path: 'output/production-closure'}
+        with:
+          name: 'postgres-${{ strategy.job-index }}'
+          path: 'output/production-closure'
+          retention-days: 30
   redis-and-recovery:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-        with: {ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'}
-      - uses: actions/setup-node@v4
-        with: {node-version: 24, cache: npm}
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
+          cache: npm
       - run: npm ci
       - run: npx prisma generate
       - run: node scripts/certification-command.mjs test:integration:redis-rate-limit
       - run: node scripts/certification-command.mjs test:integration:bola-authority
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
         if: always()
-        with: {name: certification-redis-and-recovery, path: 'output/production-closure'}
+        with:
+          name: certification-redis-and-recovery
+          path: 'output/production-closure'
+          retention-days: 30
   recovery:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-        with: {ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'}
-      - uses: actions/setup-node@v4
-        with: {node-version: 24, cache: npm}
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
+          cache: npm
       - run: npm ci
       - run: npx prisma generate
       - run: npm run recovery:drill
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
         if: always()
-        with: {name: certification-recovery, path: 'output/production-closure'}
+        with:
+          name: certification-recovery
+          path: 'output/production-closure'
+          retention-days: 30
   browser:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # Isolated Docker app sessions preserve Linux traced dependencies; each stage
     # remains bounded and every expected case remains mandatory.
-    timeout-minutes: 90
+    timeout-minutes: 120
     env:
       PLAYWRIGHT_BROWSER_CHANNEL: chromium
     steps:
-      - uses: actions/checkout@v4
-        with: {ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'}
-      - uses: actions/setup-node@v4
-        with: {node-version: 24, cache: npm}
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
+          cache: npm
       - run: npm ci
       - run: node node_modules/playwright/cli.js install --with-deps chromium
       - name: Store earning reversal guard acceptance
@@ -166,42 +201,158 @@ jobs:
         run: |
           node scripts/certification-command.mjs test:e2e -- --project=chromium --phase1-catalog
           node --input-type=module -e "import {readFileSync} from 'node:fs'; const r=JSON.parse(readFileSync('output/production-closure/phase2-bounded-capacity.json','utf8')); if(r.sourceSha!==process.env.KT_CERTIFICATION_HEAD_SHA || r.status!=='PASS' || r.evidenceTier!=='T2_DISPOSABLE_HTTP' || r.results?.length!==4 || r.results.some(x=>!x.pass || x.failed!==0 || x.requests!==80 || x.concurrency!==4)) throw Error('Missing exact-SHA bounded capacity acceptance receipt.');"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
+        if: failure()
+        with:
+          name: certification-browser-failure-diagnostics-${{ github.run_id }}
+          path: 'test-results'
+          if-no-files-found: ignore
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
         if: always()
-        with: {name: browser-evidence, path: 'test-results'}
-      - uses: actions/upload-artifact@v4
+        with:
+          name: browser-evidence
+          path: 'test-results'
+          if-no-files-found: warn
+          retention-days: 30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
         if: always()
-        with: {name: certification-browser-reports, path: 'output/production-closure'}
+        with:
+          name: certification-browser-reports
+          path: 'output/production-closure'
+          retention-days: 30
+  qa-operational:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      PLAYWRIGHT_BROWSER_CHANNEL: chromium
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
+          cache: npm
+      - run: npm ci
+      - run: node node_modules/playwright/cli.js install --with-deps chromium
+      - name: Isolated QA operational acceptance (E01-E07 + Paystack stub)
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: output/production-closure/cert-qa-operational-execution.json
+        run: |
+          node scripts/certification-command.mjs test:e2e:qa-operational
+          node --input-type=module -e "import {readFileSync,renameSync} from 'node:fs'; const path='output/production-closure/test-e2e-qa-operational.json'; const result=JSON.parse(readFileSync(path,'utf8')); if(result.commitSha!==process.env.KT_CERTIFICATION_HEAD_SHA || result.status!=='PASS' || result.testsPassed!==1 || result.testsExpected!==1 || result.testsFailed!==0 || result.testsSkipped!==0 || result.testsFlaky!==0) throw new Error('Exact-source QA operational acceptance requires 1 passing case with zero failures/skips/flaky.'); renameSync(path,'output/production-closure/test-e2e-qa-operational-verified.json');"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
+        if: failure()
+        with:
+          name: certification-qa-operational-failure-traces-${{ github.run_id }}
+          path: 'test-results'
+          if-no-files-found: ignore
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
+        if: always()
+        with:
+          name: certification-qa-operational
+          path: 'output/production-closure'
+          if-no-files-found: error
+          retention-days: 30
+  browser-mobile-keyboard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      PLAYWRIGHT_BROWSER_CHANNEL: chromium
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
+          cache: npm
+      - run: npm ci
+      - run: node node_modules/playwright/cli.js install --with-deps chromium
+      - name: Dedicated mobile viewport and keyboard-only Playwright acceptance
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: output/production-closure/cert-mobile-keyboard-execution.json
+        run: |
+          node scripts/certification-command.mjs test:e2e -- --project=mobile --project=keyboard --retries=0 --workers=1 --output=test-results/mobile-keyboard
+          node --input-type=module -e "import {readFileSync,renameSync} from 'node:fs'; const path='output/production-closure/test-e2e.json'; const result=JSON.parse(readFileSync(path,'utf8')); if(result.commitSha!==process.env.KT_CERTIFICATION_HEAD_SHA || result.status!=='PASS' || result.testsPassed!==6 || result.testsExpected!==6 || result.testsFailed!==0 || result.testsSkipped!==0 || result.testsFlaky!==0) throw new Error('Exact-source mobile and keyboard acceptance requires all 6 cases with zero failures/skips/flaky.'); renameSync(path,'output/production-closure/test-e2e-mobile-keyboard-verified.json');"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
+        if: failure()
+        with:
+          name: certification-mobile-keyboard-failure-traces-${{ github.run_id }}
+          path: 'test-results'
+          if-no-files-found: ignore
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
+        if: always()
+        with:
+          name: certification-mobile-keyboard
+          path: 'output/production-closure'
+          if-no-files-found: error
+          retention-days: 30
   phase2-automated:
     name: Phase 2 automated engineering verification (not live launch approval)
-    runs-on: ubuntu-latest
-    needs: [quality, postgres, redis-and-recovery, recovery, browser]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    if: always()
+    needs: [quality, postgres, redis-and-recovery, recovery, browser, qa-operational, browser-mobile-keyboard]
     env:
       KT_PHASE2_JOB_QUALITY: ${{ needs.quality.result }}
       KT_PHASE2_JOB_POSTGRES: ${{ needs.postgres.result }}
       KT_PHASE2_JOB_REDIS: ${{ needs['redis-and-recovery'].result }}
       KT_PHASE2_JOB_RECOVERY: ${{ needs.recovery.result }}
       KT_PHASE2_JOB_BROWSER: ${{ needs.browser.result }}
+      KT_PHASE2_JOB_QA_OPERATIONAL: ${{ needs['qa-operational'].result }}
+      KT_PHASE2_JOB_BROWSER_MOBILE_KEYBOARD: ${{ needs['browser-mobile-keyboard'].result }}
     steps:
-      - uses: actions/checkout@v4
-        with: {ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'}
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
       - run: node scripts/phase2-engineering-verification.mjs
-      - uses: actions/upload-artifact@v4
-        with: {name: phase2-automated-engineering, path: 'output/production-closure/phase2-automated-engineering.json'}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
+        if: always()
+        with:
+          name: phase2-automated-engineering
+          path: 'output/production-closure/phase2-automated-engineering.json'
+          if-no-files-found: error
+          retention-days: 30
   release-status:
     name: Release authorization status (informational)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    if: always()
     needs: [phase2-automated]
+    env:
+      PHASE2_AUTOMATED_RESULT: ${{ needs['phase2-automated'].result }}
     steps:
-      - uses: actions/checkout@v4
-        with: {ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'}
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
       - name: RELEASE_NOT_AUTHORIZED — independent release is not evaluated
         run: node scripts/write-release-status.mjs
       - name: Preserve informational release status
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
         with:
           name: release-status-${{ github.run_id }}
           path: output/production-closure/release-status.json
           if-no-files-found: error
           retention-days: 30
+      - name: Fail closed when upstream automated engineering verification did not pass
+        if: always()
+        run: |
+          if [ "${PHASE2_AUTOMATED_RESULT}" != "success" ]; then
+            echo "Blocking release-status job because phase2-automated result was '${PHASE2_AUTOMATED_RESULT}'." >&2
+            exit 1
+          fi

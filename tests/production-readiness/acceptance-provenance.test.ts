@@ -283,6 +283,22 @@ describe("acceptance provenance & timing verification", () => {
     const fillerJobs = Array.from({ length: 90 }, (_, idx) => ({ name: `helper-${idx}`, conclusion: "success" }));
     const zipBytes = buildZipBuffer("reports/test-coverage.json", JSON.stringify({ numPassedTests: 5933 }));
 
+    const paddedArtifacts = [
+      ...REQUIRED_CERTIFICATION_ARTIFACTS.map((name, idx) => ({
+        name,
+        expired: false,
+        archive_download_url:
+          name === "certification-quality"
+            ? "https://api.github.com/artifacts/1/zip"
+            : `https://api.github.com/artifacts/${idx + 10}/zip`,
+      })),
+      ...Array.from({ length: 100 }, (_, idx) => ({
+        name: `failure-trace-${idx}`,
+        expired: false,
+        archive_download_url: `https://api.github.com/artifacts/${idx + 500}/zip`,
+      })),
+    ];
+
     const mockFetch = vi.fn(async (input: string | URL | Request) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       if (url.endsWith("/actions/runs/45352739746")) {
@@ -301,10 +317,22 @@ describe("acceptance provenance & timing verification", () => {
         );
       }
       if (url.includes("/runs/45352739746/attempts/1/jobs") && new URL(url).searchParams.get("page") === "1") {
-        return new Response(JSON.stringify({ total_count: 116, jobs: [...certJobsPage1, ...fillerJobs] }), { status: 200 });
+        return new Response(
+          JSON.stringify({
+            total_count: REQUIRED_CERTIFICATION_JOBS.length + fillerJobs.length,
+            jobs: [...certJobsPage1, ...fillerJobs],
+          }),
+          { status: 200 },
+        );
       }
       if (url.includes("/runs/45352739746/attempts/1/jobs") && new URL(url).searchParams.get("page") === "2") {
-        return new Response(JSON.stringify({ total_count: 116, jobs: certJobsPage2 }), { status: 200 });
+        return new Response(
+          JSON.stringify({
+            total_count: REQUIRED_CERTIFICATION_JOBS.length + fillerJobs.length,
+            jobs: certJobsPage2,
+          }),
+          { status: 200 },
+        );
       }
       if (url.includes("/workflows/ci.yml/runs")) {
         return new Response(
@@ -320,17 +348,20 @@ describe("acceptance provenance & timing verification", () => {
           { status: 200 },
         );
       }
-      if (url.includes("/runs/45352739746/artifacts")) {
+      if (url.includes("/runs/45352739746/artifacts") && new URL(url).searchParams.get("page") === "1") {
         return new Response(
           JSON.stringify({
-            artifacts: REQUIRED_CERTIFICATION_ARTIFACTS.map((name, idx) => ({
-              name,
-              expired: false,
-              archive_download_url:
-                name === "certification-quality"
-                  ? "https://api.github.com/artifacts/1/zip"
-                  : `https://api.github.com/artifacts/${idx + 10}/zip`,
-            })),
+            total_count: paddedArtifacts.length,
+            artifacts: paddedArtifacts.slice(0, 100),
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/runs/45352739746/artifacts") && new URL(url).searchParams.get("page") === "2") {
+        return new Response(
+          JSON.stringify({
+            total_count: paddedArtifacts.length,
+            artifacts: paddedArtifacts.slice(100),
           }),
           { status: 200 },
         );
@@ -349,7 +380,7 @@ describe("acceptance provenance & timing verification", () => {
     expect(info.artifactDownloadStatus).toBe("VERIFIED");
     expect(info.primaryCiVerified).toBe(true);
     expect(info.verifiedTestsPassed).toBe(5933);
-    expect(info.jobsPassed).toBe(116);
+    expect(info.jobsPassed).toBe(REQUIRED_CERTIFICATION_JOBS.length + fillerJobs.length);
 
     const ciEvidence = {
       kind: "CI" as const,
@@ -494,7 +525,7 @@ describe("acceptance provenance & timing verification", () => {
       status: "completed",
       conclusion: "success",
       completedAt: "2026-10-07T00:04:00.000Z",
-      jobsPassed: 26,
+      jobsPassed: REQUIRED_CERTIFICATION_JOBS.length,
       skippedJobs: 0,
       missingJobs: [],
       primaryCiVerified: true,
@@ -516,13 +547,40 @@ describe("acceptance provenance & timing verification", () => {
 
     verifyCiRun.mockResolvedValueOnce({
       repository: "analyticsmath/KT-Courier",
-      headSha: "c".repeat(40),
+      headSha: releaseSha,
       headBranch: "main",
       workflowPath: ".github/workflows/production-certification.yml",
       status: "completed",
       conclusion: "success",
       completedAt: "2026-10-07T00:04:00.000Z",
       jobsPassed: 26,
+      skippedJobs: 0,
+      missingJobs: [],
+      primaryCiVerified: true,
+      verifiedTestsPassed: 5933,
+      artifactsVerified: true,
+      missingArtifacts: [],
+      artifactDownloadVerified: true,
+      artifactDownloadStatus: "VERIFIED",
+    });
+    await expect(
+      verifyAcceptanceProvenanceWithAdapters(ciEvidence, {
+        now: reviewNow,
+        requireServerVerification: true,
+        env: { NODE_ENV: "production", KT_DATABASE_CLASSIFICATION: "production", RAILWAY_GIT_COMMIT_SHA: releaseSha },
+        adapters: { verifyCiRun },
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+
+    verifyCiRun.mockResolvedValueOnce({
+      repository: "analyticsmath/KT-Courier",
+      headSha: "c".repeat(40),
+      headBranch: "main",
+      workflowPath: ".github/workflows/production-certification.yml",
+      status: "completed",
+      conclusion: "success",
+      completedAt: "2026-10-07T00:04:00.000Z",
+      jobsPassed: REQUIRED_CERTIFICATION_JOBS.length,
       skippedJobs: 0,
       missingJobs: [],
       primaryCiVerified: true,
@@ -615,7 +673,7 @@ describe("acceptance provenance & timing verification", () => {
           status: "completed",
           conclusion: "success",
           completedAt: "2026-10-07T00:03:00.000Z",
-          jobsPassed: 26,
+          jobsPassed: REQUIRED_CERTIFICATION_JOBS.length,
           skippedJobs: 0,
           missingJobs: [],
           primaryCiVerified: true,
@@ -642,7 +700,7 @@ describe("acceptance provenance & timing verification", () => {
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(String(fetchMock.mock.calls[0]?.[0])).toBe("http://127.0.0.1:8080/v1/release-authority/ci/verify");
-    expect(viaReleaseAuth.jobsPassed).toBe(26);
+    expect(viaReleaseAuth.jobsPassed).toBe(REQUIRED_CERTIFICATION_JOBS.length);
 
     // Mismatch from release-authority MUST reject immediately without falling back
     fetchMock.mockResolvedValueOnce(
@@ -689,7 +747,7 @@ describe("acceptance provenance & timing verification", () => {
         );
       }
       if (target.includes("/actions/runs/45984912077/attempts/1/jobs")) {
-        return new Response(JSON.stringify({ total_count: 26, jobs: REQUIRED_CERTIFICATION_JOBS.map((name) => ({ name, conclusion: "success" })) }), { status: 200 });
+        return new Response(JSON.stringify({ total_count: REQUIRED_CERTIFICATION_JOBS.length, jobs: REQUIRED_CERTIFICATION_JOBS.map((name) => ({ name, conclusion: "success" })) }), { status: 200 });
       }
       if (target.includes("/actions/workflows/ci.yml/runs")) {
         return new Response(
@@ -698,7 +756,7 @@ describe("acceptance provenance & timing verification", () => {
         );
       }
       if (target.includes("/actions/runs/45984912265/attempts/1/jobs")) {
-        return new Response(JSON.stringify({ total_count: 10, jobs: REQUIRED_PRIMARY_CI_JOBS.map((name) => ({ name, conclusion: "success" })) }), { status: 200 });
+        return new Response(JSON.stringify({ total_count: REQUIRED_PRIMARY_CI_JOBS.length, jobs: REQUIRED_PRIMARY_CI_JOBS.map((name) => ({ name, conclusion: "success" })) }), { status: 200 });
       }
       if (target.includes("/actions/runs/45984912077/artifacts")) {
         return new Response(

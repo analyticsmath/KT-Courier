@@ -1,8 +1,13 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+const requiredChecksManifest = JSON.parse(
+  readFileSync(new URL("../docs/production-closure/phase2-required-checks.json", import.meta.url), "utf8"),
+);
+const REQUIRED_CERTIFICATION_JOB_COUNT = requiredChecksManifest.workflows.certification.requiredJobs.length;
 import { exactCertificationSourceMatches } from "./check-closure-engineering-gates.mjs";
 import { canonicalBytes, verifyReleaseAttestation } from "./release-attestation.mjs";
 import { validateTrustBundle } from "./release-authority-helpers.mjs";
@@ -133,13 +138,17 @@ function verifyIndependentContext(context, { sourceSha, treeSha, evidenceReferen
     certRun.status !== "completed" ||
     certRun.conclusion !== "success" ||
     !Number.isInteger(certRun.jobsTotal) ||
-    certRun.jobsTotal < 26 ||
+    certRun.jobsTotal < REQUIRED_CERTIFICATION_JOB_COUNT ||
     certRun.jobsPassed !== certRun.jobsTotal ||
     certRun.skippedJobs !== 0 ||
     typeof certRun.evidenceDigest !== "string" ||
     !DIGEST_HEX.test(certRun.evidenceDigest)
   ) {
-    return { ok: false, reason: "CERTIFICATION_VERIFICATION_FAILED", detail: "Exact-SHA 26-job Engineering Certification run on main not verified." };
+    return {
+      ok: false,
+      reason: "CERTIFICATION_VERIFICATION_FAILED",
+      detail: `Exact-SHA ${REQUIRED_CERTIFICATION_JOB_COUNT}-job Engineering Certification run on main not verified.`,
+    };
   }
 
   const deployments = context.deployments;

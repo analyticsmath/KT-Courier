@@ -27,7 +27,8 @@ env:
 
 jobs:
   quality:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
     services:
       postgres:
         image: postgres:16-alpine
@@ -45,23 +46,27 @@ jobs:
     env:
       DATABASE_URL: postgresql://kt_courier_test:test_password@localhost:5432/kt_courier_test?schema=public
       DIRECT_URL: postgresql://kt_courier_test:test_password@localhost:5432/kt_courier_test?schema=public
-
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
-        with: {ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}', fetch-depth: 0}
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24
+          node-version: "24.22.3"
           cache: npm
 
       - name: Install dependencies
         run: npm ci
 
       - name: Verify exact-source CI and Vercel deployment controls
-        run: node --test scripts/production-certification-workflow.test.mjs
+        run: |
+          node --test scripts/production-certification-workflow.test.mjs
+          node --test scripts/critical-skip-closure.test.mjs scripts/phase2-engineering-verification.test.mjs scripts/ci-aggregate-gate.test.mjs
 
       - name: Prove isolated bounded capacity guardrails
         run: node --test tests/scripts/phase2-bounded-capacity.node-test.mjs
@@ -90,6 +95,9 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Record exact-source build manifest
+        run: node scripts/write-build-manifest.mjs
+
       - name: Typecheck
         run: npm run typecheck
 
@@ -102,9 +110,65 @@ jobs:
       - name: Check migration safety
         run: npm run migrations:check
 
-  container-build:
-    runs-on: ubuntu-latest
+      - name: Upload quality failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
+        with:
+          name: ci-quality-diagnostics-${{ github.run_id }}
+          path: |
+            output/production-closure
+            reports
+          if-no-files-found: ignore
+          retention-days: 14
 
+  build-e2e-candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build sanitized exact-source E2E standalone candidate
+        run: node scripts/certification-command.mjs build:e2e-host
+
+      - name: Package and digest verified E2E standalone candidate
+        run: |
+          mkdir -p "${{ runner.temp }}/e2e-bundle"
+          tar -czf "${{ runner.temp }}/e2e-bundle/e2e-host-standalone-bundle.tar.gz" \
+            .next/standalone \
+            .next/static \
+            "output/production-closure/e2e-host-standalone-${KT_CERTIFICATION_HEAD_SHA}.json"
+          (cd "${{ runner.temp }}/e2e-bundle" && sha256sum e2e-host-standalone-bundle.tar.gz > e2e-host-standalone-bundle.tar.gz.sha256)
+          cp "output/production-closure/build-e2e-host.json" "${{ runner.temp }}/e2e-bundle/"
+          cp "output/production-closure/e2e-host-standalone-${KT_CERTIFICATION_HEAD_SHA}.json" "${{ runner.temp }}/e2e-bundle/"
+
+      - name: Upload verified E2E standalone candidate artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
+        with:
+          name: ci-e2e-host-standalone
+          path: |
+            ${{ runner.temp }}/e2e-bundle/e2e-host-standalone-bundle.tar.gz
+            ${{ runner.temp }}/e2e-bundle/e2e-host-standalone-bundle.tar.gz.sha256
+            ${{ runner.temp }}/e2e-bundle/build-e2e-host.json
+            ${{ runner.temp }}/e2e-bundle/e2e-host-standalone-${{ env.KT_CERTIFICATION_HEAD_SHA }}.json
+          if-no-files-found: error
+          retention-days: 30
+
+  container-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     env:
       POSTGRES_DB: kt_courier_ci
       POSTGRES_USER: kt_courier_ci
@@ -114,16 +178,17 @@ jobs:
       SHADOW_DATABASE_URL: postgresql://kt_courier_ci:ci_local_only_password@localhost:5433/kt_courier_ci_shadow?schema=public
       NEXT_PUBLIC_APP_URL: http://localhost:3000
       EMAIL_PROVIDER: console
-
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
-        with: {ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'}
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24
+          node-version: "24.22.3"
           cache: npm
 
       - name: Install dependencies
@@ -139,20 +204,21 @@ jobs:
         run: npm run docker:build
 
   migration-smoke:
-    runs-on: ubuntu-latest
-
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     env:
       KT_SMOKE_PROJECT_NAME: kt-couriers-ci-${{ github.run_id }}
-
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
-        with: {ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'}
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24
+          node-version: "24.22.3"
           cache: npm
 
       - name: Install dependencies
@@ -162,37 +228,46 @@ jobs:
         run: npm run docker:migration-smoke
 
   pricing-integration:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-        with: {ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'}
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          node-version: 24
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
           cache: npm
       - run: npm ci
       - run: npm run test:integration:pricing
 
   dispatch-integration:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-        with: {ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'}
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          node-version: 24
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
           cache: npm
       - run: npm ci
       - run: npm run test:integration:dispatch
 
   cross-module-integration:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-        with: {ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'}
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          node-version: 24
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
           cache: npm
       - run: npm ci
       - run: npm run test:integration:auth
@@ -201,18 +276,32 @@ jobs:
       - run: npm run test:integration:cross-module
 
   ledger-integration:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    needs: [build-e2e-candidate]
     env:
       KT_SMOKE_PROJECT_NAME: kt-couriers-ci-ledger-${{ github.run_id }}
       PLAYWRIGHT_BROWSER_CHANNEL: chromium
+      KT_E2E_USE_HOST_STANDALONE: 'true'
     steps:
-      - uses: actions/checkout@v4
-        with: {ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'}
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          node-version: 24
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
           cache: npm
       - run: npm ci
+      - name: Download verified E2E standalone candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ci-e2e-host-standalone
+          path: ${{ runner.temp }}/e2e-bundle
+      - name: Verify and extract E2E standalone candidate
+        run: |
+          (cd "${{ runner.temp }}/e2e-bundle" && sha256sum -c e2e-host-standalone-bundle.tar.gz.sha256)
+          tar -xzf "${{ runner.temp }}/e2e-bundle/e2e-host-standalone-bundle.tar.gz"
       - name: Empty-database migration smoke
         run: npm run docker:migration-smoke
       - name: Seed-twice, preflight, integration, and invariant verification
@@ -221,10 +310,21 @@ jobs:
         run: node node_modules/playwright/cli.js install --with-deps chromium
       - name: Read-only ledger E2E
         run: npm run test:e2e -- tests/e2e/ledger-admin.spec.ts
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
+        with:
+          name: ci-ledger-e2e-diagnostics-${{ github.run_id }}
+          path: |
+            test-results
+            output/production-closure
+          if-no-files-found: ignore
+          retention-days: 14
 
   release-critical-verification:
     name: Phase 1 Release-Critical Verification (Paystack, Invariants, Security, Processors, Refunds)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:16-alpine
@@ -243,11 +343,13 @@ jobs:
       DATABASE_URL: postgresql://kt_courier_test:test_password@localhost:5432/kt_courier_test?schema=public
       DIRECT_URL: postgresql://kt_courier_test:test_password@localhost:5432/kt_courier_test?schema=public
     steps:
-      - uses: actions/checkout@v4
-        with: {ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'}
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          node-version: 24
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
           cache: npm
       - run: npm ci
       - name: Generate Prisma client
@@ -273,7 +375,8 @@ jobs:
 
   phase-1-financial-concurrency-integration:
     name: Phase 1 PostgreSQL Webhook Concurrency Integration
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:16-alpine
@@ -292,11 +395,13 @@ jobs:
       DATABASE_URL: postgresql://kt_courier_test:test_password@localhost:5432/kt_courier_test?schema=public
       DIRECT_URL: postgresql://kt_courier_test:test_password@localhost:5432/kt_courier_test?schema=public
     steps:
-      - uses: actions/checkout@v4
-        with: {ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'}
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          node-version: 24
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
           cache: npm
       - run: npm ci
       - name: Generate Prisma client
@@ -307,7 +412,8 @@ jobs:
         run: npm run test:integration:webhook-concurrency
 
   payment-foundation-integration:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     env:
       KT_SMOKE_PROJECT_NAME: kt-couriers-payment-ci-${{ github.run_id }}
       KT_RUNTIME_ENV: e2e
@@ -315,11 +421,13 @@ jobs:
       KT_NETWORK_DISABLED: 'true'
       EMAIL_PROVIDER: console
     steps:
-      - uses: actions/checkout@v4
-        with: {ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'}
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          node-version: 24
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
           cache: npm
       - run: npm ci
       - name: Disposable PostgreSQL 16 payment foundation baseline
@@ -333,7 +441,7 @@ jobs:
         run: node scripts/verify-ci-stage-receipt.mjs postgres16PaymentFoundation
       - name: Upload PostgreSQL 16 payment baseline evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
         with:
           name: ci-postgres16-payment-foundation-receipt
           path: |
@@ -356,7 +464,7 @@ jobs:
         run: node scripts/verify-ci-stage-receipt.mjs postgres18PaymentFoundation
       - name: Upload PostgreSQL 18 payment compatibility evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
         with:
           name: ci-postgres18-payment-foundation-receipt
           path: |
@@ -370,17 +478,31 @@ jobs:
           retention-days: 30
 
   payment-foundation-e2e:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    needs: [build-e2e-candidate]
     env:
       PLAYWRIGHT_BROWSER_CHANNEL: chromium
+      KT_E2E_USE_HOST_STANDALONE: 'true'
     steps:
-      - uses: actions/checkout@v4
-        with: {ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'}
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          node-version: 24
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
           cache: npm
       - run: npm ci
+      - name: Download verified E2E standalone candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ci-e2e-host-standalone
+          path: ${{ runner.temp }}/e2e-bundle
+      - name: Verify and extract E2E standalone candidate
+        run: |
+          (cd "${{ runner.temp }}/e2e-bundle" && sha256sum -c e2e-host-standalone-bundle.tar.gz.sha256)
+          tar -xzf "${{ runner.temp }}/e2e-bundle/e2e-host-standalone-bundle.tar.gz"
       - name: Preflight exact payment foundation selection
         run: node scripts/verify-ci-stage-receipt.mjs preflight paymentFoundation
       - run: node node_modules/playwright/cli.js install --with-deps chromium
@@ -390,9 +512,19 @@ jobs:
         run: node scripts/certification-command.mjs test:e2e -- tests/e2e/payment-foundation-admin.spec.ts --project=chromium --retries=0 --workers=1 --output=test-results/payment-foundation-focused
       - name: Verify exact payment foundation selection and receipt
         run: node scripts/verify-ci-stage-receipt.mjs paymentFoundation
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
+        with:
+          name: ci-payment-foundation-e2e-diagnostics-${{ github.run_id }}
+          path: |
+            test-results
+            output/production-closure
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Upload strict payment foundation receipt
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
         with:
           name: ci-payment-foundation-e2e-receipt
           path: |
@@ -403,145 +535,243 @@ jobs:
           retention-days: 30
 
   withdrawal-integration:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     env:
       KT_SMOKE_PROJECT_NAME: kt-couriers-withdrawal-ci-${{ github.run_id }}
       KT_WITHDRAWAL_INTEGRATION_APPROVED: "true"
     steps:
-      - uses: actions/checkout@v4
-        with: {ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'}
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          node-version: 24
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
           cache: npm
       - run: npm ci
       - name: Disposable deterministic withdrawal integration tests
         run: npm run test:integration:withdrawals
 
   withdrawal-e2e:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    needs: [build-e2e-candidate]
     env:
       PLAYWRIGHT_BROWSER_CHANNEL: chromium
       KT_RUNTIME_ENV: e2e
       KT_E2E_RATE_LIMIT_MODE: relaxed
+      KT_E2E_USE_HOST_STANDALONE: 'true'
     steps:
-      - uses: actions/checkout@v4
-        with: {ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'}
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          node-version: 24
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
           cache: npm
       - run: npm ci
+      - name: Download verified E2E standalone candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ci-e2e-host-standalone
+          path: ${{ runner.temp }}/e2e-bundle
+      - name: Verify and extract E2E standalone candidate
+        run: |
+          (cd "${{ runner.temp }}/e2e-bundle" && sha256sum -c e2e-host-standalone-bundle.tar.gz.sha256)
+          tar -xzf "${{ runner.temp }}/e2e-bundle/e2e-host-standalone-bundle.tar.gz"
       - run: node node_modules/playwright/cli.js install --with-deps chromium
       - name: Deterministic withdrawal browser flows without external banking
         run: npm run test:e2e -- --grep "withdrawal"
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
+        with:
+          name: ci-withdrawal-e2e-diagnostics-${{ github.run_id }}
+          path: |
+            test-results
+            output/production-closure
+          if-no-files-found: ignore
+          retention-days: 14
 
   refund-integration:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     env:
       KT_SMOKE_PROJECT_NAME: kt-couriers-refund-${{ github.run_id }}
       KT_REFUND_INTEGRATION_APPROVED: "true"
     steps:
-      - uses: actions/checkout@v4
-        with: {ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'}
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          node-version: 24
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
           cache: npm
       - run: npm ci
       - name: Disposable deterministic refund integration tests
         run: npm run test:integration:refunds
 
   refund-e2e:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    needs: [build-e2e-candidate]
     env:
       PLAYWRIGHT_BROWSER_CHANNEL: chromium
       KT_RUNTIME_ENV: e2e
       KT_E2E_RATE_LIMIT_MODE: relaxed
+      KT_E2E_USE_HOST_STANDALONE: 'true'
     steps:
-      - uses: actions/checkout@v4
-        with: {ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'}
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          node-version: 24
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
           cache: npm
       - run: npm ci
+      - name: Download verified E2E standalone candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ci-e2e-host-standalone
+          path: ${{ runner.temp }}/e2e-bundle
+      - name: Verify and extract E2E standalone candidate
+        run: |
+          (cd "${{ runner.temp }}/e2e-bundle" && sha256sum -c e2e-host-standalone-bundle.tar.gz.sha256)
+          tar -xzf "${{ runner.temp }}/e2e-bundle/e2e-host-standalone-bundle.tar.gz"
       - run: node node_modules/playwright/cli.js install --with-deps chromium
       - name: Customer wallet and finance refund browser flows
         run: npm run test:e2e -- --grep "refund"
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
+        with:
+          name: ci-refund-e2e-diagnostics-${{ github.run_id }}
+          path: |
+            test-results
+            output/production-closure
+          if-no-files-found: ignore
+          retention-days: 14
 
   store-earning-integration:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     env:
       KT_SMOKE_PROJECT_NAME: kt-couriers-store-earning-${{ github.run_id }}
       KT_STORE_EARNING_INTEGRATION_APPROVED: "true"
       KT_NETWORK_DISABLED: "true"
       NO_PROXY: "*"
     steps:
-      - uses: actions/checkout@v4
-        with: {ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'}
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          node-version: 24
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
           cache: npm
       - run: npm ci
       - name: Disposable deterministic store earning integration tests
         run: npm run test:integration:store-earnings
 
   store-earning-e2e:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    needs: [build-e2e-candidate]
     env:
       PLAYWRIGHT_BROWSER_CHANNEL: chromium
       KT_RUNTIME_ENV: e2e
       KT_E2E_RATE_LIMIT_MODE: relaxed
       KT_NETWORK_DISABLED: "true"
       NO_PROXY: "*"
+      KT_E2E_USE_HOST_STANDALONE: 'true'
     steps:
-      - uses: actions/checkout@v4
-        with: {ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'}
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          node-version: 24
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
           cache: npm
       - run: npm ci
+      - name: Download verified E2E standalone candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ci-e2e-host-standalone
+          path: ${{ runner.temp }}/e2e-bundle
+      - name: Verify and extract E2E standalone candidate
+        run: |
+          (cd "${{ runner.temp }}/e2e-bundle" && sha256sum -c e2e-host-standalone-bundle.tar.gz.sha256)
+          tar -xzf "${{ runner.temp }}/e2e-bundle/e2e-host-standalone-bundle.tar.gz"
       - run: node node_modules/playwright/cli.js install --with-deps chromium
       - name: Store and finance earning browser flows
         run: npm run test:e2e -- --grep "store earning"
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
+        with:
+          name: ci-store-earning-e2e-diagnostics-${{ github.run_id }}
+          path: |
+            test-results
+            output/production-closure
+          if-no-files-found: ignore
+          retention-days: 14
 
   driver-earning-integration:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     env:
       KT_SMOKE_PROJECT_NAME: kt-couriers-driver-earning-${{ github.run_id }}
       KT_DRIVER_EARNING_INTEGRATION_APPROVED: "true"
       KT_NETWORK_DISABLED: "true"
       NO_PROXY: "*"
     steps:
-      - uses: actions/checkout@v4
-        with: {ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'}
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          node-version: 24
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
           cache: npm
       - run: npm ci
       - name: Disposable deterministic driver earning integration tests
         run: npm run test:integration:driver-earnings
 
   driver-earning-e2e:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    needs: [build-e2e-candidate]
     env:
       PLAYWRIGHT_BROWSER_CHANNEL: chromium
       KT_RUNTIME_ENV: e2e
       KT_E2E_RATE_LIMIT_MODE: relaxed
       KT_NETWORK_DISABLED: "true"
       NO_PROXY: "*"
+      KT_E2E_USE_HOST_STANDALONE: 'true'
     steps:
-      - uses: actions/checkout@v4
-        with: {ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'}
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          node-version: 24
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
           cache: npm
       - run: npm ci
+      - name: Download verified E2E standalone candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ci-e2e-host-standalone
+          path: ${{ runner.temp }}/e2e-bundle
+      - name: Verify and extract E2E standalone candidate
+        run: |
+          (cd "${{ runner.temp }}/e2e-bundle" && sha256sum -c e2e-host-standalone-bundle.tar.gz.sha256)
+          tar -xzf "${{ runner.temp }}/e2e-bundle/e2e-host-standalone-bundle.tar.gz"
       - name: Preflight exact driver earning selection
         run: node scripts/verify-ci-stage-receipt.mjs preflight driverEarning
       - run: node node_modules/playwright/cli.js install --with-deps chromium
@@ -551,9 +781,19 @@ jobs:
         run: node scripts/certification-command.mjs test:e2e -- tests/e2e/driver-earnings.spec.ts tests/e2e/driver-earnings-finance-admin.spec.ts --project=chromium --retries=0 --workers=1 --output=test-results/driver-earnings-focused
       - name: Verify exact driver earning selection and receipt
         run: node scripts/verify-ci-stage-receipt.mjs driverEarning
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
+        with:
+          name: ci-driver-earning-e2e-diagnostics-${{ github.run_id }}
+          path: |
+            test-results
+            output/production-closure
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Upload strict driver earning receipt
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
         with:
           name: ci-driver-earning-e2e-receipt
           path: |
@@ -564,31 +804,48 @@ jobs:
           retention-days: 30
 
   docker-runtime:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     env:
       KT_SMOKE_PROJECT_NAME: kt-couriers-ci-${{ github.run_id }}
     steps:
-      - uses: actions/checkout@v4
-        with: {ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'}
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          node-version: 24
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
           cache: npm
       - run: npm ci
       - run: npm run docker:smoke
 
   e2e-chromium:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    needs: [build-e2e-candidate]
     env:
       PLAYWRIGHT_BROWSER_CHANNEL: chromium
+      KT_E2E_USE_HOST_STANDALONE: 'true'
     steps:
-      - uses: actions/checkout@v4
-        with: {ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'}
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          node-version: 24
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
           cache: npm
       - run: npm ci
+      - name: Download verified E2E standalone candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ci-e2e-host-standalone
+          path: ${{ runner.temp }}/e2e-bundle
+      - name: Verify and extract E2E standalone candidate
+        run: |
+          (cd "${{ runner.temp }}/e2e-bundle" && sha256sum -c e2e-host-standalone-bundle.tar.gz.sha256)
+          tar -xzf "${{ runner.temp }}/e2e-bundle/e2e-host-standalone-bundle.tar.gz"
       - name: Preflight exact Chromium, mobile and keyboard inventory
         run: node scripts/verify-ci-stage-receipt.mjs preflight e2eChromium
       - run: node node_modules/playwright/cli.js install --with-deps chromium
@@ -598,9 +855,19 @@ jobs:
         run: node scripts/certification-command.mjs test:e2e -- --project=chromium --project=mobile --project=keyboard --retries=0 --workers=1
       - name: Verify complete multi-project browser inventory and receipt
         run: node scripts/verify-ci-stage-receipt.mjs e2eChromium
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
+        with:
+          name: ci-full-browser-e2e-diagnostics-${{ github.run_id }}
+          path: |
+            test-results
+            output/production-closure
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Upload full browser receipt
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
         with:
           name: ci-full-browser-e2e-receipt
           path: |
@@ -611,7 +878,8 @@ jobs:
           retention-days: 30
 
   storefront-integration:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:16-alpine
@@ -643,11 +911,13 @@ jobs:
       KT_NETWORK_DISABLED: "true"
       NO_PROXY: "*"
     steps:
-      - uses: actions/checkout@v4
-        with: {ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'}
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          node-version: 24
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
           cache: npm
       - run: npm ci
       - name: Generate Prisma client for disposable PostgreSQL
@@ -662,7 +932,7 @@ jobs:
         run: node scripts/verify-ci-stage-receipt.mjs storefrontIntegration
       - name: Upload strict storefront integration receipt
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
         with:
           name: ci-storefront-integration-receipt
           path: |
@@ -688,7 +958,7 @@ jobs:
         run: node scripts/verify-ci-stage-receipt.mjs postgres18Storefront
       - name: Upload PostgreSQL 18 storefront compatibility evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
         with:
           name: ci-postgres18-storefront-receipt
           path: |
@@ -702,37 +972,75 @@ jobs:
           retention-days: 30
 
   storefront-e2e:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    needs: [build-e2e-candidate]
     env:
       PLAYWRIGHT_BROWSER_CHANNEL: chromium
       KT_NETWORK_DISABLED: "true"
       NO_PROXY: "*"
+      KT_E2E_USE_HOST_STANDALONE: 'true'
     steps:
-      - uses: actions/checkout@v4
-        with: {ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'}
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          node-version: 24
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
           cache: npm
       - run: npm ci
+      - name: Download verified E2E standalone candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ci-e2e-host-standalone
+          path: ${{ runner.temp }}/e2e-bundle
+      - name: Verify and extract E2E standalone candidate
+        run: |
+          (cd "${{ runner.temp }}/e2e-bundle" && sha256sum -c e2e-host-standalone-bundle.tar.gz.sha256)
+          tar -xzf "${{ runner.temp }}/e2e-bundle/e2e-host-standalone-bundle.tar.gz"
       - run: node node_modules/playwright/cli.js install --with-deps chromium
       - name: Storefront browser flows with failure traces only
         run: npm run test:e2e -- --grep "storefront"
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
+        with:
+          name: ci-storefront-e2e-diagnostics-${{ github.run_id }}
+          path: |
+            test-results
+            output/production-closure
+          if-no-files-found: ignore
+          retention-days: 14
 
   storefront-accessibility:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    needs: [build-e2e-candidate]
     env:
       PLAYWRIGHT_BROWSER_CHANNEL: chromium
       KT_NETWORK_DISABLED: "true"
       NO_PROXY: "*"
+      KT_E2E_USE_HOST_STANDALONE: 'true'
     steps:
-      - uses: actions/checkout@v4
-        with: {ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'}
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          node-version: 24
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
           cache: npm
       - run: npm ci
+      - name: Download verified E2E standalone candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ci-e2e-host-standalone
+          path: ${{ runner.temp }}/e2e-bundle
+      - name: Verify and extract E2E standalone candidate
+        run: |
+          (cd "${{ runner.temp }}/e2e-bundle" && sha256sum -c e2e-host-standalone-bundle.tar.gz.sha256)
+          tar -xzf "${{ runner.temp }}/e2e-bundle/e2e-host-standalone-bundle.tar.gz"
       - name: Preflight exact accessibility and keyboard selections
         run: |
           node scripts/verify-ci-stage-receipt.mjs preflight storefrontAccessibility
@@ -750,9 +1058,19 @@ jobs:
         run: node scripts/certification-command.mjs test:e2e -- tests/e2e/keyboard-navigation.spec.ts --project=keyboard --retries=0 --workers=1 --output=test-results/storefront-keyboard-focused
       - name: Verify exact keyboard selection and receipt
         run: node scripts/verify-ci-stage-receipt.mjs storefrontKeyboard
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
+        with:
+          name: ci-storefront-accessibility-diagnostics-${{ github.run_id }}
+          path: |
+            test-results
+            output/production-closure
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Upload strict storefront browser receipts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
         with:
           name: ci-storefront-accessibility-receipts
           path: |
@@ -762,5 +1080,119 @@ jobs:
             output/production-closure/ci-browser-storefront-keyboard.json
             output/production-closure/ci-browser-storefront-accessibility-execution.json
             output/production-closure/ci-browser-storefront-keyboard-execution.json
+          if-no-files-found: error
+          retention-days: 30
+
+  qa-operational-e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    needs: [build-e2e-candidate]
+    env:
+      PLAYWRIGHT_BROWSER_CHANNEL: chromium
+      KT_E2E_USE_HOST_STANDALONE: 'true'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
+          cache: npm
+      - run: npm ci
+      - name: Download verified E2E standalone candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ci-e2e-host-standalone
+          path: ${{ runner.temp }}/e2e-bundle
+      - name: Verify and extract E2E standalone candidate
+        run: |
+          (cd "${{ runner.temp }}/e2e-bundle" && sha256sum -c e2e-host-standalone-bundle.tar.gz.sha256)
+          tar -xzf "${{ runner.temp }}/e2e-bundle/e2e-host-standalone-bundle.tar.gz"
+      - name: Preflight exact QA operational selection
+        run: node scripts/verify-ci-stage-receipt.mjs preflight qaOperational
+      - run: node node_modules/playwright/cli.js install --with-deps chromium
+      - name: Isolated QA operational browser acceptance (E01-E07 + Paystack stub)
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: output/production-closure/ci-browser-qa-operational-execution.json
+        run: node scripts/certification-command.mjs test:e2e:qa-operational
+      - name: Verify exact QA operational selection and receipt
+        run: node scripts/verify-ci-stage-receipt.mjs qaOperational
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
+        with:
+          name: ci-qa-operational-e2e-diagnostics-${{ github.run_id }}
+          path: |
+            test-results
+            output/production-closure
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Upload strict QA operational receipt
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
+        with:
+          name: ci-qa-operational-e2e-receipt
+          path: |
+            output/production-closure/ci-browser-discovery-qaOperational.json
+            output/production-closure/ci-browser-qa-operational.json
+            output/production-closure/ci-browser-qa-operational-execution.json
+            output/production-closure/test-e2e-qa-operational.json
+          if-no-files-found: error
+          retention-days: 30
+
+  ci-gate:
+    name: CI Verification Aggregator (Fail-Closed)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    if: always()
+    needs:
+      - quality
+      - build-e2e-candidate
+      - container-build
+      - migration-smoke
+      - pricing-integration
+      - dispatch-integration
+      - cross-module-integration
+      - ledger-integration
+      - release-critical-verification
+      - phase-1-financial-concurrency-integration
+      - payment-foundation-integration
+      - payment-foundation-e2e
+      - withdrawal-integration
+      - withdrawal-e2e
+      - refund-integration
+      - refund-e2e
+      - store-earning-integration
+      - store-earning-e2e
+      - driver-earning-integration
+      - driver-earning-e2e
+      - docker-runtime
+      - e2e-chromium
+      - storefront-integration
+      - storefront-e2e
+      - storefront-accessibility
+      - qa-operational-e2e
+    env:
+      KT_CI_NEEDS_JSON: ${{ toJSON(needs) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: '${{ env.KT_CERTIFICATION_HEAD_SHA }}'
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24.22.3"
+      - name: Evaluate fail-closed CI aggregate status
+        id: evaluate
+        run: node scripts/ci-aggregate-gate.mjs
+      - name: Upload fail-closed CI aggregate status artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
+        with:
+          name: ci-aggregate-status
+          path: output/production-closure/ci-aggregate-status.json
           if-no-files-found: error
           retention-days: 30

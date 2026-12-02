@@ -31,6 +31,23 @@ const ciSource = readFileSync(new URL("../.github/workflows/ci.yml", import.meta
 const ciWorkflow = yaml.load(ciSource);
 const vercelConfig = JSON.parse(readFileSync(new URL("../vercel.json", import.meta.url), "utf8"));
 
+const requiredChecks = JSON.parse(readFileSync(new URL("../docs/production-closure/phase2-required-checks.json", import.meta.url), "utf8"));
+const CHECKOUT_PIN = requiredChecks.actions.checkout.uses;
+const UPLOAD_ARTIFACT_PIN = requiredChecks.actions.uploadArtifact.uses;
+const DOWNLOAD_ARTIFACT_PIN = requiredChecks.actions.downloadArtifact.uses;
+const E2E_CANDIDATE_CONSUMER_JOBS = Object.freeze([
+  "ledger-integration",
+  "payment-foundation-e2e",
+  "withdrawal-e2e",
+  "refund-e2e",
+  "store-earning-e2e",
+  "driver-earning-e2e",
+  "e2e-chromium",
+  "storefront-e2e",
+  "storefront-accessibility",
+  "qa-operational-e2e",
+]);
+
 function successfulBrowserExecutionReport(preflight) {
   const suitesByFile = new Map();
   for (const item of preflight.testInventory) {
@@ -62,11 +79,11 @@ test("every main update and PR is eligible, with dispatch and release tags prese
 });
 
 test("all certification jobs check out the same exact PR head or dispatch/tag SHA", () => {
-  assert.equal(workflow.jobs.quality.steps.find(step => step.uses === "actions/checkout@v4").with["fetch-depth"], 0);
-  assert.equal(ciWorkflow.jobs.quality.steps.find(step => step.uses === "actions/checkout@v4").with["fetch-depth"], 0);
+  assert.equal(workflow.jobs.quality.steps.find(step => step.uses === CHECKOUT_PIN).with["fetch-depth"], 0);
+  assert.equal(ciWorkflow.jobs.quality.steps.find(step => step.uses === CHECKOUT_PIN).with["fetch-depth"], 0);
   assert.equal(workflow.env.KT_CERTIFICATION_HEAD_SHA, "${{ github.event.pull_request.head.sha || github.sha }}");
   for (const [name, job] of Object.entries(workflow.jobs)) {
-    const checkout = job.steps.find(step => step.uses === "actions/checkout@v4");
+    const checkout = job.steps.find(step => step.uses === CHECKOUT_PIN);
     assert.equal(checkout?.with?.ref, "${{ env.KT_CERTIFICATION_HEAD_SHA }}", name);
   }
 });
@@ -74,11 +91,15 @@ test("all certification jobs check out the same exact PR head or dispatch/tag SH
 test("separate observable disposable jobs, strict browser plan and final manifest gates remain", () => {
   assert.equal(workflow.jobs.certified, undefined, "automatic engineering must not run the live launch veto");
   assert.deepEqual(workflow.jobs["release-status"].needs, ["phase2-automated"]);
-  assert.deepEqual(workflow.jobs["phase2-automated"].needs, ["quality", "postgres", "redis-and-recovery", "recovery", "browser"]);
+  assert.equal(workflow.jobs["release-status"].if, "always()");
+  assert.equal(workflow.jobs["phase2-automated"].if, "always()");
+  assert.deepEqual(workflow.jobs["phase2-automated"].needs, ["quality", "postgres", "redis-and-recovery", "recovery", "browser", "qa-operational", "browser-mobile-keyboard"]);
   assert.equal(workflow.jobs.postgres.services.postgres.env.POSTGRES_DB, "kt_launch_test");
   assert.equal(workflow.env.KT_NETWORK_DISABLED, "true");
   assert.equal(workflow.env.PAYSTACK_ACTIVE, "false");
   assert.match(source, /certification-command\.mjs test:e2e -- --project=chromium --phase1-catalog/);
+  assert.match(source, /certification-command\.mjs test:e2e:qa-operational/);
+  assert.match(source, /--project=mobile --project=keyboard --retries=0 --workers=1/);
   assert.doesNotMatch(source, /run: node scripts\/check-closure-engineering-gates\.mjs/);
   assert.doesNotMatch(source, /secrets\.|continue-on-error/);
   assert.equal(workflow.jobs.postgres.strategy["fail-fast"], false);
@@ -109,10 +130,10 @@ test("CI tests the pull request head with read-only credentials and offline prov
   assert.deepEqual(ciWorkflow.on.pull_request.branches, ["main"]);
   const checkoutSteps = Object.entries(ciWorkflow.jobs).flatMap(([jobName, job]) =>
     job.steps
-      .filter(step => step.uses === "actions/checkout@v4")
+      .filter(step => step.uses === CHECKOUT_PIN)
       .map(step => ({ jobName, step })),
   );
-  assert.equal(checkoutSteps.length, 24);
+  assert.equal(checkoutSteps.length, 27);
   for (const { jobName, step } of checkoutSteps) {
     assert.equal(step.with?.ref, "${{ env.KT_CERTIFICATION_HEAD_SHA }}", jobName);
   }
@@ -160,7 +181,7 @@ test("manual production authorization is separate, protected and cannot be infer
   assert.match(attempt.stderr, /RELEASE_NOT_AUTHORIZED/);
 });
 
-test("all fourteen supported formerly deferred CI jobs are unconditional without changing the 24-job inventory", () => {
+test("all formerly deferred CI jobs plus QA operational stay active, use verified E2E standalone reuse, and feed fail-closed ci-gate", () => {
   const unconditionalJobs = [
     "payment-foundation-integration",
     "payment-foundation-e2e",
@@ -176,11 +197,23 @@ test("all fourteen supported formerly deferred CI jobs are unconditional without
     "storefront-integration",
     "storefront-e2e",
     "storefront-accessibility",
+    "qa-operational-e2e",
   ];
-  assert.equal(Object.keys(ciWorkflow.jobs).length, 24);
+  assert.equal(Object.keys(ciWorkflow.jobs).length, 27);
   for (const [name, job] of Object.entries(ciWorkflow.jobs)) {
-    assert.equal("if" in job, false, name + " must not hide behind a job condition");
-    assert.equal("needs" in job, false, name + " must not be skipped by a failed dependency");
+    if (name === "ci-gate") {
+      assert.equal(job.if, "always()", "ci-gate must always evaluate upstream conclusions");
+      assert.equal(job.needs.length, 26, "ci-gate must depend on all 26 upstream CI jobs");
+    } else if (E2E_CANDIDATE_CONSUMER_JOBS.includes(name)) {
+      assert.equal("if" in job, false, name + " must not hide behind a job condition");
+      assert.deepEqual(job.needs, ["build-e2e-candidate"], name + " may depend only on verified E2E candidate build");
+      assert.equal(job.env?.KT_E2E_USE_HOST_STANDALONE, "true", name + " must reuse verified host standalone artifact");
+      assert.ok(job.steps.some((step) => step.uses === DOWNLOAD_ARTIFACT_PIN && step.with?.name === "ci-e2e-host-standalone"), name + " must download ci-e2e-host-standalone");
+      assert.ok(job.steps.some((step) => step.if === "failure()" && step.uses === UPLOAD_ARTIFACT_PIN), name + " must upload failure diagnostics");
+    } else {
+      assert.equal("if" in job, false, name + " must not hide behind a job condition");
+      assert.equal("needs" in job, false, name + " must not be skipped by a failed dependency");
+    }
     assert.equal("continue-on-error" in job, false, name + " must fail the workflow on errors");
     assert.equal(job.steps.some((step) => "continue-on-error" in step), false, name + " steps must not suppress errors");
   }
@@ -190,8 +223,8 @@ test("all fourteen supported formerly deferred CI jobs are unconditional without
   }
   assert.doesNotMatch(ciSource, /ENABLE_DEFERRED_/);
   assert.doesNotMatch(ciSource, /ENABLE_DEFERRED_PAYFAST_/);
-  const checkoutCount = Object.values(ciWorkflow.jobs).flatMap((job) => job.steps.filter((step) => step.uses === "actions/checkout@v4")).length;
-  assert.equal(checkoutCount, 24);
+  const checkoutCount = Object.values(ciWorkflow.jobs).flatMap((job) => job.steps.filter((step) => step.uses === CHECKOUT_PIN)).length;
+  assert.equal(checkoutCount, 27);
 });
 
 test("critical closure tests run on disposable PostgreSQL and emit unique execution inventory reports", () => {
@@ -233,13 +266,22 @@ test("required browser jobs use explicit file/project selections, preflight disc
     assert.equal(command?.env?.PLAYWRIGHT_JSON_OUTPUT_FILE, "output/production-closure/" + selection.executionReportFile);
     assert.ok(job.steps.some((step) => step.run === "node scripts/verify-ci-stage-receipt.mjs preflight " + key));
     assert.ok(job.steps.some((step) => step.run === "node scripts/verify-ci-stage-receipt.mjs " + key));
-    assert.ok(job.steps.some((step) => step.uses === "actions/upload-artifact@v4" && String(step.with?.path).includes(selection.receiptFile)));
-    assert.ok(job.steps.some((step) => step.uses === "actions/upload-artifact@v4" && String(step.with?.path).includes(selection.executionReportFile)));
+    assert.ok(job.steps.some((step) => step.uses === UPLOAD_ARTIFACT_PIN && String(step.with?.path).includes(selection.receiptFile)));
+    assert.ok(job.steps.some((step) => step.uses === UPLOAD_ARTIFACT_PIN && String(step.with?.path).includes(selection.executionReportFile)));
     for (const spec of selection.specs) {
       const basename = path.basename(spec);
       assert.ok(config.includes(basename.replace(".spec.ts", "\\.spec\\.ts")), basename + " must be enrolled in Playwright");
     }
   }
+
+  const qaJob = ciWorkflow.jobs["qa-operational-e2e"];
+  const qaSelection = REQUIRED_CI_BROWSER_SELECTIONS.qaOperational;
+  const qaCommand = qaJob.steps.find((step) => step.name === "Isolated QA operational browser acceptance (E01-E07 + Paystack stub)");
+  assert.equal(qaCommand?.run, "node scripts/certification-command.mjs test:e2e:qa-operational");
+  assert.equal(qaCommand?.env?.PLAYWRIGHT_JSON_OUTPUT_FILE, "output/production-closure/" + qaSelection.executionReportFile);
+  assert.ok(qaJob.steps.some((step) => step.run === "node scripts/verify-ci-stage-receipt.mjs preflight qaOperational"));
+  assert.ok(qaJob.steps.some((step) => step.run === "node scripts/verify-ci-stage-receipt.mjs qaOperational"));
+  assert.ok(qaJob.steps.some((step) => step.uses === UPLOAD_ARTIFACT_PIN && String(step.with?.path).includes(qaSelection.receiptFile)));
 
   const storefrontJob = ciWorkflow.jobs["storefront-accessibility"];
   for (const key of ["storefrontAccessibility", "storefrontKeyboard"]) {
@@ -249,8 +291,8 @@ test("required browser jobs use explicit file/project selections, preflight disc
     assert.equal(command.env.PLAYWRIGHT_JSON_OUTPUT_FILE, "output/production-closure/" + selection.executionReportFile);
     assert.ok(storefrontJob.steps.some((step) => step.run?.includes("node scripts/verify-ci-stage-receipt.mjs preflight " + key)));
     assert.ok(storefrontJob.steps.some((step) => step.run === "node scripts/verify-ci-stage-receipt.mjs " + key));
-    assert.ok(storefrontJob.steps.some((step) => step.uses === "actions/upload-artifact@v4" && String(step.with?.path).includes(selection.receiptFile)));
-    assert.ok(storefrontJob.steps.some((step) => step.uses === "actions/upload-artifact@v4" && String(step.with?.path).includes(selection.executionReportFile)));
+    assert.ok(storefrontJob.steps.some((step) => step.uses === UPLOAD_ARTIFACT_PIN && String(step.with?.path).includes(selection.receiptFile)));
+    assert.ok(storefrontJob.steps.some((step) => step.uses === UPLOAD_ARTIFACT_PIN && String(step.with?.path).includes(selection.executionReportFile)));
     assert.ok(config.includes(path.basename(selection.specs[0]).replace(".spec.ts", "\\.spec\\.ts")));
   }
   assert.match(config, /reporters\.push\(\["json", \{ outputFile: process\.env\.PLAYWRIGHT_JSON_OUTPUT_FILE \}\]\)/);
@@ -493,7 +535,7 @@ test("storefront integration stays on a strict disposable PostgreSQL service and
   const integration = steps.findIndex((step) => step.run === "node scripts/certification-command.mjs test:integration:storefront");
   const verify = steps.findIndex((step) => step.run === "node scripts/verify-ci-stage-receipt.mjs storefrontIntegration");
   assert.ok(generate >= 0 && generate < migrate && migrate < integration && integration < verify);
-  assert.ok(steps.some((step) => step.uses === "actions/upload-artifact@v4" && String(step.with?.path).includes(REQUIRED_CI_STOREFRONT_INTEGRATION.receiptFile)));
+  assert.ok(steps.some((step) => step.uses === UPLOAD_ARTIFACT_PIN && String(step.with?.path).includes(REQUIRED_CI_STOREFRONT_INTEGRATION.receiptFile)));
 
   const sha = "d".repeat(40);
   const tree = "e".repeat(40);
@@ -547,7 +589,7 @@ test("storefront integration stays on a strict disposable PostgreSQL service and
   assert.throws(() => validateCiStorefrontIntegrationReport(receipt, missingExecutedCase), /test count/i);
 });
 
-test("PostgreSQL 18 payment and storefront evidence runs inside the existing 24-job CI inventory", () => {
+test("PostgreSQL 18 payment and storefront evidence runs inside the modernized CI inventory", () => {
   const paymentJob = ciWorkflow.jobs["payment-foundation-integration"];
   const paymentBaseline = paymentJob.steps.find((step) => step.name === "Disposable PostgreSQL 16 payment foundation baseline");
   const paymentBaselineVerify = paymentJob.steps.findIndex((step) => step.run === "node scripts/verify-ci-stage-receipt.mjs postgres16PaymentFoundation");
@@ -571,7 +613,7 @@ test("PostgreSQL 18 payment and storefront evidence runs inside the existing 24-
   const paymentFoundationRunner = readFileSync(new URL("../scripts/payment-foundation-integration-test.mjs", import.meta.url), "utf8");
   assert.match(paymentFoundationRunner, /verify-postgres18-compatibility\.mjs"\),\s*"paymentFoundation"\]/);
   assert.ok(paymentPg18Verify > paymentJob.steps.findIndex((step) => step === paymentPg18));
-  assert.ok(paymentJob.steps.some((step) => step.uses === "actions/upload-artifact@v4" && String(step.with?.path).includes("pg18-payment-foundation-compatibility.json")));
+  assert.ok(paymentJob.steps.some((step) => step.uses === UPLOAD_ARTIFACT_PIN && String(step.with?.path).includes("pg18-payment-foundation-compatibility.json")));
 
   const compose = readFileSync(new URL("../compose.yml", import.meta.url), "utf8");
   assert.match(compose, /image: \$\{POSTGRES_IMAGE:-postgres:16-alpine\}/);
@@ -589,11 +631,11 @@ test("PostgreSQL 18 payment and storefront evidence runs inside the existing 24-
   assert.match(storefrontJob.steps[pg18Migrate].env.DATABASE_URL, /localhost:5433\/kt_launch_test_pg18/);
   assert.equal(storefrontJob.steps[pg18Integration].env.KT_EXPECTED_POSTGRES_MAJOR, "18");
   assert.equal(storefrontJob.steps[pg18Integration].env.KT_PG18_COMPATIBILITY_APPROVED, "true");
-  assert.ok(storefrontJob.steps.some((step) => step.uses === "actions/upload-artifact@v4" && String(step.with?.path).includes("pg18-storefront-compatibility.json")));
+  assert.ok(storefrontJob.steps.some((step) => step.uses === UPLOAD_ARTIFACT_PIN && String(step.with?.path).includes("pg18-storefront-compatibility.json")));
   const pg16Integration = storefrontJob.steps.find((step) => step.name === "Disposable PostgreSQL storefront integration");
   assert.equal(pg16Integration?.env.KT_VITEST_JSON_REPORT_PATH, "output/production-closure/pg16-storefront-vitest.json");
-  assert.ok(storefrontJob.steps.some((step) => step.uses === "actions/upload-artifact@v4" && String(step.with?.path).includes("pg16-storefront-vitest.json")));
-  assert.equal(Object.keys(ciWorkflow.jobs).length, 24);
+  assert.ok(storefrontJob.steps.some((step) => step.uses === UPLOAD_ARTIFACT_PIN && String(step.with?.path).includes("pg16-storefront-vitest.json")));
+  assert.equal(Object.keys(ciWorkflow.jobs).length, 27);
 
   const sha = "1".repeat(40);
   const tree = "2".repeat(40);
