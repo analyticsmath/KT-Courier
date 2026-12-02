@@ -1,0 +1,385 @@
+{
+  "schemaVersion": 2,
+  "directive": "KT COURIERS — PHASE 2 CHIEF ARCHITECT DIRECTIVE v2.0 (2 December 2026)",
+  "repository": "analyticsmath/KT-Courier",
+  "branch": "main",
+  "reviewedBaselineSha": "b83e74823493586030cdb9f93c2c37c222b1b68e",
+  "workingStatus": "PHASE2_EXECUTION_IN_PROGRESS",
+  "verdictVocabulary": [
+    "VERIFIED_SOURCE",
+    "PASS_DISPOSABLE",
+    "PASS_PROVIDER_SANDBOX",
+    "PASS_DEPLOYED_QA",
+    "PASS_COMMERCIAL_REVIEWED",
+    "PENDING_PHASE2_VERIFICATION",
+    "FAIL",
+    "NOT_RUN",
+    "BLOCKED_EXTERNAL",
+    "EXCLUDED_BY_APPROVED_POLICY"
+  ],
+  "defectsRegister": [
+    {
+      "id": "DEF-01",
+      "title": "Parcel card checkout does not complete",
+      "canonicalSymbol": "lib/services/payment-preparation.service.ts#prepareOrderPayment",
+      "uiOrApiRoute": "app/api/orders/[id]/payment/route.ts",
+      "dataModel": "Order, Payment, PaymentAttempt, LedgerJournal",
+      "positiveTest": "tests/integration/parcel-wallet-split-retry-postgres.integration.test.ts",
+      "negativeTest": "tests/services/payment-preparation.service.test.ts",
+      "phase2CarryId": "P2-CARRY-04",
+      "status": "PASS_DISPOSABLE"
+    },
+    {
+      "id": "DEF-02",
+      "title": "Store card checkout also fails",
+      "canonicalSymbol": "lib/marketplace-checkout/checkout.service.ts#prepareMarketplacePayment",
+      "uiOrApiRoute": "app/api/checkout/[reference]/payment/route.ts",
+      "dataModel": "MarketplaceCheckout, MarketplaceOrder, Payment, PaymentAttempt",
+      "positiveTest": "tests/integration/qa-carry03-recovery-and-packaging.integration.test.ts",
+      "negativeTest": "tests/e2e/marketplace-checkout-guest.spec.ts",
+      "phase2CarryId": "P2-CARRY-01",
+      "status": "PASS_DISPOSABLE"
+    },
+    {
+      "id": "DEF-03",
+      "title": "Marketplace redirect appears to log out a parcel customer",
+      "canonicalSymbol": "lib/marketplace-checkout/customer-checkout-prefill.ts#getCustomerCheckoutPrefill",
+      "uiOrApiRoute": "app/api/auth/me/route.ts",
+      "dataModel": "User, Session, MarketplaceCart",
+      "positiveTest": "tests/integration/phase-b-eft-and-session-postgres.integration.test.ts",
+      "negativeTest": "tests/integration/checkout-owner-resume.integration.test.ts",
+      "phase2CarryId": "P2-CARRY-04",
+      "status": "PENDING_PHASE2_VERIFICATION"
+    },
+    {
+      "id": "DEF-04",
+      "title": "Saved customer address not picked up in store section",
+      "canonicalSymbol": "lib/marketplace-checkout/customer-checkout-prefill.ts#customerCheckoutAddressPrefill",
+      "uiOrApiRoute": "app/api/checkout/[reference]/delivery-address/route.ts",
+      "dataModel": "Address, MarketplaceCheckoutAddressSnapshot",
+      "positiveTest": "tests/integration/l01-l02-coverage-and-suburb.integration.test.ts",
+      "negativeTest": "tests/ui/checkout-saved-address-suburb.test.ts",
+      "phase2CarryId": "P2-CARRY-04",
+      "status": "PENDING_PHASE2_VERIFICATION"
+    },
+    {
+      "id": "DEF-05",
+      "title": "Incomplete store collection address error (suburb, postal code, confirmed map location)",
+      "canonicalSymbol": "lib/admin/store-operational-preflight.ts#getStorePickupOperationalPreflight",
+      "uiOrApiRoute": "app/api/admin/stores/[id]/pickup-address/route.ts",
+      "dataModel": "Store, Address, StoreCheckoutCertification",
+      "positiveTest": "tests/integration/vendor-onboarding-v001-v004-closure.integration.test.ts",
+      "negativeTest": "tests/marketplace-checkout/store-pickup-selection.test.ts",
+      "phase2CarryId": "P2-CARRY-04",
+      "status": "PASS_DISPOSABLE"
+    },
+    {
+      "id": "DEF-06",
+      "title": "Delivery availability must be confirmed for this address, active service, and route",
+      "canonicalSymbol": "lib/maps/delivery-zone.service.ts#checkDeliveryZone",
+      "uiOrApiRoute": "app/api/public/delivery-quotes/route.ts",
+      "dataModel": "DeliveryRegion, DeliveryServiceDefinition, PricingQuote",
+      "positiveTest": "tests/integration/l01-l02-coverage-and-suburb.integration.test.ts",
+      "negativeTest": "tests/integration/pricing-quote.integration.test.ts",
+      "phase2CarryId": "P2-CARRY-04",
+      "status": "PENDING_PHASE2_VERIFICATION"
+    },
+    {
+      "id": "DEF-07",
+      "title": "Admin can confirm unpaid parcel (enforce payment ledger gate)",
+      "canonicalSymbol": "lib/services/dispatch-assignment.service.ts#assertParcelDispatchFundingInTx",
+      "uiOrApiRoute": "app/api/admin/orders/[id]/route.ts",
+      "dataModel": "Order, Payment, LedgerJournal",
+      "positiveTest": "tests/integration/dispatch-lifecycle.integration.test.ts",
+      "negativeTest": "tests/services/dispatch-payment-gate.test.ts",
+      "phase2CarryId": "P2-CARRY-04",
+      "status": "PENDING_PHASE2_VERIFICATION"
+    },
+    {
+      "id": "DEF-08",
+      "title": "Pickup Scheduled stops with Digital payment is not ledger-confirmed",
+      "canonicalSymbol": "lib/services/paystack-verify-recovery.service.ts#recoverPaystackAttemptViaVerify",
+      "uiOrApiRoute": "app/api/payments/paystack/webhook/route.ts",
+      "dataModel": "Payment, PaymentAttempt, VerifiedPaymentEvent, LedgerJournal",
+      "positiveTest": "tests/payments/paystack-verify-recovery.test.ts",
+      "negativeTest": "tests/payments/courier-verified-order-confirmation.test.ts",
+      "phase2CarryId": "P2-CARRY-04",
+      "status": "PENDING_PHASE2_VERIFICATION"
+    },
+    {
+      "id": "DEF-09",
+      "title": "COD not active (deposit-backed 50/50 split & risk controls)",
+      "canonicalSymbol": "lib/services/cash-on-delivery.service.ts",
+      "uiOrApiRoute": "app/api/public/delivery-quotes/[id]/payment-methods/route.ts",
+      "dataModel": "PaymentMethodPolicy, CashOnDelivery, DriverProfile, DriverCashDeposit",
+      "positiveTest": "tests/integration/cod-canonical-postgres.integration.test.ts",
+      "negativeTest": "tests/orders/cod-physical-shortage-accounting.test.ts",
+      "phase2CarryId": "P2-COD-01",
+      "status": "PENDING_PHASE2_VERIFICATION"
+    },
+    {
+      "id": "DEF-10",
+      "title": "Unclear supplied evidence reference for unregistered vendors",
+      "canonicalSymbol": "lib/storefront/store-publication-readiness.ts#isStoreSellerIdentityEffective",
+      "uiOrApiRoute": "app/api/admin/stores/[id]/seller-identity/route.ts",
+      "dataModel": "StoreSellerLegalIdentity, PrivateMediaObject",
+      "positiveTest": "tests/integration/store-seller-identity.integration.test.ts",
+      "negativeTest": "tests/ui/store-account-approval.test.ts",
+      "phase2CarryId": "P2-OPS-02",
+      "status": "PENDING_PHASE2_VERIFICATION"
+    },
+    {
+      "id": "DEF-11",
+      "title": "Admin and Super Admin want all relevant system alerts",
+      "canonicalSymbol": "lib/notifications/admin-alert-dispatch.service.ts",
+      "uiOrApiRoute": "app/api/admin/notifications/route.ts",
+      "dataModel": "AdminAlertDispatch, NotificationInboxItem, NotificationOutbox",
+      "positiveTest": "tests/notifications/admin-alert-dispatch.test.ts",
+      "negativeTest": "tests/notifications/admin-alert-dispatch.test.ts",
+      "phase2CarryId": "P2-NOTIFY",
+      "status": "PENDING_PHASE2_VERIFICATION"
+    },
+    {
+      "id": "DEF-12",
+      "title": "Waybill, tracking, POD are highest priority",
+      "canonicalSymbol": "lib/services/delivery-execution.service.ts#completeDelivery",
+      "uiOrApiRoute": "app/api/orders/[id]/documents/[type]/route.ts",
+      "dataModel": "ShipmentDocument, OrderTrackingShareGrant, DeliveryOtp, ProofOfDelivery, DriverLocationEvidence",
+      "positiveTest": "tests/integration/qa-acceptance-lane-postgres.integration.test.ts",
+      "negativeTest": "tests/integration/delivery-otp-atomicity.integration.test.ts",
+      "phase2CarryId": "P2-OPS-01",
+      "status": "PASS_DISPOSABLE"
+    }
+  ],
+  "phase1WorkPackages": [
+    {
+      "id": "P1-00",
+      "title": "Baseline, inventory, protected diagnostics, secret exposure scan & store audit",
+      "phase2WorkPackages": ["P2-CARRY-00", "P2-SEC-02"],
+      "canonicalSymbol": "lib/governance/directive-code-coverage-register.ts",
+      "status": "VERIFIED_SOURCE"
+    },
+    {
+      "id": "P1-01",
+      "title": "PayFast retirement & single canonical Paystack payment authority",
+      "phase2WorkPackages": ["P2-FIN-01", "P2-GOV-01"],
+      "canonicalSymbol": "lib/payments/providers/paystack/paystack-ledger-posting-policy.ts",
+      "status": "PENDING_PHASE2_VERIFICATION"
+    },
+    {
+      "id": "P1-02",
+      "title": "Identity, shared customer account, unified session & saved addresses across parcel and shop",
+      "phase2WorkPackages": ["P2-CARRY-04", "P2-OPS-04"],
+      "canonicalSymbol": "lib/marketplace-checkout/customer-checkout-prefill.ts",
+      "status": "PENDING_PHASE2_VERIFICATION"
+    },
+    {
+      "id": "P1-03",
+      "title": "Quotation, tariffs, Gauteng coverage, VAT toggles & high-risk area policies",
+      "phase2WorkPackages": ["P2-CARRY-04", "P2-COD-01"],
+      "canonicalSymbol": "lib/client-platform/delivery.service.ts#createPublicQuote",
+      "status": "PENDING_PHASE2_VERIFICATION"
+    },
+    {
+      "id": "P1-04",
+      "title": "Store setup, repair, seller identity (registered & unregistered sole trader) & Live certification",
+      "phase2WorkPackages": ["P2-CARRY-01", "P2-OPS-02"],
+      "canonicalSymbol": "lib/admin/store-checkout-certification.service.ts",
+      "status": "PASS_DISPOSABLE"
+    },
+    {
+      "id": "P1-05",
+      "title": "Marketplace catalog media upload, cart, checkout, order bridge & fulfilment lifecycle",
+      "phase2WorkPackages": ["P2-CARRY-01", "P2-CARRY-03", "P2-OPS-02"],
+      "canonicalSymbol": "lib/catalog/media/catalog-media-content-validation.ts",
+      "status": "PASS_DISPOSABLE"
+    },
+    {
+      "id": "P1-06",
+      "title": "Canonical Paystack initialization, signed webhook/verify recovery, wallet partial tender & auto-acceptance",
+      "phase2WorkPackages": ["P2-CARRY-02", "P2-FIN-01"],
+      "canonicalSymbol": "lib/services/paystack-verify-recovery.service.ts",
+      "status": "PASS_DISPOSABLE"
+    },
+    {
+      "id": "P1-07",
+      "title": "24h unpaid deadline cancellation, inventory release & fulfilment payment gates",
+      "phase2WorkPackages": ["P2-CARRY-04", "P2-SEC-03"],
+      "canonicalSymbol": "lib/services/dispatch-assignment.service.ts",
+      "status": "PENDING_PHASE2_VERIFICATION"
+    },
+    {
+      "id": "P1-08",
+      "title": "Double-entry ledger, driver/store commissions, earnings, reconciliation & QA settlement recovery",
+      "phase2WorkPackages": ["P2-CARRY-03", "P2-FIN-01", "P2-FIN-02"],
+      "canonicalSymbol": "lib/qa-acceptance/settlement-recovery.ts",
+      "status": "PASS_DISPOSABLE"
+    },
+    {
+      "id": "P1-09",
+      "title": "Driver eligibility, custody, waybill PDF, tokenized tracking, pickup/delivery OTP & POD PDF",
+      "phase2WorkPackages": ["P2-CARRY-03", "P2-OPS-01"],
+      "canonicalSymbol": "lib/services/delivery-execution.service.ts",
+      "status": "PASS_DISPOSABLE"
+    },
+    {
+      "id": "P1-10",
+      "title": "Deposit-backed 50/50 COD compatibility, cash limits & activation boundary",
+      "phase2WorkPackages": ["P2-COD-01", "P2-COD-02", "P2-COD-03"],
+      "canonicalSymbol": "lib/services/driver-cash-capacity.service.ts",
+      "status": "PENDING_PHASE2_VERIFICATION"
+    },
+    {
+      "id": "P1-11",
+      "title": "Notifications (Admin & Super Admin), referrals, loyalty, welcome offer & shared commerce preservation",
+      "phase2WorkPackages": ["P2-NOTIFY", "P2-COMM-01", "P2-COMM-02"],
+      "canonicalSymbol": "lib/notifications/admin-alert-dispatch.service.ts",
+      "status": "PENDING_PHASE2_VERIFICATION"
+    },
+    {
+      "id": "P1-12",
+      "title": "Isolated QA acceptance lane, real browser execution & evidence artifacts",
+      "phase2WorkPackages": ["P2-CARRY-02", "P2-CARRY-03"],
+      "canonicalSymbol": "compose.e2e.qa-operational.yml",
+      "status": "PASS_DISPOSABLE"
+    },
+    {
+      "id": "P1-13",
+      "title": "Database migrations, privacy/POPIA, BOLA/CSRF/SSRF security, resilience & responsive UI",
+      "phase2WorkPackages": ["P2-SEC-01", "P2-SEC-02", "P2-SEC-03"],
+      "canonicalSymbol": "lib/retention/privacy-retention.service.ts",
+      "status": "PENDING_PHASE2_VERIFICATION"
+    },
+    {
+      "id": "P1-14",
+      "title": "Release authority, CI/CD modernization & production readiness reconciliation",
+      "phase2WorkPackages": ["P2-CICD", "P2-RELEASE"],
+      "canonicalSymbol": "lib/production-readiness/verification-adapters.server.ts",
+      "status": "PENDING_PHASE2_VERIFICATION"
+    }
+  ],
+  "phase2WorkPackages": [
+    {
+      "id": "P2-CARRY-00",
+      "title": "Evidence baseline, CI failure diagnosis & read-only Railway/Vercel parity preflight",
+      "canonicalSymbol": "docs/production-closure/PHASE_1_CHIEF_ARCHITECT_COMPLETION.md",
+      "status": "VERIFIED_SOURCE",
+      "notes": "Railway hold active via watchPatterns; public ktcouriers.com /api/health & /api/infrastructure/ready verified 200 at f216c6c6."
+    },
+    {
+      "id": "P2-CARRY-01",
+      "title": "Fix catalogue media compressed entropy 422 false positives & immutable projection teardown",
+      "canonicalSymbol": "lib/catalog/media/catalog-media-content-validation.ts",
+      "positiveTest": "tests/e2e/store-product-catalog.spec.ts",
+      "negativeTest": "tests/catalog/catalog-media-content-validation.test.ts",
+      "commits": ["3e931ed4934615fc34a47c820445ce33c88a1e7", "94006d4b53f2e071c8efdb39e1abcf1557e0edc9"],
+      "status": "PASS_DISPOSABLE"
+    },
+    {
+      "id": "P2-CARRY-02",
+      "title": "Dedicated isolated qa-operational Compose + Playwright profile + production override guards",
+      "canonicalSymbol": "compose.e2e.qa-operational.yml",
+      "positiveTest": "npm run test:e2e:qa-operational",
+      "negativeTest": "tests/qa-acceptance/qa-operational-isolation.test.ts",
+      "commits": ["5f5d76c40988b20c43288220c601eb6387b78df0", "224b2b4e13931e6b941a8695c76a2f7ea9c0bd60"],
+      "status": "PASS_DISPOSABLE"
+    },
+    {
+      "id": "P2-CARRY-03",
+      "title": "QARUN-CECE2F84E4B2 two R89 settlement recovery (70/30, R178+R50 probe) & Kaventra #40 packaging-to-earnings",
+      "canonicalSymbol": "lib/qa-acceptance/settlement-recovery.ts",
+      "positiveTest": "tests/integration/qa-carry03-recovery-and-packaging.integration.test.ts",
+      "negativeTest": "tests/integration/qa-acceptance-lane-postgres.integration.test.ts",
+      "status": "PASS_DISPOSABLE",
+      "notes": "Live ktcouriers.com /shop & /shop/qa public storefront isolation verified clean (0 Kaventra leaks); live /api/admin/qa-acceptance mutation blocked without operator session & independent second human reviewer (BLOCKED_EXTERNAL)."
+    },
+    {
+      "id": "P2-CARRY-04",
+      "title": "Verify all DEF-01..12 and P1-00..14 contracts in Phase 2 traceability register",
+      "canonicalSymbol": "docs/production-closure/phase2-requirement-traceability.json",
+      "status": "PASS_DISPOSABLE"
+    },
+    { "id": "P2-FIN-01", "title": "Journal catalogue, wallet integrity, R50 grant/spend & reconciliation", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "P2-FIN-02", "title": "Effective commission policy, driver (freelance vs salaried) & store earnings", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "P2-FIN-03", "title": "Withdrawals Reserve -> Approve -> Pay/Fail/Reverse & provider reversal", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "P2-FIN-04", "title": "Refund, chargeback/dispute, cancellation & compensating entries", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "P2-COD-01", "title": "50/50 deposit-backed COD, high-risk area policies & FULL_COD block", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "P2-COD-02", "title": "Driver cash cap exposure (R1000 ceiling), collection & physical exception accounting", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "P2-COD-03", "title": "Daily SAST multi-order bank remittance & independent verification", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "P2-COMM-01", "title": "Ordinary R5 referral (customer/store), 1pt/R1 loyalty (100->R2) & leaderboard", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "P2-COMM-02", "title": "R50 first-store 7-day welcome, coupons, cashback & vendor promotions", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "P2-OPS-01", "title": "Driver onboarding, vehicle docs, availability, dispatch, OTP, GPS & POD", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "P2-OPS-02", "title": "Complete vendor onboarding, catalog moderation, variants/modifiers & store orders", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "P2-OPS-03", "title": "Admin store filters, Recommended ordering, SAST summary drill-through & Top 10", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "P2-OPS-04", "title": "Customer profile/directory, separate store & driver reviews & after-sales", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "P2-OPS-05", "title": "Vendor workspace, banners, campaigns, expense exports, custom employees & support sessions", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "P2-OPS-06", "title": "Order-scoped chat, panel-van/delivery branding & responsive policy pages (320/390/1440)", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "P2-NOTIFY", "title": "Fix >100 AdminAlertDispatch pagination truncation & verify durable async notifications", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "P2-GOV-01", "title": "Subscriptions / My Business Plan (Paystack-only, governed lock)", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "P2-GOV-02", "title": "Promoter / KT50 / Growth Representative anti-pyramid & referral distinction", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "P2-GOV-03", "title": "Advertising / managed marketing click charges & asset moderation", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "P2-GOV-04", "title": "Reporting CSV formula-injection guard, S3/Cloudinary artifact lifecycle & analytics", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "P2-GOV-05", "title": "Developer API v1, SSRF guard, HMAC webhook retry & dual-control lock", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "P2-SEC-01", "title": "POPIA DSR, consent/preferences, retention legal hold & private media deletion", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "P2-SEC-02", "title": "Auth/RBAC/BOLA/CSRF inventory, rate limiting & SQL dump secret audit", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "P2-SEC-03", "title": "Migration smoke, backup/restore drill & all 30+ leased processors health", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "P2-CICD", "title": "Pin Node 24 patch & action SHAs, build reuse, qa-operational + mobile/keyboard jobs, always() gate & CI audit docs", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "P2-RELEASE", "title": "Push verified main, GitHub CI parity, Railway/Vercel coordination, readiness reconciliation, #36/#40 updates & closure report", "status": "PENDING_PHASE2_VERIFICATION" }
+  ],
+  "acceptanceMatrix": [
+    { "id": "A01", "title": "Catalog 390px upload 201 READY, SVG reject, retry idempotency, 409 replay & 1440px five-product", "status": "PASS_DISPOSABLE", "evidence": "tests/e2e/store-product-catalog.spec.ts" },
+    { "id": "A02", "title": "qa-operational dedicated isolated profile startup & production classification override", "status": "PASS_DISPOSABLE", "evidence": "npm run test:e2e:qa-operational; tests/qa-acceptance/qa-operational-isolation.test.ts" },
+    { "id": "A03", "title": "Existing scoped QA historical two R89 deliveries recovered once (70/30, R178+R50 probe)", "status": "PASS_DISPOSABLE", "evidence": "tests/integration/qa-carry03-recovery-and-packaging.integration.test.ts" },
+    { "id": "A04", "title": "QA synthetic package draft/review/activate, store cert & private publication (Kaventra #40)", "status": "PASS_DISPOSABLE", "evidence": "tests/integration/qa-carry03-recovery-and-packaging.integration.test.ts" },
+    { "id": "A05", "title": "QA customer marketplace checkout with saved address, payment, vendor prep, handoff, driver OTP/POD/documents, earnings", "status": "PASS_DISPOSABLE", "evidence": "tests/integration/qa-carry03-recovery-and-packaging.integration.test.ts" },
+    { "id": "A06", "title": "Live data read-only census & candidate parity; authorized repair and Live certification", "status": "BLOCKED_EXTERNAL", "evidence": "Read-only public health/shop isolation verified on ktcouriers.com; operator DB/admin credentials & 2nd human reviewer unavailable in host env" },
+    { "id": "A07", "title": "Same customer guest quote -> auth -> parcel -> Shop -> saved address/cart -> pay", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A08", "title": "Quote Economy/Standard/Express/scheduled, coverage/risk/VAT snapshot & overlapping region determinism", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A09", "title": "Provider card/EFT receipt, signed webhook + verify race, single journal + auto-acceptance", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A10", "title": "24h unpaid cancel, ambiguous payment hold/retry, late success non-revival, unpaid gate", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A11", "title": "Waybill PDF after acceptance, tracking token grant, OTP/POD & unauthorized denials", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A12", "title": "Full & split wallet parcel + marketplace; reserve/consume/release & zero customer cashout", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A13", "title": "Isolated admin R50 wallet grant/reversal & points correction with ordinary Admin/employee denial", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A14", "title": "Global 70/30 and store approved plan, odd cents, expired/overlap/salaried eligibility", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A15", "title": "Driver and store earnings pending/available/cleared, holds & refund reversals", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A16", "title": "Driver/vendor withdrawal Reserve -> Approve -> Pay/Fail/Reverse & provider verify", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A17", "title": "Card/wallet/split full/partial refunds, fee allocations & duplicate refund denial", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A18", "title": "Dispute/duplicate charge/late payment reconciliation & compensating journal entry", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A19", "title": "COD R249 50/50 deposit/cash, high-risk both endpoints & no new FULL_COD", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A20", "title": "Driver cash cap R900 + R124.50 denied at R1000 & reservation release on cancel/reassign", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A21", "title": "Cash collection + OTP/POD, partial/multiple deposit clearing & daily overdue COD restriction", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A22", "title": "COD physical handover shortage/refusal/return receivable & suspense recovery", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A23", "title": "Driver application/admin creation, vehicle evidence, expiry, capacity & mobile/denied GPS", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A24", "title": "Sole trader/registered vendor onboarding, auto evidence ref, dual-control approval", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A25", "title": "Store catalog pricing/media/variant/modifier/stock/packaging & multi-store adjustment", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A26", "title": "Admin store filters/Recommended ordering, SAST summary drill-through & Top 10 rankings", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A27", "title": "Customer profile/avatar, unified history/spend/points/wallet & admin directory ledger reconciliation", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A28", "title": "Separate store/driver reviews, admin Driver Reviews filters & low-rating alerts", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A29", "title": "Customer & store R5 referrals on first paid completed order, concurrency & processor proof", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A30", "title": "1 pt/R1 net non-wallet non-VAT, 100 -> R2 conversion, leaderboard & refund adjustments", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A31", "title": "R50 first-store 7-day offer, editable settings, simultaneous carts & funding journal", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A32", "title": "Admin/vendor coupons scope/limits/stacking, total budget race & refund allocation", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A33", "title": "Cashback fixed/percent/cap/per-user/time, completed order trigger & refund reversal", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A34", "title": "Vendor dashboard sections, banners/campaigns, own scope & expense ledger CSV", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A35", "title": "Employee invite/custom roles/disable/remove, tenant isolation & Super Admin support audit", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A36", "title": "Order-scoped driver/customer/admin/vendor chat, retry, revocation & unauthorized deny", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A37", "title": "Customer/admin/superadmin notifications, >100 recipient fan-out, retries & QA isolation", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A38", "title": "Subscription plan/renewal/cancel/dunning/refund, Paystack-only & governed lock", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A39", "title": "Promoter KT50 hierarchy/qualification/reversal, anti-pyramid & ordinary referral distinction", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A40", "title": "Advertising package/request/approval/metrics/refund & live governance lock", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A41", "title": "Reports/CSV private S3/Cloudinary storage, formula injection block & tenant isolation", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A42", "title": "Developer API v1 credentials/rotation/webhook retry, SSRF deny & dual-control lock", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A43", "title": "POPIA privacy requests/consent/retention legal hold & private media deletion", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A44", "title": "Branding & policy pages, guest quote mobile 320/390 & desktop 1440 responsiveness", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A45", "title": "Worker crash/lease/duplicate/concurrency/backlog recovery across all registered processors", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A46", "title": "Clean & upgrade migrations, schema/ledger invariants & backup/restore drill", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A47", "title": "Auth/RBAC/BOLA/CSRF/rate/upload/SSRF/secret scan with zero critical/high unresolved gaps", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A48", "title": "Modernized GitHub CI & certification workflows green on exact candidate SHA", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A49", "title": "Authorized Railway/Vercel candidate deployment parity, health & rollback proof", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A50", "title": "Paystack sandbox integration acceptance & deployed isolated QA verification", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A51", "title": "Genuine vendor/driver onboarding + physical GPS/pickup/OTP/POD acceptance", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A52", "title": "Genuine bounded authorized refund/payout/settlement & commercial provider evidence", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A53", "title": "Production-readiness register/matrix reconciliation & truthful LIVE/external gates", "status": "PENDING_PHASE2_VERIFICATION" },
+    { "id": "A54", "title": "GitHub Issues #36/#40 updated with verified SHA, evidence & remaining external dependencies", "status": "PENDING_PHASE2_VERIFICATION" }
+  ]
+}
