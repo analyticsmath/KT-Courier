@@ -1248,7 +1248,10 @@ test.describe("Operational Browser Acceptance: E01-E07 & Reconciliation Security
       });
     }
     if (createdProductIds.length) {
-      await prisma.storefrontProductDocument.deleteMany({ where: { productId: { in: createdProductIds } } });
+      await prisma.storefrontProductDocument.updateMany({
+        where: { productId: { in: createdProductIds } },
+        data: { status: "WITHDRAWN", searchable: false, indexable: false },
+      });
       await prisma.storeCatalogOffer.updateMany({
         where: { productId: { in: createdProductIds }, status: { not: "ARCHIVED" } },
         data: { status: "ARCHIVED", publicationStatus: "WITHDRAWN" },
@@ -1259,14 +1262,20 @@ test.describe("Operational Browser Acceptance: E01-E07 & Reconciliation Security
       });
     }
     if (createdCategoryIds.length) {
-      await prisma.storefrontCategoryDocument.deleteMany({ where: { categoryId: { in: createdCategoryIds } } });
+      await prisma.storefrontCategoryDocument.updateMany({
+        where: { categoryId: { in: createdCategoryIds } },
+        data: { productCount: 0 },
+      });
       await prisma.catalogCategory.updateMany({ where: { id: { in: createdCategoryIds } }, data: { status: "ARCHIVED" } });
     }
     if (createdCommissionPlanIds.length) {
       await prisma.commissionPlan.updateMany({ where: { id: { in: createdCommissionPlanIds }, status: "ACTIVE" }, data: { status: "RETIRED" } });
     }
     if (createdStoreIds.length) {
-      await prisma.storefrontStoreDocument.deleteMany({ where: { storeId: { in: createdStoreIds } } });
+      await prisma.storefrontStoreDocument.updateMany({
+        where: { storeId: { in: createdStoreIds } },
+        data: { publicStatus: "WITHDRAWN", publishedOfferCount: 0 },
+      });
       await prisma.store.updateMany({ where: { id: { in: createdStoreIds } }, data: { status: "DISABLED" } });
     }
     if (createdPolicyIds.length) {

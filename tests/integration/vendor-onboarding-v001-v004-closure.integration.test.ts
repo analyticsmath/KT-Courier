@@ -72,8 +72,14 @@ describe("V-001 through V-004 vendor onboarding, real proof and public parity", 
       await prisma.commissionPlan.updateMany({ where: { id: { in: createdCommissionPlanIds }, status: "ACTIVE" }, data: { status: "RETIRED" } });
     }
     if (createdStoreIds.length) {
-      await prisma.storefrontProductDocument.deleteMany({ where: { storeId: { in: createdStoreIds } } });
-      await prisma.storefrontStoreDocument.deleteMany({ where: { storeId: { in: createdStoreIds } } });
+      await prisma.storefrontProductDocument.updateMany({
+        where: { storeId: { in: createdStoreIds } },
+        data: { status: "WITHDRAWN", searchable: false, indexable: false },
+      });
+      await prisma.storefrontStoreDocument.updateMany({
+        where: { storeId: { in: createdStoreIds } },
+        data: { publicStatus: "WITHDRAWN", publishedOfferCount: 0 },
+      });
       await prisma.store.updateMany({ where: { id: { in: createdStoreIds } }, data: { status: "DISABLED" } });
     }
     if (createdSettingKeys.length) {

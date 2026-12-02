@@ -34,17 +34,27 @@ const createdCategoryIds: string[] = [];
 test.afterAll(async () => {
   // Preserve immutable audit/evidence/history triggers (CatalogModerationHistory,
   // CatalogInventoryMovement, CatalogPublicationSnapshot, CatalogOperationReceipt,
-  // CommissionPlanStatusHistory) by removing mutable storefront projections and
-  // archiving/retiring test entities cleanly instead of issuing illegal DELETEs.
+  // CommissionPlanStatusHistory, StorefrontProjectionHistory) by withdrawing
+  // storefront projections and archiving/retiring test entities cleanly instead of
+  // issuing illegal DELETEs.
   if (createdSettingKeys.length) {
     await prisma.systemSetting.deleteMany({ where: { key: { in: createdSettingKeys } } });
   }
   if (createdStoreIds.length) {
-    await prisma.storefrontProductDocument.deleteMany({ where: { storeId: { in: createdStoreIds } } });
-    await prisma.storefrontStoreDocument.deleteMany({ where: { storeId: { in: createdStoreIds } } });
+    await prisma.storefrontProductDocument.updateMany({
+      where: { storeId: { in: createdStoreIds } },
+      data: { status: "WITHDRAWN", searchable: false, indexable: false },
+    });
+    await prisma.storefrontStoreDocument.updateMany({
+      where: { storeId: { in: createdStoreIds } },
+      data: { publicStatus: "WITHDRAWN", publishedOfferCount: 0 },
+    });
   }
   if (createdProductIds.length) {
-    await prisma.storefrontProductDocument.deleteMany({ where: { productId: { in: createdProductIds } } });
+    await prisma.storefrontProductDocument.updateMany({
+      where: { productId: { in: createdProductIds } },
+      data: { status: "WITHDRAWN", searchable: false, indexable: false },
+    });
     await prisma.storeCatalogOffer.updateMany({
       where: { productId: { in: createdProductIds }, status: { not: "ARCHIVED" } },
       data: { status: "ARCHIVED", publicationStatus: "WITHDRAWN" },
@@ -55,7 +65,10 @@ test.afterAll(async () => {
     });
   }
   if (createdCategoryIds.length) {
-    await prisma.storefrontCategoryDocument.deleteMany({ where: { categoryId: { in: createdCategoryIds } } });
+    await prisma.storefrontCategoryDocument.updateMany({
+      where: { categoryId: { in: createdCategoryIds } },
+      data: { productCount: 0 },
+    });
     await prisma.catalogCategory.updateMany({
       where: { id: { in: createdCategoryIds } },
       data: { status: "ARCHIVED" },

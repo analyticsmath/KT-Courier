@@ -165,13 +165,23 @@ test.afterAll(async () => {
     await prisma.systemSetting.deleteMany({ where: { key: { in: createdSettingKeys } } }).catch(() => {});
   }
   // Preserve immutable audit/evidence/history triggers (Catalog*, CommissionPlan*,
-  // Order/Payment) while clearing mutable storefront projections and retiring test entities.
+  // Order/Payment, StorefrontProjectionHistory) while withdrawing storefront
+  // projections and retiring test entities.
   for (const id of createdStoreIds) {
-    await prisma.storefrontProductDocument.deleteMany({ where: { storeId: id } });
-    await prisma.storefrontStoreDocument.deleteMany({ where: { storeId: id } });
+    await prisma.storefrontProductDocument.updateMany({
+      where: { storeId: id },
+      data: { status: "WITHDRAWN", searchable: false, indexable: false },
+    });
+    await prisma.storefrontStoreDocument.updateMany({
+      where: { storeId: id },
+      data: { publicStatus: "WITHDRAWN", publishedOfferCount: 0 },
+    });
   }
   if (createdProductIds.length) {
-    await prisma.storefrontProductDocument.deleteMany({ where: { productId: { in: createdProductIds } } });
+    await prisma.storefrontProductDocument.updateMany({
+      where: { productId: { in: createdProductIds } },
+      data: { status: "WITHDRAWN", searchable: false, indexable: false },
+    });
     await prisma.storeCatalogOffer.updateMany({
       where: { productId: { in: createdProductIds }, status: { not: "ARCHIVED" } },
       data: { status: "ARCHIVED", publicationStatus: "WITHDRAWN" },
@@ -182,7 +192,10 @@ test.afterAll(async () => {
     });
   }
   if (createdCategoryIds.length) {
-    await prisma.storefrontCategoryDocument.deleteMany({ where: { categoryId: { in: createdCategoryIds } } });
+    await prisma.storefrontCategoryDocument.updateMany({
+      where: { categoryId: { in: createdCategoryIds } },
+      data: { productCount: 0 },
+    });
     await prisma.catalogCategory.updateMany({
       where: { id: { in: createdCategoryIds } },
       data: { status: "ARCHIVED" },
