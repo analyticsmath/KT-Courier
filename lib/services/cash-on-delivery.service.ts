@@ -266,7 +266,11 @@ export async function recordCashCollection(input: { orderId: string; collectorDr
 export async function reconcileCashCollection(input: { orderId: string; actorUserId: string; receivedAmount: string; operationId: string; evidenceReference?: string; allowPartial?: boolean }) {
   const received = money(input.receivedAmount);
   const allowPartial = input.allowPartial === true;
-  const requestHash = hash({ orderId: input.orderId, received: received.toFixed(2), evidenceReference: input.evidenceReference ?? null, allowPartial });
+  const requestHash = hash(
+    allowPartial
+      ? { orderId: input.orderId, received: received.toFixed(2), evidenceReference: input.evidenceReference ?? null, allowPartial: true }
+      : { orderId: input.orderId, received: received.toFixed(2), evidenceReference: input.evidenceReference ?? null },
+  );
   const run = () => prisma.$transaction(async (tx) => {
     const rows = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`SELECT "id" FROM "CashOnDelivery" WHERE "orderId" = ${input.orderId} FOR UPDATE`);
     if (rows.length !== 1) throw new CashOnDeliveryError("NOT_COD_ORDER", "Order has no COD obligation.");
@@ -290,13 +294,14 @@ export async function reconcileCashCollection(input: { orderId: string; actorUse
     if (cod.reconciliationJournalId || cod.suspenseJournalId) throw new CashOnDeliveryError("COD_ALREADY_RECONCILED", "COD collection is already reconciled.");
     if (cod.status !== "COLLECTED") throw new CashOnDeliveryError("COD_NOT_RECONCILABLE", "COD cash cannot be reconciled from current state.");
 
-    const remainingToReconcile = cod.cashCollected.sub(cod.cashReconciled);
+    const cashReconciledSoFar = cod.cashReconciled ?? new Prisma.Decimal(0);
+    const remainingToReconcile = cod.cashCollected.sub(cashReconciledSoFar);
     if (received.greaterThan(remainingToReconcile)) throw new CashOnDeliveryError("COD_OVER_COLLECTION", "Received remittance cannot exceed outstanding collected cash.");
 
     if (allowPartial) {
       if (received.lessThanOrEqualTo(0)) throw new CashOnDeliveryError("COD_OVER_COLLECTION", "Partial remittance amount must be positive.");
       const accounts = await custodyAccounts(cod.collectorDriverId, tx, Boolean(cod.isQaAcceptance));
-      const newReconciled = cod.cashReconciled.add(received);
+      const newReconciled = cashReconciledSoFar.add(received);
       const fullyCleared = newReconciled.equals(cod.cashCollected);
       const journal = await postLedgerJournalWithinTransaction(tx, {
         idempotencyKey: `cod-reconcile:${input.operationId}`,
