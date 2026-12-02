@@ -29,16 +29,28 @@ const harnessStartedAt = Date.now();
 const playwrightArgs = process.argv.slice(2);
 const phase1Acceptance = playwrightArgs.includes("--phase1-catalog");
 const phase2Canonical = playwrightArgs.includes("--phase2-canonical");
+const qaOperational = playwrightArgs.includes("--project=qa-operational");
 if (phase2Canonical && playwrightArgs.some(arg => !["--phase2-canonical", "--project=chromium"].includes(arg))) throw new Error("Canonical acceptance uses its fixed required selection.");
 if (phase1Acceptance && playwrightArgs.some(arg => !["--phase1-catalog", "--project=chromium"].includes(arg))) throw new Error("Phase 1 acceptance uses its fixed required selections.");
+if (qaOperational && (phase1Acceptance || phase2Canonical || playwrightArgs.some(arg => arg.startsWith("--project=") && arg !== "--project=qa-operational"))) {
+  throw new Error("QA operational acceptance must run in its dedicated isolated qa-operational profile.");
+}
 
 function runCompose(args, options) {
-  return runBaseCompose(args, { ...options, extraComposeFiles: ["compose.e2e.yml"] });
+  return runBaseCompose(args, {
+    ...options,
+    extraComposeFiles: qaOperational ? ["compose.e2e.yml", "compose.e2e.qa-operational.yml"] : ["compose.e2e.yml"],
+  });
 }
 
 function buildEnv(port, appPort) {
+  const providerEnv = disposableProviderEnvironment(process.env);
+  if (qaOperational) {
+    providerEnv.PAYSTACK_SECRET_KEY = "";
+    providerEnv.PAYSTACK_PUBLIC_KEY = "";
+  }
   return {
-    ...disposableProviderEnvironment(process.env),
+    ...providerEnv,
     POSTGRES_DB: database,
     POSTGRES_USER: database,
     POSTGRES_PASSWORD: password,
@@ -62,7 +74,25 @@ function buildEnv(port, appPort) {
     PAYSTACK_MODE: "test",
     PAYMENT_APP_ORIGIN: `http://localhost:${appPort}`,
     KT_E2E_NETWORK_INTERNAL: "true",
-    KT_E2E_PAYSTACK_ACCEPTANCE: "true",
+    KT_E2E_PAYSTACK_ACCEPTANCE: qaOperational ? "false" : "true",
+    KT_DATABASE_CLASSIFICATION: "test",
+    QA_ACCEPTANCE_LANE_ENABLED: qaOperational ? "true" : "false",
+    PAYSTACK_ACCEPTANCE_SANDBOX_ENABLED: qaOperational ? "true" : "false",
+    ...(qaOperational
+      ? {
+          PAYSTACK_ACCEPTANCE_SANDBOX_SECRET_KEY: "sk_test_e2e_qa_sandbox_local_1234",
+          PAYSTACK_ACCEPTANCE_SANDBOX_PUBLIC_KEY: "pk_test_e2e_qa_sandbox_local_1234",
+          PAYSTACK_ACCEPTANCE_SANDBOX_WEBHOOK_SECRET: "sk_test_e2e_qa_sandbox_local_1234",
+          KT_E2E_PAYSTACK_BASE_URL: "http://127.0.0.1:4299",
+          KT_E2E_PAYSTACK_STUB_PORT: "4299",
+          KT_E2E_PAYSTACK_STUB_MANAGED: "true",
+        }
+      : {
+          PAYSTACK_ACCEPTANCE_SANDBOX_SECRET_KEY: "",
+          PAYSTACK_ACCEPTANCE_SANDBOX_PUBLIC_KEY: "",
+          PAYSTACK_ACCEPTANCE_SANDBOX_WEBHOOK_SECRET: "",
+          KT_E2E_PAYSTACK_BASE_URL: "",
+        }),
     KT_LOCAL_FULL_FLOW: "false",
     NOTIFICATION_SECURITY_PAYLOAD_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"),
     E2E_ROUTE_PROVIDER: "deterministic",
@@ -135,7 +165,7 @@ function writePlaywrightReceipt(args, timeoutMs, result, startedAtMs, runtimeEnv
   writeFileSync(receiptPath, JSON.stringify({
     schemaVersion: 1,
     command: [process.execPath, path.join("node_modules", "playwright", "cli.js"), "test", ...args],
-    selection: isExactPhase2And3DirectedSelection(args) ? "phase2-3-directed" : phase1Acceptance ? "phase1-seven-stage-plan" : phase2Canonical ? "phase2-canonical-postgres" : "custom-e2e",
+    selection: isExactPhase2And3DirectedSelection(args) ? "phase2-3-directed" : phase1Acceptance ? "phase1-seven-stage-plan" : phase2Canonical ? "phase2-canonical-postgres" : qaOperational ? "qa-operational" : "custom-e2e",
     commitSha: sourceSha,
     sourceTreeSha,
     startedAt: new Date(startedAtMs).toISOString(),
@@ -154,7 +184,8 @@ function writePlaywrightReceipt(args, timeoutMs, result, startedAtMs, runtimeEnv
       applicationNetwork: "internal-only",
       applicationEgressProbe: "literal 1.1.1.1:443 blocked before browser execution",
       redis: "disposable Compose service",
-      paystack: "test-mode dummy fixture only; no external provider access",
+      paystack: qaOperational ? "isolated QA Paystack sandbox stub sidecar on 127.0.0.1:4299" : "test-mode dummy fixture only; no external provider access",
+      qaAcceptanceLaneEnabled: qaOperational,
       emailProvider: "console",
       networkDisabled: true,
       appImage: e2eImages.appImage,
@@ -330,7 +361,7 @@ if (phase1Acceptance) {
 writeFileSync(harnessReceiptPath, JSON.stringify({
   schemaVersion: 1,
   command: [process.execPath, "scripts/e2e-test.mjs", ...playwrightArgs],
-  selection: phase1Acceptance ? "phase1-seven-stage-plan" : phase2Canonical ? "phase2-canonical-postgres" : isExactPhase2And3DirectedSelection(playwrightArgs) ? "phase2-3-directed" : "custom-e2e",
+  selection: phase1Acceptance ? "phase1-seven-stage-plan" : phase2Canonical ? "phase2-canonical-postgres" : isExactPhase2And3DirectedSelection(playwrightArgs) ? "phase2-3-directed" : qaOperational ? "qa-operational" : "custom-e2e",
   commitSha: harnessSourceSha,
   sourceTreeSha: harnessSourceTreeSha,
   startedAt: new Date(harnessStartedAt).toISOString(),
@@ -348,7 +379,8 @@ writeFileSync(harnessReceiptPath, JSON.stringify({
     applicationNetwork: "internal-only",
     applicationEgressProbe: "literal 1.1.1.1:443 blocked before browser execution",
     redis: "disposable Compose service",
-    paystack: "test-mode dummy fixture only; no external provider access",
+    paystack: qaOperational ? "isolated QA Paystack sandbox stub sidecar on 127.0.0.1:4299" : "test-mode dummy fixture only; no external provider access",
+    qaAcceptanceLaneEnabled: qaOperational,
     emailProvider: "console",
     networkDisabled: true,
     appImage: e2eImages.appImage,

@@ -207,7 +207,9 @@ test.describe("Operational Browser Acceptance: E01-E07 & Reconciliation Security
   let qaCourierPlanRef = "";
 
   test.beforeAll(async () => {
-    stubServer = await buildPaystackStubServer(port);
+    if (process.env.KT_E2E_PAYSTACK_STUB_MANAGED !== "true") {
+      stubServer = await buildPaystackStubServer(port);
+    }
     await installSystemPermissionDefaults(prisma);
     const passwordHash = await bcrypt.hash("ChangeMe123!", 10);
 

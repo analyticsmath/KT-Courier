@@ -1,0 +1,43 @@
+services:
+  app:
+    environment:
+      KT_DATABASE_CLASSIFICATION: test
+      KT_E2E_PAYSTACK_ACCEPTANCE: "false"
+      PAYSTACK_SECRET_KEY: ""
+      PAYSTACK_PUBLIC_KEY: ""
+      PAYSTACK_MODE: test
+      QA_ACCEPTANCE_LANE_ENABLED: "true"
+      PAYSTACK_ACCEPTANCE_SANDBOX_ENABLED: "true"
+      PAYSTACK_ACCEPTANCE_SANDBOX_SECRET_KEY: ${PAYSTACK_ACCEPTANCE_SANDBOX_SECRET_KEY:-sk_test_e2e_qa_sandbox_local_1234}
+      PAYSTACK_ACCEPTANCE_SANDBOX_PUBLIC_KEY: ${PAYSTACK_ACCEPTANCE_SANDBOX_PUBLIC_KEY:-pk_test_e2e_qa_sandbox_local_1234}
+      PAYSTACK_ACCEPTANCE_SANDBOX_WEBHOOK_SECRET: ${PAYSTACK_ACCEPTANCE_SANDBOX_WEBHOOK_SECRET:-sk_test_e2e_qa_sandbox_local_1234}
+      KT_E2E_PAYSTACK_BASE_URL: http://127.0.0.1:${KT_E2E_PAYSTACK_STUB_PORT:-4299}
+
+  qa-paystack-stub:
+    image: ${MIGRATE_IMAGE}
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true
+    network_mode: "service:app"
+    environment:
+      NODE_ENV: test
+      KT_RUNTIME_ENV: e2e
+      KT_DATABASE_CLASSIFICATION: test
+      DATABASE_URL: postgresql://${POSTGRES_USER:-kt_courier}:${POSTGRES_PASSWORD:-change_me_local_only}@db:5432/${POSTGRES_DB:-kt_courier_dev}?schema=public
+      KT_E2E_PAYSTACK_STUB_PORT: ${KT_E2E_PAYSTACK_STUB_PORT:-4299}
+    command: ["node", "scripts/qa-e2e-paystack-stub.mjs"]
+    depends_on:
+      app:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - node -e "fetch('http://127.0.0.1:' + (process.env.KT_E2E_PAYSTACK_STUB_PORT || '4299') + '/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+  e2e-ingress:
+    depends_on:
+      qa-paystack-stub:
+        condition: service_healthy

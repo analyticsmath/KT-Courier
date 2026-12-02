@@ -100,6 +100,7 @@
     "test:integration:closure:host": "node scripts/disposable-closure-host.mjs",
     "recovery:drill": "node scripts/recovery-drill.mjs",
     "test:e2e": "node scripts/e2e-test.mjs",
+    "test:e2e:qa-operational": "node scripts/e2e-test.mjs --project=qa-operational --retries=0 --workers=1",
     "dispatch:reconcile-expired": "tsx scripts/reconcile-expired-dispatch.ts",
     "payments:reconciliation:scan": "node scripts/scan-payment-reconciliation.mjs",
     "payments:verified-events:consume": "node scripts/consume-verified-payment-events.mjs",
