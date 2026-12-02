@@ -43,6 +43,55 @@ const server = createServer((req, res) => {
     return;
   }
 
+  if (req.method === "POST" && url.pathname === "/v1/release-authority/ci/verify") {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
+    req.on("end", () => {
+      try {
+        const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        if (
+          parsed?.runId === "45984912077" &&
+          parsed?.releaseSha === "29480f652095ab6ce6d3ba5094dcffb7a8f30810"
+        ) {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(
+            JSON.stringify({
+              repository: "analyticsmath/KT-Courier",
+              headSha: parsed.releaseSha,
+              headBranch: "main",
+              workflowPath: ".github/workflows/production-certification.yml",
+              status: "completed",
+              conclusion: "success",
+              completedAt: "2026-11-27T17:55:00.000Z",
+              jobsPassed: 26,
+              skippedJobs: 0,
+              missingJobs: [],
+              primaryCiVerified: true,
+              verifiedTestsPassed: 5933,
+              artifactsVerified: true,
+              missingArtifacts: [],
+              artifactDownloadVerified: true,
+              artifactDownloadStatus: "VERIFIED",
+              authMode: "TOKEN",
+            }),
+          );
+          return;
+        }
+        res.writeHead(409, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            code: "CI_VERIFICATION_MISMATCH",
+            error: "CI workflow evidence does not match verified GitHub run state.",
+          }),
+        );
+      } catch {
+        res.writeHead(400, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "Bad request" }));
+      }
+    });
+    return;
+  }
+
   if (req.method === "POST" && url.pathname === "/transaction/initialize") {
     const chunks = [];
     req.on("data", (chunk) => chunks.push(Buffer.from(chunk)));

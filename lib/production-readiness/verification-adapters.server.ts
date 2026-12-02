@@ -1,6 +1,7 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { PlatformError } from "@/lib/client-platform/contracts";
+import { isSafeLocalTestDatabaseUrl } from "@/lib/testing/safe-postgres-validator";
 import { verifyAuditReceipt } from "@/services/release-authority/src/audit-receipt.mjs";
 import {
   fetchGithubCiRun,
@@ -636,15 +637,31 @@ export async function verifyCiCertificationRemote(
   return fetchGithubCiRun(input.runId, githubAuth.token, input.releaseSha, fetchImpl);
 }
 
+export function isLoopbackTestVerifierAllowed(
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  return (
+    env.KT_E2E_ALLOW_LOOPBACK_VERIFIER === "true" &&
+    env.KT_RUNTIME_ENV === "e2e" &&
+    env.KT_DATABASE_CLASSIFICATION !== "production" &&
+    env.KT_NETWORK_DISABLED === "true" &&
+    env.NODE_ENV === "test" &&
+    isSafeLocalTestDatabaseUrl(env.DATABASE_URL)
+  );
+}
+
 export function buildProductionVerificationOptions(
   env: Record<string, string | undefined> = process.env,
   fetchImpl: typeof fetch = fetch,
 ): AcceptanceVerificationOptions {
+  const allowLoopbackForTest = isLoopbackTestVerifierAllowed(env);
   return {
     env,
     adapters: {
-      verifyCiRun: (input) => verifyCiCertificationRemote(input, { env, fetchImpl }),
-      verifyParity: (input) => verifyProductionParityRemote(input, { env, fetchImpl }),
+      verifyCiRun: (input) =>
+        verifyCiCertificationRemote(input, { env, fetchImpl, allowLoopbackForTest }),
+      verifyParity: (input) =>
+        verifyProductionParityRemote(input, { env, fetchImpl, allowLoopbackForTest }),
     },
   };
 }

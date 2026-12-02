@@ -8,6 +8,7 @@ import {
 import { disposableBrowserPrivateMediaAllowed } from "@/lib/private-media/disposable-private-media-policy";
 import { disposableBrowserCatalogMediaAllowed } from "@/lib/catalog/media/disposable-catalog-media-policy";
 import { isQaOperationalE2eSecurityEmailRuntime } from "@/lib/testing/disposable-security-email-policy";
+import { isLoopbackTestVerifierAllowed } from "@/lib/production-readiness/verification-adapters.server";
 
 describe("qa-operational profile isolation & production fail-closed overrides", () => {
   const safeQaE2eEnv = {
@@ -94,5 +95,17 @@ describe("qa-operational profile isolation & production fail-closed overrides", 
     expect(qaOverlay).toContain("KT_E2E_PAYSTACK_ACCEPTANCE: \"false\"");
     expect(qaOverlay).toContain("qa-paystack-stub:");
     expect(qaOverlay).toContain("network_mode: \"service:app\"");
+  });
+
+  it("denies loopback CI/parity verifier override outside strict disposable E2E runtime", () => {
+    const allowedEnv = {
+      ...safeQaE2eEnv,
+      KT_E2E_ALLOW_LOOPBACK_VERIFIER: "true",
+    };
+    expect(isLoopbackTestVerifierAllowed(allowedEnv)).toBe(true);
+    expect(isLoopbackTestVerifierAllowed({ ...allowedEnv, KT_RUNTIME_ENV: "production" })).toBe(false);
+    expect(isLoopbackTestVerifierAllowed({ ...allowedEnv, KT_DATABASE_CLASSIFICATION: "production" })).toBe(false);
+    expect(isLoopbackTestVerifierAllowed({ ...allowedEnv, NODE_ENV: "production" })).toBe(false);
+    expect(isLoopbackTestVerifierAllowed({ ...allowedEnv, KT_NETWORK_DISABLED: "false" })).toBe(false);
   });
 });

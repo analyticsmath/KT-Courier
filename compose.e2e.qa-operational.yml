@@ -12,6 +12,11 @@ services:
       PAYSTACK_ACCEPTANCE_SANDBOX_PUBLIC_KEY: ${PAYSTACK_ACCEPTANCE_SANDBOX_PUBLIC_KEY:-pk_test_e2e_qa_sandbox_local_1234}
       PAYSTACK_ACCEPTANCE_SANDBOX_WEBHOOK_SECRET: ${PAYSTACK_ACCEPTANCE_SANDBOX_WEBHOOK_SECRET:-sk_test_e2e_qa_sandbox_local_1234}
       KT_E2E_PAYSTACK_BASE_URL: http://127.0.0.1:${KT_E2E_PAYSTACK_STUB_PORT:-4299}
+      KT_PARITY_VERIFIER_URL: http://127.0.0.1:${KT_E2E_PAYSTACK_STUB_PORT:-4299}/v1/release-authority/parity/verify
+      KT_E2E_ALLOW_LOOPBACK_VERIFIER: "true"
+      REPORT_ARTIFACT_DIR: /app/artifacts/reports
+    volumes:
+      - ./artifacts/reports:/app/artifacts/reports
 
   qa-paystack-stub:
     image: ${MIGRATE_IMAGE}

@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import process from "node:process";
 import { disposableBrowserOrigins } from "./e2e-environment.mjs";
 import { runPhase1BrowserPlan } from "./phase1-browser-plan.mjs";
@@ -97,8 +97,21 @@ function buildEnv(port, appPort) {
     NOTIFICATION_SECURITY_PAYLOAD_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"),
     E2E_ROUTE_PROVIDER: "deterministic",
     KT_NETWORK_DISABLED: "true",
-    KT_E2E_GEOCODE_FIXTURES: JSON.stringify({ "45 Commission St, Central, Johannesburg, Gauteng, 2001, South Africa": { latitude: -26.2041, longitude: 28.0473 }, "45 Commission St, Unit 4B, Central, Johannesburg, Gauteng, 2001, South Africa": { latitude: -26.2041, longitude: 28.0473 }, "10 E2E Pickup Road, Central, Johannesburg, Gauteng, 2001, South Africa": { latitude: -26.2041, longitude: 28.0473 },
-  "10 E2E Pickup Road, Johannesburg, Gauteng, 2001, South Africa": { latitude: -26.2041, longitude: 28.0473 }, "45 Commission St, Johannesburg, Gauteng, 2001, South Africa": { latitude: -26.2051, longitude: 28.0483 }, "77 Juta Street, Central, Johannesburg, Gauteng, 2001, South Africa": { latitude: -26.1929, longitude: 28.0342 } }),
+    KT_E2E_GEOCODE_FIXTURES: JSON.stringify({
+      "45 Commission St, Central, Johannesburg, Gauteng, 2001, South Africa": { latitude: -26.2041, longitude: 28.0473 },
+      "45 Commission St, Unit 4B, Central, Johannesburg, Gauteng, 2001, South Africa": { latitude: -26.2041, longitude: 28.0473 },
+      "10 E2E Pickup Road, Central, Johannesburg, Gauteng, 2001, South Africa": { latitude: -26.2041, longitude: 28.0473 },
+      "10 E2E Pickup Road, Johannesburg, Gauteng, 2001, South Africa": { latitude: -26.2041, longitude: 28.0473 },
+      "45 Commission St, Johannesburg, Gauteng, 2001, South Africa": { latitude: -26.2051, longitude: 28.0483 },
+      "77 Juta Street, Central, Johannesburg, Gauteng, 2001, South Africa": { latitude: -26.1929, longitude: 28.0342 },
+      ...(qaOperational
+        ? {
+            "45 Commissioner Street, Central, Johannesburg, Gauteng, 2001, South Africa": { latitude: -26.2041, longitude: 28.0473 },
+            "10 Rivonia Road, Sandton, Johannesburg, Gauteng, 2196, South Africa": { latitude: -26.1076, longitude: 28.0567 },
+            "22 Rivonia Road, Sandton, Johannesburg, Gauteng, 2196, South Africa": { latitude: -26.1076, longitude: 28.0567 },
+          }
+        : {}),
+    }),
     NEXT_PUBLIC_E2E_DETERMINISTIC_COORDINATES: "true",
     // Every disposable run owns its own tags; never replace shared :latest tags.
     APP_IMAGE: e2eImages.appImage,
@@ -210,6 +223,9 @@ function assertDisposableProject() {
 
 async function cleanup() {
   const result = runCompose(["down", "-v", "--remove-orphans"], { projectName, env });
+  if (qaOperational) {
+    rmSync(path.resolve("artifacts", "reports"), { recursive: true, force: true });
+  }
   if (result.status !== 0) {
     safeError(result.stderr || result.stdout || "E2E cleanup failed.");
     return false;
@@ -256,6 +272,12 @@ async function startE2EServicesWithRetry(maxAttempts = 3) {
     assertSuccess(runCompose(["run", "--rm", "migrate"], { projectName, env }), "E2E migration deploy");
     assertSuccess(runCompose(["run", "--rm", "seed"], { projectName, env }), "E2E seed");
     assertSuccess(runCompose(["run", "--rm", "-e", "NODE_ENV=test", "-e", "KT_RUNTIME_ENV=e2e", "-e", "KT_NETWORK_DISABLED=true", "migrate", "npx", "tsx", "scripts/create-e2e-fixtures.ts"], { projectName, env }), "E2E fixture creation");
+
+    if (qaOperational) {
+      const qaReportsDir = path.resolve("artifacts", "reports");
+      mkdirSync(qaReportsDir, { recursive: true });
+      if (process.platform !== "win32") chmodSync(qaReportsDir, 0o777);
+    }
 
     const appUp = runCompose(["up", "-d", "e2e-ingress"], { projectName, env });
     if (appUp.status !== 0) {
