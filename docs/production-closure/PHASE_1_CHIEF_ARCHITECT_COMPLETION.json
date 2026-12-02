@@ -1,0 +1,137 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-02T03:45:00.000Z",
+  "directive": "KT COURIERS - PHASE 1 CHIEF ARCHITECT DIRECTIVE (P1)",
+  "verdict": "PHASE_1_ENGINEERING_AND_ISOLATED_ACCEPTANCE_COMPLETE",
+  "commercialLiveStatus": "BLOCKED_BY_EXTERNAL_CREDENTIALS_AND_HUMAN_RELEASE_AUTHORITY",
+  "repository": "analyticsmath/KT-Courier",
+  "branch": "main",
+  "pushedToRemote": false,
+  "deployedToProduction": false,
+  "git": {
+    "reviewedBaselineSha": "3a401d9b39133f63aa3c273de0bbba5e229259cc",
+    "verifiedImplementationSha": "097bf7b49ed15bd121af9c26dc4661500f6578cc",
+    "localImplementationCommits": [
+      "b18641fcf3aebcb84892e0891a531be5a53fff19",
+      "a173dc2039624f15f87e3a3badfe46f9aa22baaa",
+      "097bf7b49ed15bd121af9c26dc4661500f6578cc"
+    ],
+    "reportDocsFollowImplementationCommit": true,
+    "reportPaths": [
+      "docs/production-closure/PHASE_1_CHIEF_ARCHITECT_COMPLETION.md",
+      "docs/production-closure/PHASE_1_CHIEF_ARCHITECT_COMPLETION.json"
+    ]
+  },
+  "productionReadOnlyCheck": {
+    "health": { "url": "https://ktcouriers.com/api/health", "status": 200, "body": { "status": "ok", "service": "kt-couriers" } },
+    "ready": { "url": "https://ktcouriers.com/api/ready", "status": 200, "body": { "status": "ready", "database": "reachable", "redis": { "configured": true, "connected": true, "status": "HEALTHY" } } },
+    "productionMutated": false
+  },
+  "postEditVerificationOnImplementationSha": {
+    "commitSha": "097bf7b49ed15bd121af9c26dc4661500f6578cc",
+    "unitAndCoverage": {
+      "command": "NODE_OPTIONS=--no-experimental-webstorage npm run test:coverage",
+      "status": "PASS",
+      "testFilesPassed": 1208,
+      "testFilesFailed": 0,
+      "testsPassed": 6077,
+      "testsFailed": 0,
+      "coveragePercent": { "statements": 55.69, "branches": 51.24, "functions": 56.04, "lines": 58.86 }
+    },
+    "paymentsUnit": { "command": "npm run test:payments", "status": "PASS", "testFilesPassed": 82, "testFilesFailed": 0 },
+    "postgresClosureHost": {
+      "command": "npm run test:integration:closure:host",
+      "status": "PASS",
+      "filesPassed": 59,
+      "filesFailed": 0,
+      "suitesPassed": 118,
+      "testsPassed": 326,
+      "testsFailed": 0,
+      "testsSkipped": 0,
+      "receipt": "output/production-closure/postgres-host.json"
+    },
+    "migrationSmoke": { "command": "node scripts/new-phase1-command.mjs docker:migration-smoke", "status": "PASS" },
+    "pricingIntegration": { "command": "node scripts/new-phase1-command.mjs test:integration:pricing", "status": "PASS", "filesPassed": 2, "testsPassed": 3 },
+    "migrationsCheck": { "command": "npm run migrations:check", "status": "PASS", "baseline": "20260710010000_initial_baseline", "incremental": 136, "archived": 8 },
+    "typecheck": { "command": "npm run typecheck", "status": "PASS" },
+    "lint": { "command": "npm run lint", "status": "PASS" },
+    "certificationScripts": { "command": "node --test scripts/critical-skip-closure.test.mjs scripts/production-certification-workflow.test.mjs", "status": "PASS", "testsPassed": 25, "testsFailed": 0 },
+    "hostStandaloneBuild": {
+      "command": "KT_E2E_HOST_HEAP_MB=4096 npm run build:e2e-host",
+      "status": "PASS",
+      "buildId": "9cmLO19dw6zWZ_5yUItme",
+      "routes": 558,
+      "receipt": "output/production-closure/e2e-host-standalone-097bf7b49ed15bd121af9c26dc4661500f6578cc.json"
+    },
+    "phase1BrowserPlan": {
+      "command": "KT_E2E_USE_HOST_STANDALONE=true PLAYWRIGHT_BROWSER_CHANNEL=chromium npm run test:e2e -- --phase1-catalog",
+      "status": "PASS",
+      "receipt": "output/production-closure/phase1-browser-stages.json",
+      "harnessReceipt": "output/production-closure/e2e-harness-1796179155805-8612.json",
+      "stages": {
+        "storefront-variant-target": { "passed": 1, "failed": 0, "skipped": 0 },
+        "storefront-product-detail": { "passed": 5, "failed": 0, "skipped": 0 },
+        "catalog-1440": { "passed": 3, "failed": 0, "skipped": 0 },
+        "catalog-both": { "passed": 6, "failed": 0, "skipped": 0 },
+        "employee-1440": { "passed": 1, "failed": 0, "skipped": 0 },
+        "employee-both": { "passed": 2, "failed": 0, "skipped": 0 },
+        "full-chromium": { "passed": 174, "failed": 0, "skipped": 0, "flaky": 0 }
+      }
+    },
+    "phase2CanonicalPostgresHttp": {
+      "command": "npm run test:e2e -- --phase2-canonical",
+      "status": "PASS",
+      "filesPassed": 20,
+      "suitesPassed": 38,
+      "testsPassed": 43,
+      "testsFailed": 0,
+      "testsSkipped": 0,
+      "receipt": "output/production-closure/phase2-canonical-vitest.json",
+      "harnessReceipt": "output/production-closure/e2e-harness-1796178086039-14764.json"
+    },
+    "mobileAndKeyboardPlaywright": {
+      "command": "npm run test:e2e -- --project=mobile --project=keyboard",
+      "status": "PASS",
+      "testsPassed": 6,
+      "testsFailed": 0,
+      "receipt": "output/production-closure/e2e-runtime-1796181719746-4700.json"
+    },
+    "qaOperationalBrowser": {
+      "command": "npm run test:e2e -- --project=qa-operational",
+      "status": "NOT_ENABLED_IN_DEFAULT_E2E_COMPOSE",
+      "reason": "QA_ACCEPTANCE_LANE_ENABLED defaults disabled in compose.e2e.yml (PostgreSQL QA acceptance suites passed inside test:integration:closure:host)."
+    }
+  },
+  "priorIsolatedInfraSuitesOnCleanPreRegionCommit": {
+    "redisRateLimit": { "status": "PASS", "filesPassed": 1, "testsPassed": 7 },
+    "bolaAuthority": { "status": "PASS", "filesPassed": 1, "testsPassed": 10 },
+    "dockerGate4": { "status": "PASS", "suites": 11, "scenarios": 13, "testsPassed": 32 },
+    "recoveryDrill": { "status": "PASS", "dumpRestore": "PASS", "historicalUpgrade": "PASS", "ledgerInvariants": "PASS" },
+    "migrationUpgrade": { "status": "PASS", "historicalMigrations": 62, "totalMigrations": 137 },
+    "domainIntegrationReceipts": {
+      "auth": { "files": 1, "passed": 3 },
+      "permissions": { "files": 1, "passed": 1 },
+      "orders": { "files": 1, "passed": 2 },
+      "dispatch": { "files": 2, "passed": 8 },
+      "crossModule": { "files": 1, "passed": 1 },
+      "driverOperations": { "files": 2, "passed": 2 },
+      "ledger": { "files": 6, "passed": 26 },
+      "paymentFoundation": { "files": 4, "passed": 12 },
+      "refunds": { "files": 7, "passed": 9 },
+      "withdrawals": { "files": 6, "passed": 7 },
+      "webhookConcurrency": { "files": 1, "passed": 7 },
+      "driverEarnings": { "files": 8, "passed": 17 },
+      "storeEarnings": { "files": 8, "passed": 17 },
+      "catalog": { "files": 13, "passed": 58 },
+      "storefront": { "files": 11, "passed": 37 },
+      "marketplaceCheckout": { "files": 8, "passed": 24 },
+      "storeOrders": { "files": 1, "passed": 2 }
+    }
+  },
+  "externalAndHumanReleaseDependencies": [
+    "Live Paystack secret/webhook credentials, real Paystack live checkout verification, and webhook dashboard configuration",
+    "Live Google Maps and transactional email (Resend/SMTP) production credentials",
+    "Independent two-person human approvals for stores, drivers, commission plans, COD remittance policies, and delivery matrices",
+    "Protected production DB read-only audit using least-privilege credentials and authorized git push / release deployment"
+  ]
+}
