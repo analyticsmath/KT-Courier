@@ -1465,22 +1465,58 @@ test.describe("Operational Browser Acceptance: E01-E07 & Reconciliation Security
         publicReference: string;
       }>;
     } | null = null;
-    await expect
-      .poll(
-        async () => {
-          await consumeVerifiedPaymentEvents({
-            limit: 20,
-            subjectTypes: ["MARKETPLACE_CHECKOUT"],
-          }).catch(() => {});
-          mktOrder = await prisma.marketplaceOrder.findUnique({
-            where: { checkoutId: createdCheckoutId! },
-            include: { storeOrders: true },
-          });
-          return Boolean(mktOrder?.storeOrders[0]?.publicReference);
-        },
-        { timeout: 15_000 },
-      )
-      .toBe(true);
+    try {
+      await expect
+        .poll(
+          async () => {
+            await consumeVerifiedPaymentEvents({
+              limit: 20,
+              subjectTypes: ["MARKETPLACE_CHECKOUT"],
+            }).catch(() => {});
+            mktOrder = await prisma.marketplaceOrder.findUnique({
+              where: { checkoutId: createdCheckoutId! },
+              include: { storeOrders: true },
+            });
+            return Boolean(mktOrder?.storeOrders[0]?.publicReference);
+          },
+          { timeout: 15_000 },
+        )
+        .toBe(true);
+    } catch (pollError) {
+      const [chk, pay, events, mktCases, payCases, invLevels, invMovements] = await Promise.all([
+        prisma.marketplaceCheckout.findUnique({
+          where: { id: createdCheckoutId! },
+          select: { id: true, status: true, version: true, reviewVersion: true },
+        }),
+        prisma.payment.findFirst({
+          where: { marketplaceCheckoutId: createdCheckoutId! },
+          select: { id: true, publicReference: true, status: true, provider: true, isQaAcceptance: true, reconciliationStatus: true },
+        }),
+        prisma.paymentVerifiedEventIntent.findMany({
+          where: { payment: { marketplaceCheckoutId: createdCheckoutId! } },
+          select: { id: true, subjectType: true, deliveries: { select: { status: true, attemptCount: true, lastErrorCode: true } } },
+        }),
+        prisma.marketplaceCheckoutReconciliationCase.findMany({
+          where: { checkoutId: createdCheckoutId! },
+          select: { id: true, reason: true, status: true },
+        }),
+        prisma.paymentReconciliationCase.findMany({
+          where: { payment: { marketplaceCheckoutId: createdCheckoutId! } },
+          select: { id: true, reason: true, status: true },
+        }),
+        prisma.catalogInventoryLevel.findMany({
+          where: { inventoryItem: { offer: { publicReference: qaOfferRef } } },
+          select: { id: true, onHand: true, reserved: true, available: true },
+        }),
+        prisma.catalogInventoryMovement.findMany({
+          where: { inventoryItem: { offer: { publicReference: qaOfferRef } } },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          select: { id: true, type: true, quantityDelta: true, resultingOnHand: true },
+        }),
+      ]);
+      console.error("QA_OPERATIONAL_POLL_DIAGNOSTIC", JSON.stringify({ chk, pay, events, mktCases, payCases, invLevels, invMovements }, null, 2));
+      throw pollError;
+    }
     const finalizedMktOrder = mktOrder!;
     createdMktOrderId = finalizedMktOrder.id;
     const storeOrder = finalizedMktOrder.storeOrders[0]!;
@@ -1737,7 +1773,7 @@ test.describe("Operational Browser Acceptance: E01-E07 & Reconciliation Security
     await commForm.locator('input[name="expiresAt"]').fill("2026-12-27T18:00");
     await commForm.locator('input[name="runUrl"]').fill(REAL_CERT_RUN_URL);
     await commForm.locator('input[name="testsPassed"]').fill("5933");
-    await commForm.locator('input[name="reason"]').fill("Verified public main CI and 26-job certification run against exact release SHA");
+    await commForm.locator('input[name="reason"]').fill("Verified public main CI and 28-job certification run against exact release SHA");
     await commForm.locator('input[type="checkbox"]').check();
     await commForm.getByRole("button", { name: "Save commercial draft" }).click();
     await expect(page.getByText("Commercial draft saved. Independent review is required.")).toBeVisible({

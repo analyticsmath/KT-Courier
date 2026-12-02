@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Phase 20 Prisma client generation is deferred by instruction. */
 import { createHash, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
+import { withPaymentDatabaseRetry } from "@/lib/payments/retry";
 import { assertMarketplaceDigitalReceipt, marketplaceDigitalReceiptInclude } from "./payment-funding";
 import { assertMarketplacePaymentPlanTotals } from "./payment-plan";
 import { prisma } from "@/lib/db/prisma";
@@ -71,7 +72,7 @@ export function buildPaidMarketplaceCheckoutFromFrozenEvidence(row: any, evidenc
 export function createPrismaMarketplaceFinalizationRepository(database: any = prisma): MarketplaceFinalizationRepository {
   const { db, run } = createTransactionContext(database);
   return Object.freeze({
-    transaction: async <T>(work: () => Promise<T>) => database.$transaction((tx: any) => run(tx, work), { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 30000, maxWait: 10000 }),
+    transaction: async <T>(work: () => Promise<T>): Promise<T> => withPaymentDatabaseRetry<T>(() => database.$transaction((tx: any) => run(tx, work), { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 30000, maxWait: 10000 })),
     lockVerifiedSuccessfulPayment: async (paymentId: string) => {
       await db.$queryRaw(Prisma.sql`SELECT "id" FROM "Payment" WHERE "id" = ${paymentId} FOR UPDATE`);
       const payment = await db.payment.findUnique({ where: { id: paymentId }, include: marketplaceDigitalReceiptInclude });

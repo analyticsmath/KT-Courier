@@ -797,3 +797,10 @@ test("PostgreSQL 18 Vitest receipt pins the active financial and storefront file
     }
   }
 });
+
+test("QA E2E verification stub matches the required certification job count", () => {
+  const stubSource = readFileSync(path.join(repositoryRoot, "scripts", "qa-e2e-paystack-stub.mjs"), "utf8");
+  const match = stubSource.match(/jobsPassed:\s*(\d+)/);
+  assert.ok(match, "qa-e2e-paystack-stub.mjs must declare jobsPassed");
+  assert.equal(Number(match[1]), requiredChecks.workflows.certification.requiredJobs.length);
+});

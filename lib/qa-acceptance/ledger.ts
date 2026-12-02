@@ -68,56 +68,54 @@ export async function ensureQaPlatformSandboxAccountsInTx(tx: Prisma.Transaction
     }
   }
 
-  const [cashClearing, fundsHeld, commissionRevenue, adjustment, codShortageSuspense, promotionExpense] = await Promise.all([
-    ensureLedgerAccountInTx(tx, {
-      walletId: wallet.id,
-      code: QA_ACCEPTANCE_PLATFORM_ACCOUNTS.cashClearingCode,
-      purpose: "CASH_CLEARING",
-      category: "ASSET",
-      currency: "ZAR",
-      allowNegative: true,
-    }),
-    ensureLedgerAccountInTx(tx, {
-      walletId: wallet.id,
-      code: QA_ACCEPTANCE_PLATFORM_ACCOUNTS.fundsHeldCode,
-      purpose: "HELD",
-      category: "LIABILITY",
-      currency: "ZAR",
-      allowNegative: false,
-    }),
-    ensureLedgerAccountInTx(tx, {
-      walletId: wallet.id,
-      code: QA_ACCEPTANCE_PLATFORM_ACCOUNTS.commissionRevenueCode,
-      purpose: "PLATFORM_REVENUE",
-      category: "REVENUE",
-      currency: "ZAR",
-      allowNegative: false,
-    }),
-    ensureLedgerAccountInTx(tx, {
-      walletId: wallet.id,
-      code: QA_ACCEPTANCE_PLATFORM_ACCOUNTS.adjustmentCode,
-      purpose: "ADJUSTMENT",
-      category: "EQUITY",
-      currency: "ZAR",
-      allowNegative: true,
-    }),
-    ensureLedgerAccountInTx(tx, {
-      walletId: wallet.id,
-      code: QA_ACCEPTANCE_PLATFORM_ACCOUNTS.codShortageSuspenseCode,
-      purpose: "COD_SHORTAGE_SUSPENSE",
-      category: "EXPENSE",
-      currency: "ZAR",
-      allowNegative: false,
-    }),
-    ensureLedgerAccountInTx(tx, {
-      walletId: wallet.id,
-      code: QA_ACCEPTANCE_PLATFORM_ACCOUNTS.promotionExpenseCode,
-      purpose: "PLATFORM_PROMOTION_EXPENSE",
-      category: "EXPENSE",
-      currency: "ZAR",
-      allowNegative: false,
-    }),
-  ]);
+  const cashClearing = await ensureLedgerAccountInTx(tx, {
+    walletId: wallet.id,
+    code: QA_ACCEPTANCE_PLATFORM_ACCOUNTS.cashClearingCode,
+    purpose: "CASH_CLEARING",
+    category: "ASSET",
+    currency: "ZAR",
+    allowNegative: true,
+  });
+  const fundsHeld = await ensureLedgerAccountInTx(tx, {
+    walletId: wallet.id,
+    code: QA_ACCEPTANCE_PLATFORM_ACCOUNTS.fundsHeldCode,
+    purpose: "HELD",
+    category: "LIABILITY",
+    currency: "ZAR",
+    allowNegative: false,
+  });
+  const commissionRevenue = await ensureLedgerAccountInTx(tx, {
+    walletId: wallet.id,
+    code: QA_ACCEPTANCE_PLATFORM_ACCOUNTS.commissionRevenueCode,
+    purpose: "PLATFORM_REVENUE",
+    category: "REVENUE",
+    currency: "ZAR",
+    allowNegative: false,
+  });
+  const adjustment = await ensureLedgerAccountInTx(tx, {
+    walletId: wallet.id,
+    code: QA_ACCEPTANCE_PLATFORM_ACCOUNTS.adjustmentCode,
+    purpose: "ADJUSTMENT",
+    category: "EQUITY",
+    currency: "ZAR",
+    allowNegative: true,
+  });
+  const codShortageSuspense = await ensureLedgerAccountInTx(tx, {
+    walletId: wallet.id,
+    code: QA_ACCEPTANCE_PLATFORM_ACCOUNTS.codShortageSuspenseCode,
+    purpose: "COD_SHORTAGE_SUSPENSE",
+    category: "EXPENSE",
+    currency: "ZAR",
+    allowNegative: false,
+  });
+  const promotionExpense = await ensureLedgerAccountInTx(tx, {
+    walletId: wallet.id,
+    code: QA_ACCEPTANCE_PLATFORM_ACCOUNTS.promotionExpenseCode,
+    purpose: "PLATFORM_PROMOTION_EXPENSE",
+    category: "EXPENSE",
+    currency: "ZAR",
+    allowNegative: false,
+  });
 
   return Object.freeze({
     wallet,

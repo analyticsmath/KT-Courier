@@ -63,7 +63,7 @@ const server = createServer((req, res) => {
               status: "completed",
               conclusion: "success",
               completedAt: "2026-11-27T17:55:00.000Z",
-              jobsPassed: 26,
+              jobsPassed: 28,
               skippedJobs: 0,
               missingJobs: [],
               primaryCiVerified: true,
