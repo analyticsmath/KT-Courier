@@ -13,7 +13,7 @@ import { moderateCatalogOffer, moderateCatalogProduct } from "@/lib/services/cat
 import { transitionStoreCatalogOffer } from "@/lib/services/store-offer.service";
 import { submitStoreCatalogProduct } from "@/lib/services/catalog-product.service";
 import { publishApprovedCatalogListing } from "@/lib/services/catalog-listing-publication.service";
-import { createLegalDocumentDraft, publishLegalDocumentVersion } from "@/lib/services/legal-documents.service";
+import { createLegalDocumentDraft, publishLegalDocumentVersion, retireLegalDocumentVersion } from "@/lib/services/legal-documents.service";
 import { activateCommissionPlan, approveCommissionPlan, createCommissionPlan, submitCommissionPlan } from "@/lib/services/commission-plan.service";
 import { setStoreStatus } from "@/lib/services/admin-stores.service";
 import { approveStoreCheckoutCertification, prepareStoreCheckoutCertificationFromPreflight } from "@/lib/admin/store-checkout-certification.service";
@@ -107,6 +107,7 @@ describe("P2-CARRY-03: QARUN-CECE2F84E4B2 70/30 R178+R50 settlement recovery & K
   const settingKeysToClean: string[] = [];
   const createdPlanIds: string[] = [];
   const createdProfileIds: string[] = [];
+  const createdLegalReferences: string[] = [];
   let previousActiveCompanyProfileIds: string[] = [];
   let createdRegionId: string | null = null;
   let createdServiceId: string | null = null;
@@ -227,7 +228,9 @@ describe("P2-CARRY-03: QARUN-CECE2F84E4B2 70/30 R178+R50 settlement recovery & K
       const existing = await prisma.legalDocumentVersion.findFirst({ where: { documentType: docType, jurisdiction: "ZA", publicationStatus: "PUBLISHED" } });
       if (!existing) {
         const draft = await createLegalDocumentDraft({ actorUserId: admin1.id, documentType: docType, version: `c03-${tag}`, jurisdiction: "ZA", content: `KT Couriers QA ${docType}` });
-        await publishLegalDocumentVersion({ actorUserId: admin2.id, publicReference: String(draft.publicReference), operationId: randomUUID(), effectiveAt: new Date(Date.now() - 60_000) });
+        const publicRef = String(draft.publicReference);
+        await publishLegalDocumentVersion({ actorUserId: admin2.id, publicReference: publicRef, operationId: randomUUID(), effectiveAt: new Date(Date.now() - 60_000) });
+        createdLegalReferences.push(publicRef);
       }
     }
 
@@ -387,6 +390,9 @@ describe("P2-CARRY-03: QARUN-CECE2F84E4B2 70/30 R178+R50 settlement recovery & K
     if (createdPolicyId) await prisma.storeOrderOperationalPolicy.updateMany({ where: { id: createdPolicyId }, data: { status: "RETIRED" } }).catch(() => {});
     if (createdMethodPolicyId) await prisma.paymentMethodPolicy.updateMany({ where: { id: createdMethodPolicyId }, data: { status: "RETIRED" } }).catch(() => {});
     if (createdServiceId) await prisma.deliveryServiceDefinition.updateMany({ where: { id: createdServiceId }, data: { status: "RETIRED" } }).catch(() => {});
+    for (const ref of createdLegalReferences) {
+      await retireLegalDocumentVersion({ actorUserId: admin2.id, publicReference: ref, operationId: randomUUID() }).catch(() => {});
+    }
     if (createdProfileIds.length) await prisma.companyProfileVersion.updateMany({ where: { id: { in: createdProfileIds } }, data: { status: CompanyProfileVersionStatus.RETIRED } }).catch(() => {});
     if (previousActiveCompanyProfileIds.length) await prisma.companyProfileVersion.updateMany({ where: { id: { in: previousActiveCompanyProfileIds } }, data: { status: CompanyProfileVersionStatus.ACTIVE } }).catch(() => {});
     if (createdRegionId) await prisma.deliveryRegion.updateMany({ where: { id: createdRegionId }, data: { active: false, pricingEnabled: false } }).catch(() => {});
