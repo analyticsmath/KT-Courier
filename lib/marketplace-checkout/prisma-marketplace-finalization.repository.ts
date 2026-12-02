@@ -35,7 +35,8 @@ function settlement(group: any, evidence: any, commercialFingerprint: string): M
 
 function line(row: any, allocation: any): MarketplacePaidLine {
   const sellerBasis = money(allocation.sellerSettlementBasisAmount); const commission = money(allocation.attributedCommissionAmount); const earning = money(allocation.netStoreEarningAmount);
-  if (allocation.checkoutLineSnapshotId !== row.id || !same(scaled(money(row.baseUnitPrice), row.quantity), money(allocation.merchandiseBasisAmount)) || !same(scaled(money(row.modifierUnitTotal), row.quantity), money(allocation.modifierBasisAmount)) || cents(sellerBasis) - cents(commission) !== cents(earning)) {
+  const storeFundedDiscount = allocation.storeFundedDiscountAmount == null ? "0.00" : money(allocation.storeFundedDiscountAmount);
+  if (allocation.checkoutLineSnapshotId !== row.id || !same(scaled(money(row.baseUnitPrice), row.quantity), money(allocation.merchandiseBasisAmount)) || !same(scaled(money(row.modifierUnitTotal), row.quantity), money(allocation.modifierBasisAmount)) || cents(money(allocation.merchandiseBasisAmount)) + cents(money(allocation.modifierBasisAmount)) - cents(storeFundedDiscount) !== cents(sellerBasis) || cents(sellerBasis) - cents(commission) !== cents(earning)) {
     throw new MarketplaceCheckoutError("SETTLEMENT_ALLOCATION_MISMATCH", "Frozen line allocation does not match the accepted checkout line.");
   }
   return {

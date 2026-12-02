@@ -78,4 +78,19 @@ describe("frozen marketplace store settlement evidence", () => {
     expect(first.sourceEvidenceFingerprint).not.toBe(second.sourceEvidenceFingerprint);
     expect(first.checkoutReviewVersion).toBe(3);
   });
+
+  it("allocates store-funded promotion discounts per line while preserving gross merchandise and modifier basis", () => {
+    const evidence = freezeMarketplaceStoreSettlementEvidence(input({ storeFundedPromotionAmount: "2.05" }));
+    expect(evidence.sellerSettlementBasisAmount).toBe("18.45");
+    expect(evidence.lineAllocations.map((line) => ({
+      ref: line.sourceLineReference,
+      merchandise: line.merchandiseBasisAmount,
+      modifier: line.modifierBasisAmount,
+      storeDiscount: line.storeFundedDiscountAmount,
+      basis: line.sellerSettlementBasisAmount,
+    }))).toEqual([
+      { ref: "line-a", merchandise: "10.00", modifier: "1.50", storeDiscount: "1.15", basis: "10.35" },
+      { ref: "line-b", merchandise: "8.00", modifier: "1.00", storeDiscount: "0.90", basis: "8.10" },
+    ]);
+  });
 });

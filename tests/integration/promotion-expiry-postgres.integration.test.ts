@@ -31,7 +31,15 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   if (!validated) return;
-  // The guarded disposable database is removed by the enclosing runner.
+  const created = await prisma.promotionCampaign.findMany({
+    where: { publicReference: { startsWith: marker } },
+    select: { id: true },
+  });
+  if (created.length) {
+    const ids = created.map((row) => row.id);
+    await prisma.promotionCampaignVersion.updateMany({ where: { campaignId: { in: ids } }, data: { status: "ENDED" } });
+    await prisma.promotionCampaign.updateMany({ where: { id: { in: ids } }, data: { status: "ENDED" } });
+  }
   await prisma.$disconnect();
 });
 

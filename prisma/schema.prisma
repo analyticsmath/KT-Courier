@@ -9801,6 +9801,7 @@ model MarketplaceCheckoutSettlementLineAllocation {
   stableOrderingKey           String
   merchandiseBasisAmount      Decimal  @db.Decimal(18, 2)
   modifierBasisAmount         Decimal  @db.Decimal(18, 2)
+  storeFundedDiscountAmount   Decimal  @default(0) @db.Decimal(18, 2)
   sellerSettlementBasisAmount Decimal  @db.Decimal(18, 2)
   attributedCommissionAmount  Decimal  @db.Decimal(18, 2)
   netStoreEarningAmount       Decimal  @db.Decimal(18, 2)

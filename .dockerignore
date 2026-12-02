@@ -21,6 +21,9 @@ docs/*
 !docs/client-authority/
 !docs/client-authority/2026-10/
 !docs/client-authority/2026-10/**
+!docs/production-closure/
+docs/production-closure/*
+!docs/production-closure/phase2-required-checks.json
 tests
 .vscode
 .idea

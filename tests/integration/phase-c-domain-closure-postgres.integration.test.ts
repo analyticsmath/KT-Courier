@@ -436,6 +436,7 @@ describe("Phase C domain closure on isolated PostgreSQL (CR-129..155)", { timeou
     let welcomeCampaign = await prisma.promotionCampaign.findUnique({
       where: { internalCode: "FIRST_STORE_WELCOME" },
     });
+    const createdWelcomeCampaign = !welcomeCampaign;
     if (!welcomeCampaign) {
       welcomeCampaign = await prisma.promotionCampaign.create({
         data: {
@@ -463,6 +464,7 @@ describe("Phase C domain closure on isolated PostgreSQL (CR-129..155)", { timeou
         endsAt: new Date(Date.now() + 86_400_000),
       },
     });
+    try {
 
     const freshEligibility = await checkFirstStoreWelcomeEligibility(
       freshCustomer.id,
@@ -536,6 +538,18 @@ describe("Phase C domain closure on isolated PostgreSQL (CR-129..155)", { timeou
     );
     expect(replayEligibility.eligible).toBe(false);
     expect(replayEligibility.discountAmountZar).toBe("0.00");
+    } finally {
+      await prisma.promotionCampaignVersion.updateMany({
+        where: { id: version.id },
+        data: { status: "ENDED" },
+      });
+      if (createdWelcomeCampaign && welcomeCampaign) {
+        await prisma.promotionCampaign.updateMany({
+          where: { id: welcomeCampaign.id },
+          data: { status: "ENDED" },
+        });
+      }
+    }
   });
 
   it("CR-134..135: earns 1 point per R1 external VAT-excluded spend, redeems 100->R2, and converts post-redemption refund clawback into debtPoints cleanly", async () => {

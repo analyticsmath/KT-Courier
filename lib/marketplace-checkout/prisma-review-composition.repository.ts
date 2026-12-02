@@ -316,7 +316,8 @@ export function createPrismaMarketplaceReviewRepository(database: any = prisma):
           await db.marketplaceCheckoutSettlementLineAllocation.create({ data: {
             settlementEvidenceId: persistedEvidence.id, checkoutLineSnapshotId: snapshot.id,
             stableOrderingKey: allocation.stableOrderingKey, merchandiseBasisAmount: allocation.merchandiseBasisAmount,
-            modifierBasisAmount: allocation.modifierBasisAmount, sellerSettlementBasisAmount: allocation.sellerSettlementBasisAmount,
+            modifierBasisAmount: allocation.modifierBasisAmount, storeFundedDiscountAmount: allocation.storeFundedDiscountAmount,
+            sellerSettlementBasisAmount: allocation.sellerSettlementBasisAmount,
             attributedCommissionAmount: allocation.attributedCommissionAmount, netStoreEarningAmount: allocation.netStoreEarningAmount,
             taxEvidence: allocation.taxEvidence, allocationVersion: allocation.allocationVersion,
             roundingSequence: allocation.roundingSequence, finalCentRecipient: allocation.finalCentRecipient,

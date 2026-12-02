@@ -141,6 +141,8 @@ jobs:
         run: npm ci
 
       - name: Build sanitized exact-source E2E standalone candidate
+        env:
+          KT_E2E_HOST_HEAP_MB: "4096"
         run: node scripts/certification-command.mjs build:e2e-host
 
       - name: Package and digest verified E2E standalone candidate

@@ -1,8 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { beforeAll, expect, it } from "vitest";
+import { beforeAll, afterAll, afterEach, expect, it } from "vitest";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
+import { freezeMarketplaceStoreSettlementEvidence } from "@/lib/marketplace-checkout/frozen-seller-settlement-evidence.service";
+import { buildPaidMarketplaceCheckoutFromFrozenEvidence } from "@/lib/marketplace-checkout/prisma-marketplace-finalization.repository";
 import { requireDisposableStoreSettlementDatabase } from "@/scripts/disposable-store-settlement-guard";
 import { ensureLedgerAccount, ensureWalletForOwner } from "@/lib/services/wallet-account.service";
 import { postLedgerJournal } from "@/lib/services/ledger-posting.service";
@@ -34,7 +36,23 @@ import { PaystackClient, type PaystackRefundData, type PaystackRefundInput } fro
 import { PaystackRefundAdapter } from "@/lib/refunds/providers/paystack/paystack-refund-adapter";
 import { RefundProviderRegistry } from "@/lib/refunds/providers/refund-provider-registry";
 
+const createdCampaignIds: string[] = [];
+
+async function deactivateCreatedCampaigns() {
+  if (!createdCampaignIds.length) return;
+  const ids = createdCampaignIds.splice(0, createdCampaignIds.length);
+  await prisma.promotionCampaignVersion.updateMany({ where: { campaignId: { in: ids } }, data: { status: "ENDED" } });
+  await prisma.promotionCampaign.updateMany({ where: { id: { in: ids } }, data: { status: "ENDED" } });
+}
+
 beforeAll(() => requireDisposableStoreSettlementDatabase());
+afterEach(async () => {
+  await deactivateCreatedCampaigns();
+});
+afterAll(async () => {
+  await deactivateCreatedCampaigns();
+  await prisma.$disconnect();
+});
 
 it("checks the actual migrated database in the promotion preflight", () => {
   const output = execFileSync(process.execPath, ["scripts/phase23-promotion-preflight.mjs"], { encoding: "utf8", env: process.env });
@@ -50,6 +68,7 @@ it("reserves reviewed allocations, posts one funded redemption and preserves sou
   const group = await prisma.marketplaceCheckoutStoreGroup.create({ data: { checkoutId: checkout.id, storeId: store.id, fulfilmentMode: "COURIER_DELIVERY", merchandiseSubtotal: "100.00", groupTotal: "100.00" } });
   const line = await prisma.marketplaceCheckoutLineSnapshot.create({ data: { checkoutId: checkout.id, storeGroupId: group.id, reviewVersion: 1, productReference: `${marker}-product`, variantReference: `${marker}-variant`, offerReference: `${marker}-offer`, storeReference: store.id, productTitle: "Item", variantTitle: "Default", quantity: 1, sellingUnit: "EACH", publicationVersion: "1", priceVersion: "1", baseUnitPrice: "100.00", modifierUnitTotal: "0.00", effectiveUnitPrice: "100.00", lineTotal: "100.00", taxTreatment: "INCLUDED" } });
   const campaign = await prisma.promotionCampaign.create({ data: { publicReference: `${marker}-campaign`, internalCode: marker, ownerType: "PLATFORM", name: "Promotion", status: "ACTIVE" } });
+  createdCampaignIds.push(campaign.id);
   const version = await prisma.promotionCampaignVersion.create({ data: { campaignId: campaign.id, publicReference: `${marker}-version`, versionNumber: 1, status: "ACTIVE", applicationMethod: "AUTOMATIC", discountScope: "LINE", discountMechanism: "FIXED_AMOUNT", fixedAmount: 10, fundingType: "SHARED_PLATFORM_STORE", platformFundingShareBps: 6000, storeFundingShareBps: 4000, maximumRedemptionsGlobal: 1, startsAt: new Date(Date.now()-60000), endsAt: new Date(Date.now()+86400000) } });
   const budget = await prisma.promotionBudget.create({ data: { campaignVersionId: version.id, approvedAmount: 100 } });
   const amount = (v: string) => new Prisma.Decimal(v);
@@ -421,6 +440,7 @@ it("executes mixed-discount substitute/refund lifecycle on PostgreSQL with negat
   const campaign = await prisma.promotionCampaign.create({
     data: { publicReference: `${marker}-campaign`, internalCode: marker, ownerType: "PLATFORM", name: "Mixed Promo", status: "ACTIVE" },
   });
+  createdCampaignIds.push(campaign.id);
   const version = await prisma.promotionCampaignVersion.create({
     data: {
       campaignId: campaign.id,
@@ -1261,6 +1281,7 @@ it("recovers multi-line promotion reversals on PostgreSQL and keeps delivery-fee
   const campaign = await prisma.promotionCampaign.create({
     data: { publicReference: `${marker}-campaign`, internalCode: marker, ownerType: "PLATFORM", name: "Multi-line Promo", status: "ACTIVE" },
   });
+  createdCampaignIds.push(campaign.id);
   const version = await prisma.promotionCampaignVersion.create({
     data: {
       campaignId: campaign.id,
@@ -1726,4 +1747,92 @@ it("recovers multi-line promotion reversals on PostgreSQL and keeps delivery-fee
   expect(await prisma.promotionBudgetMovement.count({ where: { redemptionId, movementType: "REVERSE" } })).toBe(1);
   expect((await prisma.promotionBudget.findUniqueOrThrow({ where: { id: budget.id } })).reversedAmount.toFixed(2)).toBe("10.00");
 }, 60_000);
+
+it("persists and consumes store-funded promotion settlement line allocations on PostgreSQL", async () => {
+  const nonce = randomUUID();
+  const marker = `promo-line-alloc-${nonce}`;
+  const customer = await prisma.user.create({ data: { email: `${marker}@example.test`, role: "CUSTOMER", status: "ACTIVE" } });
+  const store = await prisma.store.create({ data: { name: "Store Promo Basis", slug: marker, status: "ACTIVE" } });
+  const cart = await prisma.marketplaceCart.create({ data: { publicReference: `${marker}-cart`, ownerType: "CUSTOMER", customerUserId: customer.id, status: "CHECKOUT_LOCKED" } });
+  const checkout = await prisma.marketplaceCheckout.create({
+    data: {
+      publicReference: `${marker}-checkout`,
+      cartId: cart.id,
+      customerUserId: customer.id,
+      status: "READY_FOR_REVIEW",
+      reviewVersion: 1,
+      merchandiseSubtotal: "299.00",
+      modifierSubtotal: "0.00",
+      deliveryFeeTotal: "0.00",
+      promotionDiscount: "15.00",
+      grandTotal: "284.00",
+      digitalRequired: "284.00",
+      commercialFingerprint: marker,
+    },
+  });
+  const group = await prisma.marketplaceCheckoutStoreGroup.create({
+    data: {
+      checkoutId: checkout.id,
+      storeId: store.id,
+      fulfilmentMode: "COURIER_DELIVERY",
+      merchandiseSubtotal: "299.00",
+      modifierSubtotal: "0.00",
+      deliveryFee: "0.00",
+      groupTotal: "299.00",
+      paymentPlan: { version: "marketplace-payment-v1", mode: "DIGITAL_ONLY", authoritativeTotal: "284.00", digitalRequired: "284.00", cashRequired: "0.00", policyId: null, policyVersion: null, policyEvidence: null },
+    },
+  });
+  const snap = await prisma.marketplaceCheckoutLineSnapshot.create({
+    data: {
+      checkoutId: checkout.id, storeGroupId: group.id, reviewVersion: 1,
+      productReference: `${marker}-prod`, variantReference: `${marker}-var`, offerReference: `${marker}-offer`, storeReference: store.id,
+      productTitle: "Kaventra Item", variantTitle: "Default", quantity: 1, sellingUnit: "EACH",
+      publicationVersion: "1", priceVersion: "1", baseUnitPrice: "299.00", modifierUnitTotal: "0.00", effectiveUnitPrice: "299.00", lineTotal: "299.00", taxTreatment: "SOURCE_PRICE_INCLUDES_TAX",
+    },
+  });
+  const frozen = freezeMarketplaceStoreSettlementEvidence({
+    checkoutReference: checkout.publicReference,
+    reviewVersion: 1,
+    commercialFingerprint: marker,
+    checkoutStoreGroupReference: group.id,
+    storeId: store.id,
+    storeReference: store.slug,
+    deliveryFee: "0.00",
+    sellerIdentity: { publicReference: `${marker}-id`, identityVersion: "v1", legalName: "Store Promo Basis (Pty) Ltd", tradingName: "Store Promo Basis", registrationReference: "2026/000001/07", vatRegistrationStatus: "NOT_REGISTERED", vatNumber: null, countryCode: "ZA", termsReference: "terms-v1", invoiceClassification: "STORE_SELLER" },
+    commissionPlan: { publicReference: `${marker}-plan`, versionNumber: 1, calculationVersion: "phase14-v1", basisType: "ORDER_SUBTOTAL", subjectType: "MARKETPLACE_STORE_ORDER", scopeKey: `STORE:${store.id}`, rules: [{ id: "rule-1", publicReference: "rule-1", ruleCode: "FEE_8PCT", priority: 1, allocationType: "PLATFORM_COMMISSION_REVENUE", beneficiaryType: "PLATFORM", calculationMethod: "PERCENTAGE_BPS", rateBasisPoints: 800, fixedAmount: null, minimumAmount: null, maximumAmount: null, isRequired: true }] },
+    lines: [{ lineReference: snap.id, storeReference: store.slug, offerReference: snap.offerReference, variantReference: snap.variantReference, quantity: 1, priceVersion: "1", publicationVersion: "1", baseUnitPrice: "299.00", modifierUnitTotal: "0.00", lineTotal: "299.00", taxTreatment: "SOURCE_PRICE_INCLUDES_TAX", includedTaxAmount: null }],
+    authoritativeAt: new Date().toISOString(),
+    storeFundedPromotionAmount: "6.00",
+  });
+  const evidenceRow = await prisma.marketplaceCheckoutStoreSettlementEvidence.create({
+    data: {
+      publicReference: `MCSE_${frozen.sourceEvidenceFingerprint.slice(0, 24)}`,
+      checkoutId: checkout.id, checkoutStoreGroupId: group.id, reviewVersion: 1, commercialFingerprint: frozen.commercialFingerprint, evidenceVersion: frozen.evidenceVersion,
+      sellerIdentityReference: frozen.sellerIdentity.identityReference, sellerIdentityVersion: frozen.sellerIdentity.identityVersion, sellerIdentityEvidence: frozen.sellerIdentity,
+      commissionPlanReference: frozen.commission.planReference, commissionPlanVersion: frozen.commission.planVersion, commissionCalculationVersion: frozen.commission.calculationVersion,
+      commissionEvidence: frozen.commission, sellerSettlementBasisAmount: frozen.sellerSettlementBasisAmount, attributedCommissionAmount: frozen.attributedCommissionAmount,
+      netStoreEarningAmount: frozen.netStoreEarningAmount, deliveryFeeExcludedAmount: frozen.deliveryFeeExcludedAmount, taxEvidence: frozen.taxEvidence,
+      policyReferences: frozen.policyReferences, sourceEvidenceFingerprint: frozen.sourceEvidenceFingerprint,
+    },
+  });
+  const alloc = frozen.lineAllocations[0]!;
+  await prisma.marketplaceCheckoutSettlementLineAllocation.create({
+    data: {
+      settlementEvidenceId: evidenceRow.id, checkoutLineSnapshotId: snap.id,
+      stableOrderingKey: alloc.stableOrderingKey, merchandiseBasisAmount: alloc.merchandiseBasisAmount, modifierBasisAmount: alloc.modifierBasisAmount,
+      storeFundedDiscountAmount: alloc.storeFundedDiscountAmount, sellerSettlementBasisAmount: alloc.sellerSettlementBasisAmount,
+      attributedCommissionAmount: alloc.attributedCommissionAmount, netStoreEarningAmount: alloc.netStoreEarningAmount,
+      taxEvidence: alloc.taxEvidence, allocationVersion: alloc.allocationVersion, roundingSequence: alloc.roundingSequence, finalCentRecipient: alloc.finalCentRecipient,
+    },
+  });
+  await prisma.marketplaceCheckout.update({ where: { id: checkout.id }, data: { status: "PAYMENT_CONFIRMED", acceptedFingerprint: frozen.commercialFingerprint } });
+  const reloadedEvidence = await prisma.marketplaceCheckoutStoreSettlementEvidence.findMany({ where: { checkoutId: checkout.id, reviewVersion: 1 }, include: { allocations: true } });
+  const reloadedCheckout = await prisma.marketplaceCheckout.findUniqueOrThrow({ where: { id: checkout.id }, include: { storeGroups: { include: { lines: { include: { modifiers: true } } } } } });
+  const paid = buildPaidMarketplaceCheckoutFromFrozenEvidence(reloadedCheckout, reloadedEvidence, {
+    commercialFingerprint: frozen.commercialFingerprint,
+    settlementEvidenceVersions: [`${evidenceRow.publicReference}:${frozen.evidenceVersion}:${frozen.sourceEvidenceFingerprint}`],
+  });
+  expect(paid.storeGroups[0]!.settlement).toMatchObject({ sellerBasis: "293.00", commissionAmount: "23.44", storeEarningAmount: "269.56" });
+}, 30_000);
+
 

@@ -185,6 +185,12 @@ const approvedDestructiveOperations = [
     statement: /^\s*ALTER\s+TABLE\s+"StorefrontProductDocument"\s+DROP\s+CONSTRAINT\s+IF\s+EXISTS\s+"StorefrontProductDocument_source_shape_check"\s*;\s*$/i,
     reason: "Updates StorefrontProductDocument_source_shape_check in-place to allow truthful priceIncludesTax = false projections while preserving all catalog document invariants.",
   },
+  {
+    migration: "20261203010000_settlement_line_allocation_store_promo",
+    label: "DROP CONSTRAINT",
+    statement: /^\s*ALTER\s+TABLE\s+"MarketplaceCheckoutSettlementLineAllocation"\s+DROP\s+CONSTRAINT\s+IF\s+EXISTS\s+"MarketplaceCheckoutSettlementLineAllocation_amount_check"\s*;\s*$/i,
+    reason: "Updates MarketplaceCheckoutSettlementLineAllocation_amount_check in-place to account for line-level storeFundedDiscountAmount while preserving positive basis, non-negative discounts, and zero-residual commission reconciliation.",
+  },
 ];
 
 function checksum(file) {
