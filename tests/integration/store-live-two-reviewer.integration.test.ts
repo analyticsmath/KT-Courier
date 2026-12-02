@@ -327,10 +327,8 @@ describe("locked two-person store certification and activation (isolated Postgre
     for (const fn of ids.cleanups) {
       await fn().catch(() => {});
     }
-    for (const planId of ids.plans) {
-      await prisma.commissionPlanStatusHistory.deleteMany({ where: { planId } }).catch(() => {});
-      await prisma.commissionRule.deleteMany({ where: { planId } }).catch(() => {});
-      await prisma.commissionPlan.deleteMany({ where: { id: planId } }).catch(() => {});
+    if (ids.plans.length) {
+      await prisma.commissionPlan.updateMany({ where: { id: { in: ids.plans }, status: "ACTIVE" }, data: { status: "RETIRED" } });
     }
     await prisma.$disconnect();
   });

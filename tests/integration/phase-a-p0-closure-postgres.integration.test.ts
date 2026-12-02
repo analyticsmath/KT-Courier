@@ -1035,11 +1035,9 @@ describe("Phase A P0 closure contracts (F01-F04 / CR-064..075, CR-082..095)", { 
             .deleteMany({ where: { key: { in: f03SettingKeysToClean } } })
             .catch(() => {});
         }
-        await prisma.commissionPlanStatusHistory.deleteMany({ where: { planId: f03CommissionPlan.id } }).catch(() => {});
-        await prisma.commissionRule.deleteMany({ where: { planId: f03CommissionPlan.id } }).catch(() => {});
-        await prisma.commissionPlan.deleteMany({ where: { id: f03CommissionPlan.id } }).catch(() => {});
-        await prisma.deliveryServiceDefinition.delete({ where: { id: testService.id } }).catch(() => {});
-        await prisma.deliveryRegion.delete({ where: { id: testRegion.id } }).catch(() => {});
+        await prisma.commissionPlan.updateMany({ where: { id: f03CommissionPlan.id, status: "ACTIVE" }, data: { status: "RETIRED" } });
+        await prisma.deliveryServiceDefinition.updateMany({ where: { id: testService.id }, data: { status: "RETIRED" } });
+        await prisma.deliveryRegion.updateMany({ where: { id: testRegion.id }, data: { active: false, pricingEnabled: false } });
       }
     });
   });

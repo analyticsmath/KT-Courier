@@ -45,10 +45,20 @@ export function CatalogMediaUploader({ value, onChange, productOnly = false, exc
   }, []);
 
   async function upload(file: File) {
-    retryFile.current = file;
     setError(null);
-    if (!ALLOWED_TYPES.includes(file.type)) { setError("Choose a JPEG, PNG or WebP image. SVG, GIF, HTML and documents are prohibited."); return; }
-    if (file.size < 1 || file.size > MAX_BYTES) { setError("The image must be no larger than 8 MiB."); return; }
+    if (!ALLOWED_TYPES.includes(file.type)) {
+      retryFile.current = null;
+      retryOperation.current = null;
+      setError("Choose a JPEG, PNG or WebP image. SVG, GIF, HTML and documents are prohibited.");
+      return;
+    }
+    if (file.size < 1 || file.size > MAX_BYTES) {
+      retryFile.current = null;
+      retryOperation.current = null;
+      setError("The image must be no larger than 8 MiB.");
+      return;
+    }
+    retryFile.current = file;
     if (retryOperation.current?.file !== file || retryOperation.current.purpose !== uploadPurpose) retryOperation.current = { file, purpose: uploadPurpose, id: crypto.randomUUID() };
     try {
       setPhase("CREATING_INTENT"); setProgress(10);

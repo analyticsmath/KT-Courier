@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import sharp from "sharp";
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { login } from "./fixtures/auth";
 
 async function read(page: Page, path: string) {
@@ -8,6 +8,18 @@ async function read(page: Page, path: string) {
   expect(response.headers()["cache-control"]).toContain("no-store"); return response.json();
 }
 async function step(page: Page, name: string) { await page.getByRole("button", { name: new RegExp(name) }).click(); }
+function deterministicProductPixels(width: number, height: number): Buffer {
+  const buf = Buffer.alloc(width * height * 3);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 3;
+      buf[i] = (x * 7 + y * 3) & 0xff;
+      buf[i + 1] = (x * 5 + y * 11) & 0xff;
+      buf[i + 2] = (x * 13 + y * 17) & 0xff;
+    }
+  }
+  return buf;
+}
 for (const width of [1440, 390]) {
   test("store saves a complete listing atomically and replays a lost confirmation at " + width + "px", async ({ page }) => {
     test.setTimeout(90_000);
@@ -31,10 +43,10 @@ for (const width of [1440, 390]) {
     const file = page.getByLabel("Upload product image", { exact: true });
     await file.setInputFiles({ name: "invalid.svg", mimeType: "image/svg+xml", buffer: Buffer.from("<svg/>") });
     await expect(page.getByRole("alert").filter({ hasText: "Choose a JPEG, PNG or WebP image." })).toBeVisible();
-    const png = await sharp(randomBytes(400 * 400 * 3), { raw: { width: 400, height: 400, channels: 3 } }).png().toBuffer();
+    const png = await sharp(deterministicProductPixels(400, 400), { raw: { width: 400, height: 400, channels: 3 } }).png().toBuffer();
     const uploadPromise = page.waitForResponse(response => response.url().endsWith("/api/store/catalog/media/normalized") && response.request().method() === "POST");
     await file.setInputFiles({ name: "disposable-product.png", mimeType: "image/png", buffer: png });
-    const uploaded = await uploadPromise; expect(uploaded.status()).toBe(201);
+    const uploaded = await uploadPromise; expect(uploaded.status(), await uploaded.text()).toBe(201);
     const asset = (await uploaded.json()).asset; expect(asset).toMatchObject({ status: "READY", width: 400, height: 400 });
     for (const key of ["storageKey", "storageProvider", "checksum", "createdByUserId", "updatedByUserId"]) expect(asset).not.toHaveProperty(key);
     await page.getByLabel("Alt text", { exact: true }).fill("Disposable synthetic product image");

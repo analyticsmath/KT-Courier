@@ -68,19 +68,13 @@ describe("V-001 through V-004 vendor onboarding, real proof and public parity", 
   });
 
   afterAll(async () => {
-    for (const planId of createdCommissionPlanIds) {
-      await prisma.commissionPlanStatusHistory.deleteMany({ where: { planId } }).catch(() => {});
-      await prisma.commissionRule.deleteMany({ where: { planId } }).catch(() => {});
-      await prisma.commissionPlan.deleteMany({ where: { id: planId } }).catch(() => {});
+    if (createdCommissionPlanIds.length) {
+      await prisma.commissionPlan.updateMany({ where: { id: { in: createdCommissionPlanIds }, status: "ACTIVE" }, data: { status: "RETIRED" } });
     }
-    for (const storeId of createdStoreIds) {
-      await prisma.adminActivityLog.deleteMany({ where: { entityId: storeId } }).catch(() => {});
-      await prisma.storefrontProductDocument.deleteMany({ where: { storeId } }).catch(() => {});
-      await prisma.storefrontStoreDocument.deleteMany({ where: { storeId } }).catch(() => {});
-      await prisma.storeCheckoutCertification.deleteMany({ where: { storeId } }).catch(() => {});
-      await prisma.storeSellerLegalIdentity.deleteMany({ where: { storeId } }).catch(() => {});
-      await prisma.store.updateMany({ where: { id: storeId }, data: { defaultPickupAddressId: null } }).catch(() => {});
-      await prisma.address.deleteMany({ where: { storeId } }).catch(() => {});
+    if (createdStoreIds.length) {
+      await prisma.storefrontProductDocument.deleteMany({ where: { storeId: { in: createdStoreIds } } });
+      await prisma.storefrontStoreDocument.deleteMany({ where: { storeId: { in: createdStoreIds } } });
+      await prisma.store.updateMany({ where: { id: { in: createdStoreIds } }, data: { status: "DISABLED" } });
     }
     if (createdSettingKeys.length) {
       await prisma.systemSetting.deleteMany({ where: { key: { in: createdSettingKeys } } }).catch(() => {});

@@ -164,64 +164,72 @@ test.afterAll(async () => {
   if (createdSettingKeys.length) {
     await prisma.systemSetting.deleteMany({ where: { key: { in: createdSettingKeys } } }).catch(() => {});
   }
-  for (const id of createdOrderIds) await prisma.order.delete({ where: { id } }).catch(() => {});
-  for (const id of createdQuoteIds) await prisma.pricingQuote.delete({ where: { id } }).catch(() => {});
+  // Preserve immutable audit/evidence/history triggers (Catalog*, CommissionPlan*,
+  // Order/Payment) while clearing mutable storefront projections and retiring test entities.
   for (const id of createdStoreIds) {
-    await prisma.storefrontProductDocument.deleteMany({ where: { storeId: id } }).catch(() => {});
-    await prisma.storefrontStoreDocument.deleteMany({ where: { storeId: id } }).catch(() => {});
-    await prisma.storeCheckoutCertification.deleteMany({ where: { storeId: id } }).catch(() => {});
-    await prisma.storeSellerLegalIdentity.deleteMany({ where: { storeId: id } }).catch(() => {});
+    await prisma.storefrontProductDocument.deleteMany({ where: { storeId: id } });
+    await prisma.storefrontStoreDocument.deleteMany({ where: { storeId: id } });
   }
-  for (const id of createdProductIds) {
-    await prisma.storefrontProductDocument.deleteMany({ where: { productId: id } }).catch(() => {});
-    await prisma.catalogModerationHistory.deleteMany({ where: { moderationCase: { productId: id } } }).catch(() => {});
-    await prisma.catalogModerationCase.deleteMany({ where: { productId: id } }).catch(() => {});
-    const offers = await prisma.storeCatalogOffer.findMany({ where: { productId: id }, select: { id: true } }).catch(() => []);
-    const offerIds = offers.map((o) => o.id);
-    if (offerIds.length) {
-      await prisma.catalogModerationHistory.deleteMany({ where: { moderationCase: { offerId: { in: offerIds } } } }).catch(() => {});
-      await prisma.catalogModerationCase.deleteMany({ where: { offerId: { in: offerIds } } }).catch(() => {});
-      await prisma.catalogInventoryMovement.deleteMany({ where: { inventoryItem: { offerId: { in: offerIds } } } }).catch(() => {});
-      await prisma.catalogInventoryLevel.deleteMany({ where: { inventoryItem: { offerId: { in: offerIds } } } }).catch(() => {});
-      await prisma.catalogInventoryItem.deleteMany({ where: { offerId: { in: offerIds } } }).catch(() => {});
-      await prisma.storeCatalogOffer.updateMany({ where: { id: { in: offerIds } }, data: { currentPriceVersionId: null, primaryInventoryLocationId: null } }).catch(() => {});
-      await prisma.catalogPublicationSnapshot.deleteMany({ where: { offerId: { in: offerIds } } }).catch(() => {});
-      await prisma.storeOfferPriceVersion.deleteMany({ where: { offerId: { in: offerIds } } }).catch(() => {});
-      await prisma.storeCatalogOffer.deleteMany({ where: { id: { in: offerIds } } }).catch(() => {});
-    }
-    await prisma.catalogPublicationSnapshot.deleteMany({ where: { productId: id } }).catch(() => {});
-    await prisma.catalogProductMedia.deleteMany({ where: { productId: id } }).catch(() => {});
-    await prisma.catalogVariantOptionValue.deleteMany({ where: { variant: { productId: id } } }).catch(() => {});
-    await prisma.catalogProductVariant.deleteMany({ where: { productId: id } }).catch(() => {});
-    await prisma.catalogProduct.delete({ where: { id } }).catch(() => {});
+  if (createdProductIds.length) {
+    await prisma.storefrontProductDocument.deleteMany({ where: { productId: { in: createdProductIds } } });
+    await prisma.storeCatalogOffer.updateMany({
+      where: { productId: { in: createdProductIds }, status: { not: "ARCHIVED" } },
+      data: { status: "ARCHIVED", publicationStatus: "WITHDRAWN" },
+    });
+    await prisma.catalogProduct.updateMany({
+      where: { id: { in: createdProductIds }, status: { not: "ARCHIVED" } },
+      data: { status: "ARCHIVED", publicationStatus: "WITHDRAWN" },
+    });
   }
-  for (const ref of createdMediaAssetIds) {
-    await prisma.catalogMediaUploadIntent.deleteMany({ where: { asset: { publicReference: ref } } }).catch(() => {});
-    await prisma.catalogMediaAsset.deleteMany({ where: { publicReference: ref } }).catch(() => {});
+  if (createdCategoryIds.length) {
+    await prisma.storefrontCategoryDocument.deleteMany({ where: { categoryId: { in: createdCategoryIds } } });
+    await prisma.catalogCategory.updateMany({
+      where: { id: { in: createdCategoryIds } },
+      data: { status: "ARCHIVED" },
+    });
   }
-  for (const ref of createdLocationIds) await prisma.inventoryLocation.deleteMany({ where: { publicReference: ref } }).catch(() => {});
-  for (const id of createdProductTypeIds) await prisma.productTypeDefinition.delete({ where: { id } }).catch(() => {});
-  for (const id of createdCategoryIds) {
-    await prisma.storefrontCategoryDocument.deleteMany({ where: { categoryId: id } }).catch(() => {});
-    await prisma.catalogCategoryProductType.deleteMany({ where: { categoryId: id } }).catch(() => {});
-    await prisma.catalogCategory.delete({ where: { id } }).catch(() => {});
+  if (createdCommissionPlanIds.length) {
+    await prisma.commissionPlan.updateMany({
+      where: { id: { in: createdCommissionPlanIds }, status: "ACTIVE" },
+      data: { status: "RETIRED" },
+    });
   }
-  for (const id of createdCommissionPlanIds) {
-    await prisma.commissionPlanStatusHistory.deleteMany({ where: { planId: id } }).catch(() => {});
-    await prisma.commissionRule.deleteMany({ where: { planId: id } }).catch(() => {});
-    await prisma.commissionPlan.delete({ where: { id } }).catch(() => {});
+  if (createdStoreIds.length) {
+    await prisma.store.updateMany({
+      where: { id: { in: createdStoreIds } },
+      data: { status: "DISABLED" },
+    });
   }
-  for (const id of createdStoreIds) {
-    await prisma.catalogOperationReceipt.deleteMany({ where: { storeId: id } }).catch(() => {});
-    await prisma.store.update({ where: { id }, data: { defaultPickupAddressId: null } }).catch(() => {});
-    await prisma.address.deleteMany({ where: { storeId: id } }).catch(() => {});
-    await prisma.store.delete({ where: { id } }).catch(() => {});
+  if (createdServiceIds.length) {
+    await prisma.deliveryServiceDefinition.updateMany({
+      where: { id: { in: createdServiceIds } },
+      data: { status: "RETIRED" },
+    });
   }
-  for (const id of createdServiceIds) await prisma.deliveryServiceDefinition.delete({ where: { id } }).catch(() => {});
-  for (const id of createdParcelIds) await prisma.parcelProfileVersion.delete({ where: { id } }).catch(() => {});
-  for (const id of createdPolicyIds) await prisma.storeOrderOperationalPolicy.delete({ where: { id } }).catch(() => {});
-  for (const id of createdRegionIds) await prisma.deliveryRegion.delete({ where: { id } }).catch(() => {});
-  for (const id of createdUserIds) await prisma.user.delete({ where: { id } }).catch(() => {});
+  if (createdParcelIds.length) {
+    await prisma.parcelProfileVersion.updateMany({
+      where: { id: { in: createdParcelIds } },
+      data: { status: "RETIRED" },
+    });
+  }
+  if (createdPolicyIds.length) {
+    await prisma.storeOrderOperationalPolicy.updateMany({
+      where: { id: { in: createdPolicyIds }, status: "ACTIVE" },
+      data: { status: "RETIRED" },
+    });
+  }
+  if (createdRegionIds.length) {
+    await prisma.deliveryRegion.updateMany({
+      where: { id: { in: createdRegionIds } },
+      data: { active: false, pricingEnabled: false },
+    });
+  }
+  if (createdUserIds.length) {
+    await prisma.user.updateMany({
+      where: { id: { in: createdUserIds } },
+      data: { status: "SUSPENDED" },
+    });
+  }
 });
 
 test.describe("Phase A P0 browser closure workflows (F01..F04)", () => {

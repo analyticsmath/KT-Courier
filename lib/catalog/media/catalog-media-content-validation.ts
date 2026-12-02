@@ -44,6 +44,9 @@ function inspectPng(bytes: Buffer): { width: number; height: number } | null {
     if (next > bytes.length) contentError("CATALOG_MEDIA_PNG_TRUNCATED", "PNG chunk evidence is incomplete.");
     if (["acTL", "fcTL", "fdAT"].includes(type)) contentError("CATALOG_MEDIA_ANIMATION_UNSUPPORTED", "Animated catalog images are not supported.");
     if (["eXIf", "tEXt", "zTXt", "iTXt"].includes(type)) contentError("CATALOG_MEDIA_METADATA_UNSAFE", "PNG metadata must be removed before upload.");
+    if (type !== "IDAT" && containsForbiddenText(bytes.subarray(offset, next))) {
+      contentError("CATALOG_MEDIA_POLYGLOT_REJECTED", "Scriptable or polyglot content is prohibited.");
+    }
     if (type === "IHDR" && length !== 13) contentError("CATALOG_MEDIA_PNG_INVALID", "PNG image header length is invalid.");
     if (type === "IDAT" && length > 0) hasImageData = true;
     offset = next;
@@ -70,6 +73,9 @@ function inspectJpeg(bytes: Buffer): { width: number; height: number } | null {
     const length = bytes.readUInt16BE(offset);
     if (length < 2 || offset + length > bytes.length) contentError("CATALOG_MEDIA_JPEG_TRUNCATED", "JPEG segment evidence is incomplete.");
     if ([0xe1, 0xed, 0xfe].includes(marker)) contentError("CATALOG_MEDIA_METADATA_UNSAFE", "EXIF, XMP, IPTC and comment metadata must be removed before upload.");
+    if (containsForbiddenText(bytes.subarray(offset + 2, offset + length))) {
+      contentError("CATALOG_MEDIA_POLYGLOT_REJECTED", "Scriptable or polyglot content is prohibited.");
+    }
     if (JPEG_SOF_MARKERS.has(marker)) {
       if (length < 7) contentError("CATALOG_MEDIA_JPEG_INVALID", "JPEG dimensions are invalid.");
       dimensions = { height: bytes.readUInt16BE(offset + 3), width: bytes.readUInt16BE(offset + 5) };
@@ -97,6 +103,9 @@ function inspectWebp(bytes: Buffer): { width: number; height: number } | null {
     if (next > bytes.length) contentError("CATALOG_MEDIA_WEBP_TRUNCATED", "WebP chunk evidence is incomplete.");
     if (["ANIM", "ANMF"].includes(type)) contentError("CATALOG_MEDIA_ANIMATION_UNSUPPORTED", "Animated catalog images are not supported.");
     if (["EXIF", "XMP "].includes(type)) contentError("CATALOG_MEDIA_METADATA_UNSAFE", "WebP EXIF or XMP metadata must be removed before upload.");
+    if (type !== "VP8 " && type !== "VP8L" && type !== "ALPH" && containsForbiddenText(bytes.subarray(data, data + length))) {
+      contentError("CATALOG_MEDIA_POLYGLOT_REJECTED", "Scriptable or polyglot content is prohibited.");
+    }
     if (type === "VP8X" && length >= 10) {
       const flags = bytes[data] ?? 0;
       if ((flags & 0x02) !== 0) contentError("CATALOG_MEDIA_ANIMATION_UNSUPPORTED", "Animated catalog images are not supported.");
@@ -121,13 +130,17 @@ export function inspectCatalogMediaContent(input: {
   const bytes = Buffer.from(input.bytes);
   if (bytes.length < 1 || bytes.length > CATALOG_MEDIA_MAX_UPLOAD_BYTES) contentError("CATALOG_MEDIA_SIZE_INVALID", "Received catalog image size is outside the accepted range.", 413);
   if (bytes.length !== input.declaredByteSize) contentError("CATALOG_MEDIA_SIZE_MISMATCH", "Received byte size does not match the upload intent.");
-  if (containsForbiddenText(bytes)) contentError("CATALOG_MEDIA_POLYGLOT_REJECTED", "Scriptable or polyglot content is prohibited.");
 
+  // Check compressed/container chunks individually inside format inspectors so
+  // high-entropy compressed pixel streams (IDAT, VP8/VP8L, JPEG scan data) do not
+  // trigger false-positive ASCII matches while headers, ancillary chunks,
+  // trailers, and non-image polyglot payloads remain strictly rejected.
   const png = inspectPng(bytes);
   const jpeg = png ? null : inspectJpeg(bytes);
   const webp = png || jpeg ? null : inspectWebp(bytes);
   const dimensions = png ?? jpeg ?? webp;
   const detectedMimeType = png ? "image/png" : jpeg ? "image/jpeg" : webp ? "image/webp" : null;
+  if (!detectedMimeType && containsForbiddenText(bytes)) contentError("CATALOG_MEDIA_POLYGLOT_REJECTED", "Scriptable or polyglot content is prohibited.");
   if (!detectedMimeType || !dimensions || !isCatalogMediaMimeType(detectedMimeType)) contentError("CATALOG_MEDIA_MAGIC_BYTES_INVALID", "File content is not a supported JPEG, PNG or WebP image.", 415);
   if (detectedMimeType !== input.declaredMimeType) contentError("CATALOG_MEDIA_MIME_MISMATCH", "Declared media type does not match server-inspected content.", 415);
   assertCatalogMediaDimensions(dimensions.width, dimensions.height);

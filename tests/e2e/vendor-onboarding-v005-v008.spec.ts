@@ -32,65 +32,50 @@ const createdProductTypeIds: string[] = [];
 const createdCategoryIds: string[] = [];
 
 test.afterAll(async () => {
+  // Preserve immutable audit/evidence/history triggers (CatalogModerationHistory,
+  // CatalogInventoryMovement, CatalogPublicationSnapshot, CatalogOperationReceipt,
+  // CommissionPlanStatusHistory) by removing mutable storefront projections and
+  // archiving/retiring test entities cleanly instead of issuing illegal DELETEs.
   if (createdSettingKeys.length) {
-    await prisma.systemSetting.deleteMany({ where: { key: { in: createdSettingKeys } } }).catch(() => {});
+    await prisma.systemSetting.deleteMany({ where: { key: { in: createdSettingKeys } } });
   }
-  for (const storeId of createdStoreIds) {
-    await prisma.storefrontProductDocument.deleteMany({ where: { storeId } }).catch(() => {});
-    await prisma.storefrontStoreDocument.deleteMany({ where: { storeId } }).catch(() => {});
+  if (createdStoreIds.length) {
+    await prisma.storefrontProductDocument.deleteMany({ where: { storeId: { in: createdStoreIds } } });
+    await prisma.storefrontStoreDocument.deleteMany({ where: { storeId: { in: createdStoreIds } } });
   }
-  for (const productId of createdProductIds) {
-    await prisma.storefrontProductDocument.deleteMany({ where: { productId } }).catch(() => {});
-    await prisma.catalogModerationHistory.deleteMany({ where: { moderationCase: { productId } } }).catch(() => {});
-    await prisma.catalogModerationCase.deleteMany({ where: { productId } }).catch(() => {});
-    const offers = await prisma.storeCatalogOffer.findMany({ where: { productId }, select: { id: true } }).catch(() => []);
-    const offerIds = offers.map((o) => o.id);
-    if (offerIds.length) {
-      await prisma.catalogModerationHistory.deleteMany({ where: { moderationCase: { offerId: { in: offerIds } } } }).catch(() => {});
-      await prisma.catalogModerationCase.deleteMany({ where: { offerId: { in: offerIds } } }).catch(() => {});
-      await prisma.catalogInventoryMovement.deleteMany({ where: { inventoryItem: { offerId: { in: offerIds } } } }).catch(() => {});
-      await prisma.catalogInventoryLevel.deleteMany({ where: { inventoryItem: { offerId: { in: offerIds } } } }).catch(() => {});
-      await prisma.catalogInventoryItem.deleteMany({ where: { offerId: { in: offerIds } } }).catch(() => {});
-      await prisma.storeCatalogOffer.updateMany({ where: { id: { in: offerIds } }, data: { currentPriceVersionId: null, primaryInventoryLocationId: null } }).catch(() => {});
-      await prisma.catalogPublicationSnapshot.deleteMany({ where: { offerId: { in: offerIds } } }).catch(() => {});
-      await prisma.storeOfferPriceVersion.deleteMany({ where: { offerId: { in: offerIds } } }).catch(() => {});
-      await prisma.storeCatalogOffer.deleteMany({ where: { id: { in: offerIds } } }).catch(() => {});
-    }
-    await prisma.catalogPublicationSnapshot.deleteMany({ where: { productId } }).catch(() => {});
-    await prisma.catalogProductMedia.deleteMany({ where: { productId } }).catch(() => {});
-    await prisma.catalogVariantOptionValue.deleteMany({ where: { variant: { productId } } }).catch(() => {});
-    await prisma.catalogProductVariant.deleteMany({ where: { productId } }).catch(() => {});
-    await prisma.catalogProduct.delete({ where: { id: productId } }).catch(() => {});
+  if (createdProductIds.length) {
+    await prisma.storefrontProductDocument.deleteMany({ where: { productId: { in: createdProductIds } } });
+    await prisma.storeCatalogOffer.updateMany({
+      where: { productId: { in: createdProductIds }, status: { not: "ARCHIVED" } },
+      data: { status: "ARCHIVED", publicationStatus: "WITHDRAWN" },
+    });
+    await prisma.catalogProduct.updateMany({
+      where: { id: { in: createdProductIds }, status: { not: "ARCHIVED" } },
+      data: { status: "ARCHIVED", publicationStatus: "WITHDRAWN" },
+    });
   }
-  for (const mediaId of createdMediaIds) {
-    await prisma.catalogMediaUploadIntent.deleteMany({ where: { assetId: mediaId } }).catch(() => {});
-    await prisma.catalogMediaAsset.delete({ where: { id: mediaId } }).catch(() => {});
+  if (createdCategoryIds.length) {
+    await prisma.storefrontCategoryDocument.deleteMany({ where: { categoryId: { in: createdCategoryIds } } });
+    await prisma.catalogCategory.updateMany({
+      where: { id: { in: createdCategoryIds } },
+      data: { status: "ARCHIVED" },
+    });
   }
-  for (const locId of createdLocationIds) {
-    await prisma.inventoryLocation.delete({ where: { id: locId } }).catch(() => {});
+  if (createdStoreIds.length) {
+    await prisma.commissionPlan.updateMany({
+      where: { scopeKey: { in: createdStoreIds.map((id) => `STORE:${id}`) }, status: "ACTIVE" },
+      data: { status: "RETIRED" },
+    });
+    await prisma.store.updateMany({
+      where: { id: { in: createdStoreIds } },
+      data: { status: "DISABLED" },
+    });
   }
-  for (const typeId of createdProductTypeIds) {
-    await prisma.productTypeDefinition.delete({ where: { id: typeId } }).catch(() => {});
-  }
-  for (const catId of createdCategoryIds) {
-    await prisma.storefrontCategoryDocument.deleteMany({ where: { categoryId: catId } }).catch(() => {});
-    await prisma.catalogCategoryProductType.deleteMany({ where: { categoryId: catId } }).catch(() => {});
-    await prisma.catalogCategory.delete({ where: { id: catId } }).catch(() => {});
-  }
-  for (const storeId of createdStoreIds) {
-    const plans = await prisma.commissionPlan.findMany({ where: { scopeKey: `STORE:${storeId}` }, select: { id: true } });
-    for (const plan of plans) {
-      await prisma.commissionPlanStatusHistory.deleteMany({ where: { planId: plan.id } }).catch(() => {});
-      await prisma.commissionRule.deleteMany({ where: { planId: plan.id } }).catch(() => {});
-      await prisma.commissionPlan.delete({ where: { id: plan.id } }).catch(() => {});
-    }
-    await prisma.storeSellerLegalIdentity.deleteMany({ where: { storeId } }).catch(() => {});
-    await prisma.storeCheckoutCertification.deleteMany({ where: { storeId } }).catch(() => {});
-    await prisma.store.delete({ where: { id: storeId } }).catch(() => {});
-  }
-  for (const userId of createdUserIds) {
-    await prisma.catalogOperationReceipt.deleteMany({ where: { actorUserId: userId } }).catch(() => {});
-    await prisma.user.delete({ where: { id: userId } }).catch(() => {});
+  if (createdUserIds.length) {
+    await prisma.user.updateMany({
+      where: { id: { in: createdUserIds } },
+      data: { status: "SUSPENDED" },
+    });
   }
 });
 
