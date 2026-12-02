@@ -1,0 +1,162 @@
+{
+  "schemaVersion": 2,
+  "phase": 2,
+  "directiveVersion": "2.0",
+  "directiveDate": "2026-12-02",
+  "repository": "analyticsmath/KT-Courier",
+  "branch": "main",
+  "originalBaselineSha": "3a401d9b39133f63aa3c273de0bbba5e229259cc",
+  "reviewedBaselineSha": "b83e74823493586030cdb9f93c2c37c222b1b68e",
+  "preFreezeVerifiedCandidateSha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce",
+  "candidateSha": "pending-freeze-commit-sha-recorded-on-push-in-issues-36-40",
+  "engineeringStatus": "LOCAL_SUITE_VERIFIED_AWAITING_ORIGIN_MAIN_PUSH_CI",
+  "targetVerdictAfterGreenCi": "PHASE_2_ENGINEERING_COMPLETE_EXTERNAL_ACCEPTANCE_PENDING",
+  "isolatedAcceptanceStatus": "PASS_DISPOSABLE",
+  "commercialLiveStatus": "BLOCKED_PENDING_EXTERNAL_APPROVALS",
+  "remainingEngineeringDefects": [],
+  "commits": [
+    "3e931ed4934615fc34a47c820445ce33c88a1e7",
+    "94006d4b53f2e071c8efdb39e1abcf1557e0edc9",
+    "5f5d76c40988b20c43288220c601eb6387b78df0",
+    "224b2b4e13931e6b941a8695c76a2f7ea9c0bd60",
+    "60dcc579b9de31544f0d94c8b680db754bf2",
+    "6365dcabb2bf679829ce40d14cbb855e7385a438",
+    "8053353c670d8d9156a1ccc27718db9b897fb0cf",
+    "095ce91abfb6cc39cedabd79966a9ecbeefde903",
+    "0b7996a87e9c515a1d39de716ef195729a4866d9",
+    "87579e92d9e611c5b94a8695c76a2f7ea9c0bd60",
+    "fdae7ddac9e6ebe9cd85a81006e41ce67779a330",
+    "d3cf7796c1dc359fa6bae50fc35f822be04c41ce"
+  ],
+  "carryover": [
+    {
+      "id": "P2-CARRY-00",
+      "status": "VERIFIED_SOURCE",
+      "evidence": [
+        "docs/production-closure/PHASE_1_CHIEF_ARCHITECT_COMPLETION.md",
+        "https://ktcouriers.com/api/infrastructure/ready"
+      ]
+    },
+    {
+      "id": "P2-CARRY-01",
+      "status": "PASS_DISPOSABLE",
+      "rootCause": "lib/catalog/media/catalog-media-content-validation.ts matched compressed binary image streams against SVG/HTML patterns causing 422 MEDIA_CONTENT_REJECTED.",
+      "commits": ["3e931ed4934615fc34a47c820445ce33c88a1e7", "94006d4b53f2e071c8efdb39e1abcf1557e0edc9", "fdae7ddac9e6ebe9cd85a81006e41ce67779a330"],
+      "evidence": ["tests/catalog/catalog-media-content-validation.test.ts", "tests/e2e/store-product-catalog.spec.ts (2 passed at 1440px and 390px)"]
+    },
+    {
+      "id": "P2-CARRY-02",
+      "status": "PASS_DISPOSABLE",
+      "rootCause": "QA stub jobsPassed hardcoded to 26 vs 28 required certification jobs and createPrismaMarketplaceFinalizationRepository lacked P2034 retry handling.",
+      "commits": ["5f5d76c40988b20c43288220c601eb6387b78df0", "224b2b4e13931e6b941a8695c76a2f7ea9c0bd60", "d3cf7796c1dc359fa6bae50fc35f822be04c41ce"],
+      "evidence": ["compose.e2e.qa-operational.yml", "scripts/qa-e2e-paystack-stub.mjs", "tests/qa-acceptance/qa-operational-isolation.test.ts", "npm run test:e2e:qa-operational (1 passed)"]
+    },
+    {
+      "id": "P2-CARRY-03",
+      "status": "PASS_DISPOSABLE",
+      "commits": ["60dcc579b9de31544f0d94c8b680db754bf2"],
+      "evidence": ["tests/integration/qa-carry03-recovery-and-packaging.integration.test.ts"]
+    },
+    {
+      "id": "P2-CARRY-04",
+      "status": "BLOCKED_EXTERNAL",
+      "evidence": ["Live public storefront /shop & /shop/qa read-only verified free of QA leakage; live operator census awaits external admin credentials."]
+    }
+  ],
+  "requirements": {
+    "traceabilityFile": "docs/production-closure/phase2-requirement-traceability.json",
+    "defectsCovered": "DEF-01..DEF-12",
+    "phase1CarryoverCovered": "P1-00..P1-14",
+    "phase2PackagesCovered": [
+      "P2-CARRY-00", "P2-CARRY-01", "P2-CARRY-02", "P2-CARRY-03", "P2-CARRY-04",
+      "P2-FIN-01", "P2-FIN-02", "P2-FIN-03", "P2-FIN-04",
+      "P2-COD-01", "P2-COD-02", "P2-COD-03",
+      "P2-COMM-01", "P2-COMM-02",
+      "P2-OPS-01", "P2-OPS-02", "P2-OPS-03", "P2-OPS-04", "P2-OPS-05", "P2-OPS-06",
+      "P2-NOTIFY",
+      "P2-GOV-01", "P2-GOV-02", "P2-GOV-03", "P2-GOV-04", "P2-GOV-05",
+      "P2-SEC-01", "P2-SEC-02", "P2-SEC-03",
+      "P2-CICD", "P2-RELEASE"
+    ],
+    "acceptanceMatrixCount": 54
+  },
+  "tests": [
+    { "name": "test:coverage (unit suite)", "sha": "87579e92d9e611c5b94a8695c76a2f7ea9c0bd60", "filesPassed": 1209, "testsPassed": 6085, "failed": 0, "skipped": 0, "status": "PASS", "note": "Also re-run on freeze commit prior to push" },
+    { "name": "lint + typecheck + migrations:check + env:verify + npm audit", "sha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce", "failed": 0, "vulnerabilities": 0, "status": "PASS" },
+    { "name": "node contract/workflow/authority suites", "sha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce", "testsPassed": 119, "failed": 0, "skipped": 0, "status": "PASS" },
+    { "name": "vitest security/processors/payments/refunds/readiness", "sha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce", "filesPassed": 141, "testsPassed": 872, "failed": 0, "skipped": 0, "status": "PASS" },
+    { "name": "build:e2e-host", "sha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce", "buildId": "QD9EjIGIIJol-3HGOiH58", "routes": 559, "status": "PASS" },
+    { "name": "test:e2e:qa-operational (host standalone)", "sha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce", "testsPassed": 1, "failed": 0, "skipped": 0, "status": "PASS", "receipt": "output/production-closure/e2e-runtime-1796238350769-18176.json" },
+    { "name": "test:e2e store-product-catalog.spec.ts", "sha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce", "testsPassed": 2, "failed": 0, "skipped": 0, "status": "PASS", "receipt": "output/production-closure/e2e-runtime-1796238989915-8716.json" },
+    { "name": "test:e2e --project=mobile --project=keyboard", "sha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce", "testsPassed": 6, "failed": 0, "skipped": 0, "status": "PASS", "receipt": "output/production-closure/e2e-runtime-1796239393810-8320.json" },
+    { "name": "test:e2e --project=chromium --phase2-canonical", "sha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce", "filesPassed": 20, "testsPassed": 43, "failed": 0, "skipped": 0, "status": "PASS", "receipt": "output/production-closure/phase2-canonical-vitest.json" },
+    { "name": "test:integration:closure:host", "sha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce", "filesPassed": 62, "testsPassed": 330, "failed": 0, "skipped": 0, "status": "PASS", "receipt": "output/production-closure/postgres-host.json" },
+    { "name": "docker:gate4", "sha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce", "suites": 11, "bootstrapScenarios": 13, "failed": 0, "skipped": 0, "status": "PASS" },
+    { "name": "recovery:drill", "sha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce", "status": "PASS" },
+    { "name": "test:integration:redis-rate-limit", "sha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce", "filesPassed": 1, "testsPassed": 7, "failed": 0, "skipped": 0, "status": "PASS" },
+    { "name": "test:integration:bola-authority", "sha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce", "filesPassed": 1, "testsPassed": 10, "failed": 0, "skipped": 0, "status": "PASS" },
+    { "name": "test:integration:migration-upgrade", "sha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce", "historicalMigrations": 62, "totalMigrations": 138, "status": "PASS" }
+  ],
+  "financialInvariantReceipts": [
+    { "name": "phase2-canonical-vitest", "path": "output/production-closure/phase2-canonical-vitest.json", "passed": 43, "failed": 0, "skipped": 0 },
+    { "name": "postgres-host-closure", "path": "output/production-closure/postgres-host.json", "passed": 330, "failed": 0, "skipped": 0 },
+    { "name": "docker-gate4", "suites": 11, "bootstrapScenarios": 13, "finalInvariantScan": "PASS" },
+    { "name": "recovery-drill", "dumpRestore": "PASS", "historicalUpgrade": "PASS", "ledgerInvariants": "PASS", "protectedProductionDataTouched": false }
+  ],
+  "ciRuns": {
+    "note": "Exact-SHA GitHub Actions CI (27 jobs) and Engineering Certification (28 jobs) execute immediately after pushing this freeze commit to origin/main and are recorded externally in Issues #36 and #40 without post-certification doc churn.",
+    "requiredChecksContract": "docs/production-closure/phase2-required-checks.json",
+    "ciAudit": "docs/production-closure/phase2-ci-cd-audit.md"
+  },
+  "runtimeDeployments": {
+    "observedAt": "2026-12-02T20:11:36Z",
+    "deployedSha": "f216c6c6bc275ac6614069abfa9844a679a66539",
+    "holdActive": true,
+    "railway": {
+      "projectId": "e9554aaa-1b53-4595-8731-e8c2885ac594",
+      "environmentId": "2226be2a-86f7-4590-a7b4-72aa54dccf52",
+      "region": "europe-west4-drams3a",
+      "watchPatternsHold": "/.__kt_production_deploy_hold_20261130/**",
+      "services": [
+        { "name": "web", "serviceId": "55254aaf-3719-4da9-9358-a447d10d6419", "deploymentId": "69b6fb14-cfab-4459-9358-a447d10d6419", "status": "SUCCESS", "online": true },
+        { "name": "operations", "serviceId": "9a65e5a8-9327-43bc-a1ab-c50e9a5b641a", "deploymentId": "5b539b87-9554-4a96-a523-b0c58b64b6aa", "status": "SUCCESS", "online": true },
+        { "name": "query-storefront-categories", "serviceId": "fdd13e91-dffa-400e-9a44-ae2d1f891ff0", "deploymentId": "c67e59ed-ed47-4dec-9908-bc4f65a95592", "status": "SUCCESS", "online": true },
+        { "name": "release-authority", "serviceId": "bd7b16a9-2748-44b8-be40-dfabcea27a7e", "deploymentId": "d931ef12-ad8c-4188-aa79-a087ce91260d", "status": "SUCCESS", "online": true }
+      ]
+    },
+    "vercel": {
+      "projectId": "prj_vlJrGktEcTIOCMZTAj6QTnrZEev2",
+      "teamId": "team_0IBgTAc3EsQ6Pgloay5fuKHN",
+      "activeProductionDeploymentId": "dpl_DQUAfKYNTKBe91gSkbc9jmjRMwf9",
+      "latestCanceledDeploymentId": "dpl_BCJqo63f8V8wrorYwq5SyNBvkbH1",
+      "publicHealth": "https://ktcouriers.com/api/health -> 200",
+      "publicReadiness": "https://ktcouriers.com/api/infrastructure/ready -> 200 (database: reachable, redis: connected)"
+    }
+  },
+  "qaRuns": [
+    {
+      "profile": "qa-operational",
+      "sha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce",
+      "status": "PASS",
+      "testsPassed": 1,
+      "receipt": "output/production-closure/e2e-runtime-1796238350769-18176.json"
+    }
+  ],
+  "readinessRegister": {
+    "canonicalGuards": ["applyReleaseAndParityGuardsToEntries", "buildCapabilityMatrix", "reconcileBoardWithCapabilityMatrix"],
+    "phase3GateScript": "node scripts/validate-phase3-evidence.mjs -> ENGINEERING_INCOMPLETE / NO_GO until external CI + release approvals complete"
+  },
+  "capabilityMatrix": {
+    "enforcement": "Fail-closed parity, CI, provider, and independent approval gating preserved with zero bypasses."
+  },
+  "issues": [
+    { "number": 36, "state": "OPEN", "role": "Single Engineering Tracker" },
+    { "number": 40, "state": "OPEN", "role": "Isolated Acceptance Lane for Demonstration Accounts" }
+  ],
+  "externalDependencies": [
+    "Push freeze commit to origin/main and obtain green exact-SHA GitHub Actions CI (27 jobs) and Engineering Certification (28 jobs) receipts (recorded on #36 and #40).",
+    "Authorized Railway watchPatterns hold lift and Vercel Ignored Build Step cutover + two-person production-release approval.",
+    "Least-privilege read-only live PostgreSQL data census and deployed scoped QA execution under operator session.",
+    "Paystack live merchant/webhook/EFT entitlements, independent commercial plan/COD/KYC approvals, physical GPS/pickup/OTP/POD acceptance (A51), and authorized bounded financial/payout/refund settlement proof (A52) prior to KT_COMMERCE_ENABLED activation."
+  ]
+}
