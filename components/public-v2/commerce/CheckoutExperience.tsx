@@ -10,7 +10,9 @@ import { storeDeliveryQuotePreviews, storeDeliveryQuotePreviewTotals, type Store
 import { CheckoutPaymentSummary } from "./CheckoutPaymentSummary";
 import { GuestCheckoutEmailUpdates } from "./GuestCheckoutEmailUpdates";
 import {
-  customerCheckoutAddressPrefill, selectableCustomerAddresses,
+  checkoutSavedAddressEvidence,
+  customerCheckoutAddressPrefill,
+  selectableCustomerAddresses,
   type CustomerCheckoutSavedAddress,
 } from "@/lib/marketplace-checkout/customer-checkout-prefill";
 
@@ -179,10 +181,19 @@ function CheckoutSession({ checkoutRef, eftAvailable }: { checkoutRef: string | 
           : [];
         setSavedAddresses(addresses);
         const preferredAddress = addresses[0] ?? null;
-        const address = !saved.deliveryAddress && preferredAddress
-          ? customerCheckoutAddressPrefill(preferredAddress)
+        const matchingSavedAddress = saved.deliveryAddress
+          ? addresses.find(
+              (candidate) =>
+                candidate.line1.trim().toLowerCase() === saved.deliveryAddress!.line1.trim().toLowerCase() &&
+                (candidate.city ?? "").trim().toLowerCase() === saved.deliveryAddress!.city.trim().toLowerCase() &&
+                (candidate.province ?? "").trim().toLowerCase() === saved.deliveryAddress!.province.trim().toLowerCase(),
+            ) ?? null
           : null;
-        setSelectedSavedAddressId(address ? preferredAddress!.id : "");
+        const activeSavedAddress = !saved.deliveryAddress ? preferredAddress : matchingSavedAddress;
+        const address = activeSavedAddress
+          ? customerCheckoutAddressPrefill(activeSavedAddress)
+          : null;
+        setSelectedSavedAddressId(activeSavedAddress ? activeSavedAddress.id : "");
         setContactName(saved.contact?.recipientName ?? data.account?.name ?? preferredAddress?.contactName ?? "");
         setContactEmail(saved.contact?.email ?? data.account?.email ?? "");
         setContactPhone(saved.contact?.phone ?? data.account?.phone ?? preferredAddress?.contactPhone ?? "");
@@ -285,17 +296,15 @@ function CheckoutSession({ checkoutRef, eftAvailable }: { checkoutRef: string | 
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          ...(mappedAddress &&
-          mappedAddress.latitude != null &&
-          mappedAddress.longitude != null &&
-          (mappedAddress.placeId || selectedSavedAddressId)
-            ? {
-                ...(mappedAddress.placeId ? { placeId: mappedAddress.placeId } : {}),
-                ...(selectedSavedAddressId && !mappedAddress.placeId ? { savedAddressId: selectedSavedAddressId } : {}),
-                latitude: mappedAddress.latitude,
-                longitude: mappedAddress.longitude,
-              }
-            : {}),
+          ...checkoutSavedAddressEvidence({
+            mappedAddress,
+            selectedSavedAddress: savedAddresses.find((candidate) => candidate.id === selectedSavedAddressId),
+            entered: {
+              line1: addrLine1,
+              city: addrCity,
+              province: addrProvince,
+            },
+          }),
           recipientName: contactName.trim() || "Recipient",
           line1: addrLine1.trim(),
           line2: addrLine2.trim() || undefined,

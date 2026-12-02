@@ -35,7 +35,7 @@ export async function guestQuoteOwner(create = false) {
     token = randomBytes(32).toString("hex");
     jar.set(COOKIE, token, {
       httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
+      secure: process.env.NODE_ENV === "production" && process.env.USE_HOST_COOKIE !== "false",
       sameSite: "lax",
       maxAge: 86400,
       path: "/",

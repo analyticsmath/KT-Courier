@@ -146,7 +146,15 @@ export async function expireUnpaidCourierOrdersBatch(options?: {
                   orderBy: [{ createdAt: "desc" }],
                   take: 1,
                   include: {
-                    attempts: { select: { id: true, status: true, expiresAt: true } },
+                    attempts: {
+                      select: {
+                        id: true,
+                        status: true,
+                        expiresAt: true,
+                        merchantReference: true,
+                        providerEnvironment: true,
+                      },
+                    },
                   },
                 },
               },
@@ -188,13 +196,40 @@ export async function expireUnpaidCourierOrdersBatch(options?: {
               return { kind: "RECONCILED" as const };
             }
 
+            const merchantRefs = (payment?.attempts ?? [])
+              .map((a) => (a as { merchantReference?: string | null }).merchantReference)
+              .filter((ref): ref is string => typeof ref === "string" && ref.length > 0);
+            const pendingWebhookCount =
+              externalOutcome === "SKIPPED" &&
+              merchantRefs.length > 0 &&
+              typeof tx.paymentWebhookEvent?.count === "function"
+                ? await tx.paymentWebhookEvent.count({
+                    where: {
+                      provider: "PAYSTACK",
+                      merchantReference: { in: merchantRefs },
+                      processingStatus: { in: ["RECEIVED", "PROCESSING", "VERIFIED", "TEMPORARY_FAILURE"] },
+                    },
+                  })
+                : 0;
+            const isQaOrderOrPayment = Boolean(
+              (order as { isQaAcceptance?: boolean }).isQaAcceptance ||
+                (payment as { isQaAcceptance?: boolean } | null)?.isQaAcceptance,
+            );
+
             const hasAmbiguousAttempt = Boolean(
-              payment?.attempts.some(
-                (a) =>
-                  a.status === "PROCESSING" ||
-                  a.status === "UNKNOWN" ||
-                  (a.status === "REQUIRES_ACTION" && externalOutcome === "PENDING" && (!a.expiresAt || a.expiresAt > now)),
-              ),
+              pendingWebhookCount > 0 ||
+                payment?.attempts.some(
+                  (a) =>
+                    a.status === "PROCESSING" ||
+                    a.status === "UNKNOWN" ||
+                    (a.status === "REQUIRES_ACTION" &&
+                      externalOutcome === "PENDING" &&
+                      (!a.expiresAt || a.expiresAt > now)) ||
+                    (a.status === "REQUIRES_ACTION" &&
+                      externalOutcome === "SKIPPED" &&
+                      (!a.expiresAt || a.expiresAt > now) &&
+                      (isQaOrderOrPayment || (a as { providerEnvironment?: string }).providerEnvironment === "SANDBOX")),
+                ),
             );
             if (hasAmbiguousAttempt) {
               return { kind: "RETRIED" as const };

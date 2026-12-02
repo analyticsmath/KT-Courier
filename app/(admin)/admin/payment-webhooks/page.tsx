@@ -35,5 +35,5 @@ export default async function PaymentWebhooksPage({ searchParams }: { searchPara
       ? <AdministrationPanel className="space-y-5"><PaymentWebhookFilters values={input} /><PaymentWebhooksTable events={data.data} /><LedgerPagination pathname="/admin/payment-webhooks" searchParams={params} pageParameter="page" page={data.pagination.page} totalPages={data.pagination.totalPages} label="Payment webhook pages" /></AdministrationPanel>
       : <ErrorPanel title="Payment webhooks unavailable" message="The read-only event list could not be loaded. Please try again." />;
   }
-  return <div className="max-w-7xl space-y-6"><ProtectedPageHeader eyebrow="Provider evidence" title="Payment Webhooks" description="Inspect safe Payfast verification and application evidence. This interface is read-only." />{content}</div>;
+  return <div className="max-w-7xl space-y-6"><ProtectedPageHeader eyebrow="Provider evidence" title="Payment Webhooks" description="Inspect safe Paystack and historical provider webhook verification and application evidence. This interface is read-only." />{content}</div>;
 }

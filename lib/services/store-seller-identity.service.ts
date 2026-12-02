@@ -5,13 +5,37 @@ import { PlatformError } from "@/lib/client-platform/contracts";
 import { catalogRequestHash as digest } from "@/lib/catalog/catalog-normalization";
 import { bumpStoreCommerceReadinessRevision } from "@/lib/admin/commerce-readiness-revision";
 import { rebuildStorefrontStoreDocument } from "@/lib/services/storefront-store.service";
-import { StoreSellerIdentityProposalSchema, StoreSellerIdentityReviewSchema, ExternalSellerEvidenceSchema, assertCanonicalSellerEvidenceReference, CANONICAL_SELLER_EVIDENCE_MESSAGE, type SellerIdentityProposalInput, type SellerIdentityReviewInput } from "@/lib/validation/store-seller-identity";
+import {
+  StoreSellerIdentityProposalSchema,
+  StoreSellerIdentityReviewSchema,
+  ExternalSellerEvidenceSchema,
+  assertCanonicalSellerEvidenceReference,
+  CANONICAL_SELLER_EVIDENCE_MESSAGE,
+  suggestSellerIdentityVersion,
+  type ResolvedSellerIdentityProposalInput,
+  type SellerIdentityProposalInput,
+  type SellerIdentityReviewInput,
+} from "@/lib/validation/store-seller-identity";
 
-type Proposal = { schemaVersion: 1; reference: string; storeId: string; makerUserId: string; requestHash: string; input: SellerIdentityProposalInput; status: "PENDING_REVIEW" | "APPROVED" | "REJECTED"; review?: SellerIdentityReviewInput; reviewerUserId?: string; identityReference?: string };
+type Proposal = { schemaVersion: 1; reference: string; storeId: string; makerUserId: string; requestHash: string; input: ResolvedSellerIdentityProposalInput; status: "PENDING_REVIEW" | "APPROVED" | "REJECTED"; review?: SellerIdentityReviewInput; reviewerUserId?: string; identityReference?: string };
 const prefix = (storeId: string) => `store_seller_identity_proposal:${storeId}:`;
 function proposal(value: Prisma.JsonValue): Proposal {
   const record = value as unknown as Proposal;
-  if (record?.schemaVersion !== 1 || typeof record.reference !== "string" || !/^SLP-[A-F0-9]{32}$/.test(record.reference) || typeof record.storeId !== "string" || typeof record.makerUserId !== "string" || !record.makerUserId || !["PENDING_REVIEW", "APPROVED", "REJECTED"].includes(record.status) || !StoreSellerIdentityProposalSchema.safeParse(record.input).success || record.requestHash !== digest(record.input)) throw new PlatformError("SELLER_PROPOSAL_INVALID", "Seller identity evidence could not be verified.", 409);
+  if (
+    record?.schemaVersion !== 1 ||
+    typeof record.reference !== "string" ||
+    !/^SLP-[A-F0-9]{32}$/.test(record.reference) ||
+    typeof record.storeId !== "string" ||
+    typeof record.makerUserId !== "string" ||
+    !record.makerUserId ||
+    !["PENDING_REVIEW", "APPROVED", "REJECTED"].includes(record.status) ||
+    typeof record.input?.identityVersion !== "string" ||
+    !record.input.identityVersion.trim() ||
+    !StoreSellerIdentityProposalSchema.safeParse(record.input).success ||
+    record.requestHash !== digest(record.input)
+  ) {
+    throw new PlatformError("SELLER_PROPOSAL_INVALID", "Seller identity evidence could not be verified.", 409);
+  }
   return record;
 }
 const jsonValue = (value: Proposal) => JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
@@ -128,24 +152,56 @@ export async function getStoreSellerIdentityState(storeId: string) {
   return { currentIdentity, proposals: [...pending, ...history].map(row => ({ ...proposal(row.value), updatedAt: row.updatedAt.toISOString() })) };
 }
 
+async function allocateSellerIdentityVersion(
+  tx: Prisma.TransactionClient,
+  storeId: string,
+  nameSeed: string,
+): Promise<string> {
+  const [approvedRows, proposalRows] = await Promise.all([
+    tx.storeSellerLegalIdentity?.findMany?.({ where: { storeId }, select: { identityVersion: true } }) ?? Promise.resolve([]),
+    tx.systemSetting?.findMany?.({ where: { key: { startsWith: prefix(storeId) } }, select: { value: true } }) ?? Promise.resolve([]),
+  ]);
+  const used = new Set<string>();
+  for (const row of approvedRows) {
+    if (typeof row.identityVersion === "string" && row.identityVersion) used.add(row.identityVersion);
+  }
+  for (const row of proposalRows) {
+    const val = (row.value as { input?: { identityVersion?: unknown } } | null)?.input?.identityVersion;
+    if (typeof val === "string" && val) used.add(val);
+  }
+  const stem = (nameSeed.trim() || "SELLER").replace(/_V\d+$/i, "");
+  for (let version = 1; version < 10_000; version += 1) {
+    const candidate = suggestSellerIdentityVersion(stem, version) || `SELLER_V${version}`;
+    if (!used.has(candidate)) return candidate;
+  }
+  return `SELLER_V${Date.now()}`;
+}
+
 export async function submitStoreSellerIdentity(storeId: string, actorUserId: string, raw: SellerIdentityProposalInput) {
-  const input = StoreSellerIdentityProposalSchema.parse(raw);
-  assertCanonicalSellerEvidenceReference(input.sourceEvidenceReference, {
-    expectedIdentityReference: input.expectedIdentityReference,
+  const parsedInput = StoreSellerIdentityProposalSchema.parse(raw);
+  assertCanonicalSellerEvidenceReference(parsedInput.sourceEvidenceReference, {
+    expectedIdentityReference: parsedInput.expectedIdentityReference,
   });
   return prisma.$transaction(async tx => {
     await lockStore(tx, storeId);
     const [store, actor] = await Promise.all([tx.store.findFirst({ where: { id: storeId, ownerUserId: actorUserId } }), tx.user.findUnique({ where: { id: actorUserId }, select: { status: true } })]);
     if (!store || actor?.status !== "ACTIVE" || !["ACTIVE", "PENDING"].includes(store.status)) throw new PlatformError("SELLER_OWNER_REQUIRED", "An active owner of this store is required.", 403);
-    const key = `${prefix(storeId)}${actorUserId}:${input.operationId}`;
+    const key = `${prefix(storeId)}${actorUserId}:${parsedInput.operationId}`;
     const prior = await tx.systemSetting.findUnique({ where: { key } });
     if (prior) {
       const saved = proposal(prior.value);
-      if (saved.storeId !== storeId || saved.makerUserId !== actorUserId || saved.requestHash !== digest(input)) throw new PlatformError("SELLER_OPERATION_CONFLICT", "This operation was used for different seller details.", 409);
+      const replayCheck: ResolvedSellerIdentityProposalInput = {
+        ...parsedInput,
+        identityVersion: parsedInput.identityVersion ?? saved.input.identityVersion,
+      };
+      if (saved.storeId !== storeId || saved.makerUserId !== actorUserId || saved.requestHash !== digest(replayCheck)) throw new PlatformError("SELLER_OPERATION_CONFLICT", "This operation was used for different seller details.", 409);
       return { ...saved, updatedAt: prior.updatedAt.toISOString(), replayed: true };
     }
-    await verifyStoreSellerEvidence(tx, storeId, actorUserId, input.sourceEvidenceReference, input.expectedIdentityReference, "SUBMIT");
-    if ((await latestIdentity(tx, storeId))?.publicReference !== (input.expectedIdentityReference ?? undefined)) throw new PlatformError("SELLER_IDENTITY_STALE", "Refresh the current seller identity before submitting.", 409);
+    await verifyStoreSellerEvidence(tx, storeId, actorUserId, parsedInput.sourceEvidenceReference, parsedInput.expectedIdentityReference, "SUBMIT");
+    if ((await latestIdentity(tx, storeId))?.publicReference !== (parsedInput.expectedIdentityReference ?? undefined)) throw new PlatformError("SELLER_IDENTITY_STALE", "Refresh the current seller identity before submitting.", 409);
+    const resolvedVersion = parsedInput.identityVersion
+      ?? await allocateSellerIdentityVersion(tx, storeId, parsedInput.tradingName || parsedInput.legalName);
+    const input: ResolvedSellerIdentityProposalInput = { ...parsedInput, identityVersion: resolvedVersion };
     if (await tx.storeSellerLegalIdentity.findFirst({ where: { storeId, identityVersion: input.identityVersion }, select: { id: true } })) throw new PlatformError("SELLER_VERSION_ALREADY_USED", "Use a new identity version; approved seller facts are preserved.", 409);
     if (await tx.systemSetting.count({ where: { key: { startsWith: prefix(storeId) }, value: { path: ["status"], equals: "PENDING_REVIEW" } } }) >= 20) throw new PlatformError("SELLER_REVIEW_LIMIT", "Resolve pending seller identity reviews before adding another.", 409);
     const record: Proposal = { schemaVersion: 1, reference: `SLP-${randomUUID().replaceAll("-", "").toUpperCase()}`, storeId, makerUserId: actorUserId, requestHash: digest(input), input, status: "PENDING_REVIEW" };

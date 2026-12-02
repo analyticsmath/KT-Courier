@@ -26,7 +26,7 @@ Every production release must execute in this exact sequence:
    - Probe liveness: `GET /api/health` -> HTTP 200 `{ status: "ok" }`.
    - Probe readiness: `GET /api/ready` -> verify DB, Redis, and configuration.
 10. **Canary / Rollout Expansion**: Route initial 5-10% traffic to canary, observe error logs, then expand to 100%.
-11. **Post-Deployment Observation**: Monitor Sentry error streams, processor lease heartbeats, and PayFast ITN logs.
+11. **Post-Deployment Observation**: Monitor Sentry error streams, processor lease heartbeats, and Paystack webhook confirmation logs.
 
 ---
 

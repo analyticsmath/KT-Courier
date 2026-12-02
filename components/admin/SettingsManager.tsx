@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Textarea } from "@/components/ui/Textarea";
 import type { SystemSettingDto } from "@/lib/dto/settings.dto";
+import { HighRiskAreasEditor } from "./HighRiskAreasEditor";
 
 interface SettingRowProps {
   setting: SystemSettingDto;
@@ -26,25 +27,10 @@ function SettingRow({ setting }: SettingRowProps) {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
 
-  async function handleSave() {
+  async function saveSettingValue(value: unknown) {
     setLoading(true);
     setError(null);
     setSuccess(false);
-
-    let value: unknown = rawValue;
-    if (setting.type === SystemSettingType.JSON) {
-      try {
-        value = JSON.parse(rawValue);
-      } catch {
-        setError("Invalid JSON.");
-        setLoading(false);
-        return;
-      }
-    } else if (setting.type === SystemSettingType.BOOLEAN) {
-      value = rawValue === "true" ? true : rawValue === "false" ? false : rawValue;
-    } else if (setting.type === SystemSettingType.NUMBER) {
-      value = rawValue;
-    }
 
     try {
       const res = await fetch(`/api/admin/settings/${encodeURIComponent(setting.key)}`, {
@@ -55,8 +41,8 @@ function SettingRow({ setting }: SettingRowProps) {
 
       const data = (await res.json()) as { error?: string };
 
-      if (data.error) {
-        setError(data.error);
+      if (!res.ok || data.error) {
+        setError(data.error ?? "Failed to update setting.");
         return;
       }
 
@@ -69,7 +55,26 @@ function SettingRow({ setting }: SettingRowProps) {
     }
   }
 
+  async function handleSave() {
+    let value: unknown = rawValue;
+    if (setting.type === SystemSettingType.JSON) {
+      try {
+        value = JSON.parse(rawValue);
+      } catch {
+        setError("Invalid JSON.");
+        return;
+      }
+    } else if (setting.type === SystemSettingType.BOOLEAN) {
+      value = rawValue === "true" ? true : rawValue === "false" ? false : rawValue;
+    } else if (setting.type === SystemSettingType.NUMBER) {
+      value = rawValue;
+    }
+
+    await saveSettingValue(value);
+  }
+
   const inputId = `setting-${setting.key}`;
+  const isHighRiskAreas = setting.key === "delivery.high_risk_areas";
 
   return (
     <div className="border border-[--kt-border] rounded-xl p-4 space-y-3">
@@ -88,7 +93,13 @@ function SettingRow({ setting }: SettingRowProps) {
         </span>
       </div>
 
-      {setting.type === SystemSettingType.BOOLEAN ? (
+      {isHighRiskAreas ? (
+        <HighRiskAreasEditor
+          initialValue={setting.value}
+          onSave={saveSettingValue}
+          loading={loading}
+        />
+      ) : setting.type === SystemSettingType.BOOLEAN ? (
         <div className="flex gap-3">
           {["true", "false"].map((v) => (
             <button
@@ -130,11 +141,13 @@ function SettingRow({ setting }: SettingRowProps) {
         <p className="text-xs text-green-600">Saved.</p>
       )}
 
-      <div className="flex justify-end">
-        <Button variant="primary" size="sm" onClick={handleSave} disabled={loading}>
-          {loading ? "Saving…" : "Save"}
-        </Button>
-      </div>
+      {!isHighRiskAreas && (
+        <div className="flex justify-end">
+          <Button variant="primary" size="sm" onClick={handleSave} disabled={loading}>
+            {loading ? "Saving…" : "Save"}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

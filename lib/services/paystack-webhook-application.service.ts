@@ -1247,6 +1247,8 @@ export interface ClaimedWebhookEvent {
   id: string;
   publicReference: string;
   provider: string;
+  environment?: string;
+  signatureVerified?: boolean;
   processingStatus: string;
   eventFingerprint: string;
   safePayloadSnapshot: Prisma.JsonValue;
@@ -1258,6 +1260,9 @@ export async function claimPaystackWebhookEventsBatch(options?: {
   batchSize?: number;
   leaseDurationMs?: number;
   merchantReferences?: readonly string[];
+  clientOverride?: PaystackClient;
+  secretKey?: string;
+  excludeUnconfiguredSandbox?: boolean;
 }): Promise<ClaimedWebhookEvent[]> {
   if (options?.merchantReferences?.length === 0) return [];
   if ((options?.merchantReferences?.length ?? 0) > 100) throw new Error("Webhook claim scope exceeds bounded batch size.");
@@ -1266,11 +1271,20 @@ export async function claimPaystackWebhookEventsBatch(options?: {
   const leaseToken = randomUUID();
   const now = new Date();
   const leaseExpiresAt = new Date(now.getTime() + leaseDurationMs);
+  const sandboxAvailableInWorker = Boolean(
+    options?.clientOverride ||
+      options?.secretKey ||
+      resolvePaystackStoredEventSecretKey("SANDBOX", true) ||
+      resolveQaAcceptanceLaneConfig().eligible,
+  );
+  const skipUnconfiguredSandbox =
+    options?.excludeUnconfiguredSandbox === true && !sandboxAvailableInWorker;
 
   return prisma.$transaction(async (tx) => {
     const rows = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
       SELECT "id" FROM "PaymentWebhookEvent"
       WHERE "provider" = 'PAYSTACK'
+        ${skipUnconfiguredSandbox ? Prisma.sql`AND "environment" <> 'SANDBOX'` : Prisma.empty}
         ${options?.merchantReferences ? Prisma.sql`AND "merchantReference" IN (${Prisma.join([...options.merchantReferences])})` : Prisma.empty}
         AND (
           "itnProcessingStatus" = 'RECEIVED'
@@ -1302,6 +1316,8 @@ export async function claimPaystackWebhookEventsBatch(options?: {
         id: true,
         publicReference: true,
         provider: true,
+        environment: true,
+        signatureVerified: true,
         processingStatus: true,
         eventFingerprint: true,
         safePayloadSnapshot: true,
@@ -1478,6 +1494,27 @@ export async function processClaimedPaystackWebhookEvent(
 
     return { outcome, eventPublicReference: event.publicReference };
   } catch (error) {
+    if (
+      error instanceof PaymentError &&
+      error.code === "PAYSTACK_NOT_CONFIGURED" &&
+      event.environment === "SANDBOX"
+    ) {
+      await prisma.paymentWebhookEvent.updateMany({
+        where: { id: event.id, leaseToken: event.leaseToken },
+        data: {
+          processingStatus: "RECEIVED",
+          attemptCount: Math.max(0, event.attemptCount - 1),
+          nextAttemptAt: new Date(Date.now() + 60_000),
+          leaseToken: null,
+          leaseExpiresAt: null,
+        },
+      });
+      return {
+        outcome: "DEFERRED_MISSING_SANDBOX_CREDENTIALS",
+        eventPublicReference: event.publicReference,
+      };
+    }
+
     const delayMs = Math.min(1000 * Math.pow(2, event.attemptCount), 3600 * 1000);
     const nextAttemptAt = new Date(Date.now() + delayMs);
     const newStatus = event.attemptCount >= 10 ? "RECONCILIATION_REQUIRED" : "RECEIVED";
@@ -1501,8 +1538,12 @@ export async function applyPaystackWebhookEventsBatch(options?: {
   leaseDurationMs?: number;
   clientOverride?: PaystackClient;
   secretKey?: string;
+  excludeUnconfiguredSandbox?: boolean;
 }) {
-  const claimed = await claimPaystackWebhookEventsBatch(options);
+  const claimed = await claimPaystackWebhookEventsBatch({
+    ...options,
+    excludeUnconfiguredSandbox: options?.excludeUnconfiguredSandbox ?? true,
+  });
   if (claimed.length === 0) {
     return {
       itemsExamined: 0,
@@ -1528,7 +1569,10 @@ export async function applyPaystackWebhookEventsBatch(options?: {
       });
       if (result.outcome === "RECONCILIATION_REQUIRED") {
         itemsReconciled += 1;
-      } else if (result.outcome === "IGNORED_UNSUPPORTED") {
+      } else if (
+        result.outcome === "IGNORED_UNSUPPORTED" ||
+        result.outcome === "DEFERRED_MISSING_SANDBOX_CREDENTIALS"
+      ) {
         itemsSkipped += 1;
       } else {
         itemsCompleted += 1;

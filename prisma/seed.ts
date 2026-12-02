@@ -13,6 +13,8 @@ import { PrismaClient, Prisma, UserRole, UserStatus } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { assertSeedExecutionAllowed } from "../lib/security/seed-safety";
 import { installSystemPermissionDefaults } from "../lib/auth/permission-bootstrap";
+import { SEEDED_DELIVERY_REGIONS } from "../lib/maps/seeded-regions";
+import { INITIAL_HIGH_RISK_AREAS } from "../lib/settings/high-risk-area-policy";
 import {
   FOUNDATION_AD_PLACEMENTS,
   FOUNDATION_PLATFORM_WALLET,
@@ -71,22 +73,21 @@ export async function seedFoundationBootstrap(prisma: PrismaClient, options: {
 
   // 3. Delivery Regions (Gauteng operating area focused)
   console.log("  [Bootstrap] Ensuring delivery operating regions...");
-  const regionDefs = [
-    { slug: "johannesburg-metro", name: "Johannesburg Metro", city: "Johannesburg", province: "Gauteng", baseFee: 45.0, active: true },
-    { slug: "pretoria-metro", name: "Pretoria Metro", city: "Pretoria", province: "Gauteng", baseFee: 45.0, active: true },
-    { slug: "sandton-rosebank", name: "Sandton and Rosebank Central", city: "Johannesburg", province: "Gauteng", baseFee: 40.0, active: true },
-    { slug: "midrand-centurion", name: "Midrand and Centurion Corridor", city: "Midrand", province: "Gauteng", baseFee: 42.0, active: true },
-    { slug: "braamfontein-cbd", name: "Braamfontein and Inner City", city: "Johannesburg", province: "Gauteng", baseFee: 35.0, active: true },
-    { slug: "fourways-north", name: "Fourways and Northern Suburbs", city: "Johannesburg", province: "Gauteng", baseFee: 45.0, active: true },
-    { slug: "cape-town-metro", name: "Cape Town Metro", city: "Cape Town", province: "Western Cape", baseFee: 50.0, active: true },
-    { slug: "durban-metro", name: "Durban Metro", city: "Durban", province: "KwaZulu-Natal", baseFee: 50.0, active: true },
-  ];
-
   const regions: Array<{ id: string; code: string; name: string }> = [];
-  for (const r of regionDefs) {
+  for (const r of SEEDED_DELIVERY_REGIONS) {
     const region = await prisma.deliveryRegion.upsert({
       where: { slug: r.slug },
-      update: { name: r.name, baseFee: new Prisma.Decimal(r.baseFee), active: r.active },
+      update: {
+        name: r.name,
+        baseFee: new Prisma.Decimal(r.baseFee),
+        active: r.active,
+        pricingEnabled: r.pricingEnabled,
+        coverageMode: r.coverageMode,
+        centerLat: new Prisma.Decimal(r.centerLat),
+        centerLng: new Prisma.Decimal(r.centerLng),
+        coverageRadiusKm: new Prisma.Decimal(r.coverageRadiusKm),
+        maxDistanceKm: new Prisma.Decimal(r.maxDistanceKm),
+      },
       create: {
         slug: r.slug,
         name: r.name,
@@ -94,6 +95,12 @@ export async function seedFoundationBootstrap(prisma: PrismaClient, options: {
         province: r.province,
         baseFee: new Prisma.Decimal(r.baseFee),
         active: r.active,
+        pricingEnabled: r.pricingEnabled,
+        coverageMode: r.coverageMode,
+        centerLat: new Prisma.Decimal(r.centerLat),
+        centerLng: new Prisma.Decimal(r.centerLng),
+        coverageRadiusKm: new Prisma.Decimal(r.coverageRadiusKm),
+        maxDistanceKm: new Prisma.Decimal(r.maxDistanceKm),
       },
     });
     regions.push({ id: region.id, code: region.slug, name: region.name });
@@ -142,6 +149,7 @@ export async function seedFoundationBootstrap(prisma: PrismaClient, options: {
     { key: "pricing.marketplace_vat.enabled", label: "Marketplace delivery VAT enabled", type: "BOOLEAN", value: false },
     { key: "pricing.marketplace_vat.rate", label: "Marketplace delivery VAT rate", type: "NUMBER", value: 0.15 },
     { key: "delivery.high_risk_region_ids", label: "High-risk delivery regions", type: "JSON", value: [] },
+    { key: "delivery.high_risk_areas", label: "High-risk delivery areas", type: "JSON", value: [...INITIAL_HIGH_RISK_AREAS] },
     { key: "dispatch.max_radius_km", label: "Max Dispatch Radius", type: "NUMBER", value: 35 },
     { key: "dispatch.auto_assign_timeout_seconds", label: "Auto Assign Timeout", type: "NUMBER", value: 45 },
   ];

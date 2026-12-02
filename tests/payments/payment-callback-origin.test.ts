@@ -22,11 +22,11 @@ describe("payment callback origin policy", () => {
     expect(() => buildPaystackCallbackUrls("http://payments.example.test", paymentReference)).toThrow();
     expect(() => buildMarketplacePaystackCallbackUrls("http://payments.example.test", paymentReference)).toThrow();
     expect(() => buildServerPaymentCallbackUrls(paymentReference)).toThrow();
-    expect(() => buildServerPaymentCallbackUrls(paymentReference, "PAYFAST")).toThrow();
+    expect(() => buildServerPaymentCallbackUrls(paymentReference, "PAYFAST" as never)).toThrow();
     expect(() => buildServerMarketplacePaymentCallbackUrls(paymentReference)).toThrow();
   });
 
-  it("allows localhost callback origins for isolated e2e runs", () => {
+  it("allows localhost callback origins for isolated e2e runs and still rejects PAYFAST", () => {
     vi.stubEnv("KT_RUNTIME_ENV", "e2e");
     vi.stubEnv("PAYMENT_APP_ORIGIN", "http://localhost:3200");
 
@@ -38,8 +38,7 @@ describe("payment callback origin policy", () => {
       .toBe("http://localhost:3200/checkout/paystack/return?payment=pay_abcdefghijklmnop");
     expect(buildServerPaymentCallbackUrls(paymentReference).returnUrl)
       .toBe("http://localhost:3200/payments/paystack/return?payment=pay_abcdefghijklmnop");
-    expect(buildServerPaymentCallbackUrls(paymentReference, "PAYFAST").returnUrl)
-      .toBe("http://localhost:3200/payments/payfast/return?payment=pay_abcdefghijklmnop");
+    expect(() => buildServerPaymentCallbackUrls(paymentReference, "PAYFAST" as never)).toThrow();
     expect(buildServerMarketplacePaymentCallbackUrls(paymentReference).returnUrl)
       .toBe("http://localhost:3200/checkout/paystack/return?payment=pay_abcdefghijklmnop");
   });

@@ -1,25 +1,33 @@
-import { resolvePayfastConfiguration } from "@/lib/payments/providers/payfast/payfast-config";
-import { PayfastRecurringPaymentAdapter } from "@/lib/subscriptions/providers/payfast-recurring-adapter";
-import { createPrismaSubscriptionContractRepository, createPrismaSubscriptionReviewRepository } from "@/lib/subscriptions/prisma-subscription.repository";
+import type { SubscriptionContractRepository } from "@/lib/subscriptions/subscription-contract.service";
+import type { SubscriptionReviewRepository } from "@/lib/subscriptions/subscription-review.service";
 import { assertSubscriptionsProductionReady, type SubscriptionLockedOperation } from "@/lib/subscriptions/production-lock";
 import { SubscriptionError } from "@/lib/subscriptions/errors";
+import type { RecurringPaymentProvider } from "@/lib/subscriptions/providers/recurring-payment-provider";
 
-/** Resolves concrete authorities before the separate Phase 22 source gate. */
-export function resolveSubscriptionProductionComposition() {
-  const payfast = resolvePayfastConfiguration();
-  if (!payfast.runtime || !payfast.state.active) throw new SubscriptionError("CONSOLIDATED_VALIDATION_NOT_APPROVED", "PayFast subscription composition is not configured for validated operation.");
-  return Object.freeze({
-    reviews: createPrismaSubscriptionReviewRepository(),
-    contracts: createPrismaSubscriptionContractRepository(),
-    recurringProvider: new PayfastRecurringPaymentAdapter(payfast.runtime),
-    phase10Authority: "payment-preparation.service / Payment" as const,
-    phase12Authority: "payfast-itn-application.service" as const,
-    phase15Authority: "refund-request.service" as const,
-    lifecycleRepositories: "prisma-subscription-lifecycle.repository" as const,
-  });
+export type SubscriptionProductionComposition = Readonly<{
+  reviews: SubscriptionReviewRepository;
+  contracts: SubscriptionContractRepository;
+  recurringProvider: RecurringPaymentProvider;
+  phase10Authority: "payment-preparation.service / Payment";
+  phase12Authority: "paystack-webhook-application.service";
+  phase15Authority: "refund-request.service";
+  lifecycleRepositories: "prisma-subscription-lifecycle.repository";
+}>;
+
+/**
+ * Resolves concrete subscription authorities behind the production validation lock.
+ * PayFast recurring payments are permanently retired; recurring billing remains locked
+ * until consolidated Paystack recurring validation is approved.
+ */
+export function resolveSubscriptionProductionComposition(): SubscriptionProductionComposition {
+  assertSubscriptionsProductionReady("PROVIDER_AUTHORIZATION");
+  throw new SubscriptionError(
+    "CONSOLIDATED_VALIDATION_NOT_APPROVED",
+    "Recurring subscription billing is permanently retired from PayFast and unavailable until consolidated Paystack validation is approved.",
+  );
 }
 
-export function resolveAndAssertSubscriptionOperation(operation: SubscriptionLockedOperation) {
+export function resolveAndAssertSubscriptionOperation(operation: SubscriptionLockedOperation): SubscriptionProductionComposition {
   const composition = resolveSubscriptionProductionComposition();
   assertSubscriptionsProductionReady(operation);
   return composition;

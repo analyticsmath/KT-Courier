@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import type { PaymentReconciliationReasonCode } from "@/lib/payments/types";
-import { reconciliationPriority, reconciliationSummary } from "@/lib/payments/providers/payfast/payfast-reconciliation-policy";
+import { reconciliationPriority, reconciliationSummary } from "@/lib/payments/reconciliation-policy";
 import { recordAdminAlertIntentInTx } from "@/lib/notifications/admin-alert-dispatch.service";
 
 export type OpenReconciliationInput = Readonly<{
@@ -64,7 +64,7 @@ export async function openPaymentReconciliationCaseWithinTransaction(
         status: wasResolved ? "OPEN" : existing.status,
         lastObservedAt: now,
         observationCount: { increment: 1 },
-        summary: reconciliationSummary(input.reason),
+        summary: reconciliationSummary(input.reason, provider),
         resolvedAt: null,
         resolutionCode: null,
       },
@@ -74,7 +74,7 @@ export async function openPaymentReconciliationCaseWithinTransaction(
       eventType: "PAYMENT_RECONCILIATION_ALERT",
       aggregateReference: updated.publicReference,
       title: `Payment reconciliation required (${input.reason})`,
-      summary: reconciliationSummary(input.reason),
+      summary: reconciliationSummary(input.reason, provider),
       adminPath: "/admin/payment-reconciliation",
       metadata: {
         provider,
@@ -95,7 +95,7 @@ export async function openPaymentReconciliationCaseWithinTransaction(
       reason: input.reason,
       status: "OPEN",
       priority: reconciliationPriority(input.reason),
-      summary: reconciliationSummary(input.reason),
+      summary: reconciliationSummary(input.reason, provider),
       safeEvidence: input.safeEvidence as Prisma.InputJsonValue | undefined,
       openedAt: now,
       lastObservedAt: now,
@@ -106,7 +106,7 @@ export async function openPaymentReconciliationCaseWithinTransaction(
     eventType: "PAYMENT_RECONCILIATION_ALERT",
     aggregateReference: created.publicReference,
     title: `Payment reconciliation opened (${input.reason})`,
-    summary: reconciliationSummary(input.reason),
+    summary: reconciliationSummary(input.reason, provider),
     adminPath: "/admin/payment-reconciliation",
     metadata: {
       provider,

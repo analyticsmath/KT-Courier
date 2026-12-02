@@ -82,23 +82,53 @@ describe("production closure configuration transactions on isolated PostgreSQL",
   it("keeps COD as a draft, denies its author, and activates only reviewed 50/50 scope against the current secure remittance version", async () => {
     const owner = await createUser(`${tag}-store`, "STORE"); await prisma.user.update({ where: { id: owner.id }, data: { emailVerifiedAt: new Date() } });
     const store = await prisma.store.create({ data: { name: tag, slug: `${tag}-store`, ownerUserId: owner.id, status: "ACTIVE" } });
-    await prisma.deliveryServiceDefinition.create({ data: { stableKey: "CLIENT_CLOSURE", versionNumber: 1, displayName: "Disposable closure service", status: "ACTIVE", effectiveFrom: new Date(Date.now() - 1000), createdByUserId: author.id } });
-    await expect(savePaymentConfiguration(author, { storeId: store.id, deliveryServiceId: "CLIENT_CLOSURE", provinces: ["Western Cape"], regionId: null, orderId: null, mode: "DEPOSIT_PLUS_COD", depositPercent: "0.5", maximumCodAmount: "10.00", active: true, expectedVersion: 0, reason: "Missing usable region for Western Cape" })).rejects.toMatchObject({ code: "PAYMENT_REGION_UNAVAILABLE" });
-    await createDeliveryRegion({ name: `${tag}-cod-gp`, slug: `${tag}-cod-gp`, province: "Gauteng", centerLat: -26.2, centerLng: 28.04, coverageRadiusKm: 40, maxDistanceKm: 80, active: true, pricingEnabled: true }, author.id);
-    const effectiveFrom = new Date(Date.now() + 60000).toISOString(); const effectiveTo = new Date(Date.now() + 120000).toISOString();
-    const saved = await savePaymentConfiguration(author, { storeId: store.id, deliveryServiceId: "CLIENT_CLOSURE", provinces: ["Gauteng"], regionId: null, orderId: null, mode: "DEPOSIT_PLUS_COD", depositPercent: "0.5", maximumCodAmount: "10.00", active: true, expectedVersion: 0, effectiveFrom, effectiveTo, reason: "Disposable COD operating draft" });
-    expect((await prisma.paymentMethodPolicy.findUniqueOrThrow({ where: { id: saved.id } })).status).toBe("INACTIVE");
-    const review = { policyId: saved.id, expectedVersion: saved.version, remittanceVerified: true as const, settlementTiming: "Disposable same-day settlement", reason: "Disposable independent COD approval" };
-    await expect(approvePaymentConfiguration(author, review)).rejects.toMatchObject({ status: 403 });
-    await expect(approvePaymentConfiguration(reviewer, review)).rejects.toMatchObject({ code: "COD_REMITTANCE_REVIEW_REQUIRED" });
-    await saveBankInstructions(author, { bankName: "Disposable test institution", accountName: "Disposable fixture", accountNumber: "0".repeat(8), branchCode: "0".repeat(6), referenceHint: "Disposable order reference", expectedVersion: 0 });
-    const approved = await approvePaymentConfiguration(reviewer, review); const row = await prisma.paymentMethodPolicy.findUniqueOrThrow({ where: { id: approved.id } });
-    expect(row.status).toBe("ACTIVE"); expect(row.createdByUserId).toBe(author.id); expect(row.policyEvidence).toMatchObject({ approvedByUserId: reviewer.id, remittanceApproved: true });
-    expect(row.effectiveFrom.toISOString()).toBe(effectiveFrom); expect(row.effectiveTo?.toISOString()).toBe(effectiveTo);
-    const context = { storeId: store.id, deliveryServiceKey: "CLIENT_CLOSURE", provinces: ["Gauteng"] };
-    await expect(resolvePaymentPolicy(context, new Date(new Date(effectiveFrom).getTime() - 1))).rejects.toMatchObject({ code: "PAYMENT_POLICY_NOT_CONFIGURED" });
-    expect((await resolvePaymentPolicy(context, new Date(effectiveFrom))).id).toBe(row.id);
-    await expect(resolvePaymentPolicy(context, new Date(effectiveTo))).rejects.toMatchObject({ code: "PAYMENT_POLICY_NOT_CONFIGURED" });
+    const closureService = await prisma.deliveryServiceDefinition.create({
+      data: {
+        stableKey: "CLIENT_CLOSURE",
+        versionNumber: 1,
+        displayName: "Disposable closure service",
+        status: "ACTIVE",
+        effectiveFrom: new Date(Date.now() - 1000),
+        createdByUserId: author.id,
+        pricingPolicy: {
+          stableKey: "CLIENT_CLOSURE",
+          displayName: "Disposable closure service",
+          active: false,
+          turnaround: "1-2 business days",
+          provinces: ["Gauteng"],
+          regionIds: [],
+          tariffs: {
+            SMALL: { baseFee: "50.00", perKmRate: "0.00", maximumWeightKg: 5, minimumCharge: null },
+            MEDIUM: { baseFee: "75.00", perKmRate: "0.00", maximumWeightKg: 15, minimumCharge: null },
+            LARGE: { baseFee: "100.00", perKmRate: "0.00", maximumWeightKg: 30, minimumCharge: null },
+          },
+          expectedVersion: 0,
+          reason: "Disposable COD scope test fixture",
+        },
+        coveragePolicy: { provinces: ["Gauteng"], regionIds: [] },
+        slaMetadata: { turnaround: "1-2 business days" },
+      },
+    });
+    try {
+      await expect(savePaymentConfiguration(author, { storeId: store.id, deliveryServiceId: "CLIENT_CLOSURE", provinces: ["Western Cape"], regionId: null, orderId: null, mode: "DEPOSIT_PLUS_COD", depositPercent: "0.5", maximumCodAmount: "10.00", active: true, expectedVersion: 0, reason: "Missing usable region for Western Cape" })).rejects.toMatchObject({ code: "PAYMENT_REGION_UNAVAILABLE" });
+      await createDeliveryRegion({ name: `${tag}-cod-gp`, slug: `${tag}-cod-gp`, province: "Gauteng", centerLat: -26.2, centerLng: 28.04, coverageRadiusKm: 40, maxDistanceKm: 80, active: true, pricingEnabled: true }, author.id);
+      const effectiveFrom = new Date(Date.now() + 60000).toISOString(); const effectiveTo = new Date(Date.now() + 120000).toISOString();
+      const saved = await savePaymentConfiguration(author, { storeId: store.id, deliveryServiceId: "CLIENT_CLOSURE", provinces: ["Gauteng"], regionId: null, orderId: null, mode: "DEPOSIT_PLUS_COD", depositPercent: "0.5", maximumCodAmount: "10.00", active: true, expectedVersion: 0, effectiveFrom, effectiveTo, reason: "Disposable COD operating draft" });
+      expect((await prisma.paymentMethodPolicy.findUniqueOrThrow({ where: { id: saved.id } })).status).toBe("INACTIVE");
+      const review = { policyId: saved.id, expectedVersion: saved.version, remittanceVerified: true as const, settlementTiming: "Disposable same-day settlement", reason: "Disposable independent COD approval" };
+      await expect(approvePaymentConfiguration(author, review)).rejects.toMatchObject({ status: 403 });
+      await expect(approvePaymentConfiguration(reviewer, review)).rejects.toMatchObject({ code: "COD_REMITTANCE_REVIEW_REQUIRED" });
+      await saveBankInstructions(author, { bankName: "Disposable test institution", accountName: "Disposable fixture", accountNumber: "0".repeat(8), branchCode: "0".repeat(6), referenceHint: "Disposable order reference", expectedVersion: 0 });
+      const approved = await approvePaymentConfiguration(reviewer, review); const row = await prisma.paymentMethodPolicy.findUniqueOrThrow({ where: { id: approved.id } });
+      expect(row.status).toBe("ACTIVE"); expect(row.createdByUserId).toBe(author.id); expect(row.policyEvidence).toMatchObject({ approvedByUserId: reviewer.id, remittanceApproved: true });
+      expect(row.effectiveFrom.toISOString()).toBe(effectiveFrom); expect(row.effectiveTo?.toISOString()).toBe(effectiveTo);
+      const context = { storeId: store.id, deliveryServiceKey: "CLIENT_CLOSURE", provinces: ["Gauteng"] };
+      await expect(resolvePaymentPolicy(context, new Date(new Date(effectiveFrom).getTime() - 1))).rejects.toMatchObject({ code: "PAYMENT_POLICY_NOT_CONFIGURED" });
+      expect((await resolvePaymentPolicy(context, new Date(effectiveFrom))).id).toBe(row.id);
+      await expect(resolvePaymentPolicy(context, new Date(effectiveTo))).rejects.toMatchObject({ code: "PAYMENT_POLICY_NOT_CONFIGURED" });
+    } finally {
+      await prisma.deliveryServiceDefinition.updateMany({ where: { id: closureService.id }, data: { status: "RETIRED" } }).catch(() => {});
+    }
   });
   it("retains current authority until a scheduled successor starts and stops at its explicit end", async () => {
     const scope = { storeId: null, deliveryServiceId: null, provinces: null, regionId: null, orderId: null, mode: "DIGITAL" as const, depositPercent: null, maximumCodAmount: null, active: true, reason: "Disposable effective-window authority" };

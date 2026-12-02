@@ -105,7 +105,6 @@ export async function assertParcelDispatchFundingInTx(
   tx: Prisma.TransactionClient,
   order: { id: string; deliveryType?: string | null },
 ): Promise<void> {
-  if (order.deliveryType !== "PARCEL_DOCUMENT") return;
   const readiness = await getCourierPaymentReadiness(order.id, tx);
   if (!readiness.dispatchEligible) {
     throw dispatchError.orderNotAssignable(

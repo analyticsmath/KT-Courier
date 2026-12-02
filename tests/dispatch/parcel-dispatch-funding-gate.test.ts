@@ -28,10 +28,13 @@ describe("parcel dispatch transaction requires real financial authority", () => 
     }
   });
 
-  it("does not impose a parcel-only guard on a non-parcel delivery", async () => {
-    await expect(assertParcelDispatchFundingInTx({} as never, {
-      id: "other-1", deliveryType: "SAME_DAY",
-    })).resolves.toBeUndefined();
-    expect(payment).not.toHaveBeenCalled();
+  it("enforces financial readiness funding gate across all delivery types (including SAME_DAY, SCHEDULED, BUSINESS)", async () => {
+    for (const deliveryType of ["SAME_DAY", "SCHEDULED", "BUSINESS", "PARCEL_DOCUMENT"] as const) {
+      payment.mockResolvedValueOnce({ dispatchEligible: false, status: "PAYMENT_REQUIRED" });
+      await expect(assertParcelDispatchFundingInTx({} as never, {
+        id: `other-${deliveryType}`, deliveryType,
+      })).rejects.toMatchObject({ code: expect.any(String) });
+    }
+    expect(payment).toHaveBeenCalledTimes(4);
   });
 });

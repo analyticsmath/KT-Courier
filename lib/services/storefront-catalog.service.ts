@@ -14,7 +14,7 @@ import type { StorefrontDocument } from "@/lib/storefront/storefront-types";
 import { publicStoreScheduleStatus } from "@/lib/storefront/storefront-editorial-policy";
 
 type CategoryRow = { categoryPublicReference: string; canonicalPath: string; name: string; description: string | null; publicImageReference: string | null; parentPublicReference: string | null; childNavigation: unknown; productCount: number; seoTitle: string | null; seoDescription: string | null; sourceUpdatedAt: Date };
-type StoreRow = { storePublicReference: string; slug: string; name: string; shortDescription: string | null; logoMediaReference: string | null; heroMediaReference: string | null; publicCategoryCodes: unknown; fulfilmentModes: unknown; serviceAreaReferences: unknown; publishedOfferCount: number; sourceUpdatedAt: Date };
+type StoreRow = { storePublicReference: string; slug: string; name: string; shortDescription: string | null; logoMediaReference: string | null; heroMediaReference: string | null; publicCategoryCodes: unknown; fulfilmentModes: unknown; serviceAreaReferences: unknown; publishedOfferCount: number; sourceUpdatedAt: Date; operatingHours?: unknown };
 function publicArray(value: unknown): string[] { return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string").slice(0, 40) : []; }
 function publicChildren(value: unknown): Array<{ reference: string; path: string; name: string }> {
   if (!Array.isArray(value)) return [];
@@ -37,9 +37,30 @@ export async function getStorefrontCategory(path: string) {
 }
 
 export async function listStorefrontStores(input: { query?: string; category?: string; fulfilment?: string; limit?: number }) {
-  const rows = await prisma.$queryRaw<StoreRow[]>(Prisma.sql`SELECT "storePublicReference", "slug", "name", "shortDescription", "logoMediaReference", "heroMediaReference", "publicCategoryCodes", "fulfilmentModes", "serviceAreaReferences", "publishedOfferCount", "sourceUpdatedAt" FROM "StorefrontStoreDocument" WHERE "publicStatus" = 'ACTIVE' AND ${activePublicStoreDocumentSql} ORDER BY "name" ASC, "slug" ASC LIMIT ${Math.max(1, Math.min(input.limit ?? 48, 100))}`);
+  const rows = await prisma.$queryRaw<StoreRow[]>(Prisma.sql`SELECT "storePublicReference", "slug", "name", "shortDescription", "logoMediaReference", "heroMediaReference", "publicCategoryCodes", "fulfilmentModes", "serviceAreaReferences", "publishedOfferCount", "sourceUpdatedAt", (SELECT store."operatingHours" FROM "Store" store WHERE store."id" = "StorefrontStoreDocument"."storeId" LIMIT 1) AS "operatingHours" FROM "StorefrontStoreDocument" WHERE "publicStatus" = 'ACTIVE' AND ${activePublicStoreDocumentSql} ORDER BY "name" ASC, "slug" ASC LIMIT ${Math.max(1, Math.min(input.limit ?? 48, 100))}`);
   const query = input.query?.toLocaleLowerCase("en-ZA").slice(0, 80);
-  return rows.filter((row) => !query || row.name.toLocaleLowerCase("en-ZA").includes(query)).filter((row) => !input.category || publicArray(row.publicCategoryCodes).includes(input.category)).filter((row) => !input.fulfilment || publicArray(row.fulfilmentModes).includes(input.fulfilment)).map((row) => ({ reference: row.storePublicReference, slug: row.slug, name: row.name, ...(row.shortDescription ? { description: row.shortDescription } : {}), ...(row.logoMediaReference ? { logoMediaReference: row.logoMediaReference } : {}), ...(row.heroMediaReference ? { heroMediaReference: row.heroMediaReference } : {}), categories: publicArray(row.publicCategoryCodes), fulfilmentModes: publicArray(row.fulfilmentModes), serviceAreaReferences: publicArray(row.serviceAreaReferences), publishedOfferCount: row.publishedOfferCount, scheduleStatus: publicStoreScheduleStatus() }));
+  return rows
+    .filter((row) => !query || row.name.toLocaleLowerCase("en-ZA").includes(query))
+    .filter((row) => !input.category || publicArray(row.publicCategoryCodes).includes(input.category))
+    .filter((row) => !input.fulfilment || publicArray(row.fulfilmentModes).includes(input.fulfilment))
+    .map((row) => {
+      const rawHours = row.operatingHours ?? null;
+      const hours = formatStoreOperatingHoursSummary(rawHours);
+      return {
+        reference: row.storePublicReference,
+        slug: row.slug,
+        name: row.name,
+        ...(row.shortDescription ? { description: row.shortDescription } : {}),
+        ...(row.logoMediaReference ? { logoMediaReference: row.logoMediaReference } : {}),
+        ...(row.heroMediaReference ? { heroMediaReference: row.heroMediaReference } : {}),
+        categories: publicArray(row.publicCategoryCodes),
+        fulfilmentModes: publicArray(row.fulfilmentModes),
+        serviceAreaReferences: publicArray(row.serviceAreaReferences),
+        publishedOfferCount: row.publishedOfferCount,
+        scheduleStatus: publicStoreScheduleStatus(rawHours),
+        ...(hours.summary ? { operatingHoursSummary: hours.summary } : {}),
+      };
+    });
 }
 
 export async function getStorefrontStoreCategories(storeSlug: string) {
@@ -63,7 +84,7 @@ export async function getStorefrontStoreCategories(storeSlug: string) {
 }
 
 export async function getStorefrontStore(slug: string) {
-  const rows = await prisma.$queryRaw<StoreRow[]>(Prisma.sql`SELECT "storePublicReference", "slug", "name", "shortDescription", "logoMediaReference", "heroMediaReference", "publicCategoryCodes", "fulfilmentModes", "serviceAreaReferences", "publishedOfferCount", "sourceUpdatedAt" FROM "StorefrontStoreDocument" WHERE "publicStatus" = 'ACTIVE' AND ${activePublicStoreDocumentSql} AND "slug" = ${slug} LIMIT 1`);
+  const rows = await prisma.$queryRaw<StoreRow[]>(Prisma.sql`SELECT "storePublicReference", "slug", "name", "shortDescription", "logoMediaReference", "heroMediaReference", "publicCategoryCodes", "fulfilmentModes", "serviceAreaReferences", "publishedOfferCount", "sourceUpdatedAt", (SELECT store."operatingHours" FROM "Store" store WHERE store."id" = "StorefrontStoreDocument"."storeId" LIMIT 1) AS "operatingHours" FROM "StorefrontStoreDocument" WHERE "publicStatus" = 'ACTIVE' AND ${activePublicStoreDocumentSql} AND "slug" = ${slug} LIMIT 1`);
   const row = rows[0];
   if (!row) return null;
   const [products, storeCategories, reviews] = await Promise.all([
@@ -75,7 +96,9 @@ export async function getStorefrontStore(slug: string) {
       _count: { rating: true },
     }),
   ]);
-  return { reference: row.storePublicReference, slug: row.slug, name: row.name, ...(row.shortDescription ? { description: row.shortDescription } : {}), ...(row.logoMediaReference ? { logoMediaReference: row.logoMediaReference } : {}), ...(row.heroMediaReference ? { heroMediaReference: row.heroMediaReference } : {}), categories: storeCategories.map((c) => c.reference), storeCategories, fulfilmentModes: publicArray(row.fulfilmentModes), serviceAreaReferences: publicArray(row.serviceAreaReferences), publishedOfferCount: row.publishedOfferCount, ratingAverage: reviews._count.rating ? Math.round((reviews._avg.rating ?? 0) * 10) / 10 : null, ratingCount: reviews._count.rating, scheduleStatus: publicStoreScheduleStatus(), products };
+  const rawHours = row.operatingHours ?? null;
+  const hours = formatStoreOperatingHoursSummary(rawHours);
+  return { reference: row.storePublicReference, slug: row.slug, name: row.name, ...(row.shortDescription ? { description: row.shortDescription } : {}), ...(row.logoMediaReference ? { logoMediaReference: row.logoMediaReference } : {}), ...(row.heroMediaReference ? { heroMediaReference: row.heroMediaReference } : {}), categories: storeCategories.map((c) => c.reference), storeCategories, fulfilmentModes: publicArray(row.fulfilmentModes), serviceAreaReferences: publicArray(row.serviceAreaReferences), publishedOfferCount: row.publishedOfferCount, ratingAverage: reviews._count.rating ? Math.round((reviews._avg.rating ?? 0) * 10) / 10 : null, ratingCount: reviews._count.rating, scheduleStatus: publicStoreScheduleStatus(rawHours), ...(hours.summary ? { operatingHoursSummary: hours.summary } : {}), products };
 }
 
 export type StorefrontModifierOptionDTO = {

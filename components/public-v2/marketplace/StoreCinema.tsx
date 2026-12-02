@@ -153,7 +153,7 @@ export function StoreCinema({ stores, mode, query = "" }: {
         {marketplaceStoreHref(activeStore.slug) && <Link className={styles.focusLink} href={marketplaceStoreHref(activeStore.slug)!} aria-label={`Visit ${activeStore.name}`}>
           <span className={styles.focusInfo}>
             {activeStore.logoMediaReference && <span className={styles.focusLogo}><Image alt="" fill sizes="40px" src={`/api/catalog/media/${activeStore.logoMediaReference}`} /></span>}
-            <span className={styles.focusDetails}><strong>{activeStore.publishedOfferCount} published products</strong>{activeStore.description && <small>{activeStore.description}</small>}</span>
+            <span className={styles.focusDetails}><strong>{activeStore.publishedOfferCount} published products</strong>{activeStore.operatingHoursSummary && <small>{activeStore.operatingHoursSummary}</small>}{activeStore.description && <small>{activeStore.description}</small>}</span>
             <span className={styles.visit}>Visit store →</span>
           </span>
         </Link>}
@@ -164,7 +164,7 @@ export function StoreCinema({ stores, mode, query = "" }: {
           return <article className={`${styles.nativeCard} ${index === active ? styles.nativeCardActive : ""}`} key={store.reference}>
             {href && <Link href={href} aria-label={`Visit ${store.name}`}>
               <Image alt="" fill preload={index < 2 && native} sizes="(max-width: 767px) 86vw, 420px" src={storeImage(store)} />
-              <span className={styles.nativeInfo}><strong>{store.publishedOfferCount} published products</strong>{store.description && <small>{store.description}</small>}<span>Visit store →</span></span>
+              <span className={styles.nativeInfo}><strong>{store.publishedOfferCount} published products</strong>{store.operatingHoursSummary && <small>{store.operatingHoursSummary}</small>}{store.description && <small>{store.description}</small>}<span>Visit store →</span></span>
             </Link>}
           </article>;
         })}

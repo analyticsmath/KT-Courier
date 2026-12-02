@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import type { DeliveryConfiguration } from "@/lib/client-platform/contracts";
+import type { AppliedCommercialSurcharge } from "@/lib/commercial/configuration.service";
 import { calculateDeliveryPrice } from "@/lib/pricing/calculator";
 import type { PricingRegionContext, PricingTaxConfig } from "@/lib/pricing/types";
 import type { TrustedParcelClassification } from "./parcel-classification";
@@ -16,6 +17,7 @@ export function calculateMarketplaceCourierTariff(input: {
   tax: PricingTaxConfig;
   /** Active, admin-approved rate for the store identified by trusted checkout data. */
   negotiatedRate?: { baseFee: Prisma.Decimal; perKmRate: Prisma.Decimal; minimumCharge: Prisma.Decimal | null } | null;
+  configuredSurcharges?: readonly AppliedCommercialSurcharge[];
 }) {
   const { service, parcel } = input;
   if (!service.active || parcel.status !== "CLASSIFIED" || !parcel.sizeClass || !Number.isFinite(parcel.weightKg) || Number(parcel.weightKg) <= 0) {
@@ -32,7 +34,11 @@ export function calculateMarketplaceCourierTariff(input: {
   };
   const calculation = calculateDeliveryPrice({
     input: { deliveryType: "PARCEL_DOCUMENT", distanceMeters: input.distanceMeters, durationSeconds: input.durationSeconds, vehicleClass: null, actualWeightKg: d(parcel.weightKg!), lengthCm: null, widthCm: null, heightCm: null },
-    rule, regionContext: input.regionContext, taxConfig: input.tax, calculationVersion: MARKETPLACE_COURIER_CALCULATION_VERSION,
+    rule,
+    regionContext: input.regionContext,
+    taxConfig: input.tax,
+    calculationVersion: MARKETPLACE_COURIER_CALCULATION_VERSION,
+    configuredSurcharges: input.configuredSurcharges,
   });
   return { calculation, rule };
 }

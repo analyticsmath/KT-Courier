@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { CanonicalKtLogo } from "../brand/CanonicalKtLogo";
+import { accountLabelForRoute, usePublicAccountRoute } from "../navigation/use-public-account-route";
 import { EditorialMotion } from "./EditorialMotion";
 import styles from "./marketing-footer.module.css";
 
@@ -30,12 +31,13 @@ const groups = [
       ["Join the network", "/join"],
       ["For your business", "/services/business"],
       ["Careers", "/careers"],
-      ["Your account", "/login"],
+      ["Your account", "__ACCOUNT__"],
     ],
   },
 ];
 export function MarketingFooter() {
   const pathname = usePathname();
+  const accountHref = usePublicAccountRoute();
   const hasMobilePurchaseDock = pathname?.startsWith("/shop/products/") ?? false;
   return (
     <footer className={styles.footer} data-mobile-purchase-dock={hasMobilePurchaseDock ? "true" : undefined}>
@@ -61,11 +63,18 @@ export function MarketingFooter() {
           {groups.map((group) => (
             <nav key={group.title} aria-label={group.title}>
               <h3>{group.title}</h3>
-              {group.links.map(([label, href]) => (
-                <Link key={href} href={href}>
-                  {label}
-                </Link>
-              ))}
+              {group.links.map(([label, href]) => {
+                const resolvedHref = href === "__ACCOUNT__" ? accountHref : href;
+                const resolvedLabel =
+                  href === "__ACCOUNT__" && accountHref !== "/login"
+                    ? accountLabelForRoute(accountHref)
+                    : label;
+                return (
+                  <Link key={href} href={resolvedHref}>
+                    {resolvedLabel}
+                  </Link>
+                );
+              })}
             </nav>
           ))}
         </div>

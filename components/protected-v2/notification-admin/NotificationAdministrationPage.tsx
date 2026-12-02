@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { NotificationCentre } from "@/components/notifications/NotificationCentre";
 import { EditorialTable } from "@/components/protected-v2/data/EditorialTable";
 import { ProtectedState } from "@/components/protected-v2/feedback/ProtectedState";
 import { ProtectedStatus } from "@/components/protected-v2/feedback/ProtectedStatus";
@@ -58,7 +59,7 @@ export async function NotificationAdministrationPage({ kind, reference }: { kind
   </ProtectedPageFrame>;
 }
 
-export async function NotificationAdministrationOverview() {
+export async function NotificationAdministrationOverview({ adminUserId }: { adminUserId?: string } = {}) {
   const db = prisma as unknown as Record<string, { count: (args?: unknown) => Promise<number> }>;
   const entries = await Promise.all([
     ["Categories", "notificationCategory", "/admin/notifications/categories"],
@@ -72,8 +73,14 @@ export async function NotificationAdministrationOverview() {
   return <ProtectedPageFrame>
     <ProtectedPageHeader eyebrow="Notification administration" title="Notification operations" description="Canonical configuration, delivery, and reconciliation records. Counts are source-backed, not delivery analytics." />
     {lockNotice()}
+    {adminUserId ? (
+      <OperationalPanel title="Admin & SuperAdmin alert inbox" description="Real-time system alerts for parcel events, payments, expiries, COD, and reconciliations.">
+        <NotificationCentre userId={adminUserId} title="Your system alert inbox" />
+      </OperationalPanel>
+    ) : null}
     <OperationalPanel title="Operational records" description="Open a record group to review its permission-scoped projection.">
       <div className="mb-4 flex flex-wrap gap-4">
+        <Link className="eo-inline-action" href="/admin/notifications/inbox">Open full alert inbox</Link>
         <Link className="eo-inline-action" href="/admin/notifications/alerts">Manage Admin &amp; SuperAdmin alerts &amp; recipients</Link>
         <Link className="eo-inline-action" href="/admin/notifications/customer-orders">Review customer courier order updates</Link>
       </div>

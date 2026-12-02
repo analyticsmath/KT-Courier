@@ -61,7 +61,15 @@ export function suggestSellerIdentityVersion(rawName: string, versionNumber = 1)
 export const StoreSellerIdentityProposalSchema = z.object({
   operationId: text(8, 100).regex(/^[A-Za-z0-9:_-]+$/),
   expectedIdentityReference: text(1, 160).nullable(),
-  identityVersion: text(1, 80).regex(/^[A-Za-z0-9][A-Za-z0-9_.-]*$/, "Use letters and numbers, underscores, periods or hyphens, without spaces. Example: PAMMY_BAKES_V1."),
+  identityVersion: z
+    .union([
+      z.string().regex(/^\s*$/).transform(() => undefined),
+      text(1, 80).regex(
+        /^[A-Za-z0-9][A-Za-z0-9_.-]*$/,
+        "Use letters and numbers, underscores, periods or hyphens, without spaces. Example: PAMMY_BAKES_V1.",
+      ),
+    ])
+    .optional(),
   legalName: text(2, 240), tradingName: optionalText, registrationReference: optionalText,
   vatRegistrationStatus: z.enum(["REGISTERED", "NOT_REGISTERED"]), vatNumber: optionalText,
   countryCode: z.literal("ZA"), termsReference: optionalText,
@@ -79,5 +87,8 @@ export const StoreSellerIdentityReviewSchema = z.object({
   action: z.enum(["APPROVE", "REJECT"]), reason: text(8, 240),
   evidenceReference: text(8, 240), confirmIndependentReview: z.literal(true),
 }).strict();
-export type SellerIdentityProposalInput = z.infer<typeof StoreSellerIdentityProposalSchema>;
+export type SellerIdentityProposalInput = z.input<typeof StoreSellerIdentityProposalSchema>;
+export type ResolvedSellerIdentityProposalInput = Omit<z.infer<typeof StoreSellerIdentityProposalSchema>, "identityVersion"> & {
+  identityVersion: string;
+};
 export type SellerIdentityReviewInput = z.infer<typeof StoreSellerIdentityReviewSchema>;

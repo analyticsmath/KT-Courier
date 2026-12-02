@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { resolveNotificationProductionComposition } from "./composition-root";
+import { isSafeInternalRoute } from "./contracts";
 import type { NotificationProvider, ProviderSendResult } from "./providers";
 import {
   ADMIN_ALERT_EVENT_TYPES,
@@ -14,7 +15,7 @@ import {
   type AdminAlertRecipientConfig,
   type AdminAlertRoleScope,
 } from "@/lib/settings/admin-alert-recipient-policy";
-import { EmailTemplateType } from "@/types/db";
+import { EmailTemplateType, UserRole } from "@/types/db";
 
 const SAFE_META_FORBIDDEN_KEY =
   /email|phone|password|secret|token|auth|card|pin|otp|address|ip/i;
@@ -213,8 +214,54 @@ function resolveProductionEmailProvider(): NotificationProvider | null {
   }
 }
 
+async function materializeAdminInboxAlertsInTx(
+  db: Partial<Pick<Prisma.TransactionClient, "user" | "notificationInboxItem">>,
+  input: {
+    operationId: string;
+    title: string;
+    summary: string;
+    adminPath: string;
+  },
+): Promise<void> {
+  const userDelegate = db?.user;
+  const inboxDelegate = db?.notificationInboxItem;
+  if (typeof userDelegate?.findMany !== "function" || typeof inboxDelegate?.upsert !== "function") {
+    return;
+  }
+  const admins = await userDelegate.findMany({
+    where: {
+      status: "ACTIVE",
+      role: { in: [UserRole.ADMIN, UserRole.SUPER_ADMIN] },
+    },
+    select: { id: true, role: true },
+    take: 100,
+  });
+  if (!admins.length) return;
+  const actionRoute = isSafeInternalRoute(input.adminPath) ? input.adminPath : "/admin/notifications/alerts";
+  const safeTitle = sanitizeSafeText(input.title, 140);
+  const safeBody = sanitizeSafeText(input.summary, 240);
+
+  for (const admin of admins) {
+    const messageId = `admin-inbox:${input.operationId}:${admin.id}`;
+    const publicReference = `ninbox_${createHash("sha256").update(messageId).digest("hex").slice(0, 24)}`;
+    await inboxDelegate.upsert({
+      where: { messageId },
+      update: {},
+      create: {
+        publicReference,
+        messageId,
+        ownerUserId: admin.id,
+        title: safeTitle,
+        body: safeBody,
+        actionRoute,
+        state: "UNREAD",
+      },
+    });
+  }
+}
+
 export async function recordAdminAlertIntentInTx(
-  db: Partial<Pick<Prisma.TransactionClient, "notificationEventIntent">>,
+  db: Partial<Pick<Prisma.TransactionClient, "notificationEventIntent" | "user" | "notificationInboxItem">>,
   input: AdminAlertEventInput,
 ) {
   const intentDelegate = db?.notificationEventIntent;
@@ -226,7 +273,9 @@ export async function recordAdminAlertIntentInTx(
     input.eventType,
     input.aggregateReference,
   );
-  return intentDelegate.upsert({
+  const title = sanitizeSafeText(input.title, 140);
+  const summary = sanitizeSafeText(input.summary, 240);
+  const intent = await intentDelegate.upsert({
     where: { operationId },
     update: {},
     create: {
@@ -239,13 +288,20 @@ export async function recordAdminAlertIntentInTx(
         eventType: input.eventType,
         aggregateReference: sanitizeSafeText(input.aggregateReference, 120),
         adminPath,
-        title: sanitizeSafeText(input.title, 140),
-        summary: sanitizeSafeText(input.summary, 240),
+        title,
+        summary,
         metadata: sanitizeAdminMetadata(input.metadata ?? input.details),
         dispatchedAt: null,
       } satisfies Prisma.InputJsonValue,
     },
   });
+  await materializeAdminInboxAlertsInTx(db, {
+    operationId,
+    title,
+    summary,
+    adminPath,
+  });
+  return intent;
 }
 
 async function loadConfiguredActiveRecipients(

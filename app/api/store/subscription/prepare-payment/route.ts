@@ -61,7 +61,7 @@ export async function POST(request: NextRequest) {
           request.url,
         ).toString(),
         notificationUrl: new URL(
-          "/api/payments/payfast/itn",
+          "/api/payments/paystack/webhook",
           request.url,
         ).toString(),
         operationId: requiredSubscriptionString(body, "operationId", 160),

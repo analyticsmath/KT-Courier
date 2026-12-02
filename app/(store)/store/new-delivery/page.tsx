@@ -9,7 +9,7 @@ import { type DefaultPickupAddress } from "@/components/forms/DeliveryRequestFor
 import { getCurrentUser } from "@/lib/auth/current-user";
 import { getRepeatDeliveryPrefill } from "@/lib/services/orders.service";
 import { getStorePickupAddress } from "@/lib/services/store-addresses.service";
-import { completeStorePickupAddress } from "@/lib/marketplace-checkout/store-pickup-selection";
+import { completeStorePickupAddress, resolveStorePickupSuburb } from "@/lib/marketplace-checkout/store-pickup-selection";
 import { membershipAllows } from "@/lib/client-platform/store-permissions";
 
 export const metadata: Metadata = { title: "New store delivery" };
@@ -39,7 +39,7 @@ export default async function StoreNewDeliveryPage({
       contactPhone: address.contactPhone ?? undefined,
       line1: address.line1,
       line2: address.line2,
-      suburb: address.suburb ?? address.line2 ?? undefined,
+      suburb: resolveStorePickupSuburb(address) ?? undefined,
       city: address.city ?? undefined,
       province: address.province,
       postalCode: address.postalCode,

@@ -118,3 +118,53 @@ export function customerCheckoutAddressPrefill(
     mapped,
   };
 }
+
+function normalizeAddressPart(value: string | null | undefined): string {
+  return (value ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+export function checkoutSavedAddressEvidence(input: Readonly<{
+  mappedAddress: {
+    placeId?: string | null;
+    latitude?: number | null;
+    longitude?: number | null;
+  } | null;
+  selectedSavedAddress: CustomerCheckoutSavedAddress | null | undefined;
+  entered: Readonly<{
+    line1: string;
+    city: string;
+    province: string;
+  }>;
+}>): {
+  placeId?: string;
+  savedAddressId?: string;
+  latitude?: number;
+  longitude?: number;
+} {
+  const { mappedAddress, selectedSavedAddress, entered } = input;
+  if (!mappedAddress || mappedAddress.latitude == null || mappedAddress.longitude == null) {
+    return {};
+  }
+  if (mappedAddress.placeId) {
+    return {
+      placeId: mappedAddress.placeId,
+      latitude: mappedAddress.latitude,
+      longitude: mappedAddress.longitude,
+    };
+  }
+  if (!selectedSavedAddress) {
+    return {};
+  }
+  const unchangedSavedAddress =
+    normalizeAddressPart(selectedSavedAddress.line1) === normalizeAddressPart(entered.line1) &&
+    normalizeAddressPart(selectedSavedAddress.city) === normalizeAddressPart(entered.city) &&
+    normalizeAddressPart(selectedSavedAddress.province) === normalizeAddressPart(entered.province);
+  if (!unchangedSavedAddress) {
+    return {};
+  }
+  return {
+    savedAddressId: selectedSavedAddress.id,
+    latitude: mappedAddress.latitude,
+    longitude: mappedAddress.longitude,
+  };
+}

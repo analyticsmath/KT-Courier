@@ -637,7 +637,7 @@ describe("Phase B PG Commerce Closure — F05, CR-062, CR-096..128", () => {
             authoritativePayable: "350.00",
             cashObligation: "350.00",
             cashCollected: "0.00",
-            status: "PENDING",
+            status: "READY_FOR_COLLECTION",
           },
           {
             publicReference: `COD-${tag}-2`,
@@ -646,7 +646,7 @@ describe("Phase B PG Commerce Closure — F05, CR-062, CR-096..128", () => {
             authoritativePayable: "200.00",
             cashObligation: "200.00",
             cashCollected: "0.00",
-            status: "PENDING",
+            status: "READY_FOR_COLLECTION",
           },
         ],
       });

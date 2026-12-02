@@ -30,6 +30,11 @@ function addOrigin(origins: string[], value: string | undefined): void {
     const parsed = new URL(value.startsWith("http") ? value : `https://${value}`);
     const origin = parsed.origin;
     if (!origins.includes(origin)) origins.push(origin);
+    if (parsed.protocol === "https:" && parsed.hostname === "ktcouriers.com") {
+      if (!origins.includes("https://www.ktcouriers.com")) origins.push("https://www.ktcouriers.com");
+    } else if (parsed.protocol === "https:" && parsed.hostname === "www.ktcouriers.com") {
+      if (!origins.includes("https://ktcouriers.com")) origins.push("https://ktcouriers.com");
+    }
   } catch {
     // Malformed origin config is ignored here; config diagnostics live elsewhere.
   }
@@ -56,6 +61,7 @@ function getAllowedOrigins(request?: Request): string[] {
 
   addOrigin(origins, process.env.NEXT_PUBLIC_APP_URL);
   addOrigin(origins, process.env.APP_URL);
+  addOrigin(origins, process.env.PAYMENT_APP_ORIGIN);
   addOrigin(origins, process.env.VERCEL_URL);
   addOrigin(origins, process.env.CORS_ALLOW_ORIGIN);
 

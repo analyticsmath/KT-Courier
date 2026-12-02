@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/Button";
 import { ParcelPaymentChoice, type ParcelPaymentMethod, type ParcelCodAvailability, type ParcelCardAvailability } from "@/components/forms/ParcelPaymentChoice";
 import { parcelBookingDestination, parcelBookingStepHref } from "@/lib/client-platform/parcel-booking-navigation";
 import { ParcelBookedNextStep } from "@/components/forms/ParcelBookedNextStep";
+import { resolveStorePickupSuburb } from "@/lib/marketplace-checkout/store-pickup-selection";
 import {
   PROVINCES,
   type DeliveryConfiguration,
@@ -186,7 +187,7 @@ export function PublicDeliveryQuoteForm({
         ? String(source[field] ?? "")
         : String(f.get(`${p}-${field}`) ?? "");
     const suburb = business && p === "pickup"
-      ? String(source.suburb ?? source.line2 ?? "").trim()
+      ? (resolveStorePickupSuburb(source) ?? "")
       : String(f.get(`${p}-suburb`) ?? selected.suburb ?? "").trim();
     return {
       line1: read("line1"),
@@ -251,7 +252,7 @@ export function PublicDeliveryQuoteForm({
           <legend className="mb-4 font-semibold">{title}</legend>
           <div className="rounded-xl border border-[var(--kt-border-strong)] bg-white p-4 text-sm">
             <p className="font-semibold">Saved, mapped store collection address</p>
-            <p className="mt-2">{[value.line1, value.suburb ?? value.line2, value.city, value.province, value.postalCode].filter(Boolean).join(", ")}</p>
+            <p className="mt-2">{[value.line1, resolveStorePickupSuburb(value), value.city, value.province, value.postalCode].filter(Boolean).join(", ")}</p>
             <p className="mt-2">For security, this address is fixed for the quotation. Update your store profile to change the collection location. A location change may require checkout recertification.</p>
             <Link href="/store/profile#pickup-address" className="mt-2 inline-block font-semibold underline">Manage store pickup</Link>
           </div>

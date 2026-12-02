@@ -54,7 +54,11 @@ describe("R22 protected cross-role QA contracts", () => {
       return file === "app/(account)/account/withdrawals/[publicReference]/page.tsx"
         && /^import \{ notFound \} from "next\/navigation";\s*export default function WithdrawalDetailPage\(\) \{ notFound\(\); \}\s*$/.test(body);
     })).toBe(true);
-    expect(paymentPages.every((file) => source(file).includes("@/components/protected-v2"))).toBe(true);
+    expect(paymentPages.every((file) => {
+      const body = source(file);
+      return body.includes("@/components/protected-v2")
+        || (file.startsWith("app/(payments)/payments/payfast/") && /\bnotFound\(\)/.test(body));
+    })).toBe(true);
     const remediatedPages = [
       "app/(admin)/admin/delivery-exceptions/page.tsx",
       "app/(admin)/admin/pickup-exceptions/page.tsx",

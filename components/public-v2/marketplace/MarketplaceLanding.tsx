@@ -14,6 +14,8 @@ export type MarketplaceCategory = {
 export type MarketplaceStore = {
   reference: string; slug: string; name: string; description?: string;
   logoMediaReference?: string; heroMediaReference?: string; publishedOfferCount: number;
+  scheduleStatus?: "TRADING_HOURS_CONFIGURED" | "HOURS_UNAVAILABLE";
+  operatingHoursSummary?: string | null;
 };
 export type MarketplaceCollection = {
   reference: string; slug: string; name: string; description?: string;
