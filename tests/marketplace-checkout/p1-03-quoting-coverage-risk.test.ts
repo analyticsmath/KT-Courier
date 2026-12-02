@@ -101,9 +101,20 @@ describe("P1-03 parcel/marketplace surcharge parity, Jhb/Pta seed coverage, and 
       Number(pta!.coverageRadiusKm),
     );
     expect(regionRouteLimitKm(pta!)!).toBeGreaterThanOrEqual(75);
+    // Primary Jhb and Pta metros have displayOrder 1 and separated core radii so Pretoria never resolves to Johannesburg Metro
+    expect(jhb!.displayOrder).toBe(1);
+    expect(pta!.displayOrder).toBe(1);
+    expect(haversineKm(Number(jhb!.centerLat), Number(jhb!.centerLng), ptaLat, ptaLng)).toBeGreaterThan(
+      Number(jhb!.coverageRadiusKm),
+    );
+    const subZones = seededRegionsMod.SEEDED_DELIVERY_REGIONS.filter(
+      (r) => !["johannesburg-metro", "pretoria-metro", "cape-town-metro", "durban-metro"].includes(r.slug),
+    );
+    expect(subZones.every((r) => r.displayOrder >= 10)).toBe(true);
 
     const seedSource = readRepoFile("prisma/seed.ts");
     expect(seedSource).toContain("SEEDED_DELIVERY_REGIONS");
+    expect(seedSource).toContain("displayOrder");
     expect(seedSource).toContain("coverageRadiusKm");
     expect(seedSource).toContain("pricingEnabled");
   });

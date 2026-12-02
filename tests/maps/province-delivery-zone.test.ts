@@ -40,4 +40,16 @@ describe("province-wide operational coverage", () => {
     mocks.regions.mockResolvedValue([{ ...province, id: "radius-road-cap", coverageMode: "RADIUS", centerLat: -26, centerLng: 28, coverageRadiusKm: 5, maxDistanceKm: 50 }]);
     expect((await checkDeliveryZone(-25.8, 28)).matched).toBe(false);
   });
+  it("resolves overlapping RADIUS regions deterministically by displayOrder then nearest center", async () => {
+    mocks.regions.mockResolvedValue([
+      { ...province, id: "braam", name: "Braamfontein", displayOrder: 0, coverageMode: "RADIUS", centerLat: -26.1929, centerLng: 28.0305, coverageRadiusKm: 15, maxDistanceKm: 80 },
+      { ...province, id: "jhb", name: "Johannesburg Metro", displayOrder: 0, coverageMode: "RADIUS", centerLat: -26.2041, centerLng: 28.0473, coverageRadiusKm: 35, maxDistanceKm: 120 },
+    ]);
+    expect((await checkDeliveryZone(-26.2041, 28.0473)).regionId).toBe("jhb");
+    mocks.regions.mockResolvedValue([
+      { ...province, id: "braam", name: "Braamfontein", displayOrder: 12, coverageMode: "RADIUS", centerLat: -26.1929, centerLng: 28.0305, coverageRadiusKm: 15, maxDistanceKm: 80 },
+      { ...province, id: "jhb", name: "Johannesburg Metro", displayOrder: 1, coverageMode: "RADIUS", centerLat: -26.2041, centerLng: 28.0473, coverageRadiusKm: 35, maxDistanceKm: 120 },
+    ]);
+    expect((await checkDeliveryZone(-26.1929, 28.0342)).regionId).toBe("jhb");
+  });
 });

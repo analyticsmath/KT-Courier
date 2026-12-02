@@ -79,6 +79,7 @@ export async function seedFoundationBootstrap(prisma: PrismaClient, options: {
       where: { slug: r.slug },
       update: {
         name: r.name,
+        displayOrder: r.displayOrder,
         baseFee: new Prisma.Decimal(r.baseFee),
         active: r.active,
         pricingEnabled: r.pricingEnabled,
@@ -93,6 +94,7 @@ export async function seedFoundationBootstrap(prisma: PrismaClient, options: {
         name: r.name,
         city: r.city,
         province: r.province,
+        displayOrder: r.displayOrder,
         baseFee: new Prisma.Decimal(r.baseFee),
         active: r.active,
         pricingEnabled: r.pricingEnabled,

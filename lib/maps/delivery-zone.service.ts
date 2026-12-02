@@ -41,13 +41,14 @@ export async function checkDeliveryZone(
         id: true,
         name: true,
         province: true,
+        displayOrder: true,
         coverageMode: true,
         centerLat: true,
         centerLng: true,
         coverageRadiusKm: true,
         maxDistanceKm: true,
       },
-      orderBy: { displayOrder: "asc" },
+      orderBy: [{ displayOrder: "asc" }, { id: "asc" }],
     });
   } catch {
     // Unknown coverage is not serviceability; quote callers must reject it.
@@ -72,6 +73,13 @@ export async function checkDeliveryZone(
     };
   }
 
+  const matchingRadiusCandidates: Array<{
+    id: string;
+    name: string;
+    displayOrder: number;
+    distKm: number;
+  }> = [];
+
   for (const region of regions) {
     if (regionBoundaryIssues(region).length) continue;
     if (region.coverageMode === "PROVINCE") continue;
@@ -85,22 +93,39 @@ export async function checkDeliveryZone(
     const radiusKm = Number(region.coverageRadiusKm);
 
     if (distKm <= radiusKm) {
-      // Radius defines the geographic pickup/dropoff boundary. maxDistanceKm
-      // limits the VERIFIED pickup-to-dropoff ROAD route, not the distance
-      // between this single address and the region centre. Both quote paths
-      // independently enforce regionRouteLimitKm after provider routing.
-      const withinMaxDistance = true;
-
-      const match: DeliveryZoneCheckResult = {
-        matched: true,
-        regionId: region.id,
-        regionName: region.name,
-        withinMaxDistance,
-        warningMessage: null,
-        calculationType: "geometric_haversine",
-      };
-      return match;
+      const rawOrder = (region as { displayOrder?: unknown }).displayOrder;
+      matchingRadiusCandidates.push({
+        id: region.id,
+        name: region.name,
+        displayOrder: typeof rawOrder === "number" && Number.isFinite(rawOrder) ? rawOrder : 0,
+        distKm,
+      });
     }
+  }
+
+  if (matchingRadiusCandidates.length > 0) {
+    matchingRadiusCandidates.sort((a, b) => {
+      if (a.displayOrder !== b.displayOrder) {
+        return a.displayOrder - b.displayOrder;
+      }
+      if (a.distKm !== b.distKm) {
+        return a.distKm - b.distKm;
+      }
+      return a.id.localeCompare(b.id);
+    });
+    const best = matchingRadiusCandidates[0]!;
+    // Radius defines the geographic pickup/dropoff boundary. maxDistanceKm
+    // limits the VERIFIED pickup-to-dropoff ROAD route, not the distance
+    // between this single address and the region centre. Both quote paths
+    // independently enforce regionRouteLimitKm after provider routing.
+    return {
+      matched: true,
+      regionId: best.id,
+      regionName: best.name,
+      withinMaxDistance: true,
+      warningMessage: null,
+      calculationType: "geometric_haversine",
+    };
   }
 
   const provinceRegions = regions.filter(region => region.coverageMode === "PROVINCE" && regionBoundaryIssues(region).length === 0);
