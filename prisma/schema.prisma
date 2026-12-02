@@ -403,6 +403,7 @@ model UserPermission {
 model DriverProfile {
   driverReviews                DriverReview[]
   cashDeposits                DriverCashDeposit[]
+  cashRemittanceBatches       DriverCashRemittanceBatch[]
   cashLimitAmount             Decimal                     @default(1000.00) @db.Decimal(18, 2)
   cashLimitRevision           Int                         @default(0)
   // Contract classification is informational until a separate, approved
@@ -753,6 +754,7 @@ model Address {
 model Order {
   platformConversations        PlatformConversation[]
   driverCashDeposits           DriverCashDeposit[]
+  cashRemittanceAllocations    DriverCashRemittanceAllocation[]
   deliveryReview               DeliveryReview?
   driverReview                 DriverReview?
   id                           String                               @id @default(cuid())
@@ -894,6 +896,7 @@ model CashOnDelivery {
   order                   Order                          @relation(fields: [orderId], references: [id], onDelete: Restrict)
   events                  CashOnDeliveryEvent[]
   reconciliations         CashOnDeliveryReconciliation[]
+  remittanceAllocations   DriverCashRemittanceAllocation[]
 
   isQaAcceptance Boolean @default(false)
 
@@ -1388,6 +1391,7 @@ model PrivateMediaObject {
   createdAt                        DateTime                          @default(now())
   updatedAt                        DateTime                          @updatedAt
   cashDepositProof                 DriverCashDeposit?                @relation("DriverCashDepositProof")
+  cashRemittanceBatchProof         DriverCashRemittanceBatch?        @relation("DriverCashRemittanceBatchProof")
   driverDocument                   DriverDocument?                   @relation("DriverDocumentPrivateMedia")
   vehicleDocument                  VehicleDocument?                  @relation("VehicleDocumentPrivateMedia")
   vehicleMedia                     VehicleMedia?                     @relation("VehicleMediaPrivateMedia")
@@ -14785,6 +14789,47 @@ model DriverCashDeposit {
 
   @@index([driverProfileId, status, createdAt])
   @@index([orderId, status])
+}
+
+model DriverCashRemittanceBatch {
+  id                   String                         @id @default(cuid())
+  driverProfileId      String
+  totalAmount          Decimal                        @db.Decimal(18, 2)
+  remittanceMethod     String                         @default("BANK_DEPOSIT")
+  bankReference        String
+  depositDate          String
+  privateMediaObjectId String?                        @unique
+  privateMediaObject   PrivateMediaObject?            @relation("DriverCashRemittanceBatchProof", fields: [privateMediaObjectId], references: [id], onDelete: Restrict)
+  operationId          String                         @unique
+  requestHash          String
+  status               String                         @default("PENDING")
+  reviewedByUserId     String?
+  reviewedAt           DateTime?
+  reviewNote           String?
+  createdAt            DateTime                       @default(now())
+  driver               DriverProfile                  @relation(fields: [driverProfileId], references: [id], onDelete: Restrict)
+  allocations          DriverCashRemittanceAllocation[]
+
+  @@index([driverProfileId, status, createdAt])
+}
+
+model DriverCashRemittanceAllocation {
+  id                        String                    @id @default(cuid())
+  batchId                   String
+  orderId                   String
+  cashOnDeliveryId          String
+  amount                    Decimal                   @db.Decimal(18, 2)
+  status                    String                    @default("PENDING")
+  reconciliationOperationId String                    @unique
+  journalId                 String?                   @unique
+  createdAt                 DateTime                  @default(now())
+  batch                     DriverCashRemittanceBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  order                     Order                     @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  cashOnDelivery            CashOnDelivery            @relation(fields: [cashOnDeliveryId], references: [id], onDelete: Restrict)
+
+  @@unique([batchId, orderId])
+  @@index([orderId, status])
+  @@index([cashOnDeliveryId, status])
 }
 
 model BusinessSupportAccess {

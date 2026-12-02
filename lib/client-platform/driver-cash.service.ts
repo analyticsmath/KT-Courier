@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/db/prisma";
@@ -257,7 +258,24 @@ export async function driverCashSummary(
         select: { orderId: true },
       })
     : [];
+  const activeBatchAllocations =
+    collectibleOrderIds.length && typeof prisma.driverCashRemittanceAllocation?.findMany === "function"
+      ? await prisma.driverCashRemittanceAllocation.findMany({
+          where: {
+            orderId: { in: collectibleOrderIds },
+            batch: { driverProfileId: driver.id, status: { in: ["PENDING", "PROCESSING"] } },
+          },
+          select: { orderId: true, amount: true },
+        })
+      : [];
   const remittedOrderIds = new Set(activeRemittances.map((r) => r.orderId));
+  const pendingAllocatedByOrder = new Map<string, Prisma.Decimal>();
+  for (const alloc of activeBatchAllocations) {
+    pendingAllocatedByOrder.set(
+      alloc.orderId,
+      (pendingAllocatedByOrder.get(alloc.orderId) ?? new Prisma.Decimal(0)).add(alloc.amount),
+    );
+  }
   const cashLimit = driver.cashLimitAmount ?? new Prisma.Decimal("1000.00");
   const heldAmount = custody._sum.currentBalance ?? new Prisma.Decimal(0);
   const reservedAmount = assignedCash.reduce((sum, assignment) => {
@@ -329,7 +347,8 @@ export async function driverCashSummary(
       canDeposit:
         r.collectorDriverId === driver.id &&
         r.status === "COLLECTED" &&
-        !remittedOrderIds.has(r.orderId),
+        !remittedOrderIds.has(r.orderId) &&
+        r.cashCollected.sub(r.cashReconciled).sub(pendingAllocatedByOrder.get(r.orderId) ?? new Prisma.Decimal(0)).gt(0),
     })),
     deposits: deposits.map((d) => ({
       ...d,
@@ -401,6 +420,15 @@ export async function submitDriverDeposit(
         );
       if (await tx.driverCashDeposit.findFirst({ where: { orderId: input.orderId, status: { in: ["PENDING", "PROCESSING", "CONFIRMED"] } } }))
         throw new PlatformError("CASH_DEPOSIT_ALREADY_SUBMITTED", "This delivery already has a deposit awaiting review or confirmed receipt.", 409);
+      if (typeof tx.driverCashRemittanceAllocation?.findFirst === "function") {
+        const activeAlloc = await tx.driverCashRemittanceAllocation.findFirst({
+          where: { orderId: input.orderId, batch: { status: { in: ["PENDING", "PROCESSING"] } } },
+          select: { id: true },
+        });
+        if (activeAlloc) {
+          throw new PlatformError("CASH_DEPOSIT_ALREADY_SUBMITTED", "This delivery already has an active multi-order remittance awaiting review.", 409);
+        }
+      }
       let proofId: string | null = null;
       if (method === "BANK_DEPOSIT") {
         const proof = await tx.privateMediaObject.findUnique({
@@ -418,7 +446,10 @@ export async function submitDriverDeposit(
             "Upload a valid bank deposit slip to your private driver documents before submitting.", 422);
         }
         const used = await tx.driverCashDeposit.findFirst({ where: { privateMediaObjectId: proof.id }, select: { id: true } });
-        if (used) throw new PlatformError("DEPOSIT_PROOF_REUSED", "This deposit slip was already submitted for another deposit.", 409);
+        const usedInBatch = typeof tx.driverCashRemittanceBatch?.findFirst === "function"
+          ? await tx.driverCashRemittanceBatch.findFirst({ where: { privateMediaObjectId: proof.id }, select: { id: true } })
+          : null;
+        if (used || usedInBatch) throw new PlatformError("DEPOSIT_PROOF_REUSED", "This deposit slip was already submitted for another deposit.", 409);
         proofId = proof.id;
       }
       const row = await tx.driverCashDeposit.create({
@@ -695,5 +726,500 @@ export async function listCashDeposits(user: AuthenticatedUser) {
     status: r.status,
     note: r.reviewNote,
     createdAt: r.createdAt.toISOString(),
+  }));
+}
+
+export const RemittanceBatchSchema = z
+  .object({
+    totalAmount: z
+      .string()
+      .regex(/^\d+(\.\d{1,2})?$/)
+      .refine((v) => new Prisma.Decimal(v).gt(0) && new Prisma.Decimal(v).lte("1000000")),
+    bankReference: z.string().trim().min(4).max(120),
+    depositDate: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .refine((v) => {
+        const d = new Date(`${v}T00:00:00.000Z`);
+        return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === v;
+      }, "Provide a valid SAST deposit calendar date (YYYY-MM-DD)."),
+    remittanceMethod: z.enum(["BANK_DEPOSIT", "IN_PERSON"]).optional().default("BANK_DEPOSIT"),
+    privateMediaReference: z.string().regex(/^PMO-[0-9a-f-]{36}$/i).optional(),
+    operationId: z.string().regex(/^[A-Za-z0-9_-]{12,100}$/),
+    allocations: z
+      .array(
+        z.object({
+          orderId: z.string().cuid(),
+          amount: z
+            .string()
+            .regex(/^\d+(\.\d{1,2})?$/)
+            .refine((v) => new Prisma.Decimal(v).gt(0) && new Prisma.Decimal(v).lte("1000000")),
+        }).strict(),
+      )
+      .min(1)
+      .max(50),
+  })
+  .strict()
+  .refine((v) => v.remittanceMethod === "IN_PERSON" || Boolean(v.privateMediaReference), {
+    path: ["privateMediaReference"],
+    message: "Upload the original deposit slip before submitting the bank remittance.",
+  });
+
+function hashBatchRequest(input: z.infer<typeof RemittanceBatchSchema>, proofId: string | null): string {
+  const sorted = [...input.allocations]
+    .sort((a, b) => a.orderId.localeCompare(b.orderId))
+    .map((a) => `${a.orderId}:${new Prisma.Decimal(a.amount).toFixed(2)}`);
+  return createHash("sha256")
+    .update(
+      JSON.stringify({
+        totalAmount: new Prisma.Decimal(input.totalAmount).toFixed(2),
+        bankReference: input.bankReference,
+        depositDate: input.depositDate,
+        remittanceMethod: input.remittanceMethod,
+        proofId,
+        allocations: sorted,
+      }),
+    )
+    .digest("hex");
+}
+
+export async function submitDriverRemittanceBatch(
+  userId: string,
+  rawInput: z.input<typeof RemittanceBatchSchema>,
+) {
+  const input = RemittanceBatchSchema.parse(rawInput);
+  const seenOrders = new Set<string>();
+  let allocationSum = new Prisma.Decimal(0);
+  for (const alloc of input.allocations) {
+    if (seenOrders.has(alloc.orderId)) {
+      throw new PlatformError("BATCH_DUPLICATE_ORDER", "Each delivery can appear at most once in a remittance batch.", 422);
+    }
+    seenOrders.add(alloc.orderId);
+    allocationSum = allocationSum.add(new Prisma.Decimal(alloc.amount));
+  }
+  const totalAmount = new Prisma.Decimal(input.totalAmount);
+  if (!allocationSum.equals(totalAmount)) {
+    throw new PlatformError(
+      "BATCH_SUM_MISMATCH",
+      "The sum of order remittance allocations must equal the total bank deposit amount.",
+      422,
+    );
+  }
+  const driver = await activeDriver(userId);
+  const method = input.remittanceMethod;
+  const bank = await readBankInstructions();
+  if (!bank) {
+    throw new PlatformError("BANK_INSTRUCTIONS_MISSING", "Remittance instructions have not been configured. Contact KT support.", 409);
+  }
+  if (method === "IN_PERSON" && bank.handoverEnabled !== true) {
+    throw new PlatformError("CASH_HANDOVER_NOT_ENABLED", "Direct cash handover is not authorized for drivers.", 409);
+  }
+
+  let pendingAlert: AdminAlertEventInput | null = null;
+  const submitted = await withLedgerRetry(() =>
+    prisma.$transaction(
+      async (tx) => {
+        pendingAlert = null;
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`deposit-batch:${input.operationId}`}))`;
+        const orderedAllocs = [...input.allocations].sort((a, b) => a.orderId.localeCompare(b.orderId));
+        for (const alloc of orderedAllocs) {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`deposit-order:${alloc.orderId}`}))`;
+        }
+
+        let proofId: string | null = null;
+        if (method === "BANK_DEPOSIT") {
+          const proof = await tx.privateMediaObject.findUnique({
+            where: { publicReference: input.privateMediaReference! },
+            select: {
+              id: true, ownerType: true, ownerId: true, purpose: true,
+              status: true, detectedMimeType: true, byteSize: true, checksum: true, createdByUserId: true,
+            },
+          });
+          if (
+            !proof ||
+            proof.ownerType !== "DRIVER" ||
+            proof.ownerId !== driver.id ||
+            proof.createdByUserId !== userId ||
+            proof.purpose !== "DRIVER_CASH_DEPOSIT_RECEIPT" ||
+            proof.status !== "READY" ||
+            !proof.checksum ||
+            !proof.byteSize ||
+            !proof.detectedMimeType
+          ) {
+            throw new PlatformError(
+              "DEPOSIT_PROOF_NOT_VERIFIED",
+              "Upload a valid bank deposit slip to your private driver documents before submitting.",
+              422,
+            );
+          }
+          proofId = proof.id;
+        }
+        const reqHash = hashBatchRequest(input, proofId);
+        const prior = await tx.driverCashRemittanceBatch.findUnique({
+          where: { operationId: input.operationId },
+          include: { allocations: { orderBy: { orderId: "asc" } } },
+        });
+        if (prior) {
+          if (prior.driverProfileId !== driver.id || prior.requestHash !== reqHash) {
+            throw new PlatformError("DEPOSIT_OPERATION_CONFLICT", "This batch remittance operation conflicts with an existing submission.", 409);
+          }
+          return {
+            id: prior.id,
+            status: prior.status,
+            totalAmount: prior.totalAmount.toFixed(2),
+            allocationCount: prior.allocations.length,
+            replayed: true,
+          };
+        }
+        if (proofId) {
+          const [usedSingle, usedBatch] = await Promise.all([
+            tx.driverCashDeposit.findFirst({ where: { privateMediaObjectId: proofId }, select: { id: true } }),
+            tx.driverCashRemittanceBatch.findFirst({ where: { privateMediaObjectId: proofId }, select: { id: true } }),
+          ]);
+          if (usedSingle || usedBatch) {
+            throw new PlatformError("DEPOSIT_PROOF_REUSED", "This deposit slip was already submitted for another deposit.", 409);
+          }
+        }
+
+        const allocRows: Array<{
+          orderId: string;
+          cashOnDeliveryId: string;
+          amount: Prisma.Decimal;
+          reconciliationOperationId: string;
+        }> = [];
+        for (const alloc of orderedAllocs) {
+          const cod = await tx.cashOnDelivery.findUnique({
+            where: { orderId: alloc.orderId },
+            select: { id: true, collectorDriverId: true, status: true, cashCollected: true, cashReconciled: true },
+          });
+          if (!cod || cod.collectorDriverId !== driver.id || cod.status !== "COLLECTED") {
+            throw new PlatformError("CASH_DEPOSIT_NOT_ELIGIBLE", "Only your collected cash can be submitted for deposit verification.", 403);
+          }
+          const activeSingle = await tx.driverCashDeposit.findFirst({
+            where: { orderId: alloc.orderId, status: { in: ["PENDING", "PROCESSING", "CONFIRMED"] } },
+            select: { id: true },
+          });
+          if (activeSingle) {
+            throw new PlatformError("CASH_DEPOSIT_ALREADY_SUBMITTED", "One of the selected orders already has a standalone deposit awaiting review.", 409);
+          }
+          const pendingBatchAgg = await tx.driverCashRemittanceAllocation.aggregate({
+            where: { cashOnDeliveryId: cod.id, batch: { status: { in: ["PENDING", "PROCESSING"] } } },
+            _sum: { amount: true },
+          });
+          const pendingAllocated = pendingBatchAgg._sum.amount ?? new Prisma.Decimal(0);
+          const availableToRemit = cod.cashCollected.sub(cod.cashReconciled).sub(pendingAllocated);
+          const allocAmount = new Prisma.Decimal(alloc.amount);
+          if (allocAmount.greaterThan(availableToRemit)) {
+            throw new PlatformError(
+              "DEPOSIT_OVER_ALLOCATION",
+              "Allocated remittance exceeds the unremitted cash balance on one or more orders.",
+              422,
+            );
+          }
+          allocRows.push({
+            orderId: alloc.orderId,
+            cashOnDeliveryId: cod.id,
+            amount: allocAmount,
+            reconciliationOperationId: `batch-alloc:${input.operationId}:${alloc.orderId}:${randomUUID().slice(0, 8)}`,
+          });
+        }
+
+        const batch = await tx.driverCashRemittanceBatch.create({
+          data: {
+            driverProfileId: driver.id,
+            totalAmount,
+            remittanceMethod: method,
+            bankReference: input.bankReference,
+            depositDate: input.depositDate,
+            privateMediaObjectId: proofId,
+            operationId: input.operationId,
+            requestHash: reqHash,
+            allocations: { create: allocRows },
+          },
+          select: { id: true, status: true },
+        });
+        await tx.adminActivityLog.create({
+          data: {
+            actorUserId: userId,
+            action: "CREATE",
+            entityType: "DriverCashRemittanceBatch",
+            entityId: batch.id,
+            message: `Driver submitted multi-order remittance batch covering ${allocRows.length} order(s)`,
+            metadata: {
+              remittanceMethod: method,
+              depositDate: input.depositDate,
+              allocationCount: allocRows.length,
+              totalAmount: totalAmount.toFixed(2),
+              proofId,
+            },
+          },
+        });
+        pendingAlert = {
+          eventType: "DRIVER_CASH_DEPOSIT_SUBMITTED",
+          aggregateReference: `cash-batch:${batch.id}`,
+          title: `Driver multi-order cash remittance R${totalAmount.toFixed(2)}`,
+          summary: `Driver ${driver.id} submitted ${method} remittance covering ${allocRows.length} COD order(s) for ${input.depositDate}.`,
+          adminPath: "/admin/cash-deposits",
+          metadata: {
+            batchId: batch.id,
+            remittanceMethod: method,
+            depositDate: input.depositDate,
+            allocationCount: allocRows.length,
+            amountZar: totalAmount.toFixed(2),
+          },
+        };
+        await recordAdminAlertIntentInTx(tx, pendingAlert);
+        return {
+          id: batch.id,
+          status: batch.status,
+          totalAmount: totalAmount.toFixed(2),
+          allocationCount: allocRows.length,
+          replayed: false,
+        };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    ),
+  );
+  if (!submitted.replayed && pendingAlert) {
+    await emitAdminAlertNonBlocking(pendingAlert);
+  }
+  return submitted;
+}
+
+export async function reviewDriverRemittanceBatch(
+  user: AuthenticatedUser,
+  batchId: string,
+  rawReview: z.infer<typeof DepositReviewSchema>,
+) {
+  await financeActor(user);
+  const input = DepositReviewSchema.parse(rawReview);
+  const staged = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`deposit-batch-review:${batchId}`}))`;
+    const batch = await tx.driverCashRemittanceBatch.findUnique({
+      where: { id: batchId },
+      include: { allocations: { orderBy: { orderId: "asc" } } },
+    });
+    if (!batch) throw new PlatformError("DEPOSIT_NOT_FOUND", "Remittance batch not found.", 404);
+    const driverProfile = await tx.driverProfile.findUnique({
+      where: { id: batch.driverProfileId },
+      select: { userId: true },
+    });
+    if (driverProfile && driverProfile.userId === user.id) {
+      throw new PlatformError("FORBIDDEN", "A driver cannot review or confirm their own cash remittance batch.", 403);
+    }
+    if (input.decision === "CONFIRM") {
+      if (batch.remittanceMethod === "IN_PERSON" && !input.handoverReceived) {
+        throw new PlatformError("HANDOVER_RECEIPT_NOT_VERIFIED", "Confirm only after actually receiving and counting the cash in person.", 422);
+      }
+      if (batch.remittanceMethod !== "IN_PERSON" && !input.bankReceiptVerified) {
+        throw new PlatformError("BANK_RECEIPT_NOT_VERIFIED", "Confirm only after independently verifying the deposited funds on the bank statement.", 422);
+      }
+      if (batch.remittanceMethod === "BANK_DEPOSIT" && batch.privateMediaObjectId) {
+        const proof = await tx.privateMediaObject.findUnique({
+          where: { id: batch.privateMediaObjectId },
+          select: { status: true, purpose: true, ownerType: true, ownerId: true, checksum: true },
+        });
+        if (
+          !proof ||
+          !["READY", "RETAINED"].includes(proof.status) ||
+          proof.purpose !== "DRIVER_CASH_DEPOSIT_RECEIPT" ||
+          proof.ownerType !== "DRIVER" ||
+          proof.ownerId !== batch.driverProfileId ||
+          !proof.checksum
+        ) {
+          throw new PlatformError("DEPOSIT_PROOF_UNAVAILABLE", "The linked bank receipt is unavailable or no longer valid.", 409);
+        }
+      }
+    }
+    if (batch.status === "CONFIRMED" && input.decision === "CONFIRM") return { batch, terminal: true as const };
+    if (batch.status === "REJECTED" && input.decision === "REJECT") return { batch, terminal: true as const };
+    if (
+      !["PENDING", "PROCESSING"].includes(batch.status) ||
+      (batch.status === "PROCESSING" && (input.decision !== "CONFIRM" || batch.reviewedByUserId !== user.id))
+    ) {
+      throw new PlatformError("DEPOSIT_REVIEW_CONFLICT", "This remittance batch is being processed or was already reviewed.", 409);
+    }
+    if (input.decision === "REJECT") {
+      const updated = await tx.driverCashRemittanceBatch.update({
+        where: { id: batchId },
+        data: { status: "REJECTED", reviewedByUserId: user.id, reviewedAt: new Date(), reviewNote: input.note },
+        include: { allocations: { orderBy: { orderId: "asc" } } },
+      });
+      await tx.driverCashRemittanceAllocation.updateMany({
+        where: { batchId },
+        data: { status: "REJECTED" },
+      });
+      await tx.adminActivityLog.create({
+        data: {
+          actorUserId: user.id,
+          action: "UPDATE",
+          entityType: "DriverCashRemittanceBatch",
+          entityId: batchId,
+          message: "Multi-order cash remittance batch rejected",
+          metadata: { decision: "REJECT", note: input.note },
+        },
+      });
+      return { batch: updated, terminal: true as const };
+    }
+    if (batch.status === "PROCESSING") return { batch, terminal: false as const };
+    const processing = await tx.driverCashRemittanceBatch.update({
+      where: { id: batchId },
+      data: { status: "PROCESSING", reviewedByUserId: user.id, reviewedAt: new Date(), reviewNote: input.note },
+      include: { allocations: { orderBy: { orderId: "asc" } } },
+    });
+    return { batch: processing, terminal: false as const };
+  });
+
+  if (staged.terminal) {
+    if (staged.batch.status === "REJECTED") {
+      void emitAdminAlertNonBlocking({
+        eventType: "COD_RECONCILIATION_DISCREPANCY",
+        aggregateReference: `cash-batch-rejected:${batchId}`,
+        title: `COD remittance batch rejected (R${staged.batch.totalAmount.toFixed(2)})`,
+        summary: `Admin rejected ${staged.batch.remittanceMethod} multi-order remittance (${staged.batch.allocations.length} orders).`,
+        adminPath: "/admin/cash-deposits",
+        metadata: { batchId, amountZar: staged.batch.totalAmount.toFixed(2) },
+      });
+    }
+    return {
+      id: staged.batch.id,
+      status: staged.batch.status,
+      totalAmount: staged.batch.totalAmount.toFixed(2),
+      appliedAllocations: staged.batch.allocations.filter((a) => a.status === "APPLIED").length,
+    };
+  }
+
+  const evidenceRef = `${staged.batch.remittanceMethod === "IN_PERSON" ? "HANDOVER" : "BANK"}:${staged.batch.bankReference}`;
+  for (const alloc of staged.batch.allocations) {
+    await reconcileCashCollection({
+      orderId: alloc.orderId,
+      actorUserId: user.id,
+      receivedAmount: alloc.amount.toFixed(2),
+      operationId: alloc.reconciliationOperationId,
+      evidenceReference: evidenceRef,
+      allowPartial: true,
+    });
+    const journal = await prisma.ledgerJournal.findUnique({
+      where: { idempotencyKey: `cod-reconcile:${alloc.reconciliationOperationId}` },
+      select: { id: true },
+    });
+    if (!journal) {
+      throw new PlatformError("DEPOSIT_RECEIPT_MISSING", "Remittance allocation ledger journal missing.", 409);
+    }
+    await prisma.driverCashRemittanceAllocation.updateMany({
+      where: { id: alloc.id, status: "PENDING" },
+      data: { status: "APPLIED", journalId: journal.id },
+    });
+  }
+
+  await prisma.$transaction(async (tx) => {
+    const changed = await tx.driverCashRemittanceBatch.updateMany({
+      where: { id: batchId, status: "PROCESSING", reviewedByUserId: user.id },
+      data: { status: "CONFIRMED", reviewedAt: new Date() },
+    });
+    if (!changed.count) {
+      const current = await tx.driverCashRemittanceBatch.findUnique({ where: { id: batchId }, select: { status: true } });
+      if (current?.status !== "CONFIRMED") {
+        throw new PlatformError("DEPOSIT_REVIEW_CONFLICT", "The batch state changed. Reload before retrying.", 409);
+      }
+    } else {
+      await tx.adminActivityLog.create({
+        data: {
+          actorUserId: user.id,
+          action: "UPDATE",
+          entityType: "DriverCashRemittanceBatch",
+          entityId: batchId,
+          message: `Confirmed multi-order cash remittance batch (${staged.batch.allocations.length} allocation(s))`,
+          metadata: {
+            remittanceMethod: staged.batch.remittanceMethod,
+            depositDate: staged.batch.depositDate,
+            totalAmount: staged.batch.totalAmount.toFixed(2),
+            allocationCount: staged.batch.allocations.length,
+          },
+        },
+      });
+    }
+  });
+
+  void emitAdminAlertNonBlocking({
+    eventType: "COD_REMITTANCE_RECONCILED",
+    aggregateReference: `cash-batch-confirmed:${batchId}`,
+    title: `COD batch remittance reconciled (R${staged.batch.totalAmount.toFixed(2)})`,
+    summary: `${staged.batch.remittanceMethod} multi-order remittance verified for ${staged.batch.allocations.length} order(s).`,
+    adminPath: "/admin/cash-deposits",
+    metadata: { batchId, amountZar: staged.batch.totalAmount.toFixed(2) },
+  });
+
+  return {
+    id: batchId,
+    status: "CONFIRMED",
+    totalAmount: staged.batch.totalAmount.toFixed(2),
+    appliedAllocations: staged.batch.allocations.length,
+  };
+}
+
+export async function listDriverRemittanceBatches(userId: string) {
+  const driver = await activeDriver(userId);
+  const batches = await prisma.driverCashRemittanceBatch.findMany({
+    where: { driverProfileId: driver.id },
+    include: {
+      privateMediaObject: { select: { publicReference: true, status: true } },
+      allocations: { include: { order: { select: { orderNumber: true } } }, orderBy: { orderId: "asc" } },
+    },
+    orderBy: { createdAt: "desc" },
+    take: 50,
+  });
+  return batches.map((b) => ({
+    id: b.id,
+    totalAmount: b.totalAmount.toFixed(2),
+    bankReference: b.bankReference,
+    depositDate: b.depositDate,
+    remittanceMethod: b.remittanceMethod,
+    proofReference: b.privateMediaObject?.publicReference ?? null,
+    status: b.status,
+    reviewNote: b.reviewNote,
+    createdAt: b.createdAt.toISOString(),
+    reviewedAt: b.reviewedAt?.toISOString() ?? null,
+    allocations: b.allocations.map((a) => ({
+      id: a.id,
+      orderId: a.orderId,
+      orderNumber: a.order.orderNumber,
+      amount: a.amount.toFixed(2),
+      status: a.status,
+    })),
+  }));
+}
+
+export async function listCashRemittanceBatches(user: AuthenticatedUser) {
+  await financeActor(user);
+  const batches = await prisma.driverCashRemittanceBatch.findMany({
+    include: {
+      driver: { select: { driverCode: true, displayName: true } },
+      privateMediaObject: { select: { publicReference: true, status: true } },
+      allocations: { include: { order: { select: { orderNumber: true } } }, orderBy: { orderId: "asc" } },
+    },
+    orderBy: { createdAt: "desc" },
+    take: 100,
+  });
+  return batches.map((b) => ({
+    id: b.id,
+    driverName: b.driver.displayName ?? b.driver.driverCode,
+    driverCode: b.driver.driverCode,
+    totalAmount: b.totalAmount.toFixed(2),
+    bankReference: b.bankReference,
+    depositDate: b.depositDate,
+    remittanceMethod: b.remittanceMethod,
+    proofReference: b.privateMediaObject?.publicReference ?? null,
+    proofAvailable: b.privateMediaObject?.status === "READY",
+    status: b.status,
+    note: b.reviewNote,
+    createdAt: b.createdAt.toISOString(),
+    allocations: b.allocations.map((a) => ({
+      id: a.id,
+      orderId: a.orderId,
+      orderNumber: a.order.orderNumber,
+      amount: a.amount.toFixed(2),
+      status: a.status,
+    })),
   }));
 }

@@ -1,0 +1,438 @@
+import { createHash, randomUUID } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { Prisma, PrismaClient } from "@prisma/client";
+import { installSystemPermissionDefaults } from "@/lib/auth/permission-bootstrap";
+import { assertSelectedPaymentMode } from "@/lib/payments/parcel-payment-method-selection";
+import { assertMarketplaceCashJournals } from "@/lib/marketplace-checkout/payment-funding";
+import { assertDriverCashCapacityForAssignment } from "@/lib/services/driver-cash-capacity.service";
+import { postLedgerJournalWithinTransaction } from "@/lib/services/ledger-posting.service";
+import { ensureLedgerAccount, ensureWalletForOwner } from "@/lib/services/wallet-account.service";
+import { recordCashCollection } from "@/lib/services/cash-on-delivery.service";
+import {
+  driverCashSummary,
+  listCashRemittanceBatches,
+  listDriverRemittanceBatches,
+  reviewDriverRemittanceBatch,
+  submitDriverDeposit,
+  submitDriverRemittanceBatch,
+} from "@/lib/client-platform/driver-cash.service";
+import type { AuthenticatedUser } from "@/types/domain";
+
+const db = new PrismaClient();
+const tag = randomUUID().replaceAll("-", "").slice(0, 12);
+const createdOrderIds: string[] = [];
+const createdMediaIds: string[] = [];
+const createdBatchIds: string[] = [];
+let driverProfileId = "";
+let driverUserId = "";
+let otherDriverUserId = "";
+let adminId = "";
+let customerId = "";
+let driverUser!: AuthenticatedUser;
+let adminUser!: AuthenticatedUser;
+let bankPrevious: unknown = null;
+let bankExisted = false;
+
+describe("P2-COD: R249 50/50 split, R900+R124.50 limit, and multi-order partial/full SAST bank remittance", () => {
+  beforeAll(async () => {
+    const url = new URL(process.env.DATABASE_URL ?? "postgresql://localhost/no-db");
+    if (
+      process.env.KT_ALLOW_ISOLATED_POSTGRES_TESTS !== "1" ||
+      process.env.KT_NETWORK_DISABLED !== "true" ||
+      !["localhost", "127.0.0.1"].includes(url.hostname) ||
+      url.pathname !== "/kt_launch_test"
+    ) {
+      throw new Error("Disposable kt_launch_test PostgreSQL database is required.");
+    }
+    await installSystemPermissionDefaults(db);
+    const [dUser, odUser, admin, cust] = await Promise.all([
+      db.user.create({ data: { email: `codb-drv-${tag}@example.test`, role: "DRIVER", status: "ACTIVE", emailVerifiedAt: new Date() } }),
+      db.user.create({ data: { email: `codb-odrv-${tag}@example.test`, role: "DRIVER", status: "ACTIVE", emailVerifiedAt: new Date() } }),
+      db.user.create({ data: { email: `codb-adm-${tag}@example.test`, role: "SUPER_ADMIN", status: "ACTIVE", emailVerifiedAt: new Date() } }),
+      db.user.create({ data: { email: `codb-cus-${tag}@example.test`, role: "CUSTOMER", status: "ACTIVE", emailVerifiedAt: new Date() } }),
+    ]);
+    driverUserId = dUser.id;
+    otherDriverUserId = odUser.id;
+    adminId = admin.id;
+    customerId = cust.id;
+    driverUser = { id: dUser.id, email: dUser.email, name: "COD Driver", role: "DRIVER", status: "ACTIVE" };
+    adminUser = { id: admin.id, email: admin.email, name: "COD Admin", role: "SUPER_ADMIN", status: "ACTIVE" };
+
+    const [drv] = await Promise.all([
+      db.driverProfile.create({ data: { userId: dUser.id, driverCode: `CODB1${tag}`.slice(0, 20), status: "ACTIVE", active: true, cashLimitAmount: new Prisma.Decimal("1000.00") } }),
+      db.driverProfile.create({ data: { userId: odUser.id, driverCode: `CODB2${tag}`.slice(0, 20), status: "ACTIVE", active: true, cashLimitAmount: new Prisma.Decimal("1000.00") } }),
+    ]);
+    driverProfileId = drv.id;
+
+    const prev = await db.systemSetting.findUnique({ where: { key: "client_cash_deposit_bank" }, select: { value: true } });
+    bankPrevious = prev?.value ?? null;
+    bankExisted = Boolean(prev);
+    await db.systemSetting.upsert({
+      where: { key: "client_cash_deposit_bank" },
+      create: {
+        key: "client_cash_deposit_bank",
+        label: "Isolated COD Bank",
+        type: "JSON",
+        value: { bankName: "FNB", accountName: "KT Couriers", accountNumber: "620000001", branchCode: "250655", referenceHint: "ORDER-SAST", expectedVersion: 1, handoverEnabled: false },
+      },
+      update: {
+        value: { bankName: "FNB", accountName: "KT Couriers", accountNumber: "620000001", branchCode: "250655", referenceHint: "ORDER-SAST", expectedVersion: 1, handoverEnabled: false },
+      },
+    });
+  });
+
+  afterAll(async () => {
+    try {
+      if (createdBatchIds.length) {
+        await db.driverCashRemittanceAllocation.deleteMany({ where: { batchId: { in: createdBatchIds } } });
+        await db.driverCashRemittanceBatch.deleteMany({ where: { id: { in: createdBatchIds } } });
+      }
+      if (bankExisted) {
+        await db.systemSetting.update({ where: { key: "client_cash_deposit_bank" }, data: { value: bankPrevious as Prisma.InputJsonValue } });
+      } else {
+        await db.systemSetting.deleteMany({ where: { key: "client_cash_deposit_bank" } });
+      }
+    } finally {
+      await db.$disconnect();
+    }
+  });
+
+  async function seedPaidDepositCodOrder(suffix: string, total = "249.00", assignAccepted = true) {
+    const split = new Prisma.Decimal(total).mul("0.5").toDecimalPlaces(2).toFixed(2);
+    const cash = new Prisma.Decimal(total).sub(split).toFixed(2);
+    const order = await db.order.create({
+      data: {
+        orderNumber: `KT-CODB-${tag}-${suffix}`,
+        source: "CUSTOMER",
+        status: "CONFIRMED",
+        deliveryType: "SAME_DAY",
+        currency: "ZAR",
+        customerId,
+      },
+    });
+    createdOrderIds.push(order.id);
+    if (assignAccepted) {
+      await db.$transaction(async (tx) => {
+        await tx.orderAssignment.create({
+          data: {
+            orderId: order.id,
+            driverProfileId,
+            status: "ACCEPTED",
+            activeOrderGuard: order.id,
+            assignedByAdminId: adminId,
+            assignedAt: new Date(),
+            acceptedAt: new Date(),
+          },
+        });
+        await tx.order.update({
+          where: { id: order.id },
+          data: { currentDriverProfileId: driverProfileId, status: "IN_TRANSIT" },
+        });
+      });
+    }
+    const payment = await db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('p2-codb-platform'))`;
+      const pw = await ensureWalletForOwner({ ownerType: "PLATFORM", ownerId: "platform", currency: "ZAR" }, tx);
+      const cashClearing = await ensureLedgerAccount({ walletId: pw.id, code: "PLATFORM-CASH-CLEARING-ZAR", purpose: "CASH_CLEARING", category: "ASSET", currency: "ZAR" }, tx);
+      const held = await ensureLedgerAccount({ walletId: pw.id, code: "PLATFORM-CUSTOMER-FUNDS-HELD-ZAR", purpose: "HELD", category: "LIABILITY", currency: "ZAR" }, tx);
+      const p = await tx.payment.create({
+        data: {
+          publicReference: `PAY-CODB-${tag}-${suffix}`,
+          userId: customerId,
+          orderId: order.id,
+          subjectType: "COURIER_ORDER",
+          provider: "PAYSTACK",
+          purpose: "ORDER",
+          status: "CREATED",
+          amount: split,
+          currency: "ZAR",
+          creationIdempotencyKey: `idem-codb-${tag}-${suffix}`,
+          creationRequestHash: createHash("sha256").update(`hash-codb-${tag}-${suffix}`).digest("hex"),
+        },
+      });
+      const att = await tx.paymentAttempt.create({
+        data: {
+          paymentId: p.id,
+          attemptNumber: 1,
+          publicReference: `pat_${createHash("sha256").update(`att-${tag}-${suffix}`).digest("hex").slice(0, 24)}`,
+          idempotencyKey: `att-codb-${tag}-${suffix}`,
+          requestHash: createHash("sha256").update(`atth-codb-${tag}-${suffix}`).digest("hex"),
+          provider: "PAYSTACK",
+          merchantReference: `mrc_codb_${tag}_${suffix}`,
+          providerReference: `ps_codb_${tag}_${suffix}`,
+          status: "SUCCEEDED",
+          amount: split,
+          currency: "ZAR",
+          startedAt: new Date(),
+          providerConfirmedAt: new Date(),
+          completedAt: new Date(),
+        },
+      });
+      const j = await postLedgerJournalWithinTransaction(tx, {
+        idempotencyKey: `codb-dep-${tag}-${suffix}`,
+        type: "EXTERNAL_PAYMENT_RECEIPT",
+        currency: "ZAR",
+        correlationId: p.publicReference,
+        sourceReference: `PAYSTACK:${att.merchantReference}`,
+        actor: { kind: "SYSTEM" },
+        entries: [
+          { accountId: cashClearing.id, direction: "DEBIT", amount: split, lineCode: "PAYSTACK_CLEARING" },
+          { accountId: held.id, direction: "CREDIT", amount: split, lineCode: "CUSTOMER_FUNDS_HELD" },
+        ],
+      });
+      await tx.payment.update({
+        where: { id: p.id },
+        data: {
+          status: "SUCCEEDED",
+          latestAttemptNumber: 1,
+          successfulAttemptId: att.id,
+          successLedgerJournalId: j.id,
+          providerConfirmedAt: new Date(),
+          succeededAt: new Date(),
+          reconciliationStatus: "RESOLVED",
+          metadata: { verifiedVia: "PAYSTACK_VERIFY_API" },
+          version: 1,
+        },
+      });
+      await tx.cashOnDelivery.create({
+        data: {
+          publicReference: `COD-B-${tag}-${suffix}`.toUpperCase(),
+          orderId: order.id,
+          paymentId: p.id,
+          policyMode: "DEPOSIT_PLUS_COD",
+          authoritativePayable: total,
+          digitalRequired: split,
+          digitalPaid: split,
+          cashObligation: cash,
+          status: "READY_FOR_COLLECTION",
+        },
+      });
+      return p;
+    });
+    return { order, payment, split, cash };
+  }
+
+  async function seedSlipProof(suffix: string, ownerDriverProfileId = driverProfileId, ownerUserId = driverUserId) {
+    const media = await db.privateMediaObject.create({
+      data: {
+        publicReference: `PMO-${randomUUID()}`,
+        ownerType: "DRIVER",
+        ownerId: ownerDriverProfileId,
+        purpose: "DRIVER_CASH_DEPOSIT_RECEIPT",
+        status: "READY",
+        storageProvider: "local",
+        storageKey: `codb-slip-${tag}-${suffix}.pdf`,
+        originalFileName: `slip-${suffix}.pdf`,
+        declaredMimeType: "application/pdf",
+        detectedMimeType: "application/pdf",
+        byteSize: 2048,
+        checksum: randomUUID().replaceAll("-", "").padEnd(64, "a").slice(0, 64),
+        createdByUserId: ownerUserId,
+      },
+    });
+    createdMediaIds.push(media.id);
+    return media;
+  }
+
+  it("enforces FULL_COD retirement, blocks R900+R124.50 at R1000 cap, and clears 2-order R249 collection across partial & final multi-order SAST remittances", async () => {
+    expect(() => assertSelectedPaymentMode("FULL_COD", "DEPOSIT_PLUS_COD")).toThrow(/discontinued/);
+
+    const o1 = await seedPaidDepositCodOrder("01", "249.00");
+    const o2 = await seedPaidDepositCodOrder("02", "249.00");
+    expect(o1.split).toBe("124.50");
+    expect(o1.cash).toBe("124.50");
+
+    // Collect cash on both R124.50 orders (total = R249.00 in driver custody)
+    await recordCashCollection({ orderId: o1.order.id, collectorDriverId: driverProfileId, actorUserId: driverUserId, amount: "124.50", operationId: `col1-${tag}` });
+    await recordCashCollection({ orderId: o2.order.id, collectorDriverId: driverProfileId, actorUserId: driverUserId, amount: "124.50", operationId: `col2-${tag}` });
+    expect((await driverCashSummary(driverUserId)).totals.held).toBe("249.00");
+
+    // Verify R900 held + R124.50 new COD assignment is DENIED at R1000 limit
+    const largeHold = await seedPaidDepositCodOrder("03-hold", "1302.00"); // R651.00 cash
+    await recordCashCollection({ orderId: largeHold.order.id, collectorDriverId: driverProfileId, actorUserId: driverUserId, amount: "651.00", operationId: `col3-${tag}` });
+    expect((await driverCashSummary(driverUserId)).totals.held).toBe("900.00");
+    const extraCod = await seedPaidDepositCodOrder("04-over", "249.00", false);
+    await expect(
+      db.$transaction((tx) => assertDriverCashCapacityForAssignment(tx, driverProfileId, extraCod.order.id)),
+    ).rejects.toMatchObject({ code: "DRIVER_CASH_LIMIT_EXCEEDED", held: "900.00", requested: "124.50", limit: "1000.00" });
+
+    // Multi-order batch remittance rejections: sum mismatch, duplicate order, wrong driver
+    const slip1 = await seedSlipProof("slip1");
+    await expect(
+      submitDriverRemittanceBatch(driverUserId, {
+        totalAmount: "150.00",
+        bankReference: "SAST-BATCH-01",
+        depositDate: "2026-12-02",
+        privateMediaReference: slip1.publicReference,
+        operationId: `batch1-${tag}-badsum`,
+        allocations: [
+          { orderId: o1.order.id, amount: "100.00" },
+          { orderId: o2.order.id, amount: "49.00" },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: "BATCH_SUM_MISMATCH" });
+
+    await expect(
+      submitDriverRemittanceBatch(driverUserId, {
+        totalAmount: "200.00",
+        bankReference: "SAST-BATCH-01",
+        depositDate: "2026-12-02",
+        privateMediaReference: slip1.publicReference,
+        operationId: `batch1-${tag}-dup`,
+        allocations: [
+          { orderId: o1.order.id, amount: "100.00" },
+          { orderId: o1.order.id, amount: "100.00" },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: "BATCH_DUPLICATE_ORDER" });
+
+    await expect(
+      submitDriverRemittanceBatch(otherDriverUserId, {
+        totalAmount: "100.00",
+        bankReference: "SAST-BATCH-OTHER",
+        depositDate: "2026-12-02",
+        privateMediaReference: slip1.publicReference,
+        operationId: `batch1-${tag}-other`,
+        allocations: [{ orderId: o1.order.id, amount: "100.00" }],
+      }),
+    ).rejects.toMatchObject({ code: "DEPOSIT_PROOF_NOT_VERIFIED" });
+
+    // Partial multi-order remittance: R100 on Order 1 + R50 on Order 2 = R150.00
+    const batch1 = await submitDriverRemittanceBatch(driverUserId, {
+      totalAmount: "150.00",
+      bankReference: "SAST-BATCH-01",
+      depositDate: "2026-12-02",
+      privateMediaReference: slip1.publicReference,
+      operationId: `batch1-${tag}-valid`,
+      allocations: [
+        { orderId: o1.order.id, amount: "100.00" },
+        { orderId: o2.order.id, amount: "50.00" },
+      ],
+    });
+    createdBatchIds.push(batch1.id);
+    expect(batch1.status).toBe("PENDING");
+    expect((await driverCashSummary(driverUserId)).totals.held).toBe("900.00"); // Upload alone never clears ledger
+
+    // Replay same operationId succeeds identically; proof reuse across batch or single deposit is blocked
+    const batch1Replay = await submitDriverRemittanceBatch(driverUserId, {
+      totalAmount: "150.00",
+      bankReference: "SAST-BATCH-01",
+      depositDate: "2026-12-02",
+      privateMediaReference: slip1.publicReference,
+      operationId: `batch1-${tag}-valid`,
+      allocations: [
+        { orderId: o1.order.id, amount: "100.00" },
+        { orderId: o2.order.id, amount: "50.00" },
+      ],
+    });
+    expect(batch1Replay.replayed).toBe(true);
+
+    await expect(
+      submitDriverRemittanceBatch(driverUserId, {
+        totalAmount: "20.00",
+        bankReference: "SAST-REUSE",
+        depositDate: "2026-12-02",
+        privateMediaReference: slip1.publicReference,
+        operationId: `batch2-${tag}-reuse`,
+        allocations: [{ orderId: o1.order.id, amount: "20.00" }],
+      }),
+    ).rejects.toMatchObject({ code: "DEPOSIT_PROOF_REUSED" });
+
+    await expect(
+      submitDriverDeposit(driverUserId, {
+        orderId: largeHold.order.id,
+        amount: "651.00",
+        bankReference: "SINGLE-REUSE",
+        privateMediaReference: slip1.publicReference,
+        operationId: `single-${tag}-reuse`,
+      }),
+    ).rejects.toMatchObject({ code: "DEPOSIT_PROOF_REUSED" });
+
+    // Self-review denied if same user holds permission (driverUser blocked by permission & owner rule)
+    await expect(
+      reviewDriverRemittanceBatch(driverUser, batch1.id, {
+        decision: "CONFIRM",
+        note: "Self approval must fail",
+        bankReceiptVerified: true,
+      }),
+    ).rejects.toMatchObject({ code: "CASH_REVIEW_FORBIDDEN" });
+
+    // Admin confirms partial batch -> held drops by R150 (900 -> 750), o1 & o2 remain COLLECTED with R24.50 & R74.50 balance
+    const rev1 = await reviewDriverRemittanceBatch(adminUser, batch1.id, {
+      decision: "CONFIRM",
+      note: "Verified R150 partial multi-order FNB bank deposit.",
+      bankReceiptVerified: true,
+    });
+    expect(rev1).toMatchObject({ status: "CONFIRMED", totalAmount: "150.00", appliedAllocations: 2 });
+    expect((await driverCashSummary(driverUserId)).totals.held).toBe("750.00");
+
+    const [cod1Mid, cod2Mid] = await Promise.all([
+      db.cashOnDelivery.findUniqueOrThrow({ where: { orderId: o1.order.id } }),
+      db.cashOnDelivery.findUniqueOrThrow({ where: { orderId: o2.order.id } }),
+    ]);
+    expect(cod1Mid.status).toBe("COLLECTED");
+    expect(cod1Mid.cashReconciled.toFixed(2)).toBe("100.00");
+    expect(cod2Mid.status).toBe("COLLECTED");
+    expect(cod2Mid.cashReconciled.toFixed(2)).toBe("50.00");
+    expect(await db.cashOnDeliveryReconciliation.count({ where: { cashOnDeliveryId: { in: [cod1Mid.id, cod2Mid.id] } } })).toBe(0);
+
+    // Final settlement batch clearing remaining R24.50 + R74.50 = R99.00 (+ R651.00 on largeHold = R750.00 total)
+    const slip2 = await seedSlipProof("slip2");
+    await expect(
+      submitDriverRemittanceBatch(driverUserId, {
+        totalAmount: "25.00",
+        bankReference: "SAST-OVER",
+        depositDate: "2026-12-02",
+        privateMediaReference: slip2.publicReference,
+        operationId: `batch2-${tag}-over`,
+        allocations: [{ orderId: o1.order.id, amount: "25.00" }],
+      }),
+    ).rejects.toMatchObject({ code: "DEPOSIT_OVER_ALLOCATION" });
+
+    const batch2 = await submitDriverRemittanceBatch(driverUserId, {
+      totalAmount: "750.00",
+      bankReference: "SAST-BATCH-02",
+      depositDate: "2026-12-02",
+      privateMediaReference: slip2.publicReference,
+      operationId: `batch2-${tag}-final`,
+      allocations: [
+        { orderId: o1.order.id, amount: "24.50" },
+        { orderId: o2.order.id, amount: "74.50" },
+        { orderId: largeHold.order.id, amount: "651.00" },
+      ],
+    });
+    createdBatchIds.push(batch2.id);
+    const rev2 = await reviewDriverRemittanceBatch(adminUser, batch2.id, {
+      decision: "CONFIRM",
+      note: "Verified R750 final clearing deposit across 3 collected COD orders.",
+      bankReceiptVerified: true,
+    });
+    expect(rev2).toMatchObject({ status: "CONFIRMED", totalAmount: "750.00", appliedAllocations: 3 });
+
+    const [cod1Done, cod2Done, cod3Done, summaryDone, driverBatches, adminBatches] = await Promise.all([
+      db.cashOnDelivery.findUniqueOrThrow({ where: { orderId: o1.order.id } }),
+      db.cashOnDelivery.findUniqueOrThrow({ where: { orderId: o2.order.id } }),
+      db.cashOnDelivery.findUniqueOrThrow({ where: { orderId: largeHold.order.id } }),
+      driverCashSummary(driverUserId),
+      listDriverRemittanceBatches(driverUserId),
+      listCashRemittanceBatches(adminUser),
+    ]);
+    expect(cod1Done.status).toBe("RECONCILED");
+    expect(cod1Done.cashReconciled.toFixed(2)).toBe("124.50");
+    expect(cod2Done.status).toBe("RECONCILED");
+    expect(cod2Done.cashReconciled.toFixed(2)).toBe("124.50");
+    expect(cod3Done.status).toBe("RECONCILED");
+    expect(cod3Done.cashReconciled.toFixed(2)).toBe("651.00");
+    expect(summaryDone.totals.held).toBe("0.00");
+    expect(driverBatches).toHaveLength(2);
+    expect(adminBatches.some((b) => b.id === batch2.id)).toBe(true);
+    expect(await db.cashOnDeliveryReconciliation.count({ where: { cashOnDeliveryId: { in: [cod1Done.id, cod2Done.id, cod3Done.id] } } })).toBe(3);
+    await expect(assertMarketplaceCashJournals(db, cod1Done)).resolves.toBeUndefined();
+    await expect(assertMarketplaceCashJournals(db, cod3Done)).resolves.toBeUndefined();
+
+    // Extra COD assignment now succeeds below R1000 cap once held cleared!
+    await expect(
+      db.$transaction((tx) => assertDriverCashCapacityForAssignment(tx, driverProfileId, extraCod.order.id)),
+    ).resolves.toBeUndefined();
+  });
+});

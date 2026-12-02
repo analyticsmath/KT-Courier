@@ -60,5 +60,34 @@ export async function assertMarketplaceCashJournals(tx: Pick<Prisma.TransactionC
   const expectedHeldCode = cod.isQaAcceptance ? "PLATFORM-SANDBOX-ACCEPTANCE-FUNDS-HELD-ZAR" : "PLATFORM-CUSTOMER-FUNDS-HELD-ZAR";
   const expectedCashCode = cod.isQaAcceptance ? "PLATFORM-SANDBOX-ACCEPTANCE-CASH-CLEARING-ZAR" : "PLATFORM-CASH-CLEARING-ZAR";
   const entry = (journal: typeof collection, code: string, direction: string, amount: Prisma.Decimal) => journal?.entries.filter(e => e.account.code === code && e.direction === direction && e.amount.equals(amount)).length === 1;
-  if (ids.length !== 2 || !cod.collectorDriverId || !collection || !reconciliation || rows.length !== 2 || [collection,reconciliation].some(r => r.type !== "GENERAL" || r.currency !== "ZAR" || !r.totalDebits.equals(cod.cashCollected) || !r.totalCredits.equals(cod.cashCollected) || r.entries.length !== 2) || collection.sourceReference !== `cod:${cod.publicReference}:collection` || reconciliation.sourceReference !== `cod:${cod.publicReference}:reconciliation` || !entry(collection,driverCode,"DEBIT",cod.cashCollected) || !entry(collection,expectedHeldCode,"CREDIT",cod.cashCollected) || !entry(reconciliation,driverCode,"CREDIT",cod.cashCollected) || !entry(reconciliation,expectedCashCode,"DEBIT",cod.cashReconciled)) throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "Cash settlement receipt journals do not match the original driver custody and bank remittance.");
+  const matchesRef = (actual: string | null | undefined, expected: string) =>
+    typeof actual === "string" && actual.toUpperCase() === expected.toUpperCase();
+  const validCollection = Boolean(
+    collection && collection.type === "GENERAL" && collection.currency === "ZAR" && collection.entries.length === 2
+    && collection.totalDebits.equals(cod.cashCollected) && collection.totalCredits.equals(cod.cashCollected)
+    && matchesRef(collection.sourceReference, `cod:${cod.publicReference}:collection`)
+    && entry(collection, driverCode, "DEBIT", cod.cashCollected) && entry(collection, expectedHeldCode, "CREDIT", cod.cashCollected),
+  );
+  const validTranche = (j: NonNullable<typeof collection>, expectedSource: string | null) =>
+    j.type === "GENERAL" && j.currency === "ZAR" && j.entries.length === 2
+    && j.totalDebits.gt(0) && j.totalDebits.equals(j.totalCredits)
+    && (expectedSource === null || matchesRef(j.sourceReference, expectedSource))
+    && entry(j, driverCode, "CREDIT", j.totalDebits) && entry(j, expectedCashCode, "DEBIT", j.totalDebits);
+  let validReconciliation = Boolean(
+    reconciliation && cod.cashReconciled.equals(cod.cashCollected) && validTranche(reconciliation, `cod:${cod.publicReference}:reconciliation`),
+  );
+  if (validReconciliation && reconciliation && !reconciliation.totalDebits.equals(cod.cashCollected)) {
+    const partials = await tx.ledgerJournal.findMany({
+      where: {
+        correlationId: cod.publicReference,
+        sourceReference: { startsWith: `COD:${cod.publicReference}:PARTIAL-RECONCILIATION:`, mode: "insensitive" },
+        id: { not: reconciliation.id },
+      },
+      include: { entries: { include: { account: true } } },
+    });
+    const tranches = [...partials, reconciliation];
+    const total = tranches.reduce((sum, j) => sum.plus(j.totalDebits), new Prisma.Decimal(0));
+    validReconciliation = tranches.every(j => validTranche(j, null)) && total.equals(cod.cashCollected);
+  }
+  if (ids.length !== 2 || !cod.collectorDriverId || !collection || !reconciliation || rows.length !== 2 || !validCollection || !validReconciliation) throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "Cash settlement receipt journals do not match the original driver custody and bank remittance.");
 }

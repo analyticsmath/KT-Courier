@@ -17,6 +17,18 @@ import {
   type QaSettlementRecoveryRecord,
 } from "@/lib/qa-acceptance/settlement-recovery";
 
+export const SALARIED_DRIVER_EXCLUDED_CODE = "SALARIED_DRIVER_EXCLUDED";
+
+function isSalariedOnCompletion(
+  driver: { engagementType: string | null; engagementEffectiveFrom: Date | null } | null | undefined,
+  completedAt: Date,
+): boolean {
+  return Boolean(
+    driver?.engagementType === "SALARIED" &&
+      (!driver.engagementEffectiveFrom || driver.engagementEffectiveFrom <= completedAt),
+  );
+}
+
 const STANDARD_SETTLEMENT_VERSION = "courier-fulfilment-v1";
 const QA_RECOVERY_SETTLEMENT_VERSION = "courier-fulfilment-v1:qa-recovery";
 const identity = (kind: string, orderId: string, settlementVersion = STANDARD_SETTLEMENT_VERSION) =>
@@ -47,8 +59,25 @@ function isEligibleHistoricalCourierPlan(
  * supplied by a worker or request. Commission and net payable commit atomically. */
 export async function produceDriverSettlement(orderId: string) {
   assertCommissionProductionReady();
-  const source = await prisma.orderAssignment.findMany({ where: { orderId, status: "COMPLETED" }, select: { driverProfileId: true }, take: 2 });
+  const source = await prisma.orderAssignment.findMany({
+    where: { orderId, status: "COMPLETED" },
+    select: {
+      driverProfileId: true,
+      completedAt: true,
+      driverProfile: { select: { engagementType: true, engagementEffectiveFrom: true } },
+    },
+    take: 2,
+  });
   if (source.length !== 1) invalid("A single completed assignment must own the courier delivery basis.");
+  if (source[0].completedAt && isSalariedOnCompletion(source[0].driverProfile, source[0].completedAt)) {
+    throw Object.assign(
+      new DriverEarningError(
+        "DRIVER_EARNING_INVALID_STATE",
+        "Driver is classified SALARIED on completion date; per-delivery freelance commission accrual is excluded to prevent double compensation.",
+      ),
+      { code: SALARIED_DRIVER_EXCLUDED_CODE },
+    );
+  }
   const provisioned = await ensureDriverEarningPayableAccount(source[0].driverProfileId);
   return withLedgerRetry(() => prisma.$transaction(async (tx) => {
     await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "Order" WHERE "id"=${orderId} FOR UPDATE`);
@@ -66,6 +95,19 @@ export async function produceDriverSettlement(orderId: string) {
     const assignment = order.assignments[0];
     if (!assignment.completedAt || !assignment.proofOfDelivery || assignment.driverProfileId !== provisioned.driver.id) invalid("Completed delivery evidence must identify the canonical driver.");
     const completedAt = assignment.completedAt!.toISOString();
+    const driverEngagement = await tx.driverProfile.findUnique({
+      where: { id: assignment.driverProfileId },
+      select: { engagementType: true, engagementEffectiveFrom: true },
+    });
+    if (isSalariedOnCompletion(driverEngagement, assignment.completedAt!)) {
+      throw Object.assign(
+        new DriverEarningError(
+          "DRIVER_EARNING_INVALID_STATE",
+          "Driver is classified SALARIED on completion date; per-delivery freelance commission accrual is excluded to prevent double compensation.",
+        ),
+        { code: SALARIED_DRIVER_EXCLUDED_CODE },
+      );
+    }
     const assignmentReference = assignmentPublicReference(assignment.id);
     assertAuthoritativeAssignment({ id: assignment.id, publicReference: assignmentReference, version: String(assignment.version), driverId: assignment.driverProfileId, orderId, status: assignment.status, completedAt, podAssignmentId: assignment.proofOfDelivery!.assignmentId, podDriverId: assignment.proofOfDelivery!.driverProfileId, podOrderId: assignment.proofOfDelivery!.orderId, podDeliveredAt: assignment.proofOfDelivery!.deliveredAt.toISOString(), hasDeliveryCompletedEvent: assignment.operationalEvents.some(e => e.eventType === "DELIVERY_COMPLETED"), hasAssignmentCompletedEvent: assignment.events.some(e => e.eventType === "ASSIGNMENT_COMPLETED") }, { assignmentId: assignment.id, assignmentPublicReference: assignmentReference, assignmentVersion: String(assignment.version), driverId: assignment.driverProfileId, orderId, serviceCompletedAt: completedAt });
     const basis = commissionBasisFromOrder({ order, quote: order.pricingQuote!, authoritativeAt: assignment.completedAt! });
@@ -205,7 +247,13 @@ export async function diagnoseDriverSettlementReadiness(
     where: { id: orderId },
     include: {
       pricingQuote: true,
-      assignments: { where: { status: "COMPLETED" }, include: { proofOfDelivery: true } },
+      assignments: {
+        where: { status: "COMPLETED" },
+        include: {
+          proofOfDelivery: true,
+          driverProfile: { select: { engagementType: true, engagementEffectiveFrom: true } },
+        },
+      },
       payments: { where: { status: "SUCCEEDED" } },
       marketplaceStoreOrderBridge: { include: { storeOrder: { include: { marketplaceOrder: { include: { payment: true } } } } } },
       driverEarnings: { select: { publicReference: true }, take: 1 },
@@ -237,6 +285,21 @@ export async function diagnoseDriverSettlementReadiness(
       blockerCode: "ASSIGNMENT_INCOMPLETE",
       blockerMessage: "Order lacks a single completed assignment with ProofOfDelivery.",
       completedAt: null,
+      hasHistoricalGlobalPlan: false,
+      hasHistoricalQaPlan: false,
+      hasApprovedQaRecovery: false,
+    };
+  }
+  if (isSalariedOnCompletion(completedAssignment.driverProfile, completedAt)) {
+    return {
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      isQaAcceptance: order.isQaAcceptance,
+      settled: false,
+      blockerCode: SALARIED_DRIVER_EXCLUDED_CODE,
+      blockerMessage:
+        "Driver is classified SALARIED on completion date; per-delivery freelance commission accrual is excluded to prevent double compensation.",
+      completedAt: completedAt.toISOString(),
       hasHistoricalGlobalPlan: false,
       hasHistoricalQaPlan: false,
       hasApprovedQaRecovery: false,

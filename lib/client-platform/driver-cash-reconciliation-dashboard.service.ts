@@ -30,7 +30,7 @@ export async function getDailyDriverCashReconciliation(
     }),
   ]);
   const ids = drivers.map(driver => driver.id);
-  const [accounts, overdueCod, pendingRemittances, assignedCash] = ids.length ? await Promise.all([
+  const [accounts, overdueCod, pendingRemittances, pendingBatches, assignedCash] = ids.length ? await Promise.all([
     prisma.ledgerAccount.findMany({
       where: { wallet: { ownerType: "DRIVER", ownerId: { in: ids } },
         purpose: "CASH_CLEARING", category: "ASSET", currency: "ZAR", status: "ACTIVE" },
@@ -46,13 +46,20 @@ export async function getDailyDriverCashReconciliation(
       where: { driverProfileId: { in: ids }, status: { in: ["PENDING", "PROCESSING"] } },
       _sum: { amount: true }, _count: { _all: true },
     }),
+    typeof prisma.driverCashRemittanceBatch?.groupBy === "function"
+      ? prisma.driverCashRemittanceBatch.groupBy({
+          by: ["driverProfileId"],
+          where: { driverProfileId: { in: ids }, status: { in: ["PENDING", "PROCESSING"] } },
+          _sum: { totalAmount: true }, _count: { _all: true },
+        })
+      : Promise.resolve([]),
     prisma.orderAssignment.findMany({
       where: { driverProfileId: { in: ids }, status: { in: ["ASSIGNED", "ACCEPTED"] } },
       select: { driverProfileId: true, order: { select: { cashOnDelivery: {
         select: { cashObligation: true, cashCollected: true, status: true },
       } } } },
     }),
-  ]) : [[], [], [], []];
+  ]) : [[], [], [], [], []];
   const held = new Map<string, Prisma.Decimal>();
   for (const account of accounts) {
     const id = account.wallet.ownerId;
@@ -60,6 +67,7 @@ export async function getDailyDriverCashReconciliation(
   }
   const old = new Map(overdueCod.map(entry => [entry.collectorDriverId, entry]));
   const pending = new Map(pendingRemittances.map(entry => [entry.driverProfileId, entry]));
+  const pendingBatchMap = new Map(pendingBatches.map(entry => [entry.driverProfileId, entry]));
   const reserved = new Map<string, Prisma.Decimal>();
   for (const entry of assignedCash) {
     const cod = entry.order.cashOnDelivery;
@@ -75,6 +83,7 @@ export async function getDailyDriverCashReconciliation(
       new Prisma.Decimal(0),
     );
     const awaiting = pending.get(driver.id);
+    const awaitingBatch = pendingBatchMap.get(driver.id);
     const assigned = reserved.get(driver.id) ?? new Prisma.Decimal(0);
     return {
       id: driver.id, name: driver.displayName ?? driver.driverCode, driverCode: driver.driverCode,
@@ -83,8 +92,8 @@ export async function getDailyDriverCashReconciliation(
       exposure: cash.add(assigned).toFixed(2), limit: driver.cashLimitAmount.toFixed(2),
       atLimit: cash.add(assigned).greaterThanOrEqualTo(driver.cashLimitAmount),
       overnightOutstanding: pastDue.toFixed(2), overnightOrderCount: overdue?._count._all ?? 0,
-      pendingDepositAmount: (awaiting?._sum.amount ?? new Prisma.Decimal(0)).toFixed(2),
-      pendingDepositCount: awaiting?._count._all ?? 0,
+      pendingDepositAmount: (awaiting?._sum.amount ?? new Prisma.Decimal(0)).add(awaitingBatch?._sum.totalAmount ?? new Prisma.Decimal(0)).toFixed(2),
+      pendingDepositCount: (awaiting?._count._all ?? 0) + (awaitingBatch?._count._all ?? 0),
     };
   }).sort((a, b) =>
     Number(b.atLimit) - Number(a.atLimit) ||

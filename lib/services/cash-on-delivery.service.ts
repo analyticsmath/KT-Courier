@@ -263,14 +263,24 @@ export async function recordCashCollection(input: { orderId: string; collectorDr
   }
 }
 
-export async function reconcileCashCollection(input: { orderId: string; actorUserId: string; receivedAmount: string; operationId: string; evidenceReference?: string }) {
+export async function reconcileCashCollection(input: { orderId: string; actorUserId: string; receivedAmount: string; operationId: string; evidenceReference?: string; allowPartial?: boolean }) {
   const received = money(input.receivedAmount);
-  const requestHash = hash({ orderId: input.orderId, received: received.toFixed(2), evidenceReference: input.evidenceReference ?? null });
+  const allowPartial = input.allowPartial === true;
+  const requestHash = hash({ orderId: input.orderId, received: received.toFixed(2), evidenceReference: input.evidenceReference ?? null, allowPartial });
   const run = () => prisma.$transaction(async (tx) => {
     const rows = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`SELECT "id" FROM "CashOnDelivery" WHERE "orderId" = ${input.orderId} FOR UPDATE`);
     if (rows.length !== 1) throw new CashOnDeliveryError("NOT_COD_ORDER", "Order has no COD obligation.");
     const cod = await tx.cashOnDelivery.findUnique({ where: { id: rows[0].id } });
     if (!cod?.collectorDriverId) throw new CashOnDeliveryError("COD_NOT_RECONCILABLE", "COD collection has no collector custody evidence.");
+    const priorPartial = allowPartial
+      ? await tx.cashOnDeliveryEvent.findUnique({ where: { operationId: `partial-remit:${input.operationId}` } })
+      : null;
+    if (priorPartial) {
+      if (priorPartial.cashOnDeliveryId !== cod.id || priorPartial.requestHash !== requestHash || priorPartial.actorUserId !== input.actorUserId) {
+        throw new CashOnDeliveryError("COD_RECONCILIATION_CONFLICT", "Remittance operation conflicts with its immutable receipt.");
+      }
+      return cod;
+    }
     const prior = await tx.cashOnDeliveryReconciliation.findUnique({ where: { operationId: input.operationId } });
     if (prior) {
       if (prior.cashOnDeliveryId !== cod.id || prior.requestHash !== requestHash || prior.collectorDriverId !== cod.collectorDriverId || prior.reconciledByUserId !== input.actorUserId) throw new CashOnDeliveryError("COD_RECONCILIATION_CONFLICT", "Remittance operation conflicts with its immutable receipt.");
@@ -279,7 +289,99 @@ export async function reconcileCashCollection(input: { orderId: string; actorUse
     if (cod.reconciliationStatus === "PHYSICAL_DELIVERY_REVIEW_PENDING") throw new CashOnDeliveryError("COD_REVIEW_REQUIRED", "Complete the independent physical-delivery review before cash reconciliation.");
     if (cod.reconciliationJournalId || cod.suspenseJournalId) throw new CashOnDeliveryError("COD_ALREADY_RECONCILED", "COD collection is already reconciled.");
     if (cod.status !== "COLLECTED") throw new CashOnDeliveryError("COD_NOT_RECONCILABLE", "COD cash cannot be reconciled from current state.");
-    if (received.greaterThan(cod.cashCollected)) throw new CashOnDeliveryError("COD_OVER_COLLECTION", "Received remittance cannot exceed collected cash.");
+
+    const remainingToReconcile = cod.cashCollected.sub(cod.cashReconciled);
+    if (received.greaterThan(remainingToReconcile)) throw new CashOnDeliveryError("COD_OVER_COLLECTION", "Received remittance cannot exceed outstanding collected cash.");
+
+    if (allowPartial) {
+      if (received.lessThanOrEqualTo(0)) throw new CashOnDeliveryError("COD_OVER_COLLECTION", "Partial remittance amount must be positive.");
+      const accounts = await custodyAccounts(cod.collectorDriverId, tx, Boolean(cod.isQaAcceptance));
+      const newReconciled = cod.cashReconciled.add(received);
+      const fullyCleared = newReconciled.equals(cod.cashCollected);
+      const journal = await postLedgerJournalWithinTransaction(tx, {
+        idempotencyKey: `cod-reconcile:${input.operationId}`,
+        type: "GENERAL",
+        currency: "ZAR",
+        sourceReference: fullyCleared
+          ? `cod:${cod.publicReference}:reconciliation`
+          : `cod:${cod.publicReference}:partial-reconciliation:${input.operationId}`,
+        correlationId: cod.publicReference,
+        memo: fullyCleared
+          ? "COD driver custody final remittance clearance"
+          : `COD partial driver custody remittance (received: ${received.toFixed(2)}, remaining: ${cod.cashCollected.sub(newReconciled).toFixed(2)})`,
+        actor: { kind: "USER", userId: input.actorUserId },
+        metadata: {
+          codReference: cod.publicReference,
+          collectorDriverId: cod.collectorDriverId,
+          receivedAmount: received.toFixed(2),
+          remainingAfter: cod.cashCollected.sub(newReconciled).toFixed(2),
+          partial: !fullyCleared,
+        },
+        entries: [
+          { accountId: accounts.platformCash.id, direction: "DEBIT" as const, amount: received.toFixed(2), lineCode: "PLATFORM_CASH_RECEIVED" },
+          { accountId: accounts.driverCash.id, direction: "CREDIT" as const, amount: received.toFixed(2), lineCode: "DRIVER_CUSTODY_RELEASED" },
+        ],
+      });
+      if (fullyCleared) {
+        return tx.cashOnDelivery.update({
+          where: { id: cod.id },
+          data: {
+            cashReconciled: newReconciled,
+            remittanceDiscrepancy: new Prisma.Decimal(0),
+            status: "RECONCILED",
+            reconciliationStatus: "RECONCILED",
+            reconciledAt: new Date(),
+            reconciliationActorId: input.actorUserId,
+            reconciliationJournalId: journal.id,
+            version: { increment: 1 },
+            reconciliations: {
+              create: {
+                operationId: input.operationId,
+                requestHash,
+                expectedAmount: cod.cashCollected,
+                receivedAmount: cod.cashCollected,
+                discrepancyAmount: new Prisma.Decimal(0),
+                collectorDriverId: cod.collectorDriverId,
+                reconciledByUserId: input.actorUserId,
+                evidenceReference: input.evidenceReference,
+                journalId: journal.id,
+              },
+            },
+            events: {
+              create: {
+                operationId: `reconciliation:${input.operationId}`,
+                requestHash,
+                eventType: "RECONCILED",
+                actorUserId: input.actorUserId,
+                safeEvidence: { receivedAmount: received.toFixed(2), totalReconciled: newReconciled.toFixed(2), discrepancy: "0.00", journalId: journal.id },
+              },
+            },
+          },
+        });
+      }
+      return tx.cashOnDelivery.update({
+        where: { id: cod.id },
+        data: {
+          cashReconciled: newReconciled,
+          version: { increment: 1 },
+          events: {
+            create: {
+              operationId: `partial-remit:${input.operationId}`,
+              requestHash,
+              eventType: "PARTIAL_REMITTANCE",
+              actorUserId: input.actorUserId,
+              safeEvidence: {
+                receivedAmount: received.toFixed(2),
+                totalReconciled: newReconciled.toFixed(2),
+                remaining: cod.cashCollected.sub(newReconciled).toFixed(2),
+                evidenceReference: input.evidenceReference ?? null,
+                journalId: journal.id,
+              },
+            },
+          },
+        },
+      });
+    }
 
     const accounts = await custodyAccounts(cod.collectorDriverId, tx, Boolean(cod.isQaAcceptance));
     const hasDiscrepancy = received.lessThan(cod.cashCollected);
