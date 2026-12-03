@@ -64,9 +64,9 @@ const EXPECTED_PRODUCTION_INFRASTRUCTURE = Object.freeze({
   origin: "https://ktcouriers.com",
   vercelTeamId: "team_0IBgTAc3EsQ6Pgloay5fuKHN",
   vercelProjectId: "prj_vlJrGktEcTIOCMZTAj6QTnrZEev2",
-  railwayWorkspaceId: "73e99dc3-eba2-4269-8767-16a11364ddca",
-  railwayProjectId: "e9554aaa-1b53-4595-8731-e8c2885ac594",
-  railwayEnvironmentId: "2226be2a-86f7-4590-a7b4-72aa54dccf52",
+  railwayWorkspaceId: "d78f5691-74cb-4f7f-bc96-782611125fd6",
+  railwayProjectId: "14cc12dd-23eb-43f0-8ecc-8282ec877607",
+  railwayEnvironmentId: "00aab0cc-d724-4632-90ec-2a4832a45b13",
 });
 
 const EXPECTED_RAILWAY_SERVICE_NAMES = Object.freeze({

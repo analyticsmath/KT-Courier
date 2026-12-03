@@ -4,7 +4,7 @@
  * An explicit production role remains required; this is not a release approval.
  */
 export const PRODUCTION_EDGE_PROJECT = "prj_vlJrGktEcTIOCMZTAj6QTnrZEev2";
-export const PRODUCTION_EDGE_ORIGIN = "https://web-production-9f8bb.up.railway.app";
+export const PRODUCTION_EDGE_ORIGIN = "https://web-production-060219c3.up.railway.app";
 
 export type EdgeEnvironment = Readonly<Record<string, string | undefined>>;
 export type StagingEdgeRegistration = Readonly<{

@@ -234,20 +234,20 @@ describe("release-authority Postgres store, read-only audit verification, and pa
               data: query.includes("WorkspaceProjects")
                 ? {
                     projects: {
-                      edges: [{ node: { id: variables.workspaceId === "73e99dc3-eba2-4269-8767-16a11364ddca" ? "e9554aaa-1b53-4595-8731-e8c2885ac594" : "project-outside-workspace" } }],
+                      edges: [{ node: { id: variables.workspaceId === "d78f5691-74cb-4f7f-bc96-782611125fd6" ? "14cc12dd-23eb-43f0-8ecc-8282ec877607" : "project-outside-workspace" } }],
                       pageInfo: { hasNextPage: false, endCursor: null },
                     },
                   }
                 : query.includes("ProjectEnvironments")
                   ? {
                       environments: {
-                        edges: [{ node: { id: variables.projectId === "e9554aaa-1b53-4595-8731-e8c2885ac594" ? "2226be2a-86f7-4590-a7b4-72aa54dccf52" : "environment-outside-project" } }],
+                        edges: [{ node: { id: variables.projectId === "14cc12dd-23eb-43f0-8ecc-8282ec877607" ? "00aab0cc-d724-4632-90ec-2a4832a45b13" : "environment-outside-project" } }],
                         pageInfo: { hasNextPage: false, endCursor: null },
                       },
                     }
                   : {
                       environment: {
-                        id: variables.environmentId === "2226be2a-86f7-4590-a7b4-72aa54dccf52" ? variables.environmentId : "environment-not-found",
+                        id: variables.environmentId === "00aab0cc-d724-4632-90ec-2a4832a45b13" ? variables.environmentId : "environment-not-found",
                         name: "production",
                         serviceInstances: {
                           edges: [

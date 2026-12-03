@@ -4,11 +4,11 @@
   "rewrites": [
     {
       "source": "/",
-      "destination": "https://web-production-9f8bb.up.railway.app/"
+      "destination": "https://web-production-060219c3.up.railway.app/"
     },
     {
       "source": "/:path*",
-      "destination": "https://web-production-9f8bb.up.railway.app/:path*"
+      "destination": "https://web-production-060219c3.up.railway.app/:path*"
     }
   ],
   "headers": [

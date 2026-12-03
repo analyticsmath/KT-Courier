@@ -58,6 +58,8 @@ export function evaluateProductionConfiguration(
   source: Environment = process.env
 ): ProductionConfigurationAssessment {
   const productionInfrastructure = source.RAILWAY_ENVIRONMENT_NAME === "production" ||
+    source.RAILWAY_ENVIRONMENT_ID === "00aab0cc-d724-4632-90ec-2a4832a45b13" ||
+    // Keep production safeguards on the former environment during migration/rollback.
     source.RAILWAY_ENVIRONMENT_ID === "2226be2a-86f7-4590-a7b4-72aa54dccf52";
   // The existing smoke runner uses a disposable database with a production build.
   // Apply the same production-database precedence that protects the e2e runner.

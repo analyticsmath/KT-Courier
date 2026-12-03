@@ -33,9 +33,9 @@ const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 function buildMockUpstreamFetch(commitSha, treeSha, deploymentOverrides = {}) {
   const vercelProjectId = "prj_vlJrGktEcTIOCMZTAj6QTnrZEev2";
   const vercelTeamId = "team_0IBgTAc3EsQ6Pgloay5fuKHN";
-  const railwayWorkspaceId = "73e99dc3-eba2-4269-8767-16a11364ddca";
-  const railwayProjectId = "e9554aaa-1b53-4595-8731-e8c2885ac594";
-  const railwayEnvironmentId = deploymentOverrides.railwayEnvironmentId ?? "2226be2a-86f7-4590-a7b4-72aa54dccf52";
+  const railwayWorkspaceId = "d78f5691-74cb-4f7f-bc96-782611125fd6";
+  const railwayProjectId = "14cc12dd-23eb-43f0-8ecc-8282ec877607";
+  const railwayEnvironmentId = deploymentOverrides.railwayEnvironmentId ?? "00aab0cc-d724-4632-90ec-2a4832a45b13";
   const railwayWebId = deploymentOverrides.railwayWebId ?? "545fd6ec-13d6-4d33-9f31-073f1ea3440e";
   const railwayOperationsId = deploymentOverrides.railwayOperationsId ?? "98beae70-56e2-426f-87e2-955c56fda0e5";
   const railwayQueryId = deploymentOverrides.railwayQueryId ?? "266e4ccf-ac8e-4bff-8362-a925597debe0";
@@ -803,9 +803,9 @@ test("services/release-authority executes end-to-end via durable file store and 
     assert.equal(collected.deployments.railwayReleaseAuthority.sha, commitSha);
     assert.equal(collected.deployments.vercel.activeAlias, "ktcouriers.com");
     assert.deepEqual(collected.deployments.railwayScope, {
-      workspaceId: "73e99dc3-eba2-4269-8767-16a11364ddca",
-      projectId: "e9554aaa-1b53-4595-8731-e8c2885ac594",
-      environmentId: "2226be2a-86f7-4590-a7b4-72aa54dccf52",
+      workspaceId: "d78f5691-74cb-4f7f-bc96-782611125fd6",
+      projectId: "14cc12dd-23eb-43f0-8ecc-8282ec877607",
+      environmentId: "00aab0cc-d724-4632-90ec-2a4832a45b13",
       environmentName: "production",
     });
     assert.equal(collected.auditReceipt.reference, directInputs.auditReceipt.receiptReference);
