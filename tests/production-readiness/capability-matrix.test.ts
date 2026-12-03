@@ -4,8 +4,33 @@ import { buildCapabilityMatrix } from "@/lib/production-readiness/capability-mat
 import type { AcceptanceRecord } from "@/lib/production-readiness/evidence";
 import type { SafeProviderConfigurationState } from "@/lib/payments/providers/provider-config";
 import { productionProcessors } from "@/lib/processors/production-loop";
+import {
+  computeLiveCommerceConfigDigest,
+  type CommercialReleaseAuthorizationSnapshot,
+} from "@/lib/runtime/commercial-release-authority";
 
 const SHA = "255b94e0998dc1e65ca803a02ae048b18155f959";
+
+function makeAuthorizedSnapshot(
+  env: Record<string, string | undefined>,
+  now: Date,
+): CommercialReleaseAuthorizationSnapshot {
+  return {
+    authorized: true,
+    status: "RELEASE_AUTHORIZED",
+    reason: "AUTHORIZED",
+    releaseSha: SHA,
+    issuanceId: "issuance_capability_matrix_test_1",
+    receiptId: "rcpt_capability_matrix_test_1",
+    runtimeConfigDigest: computeLiveCommerceConfigDigest(env),
+    deployments: null,
+    authorizedAt: new Date(now.getTime() - 60_000).toISOString(),
+    authorizationExpiresAt: new Date(now.getTime() + 3_600_000).toISOString(),
+    verifiedAt: now.toISOString(),
+    leaseExpiresAt: new Date(now.getTime() + 60_000).toISOString(),
+    revoked: false,
+  };
+}
 
 function paystackState(overrides: Partial<SafeProviderConfigurationState> = {}): SafeProviderConfigurationState {
   return {
@@ -109,6 +134,14 @@ describe("Central Read-Only Capability Matrix (F08 / CR-162 / CR-165)", () => {
       readinessBlockers: [],
       processors: productionProcessors.map((name) => ({ name, status: "IDLE", itemsRetried: 0 })),
     };
+    const validMatrixEnv = {
+      NODE_ENV: "production",
+      KT_DATABASE_CLASSIFICATION: "production",
+      KT_COMMERCE_ENABLED: "true",
+      PAYSTACK_MODE: "live",
+      PAYSTACK_SECRET_KEY: "sk_live_test_fixture_only",
+      PAYSTACK_EFT_CHANNEL_ENABLED: "false",
+    };
     const matrix = buildCapabilityMatrix({
       now,
       releaseSha: SHA,
@@ -133,13 +166,8 @@ describe("Central Read-Only Capability Matrix (F08 / CR-162 / CR-165)", () => {
       storeOrderPolicyActive: true,
       activePrivacyPolicyCount: 1,
       referralRewardIssuingEnabled: true,
-      env: {
-        NODE_ENV: "production",
-        CHECKOUT_PUBLIC_ENABLED: "true",
-        PAYSTACK_MODE: "live",
-        PAYSTACK_SECRET_KEY: "sk_live_test_fixture_only",
-        PAYSTACK_EFT_CHANNEL_ENABLED: "false",
-      },
+      releaseAuthorization: makeAuthorizedSnapshot(validMatrixEnv, now),
+      env: validMatrixEnv,
     });
 
     const card = matrix.find((r) => r.key === "PAYSTACK_CARD");
@@ -209,7 +237,13 @@ describe("Central Read-Only Capability Matrix (F08 / CR-162 / CR-165)", () => {
       paystack: paystackState({ configured: true, active: true, credentialVersionConfigured: true, environment: "production", errorCategory: "NONE", blockReason: null, productionValidationApproved: true }),
       acceptanceRecords: [makeAcceptance("payment_integration_acceptance")],
       heartbeat: healthyHeartbeat,
-      env: { NODE_ENV: "production", CHECKOUT_PUBLIC_ENABLED: "true", PAYSTACK_MODE: "live" },
+      releaseAuthorization: makeAuthorizedSnapshot({
+        NODE_ENV: "production",
+        KT_DATABASE_CLASSIFICATION: "production",
+        KT_COMMERCE_ENABLED: "true",
+        PAYSTACK_MODE: "live",
+      }, now),
+      env: { NODE_ENV: "production", KT_DATABASE_CLASSIFICATION: "production", CHECKOUT_PUBLIC_ENABLED: "true", PAYSTACK_MODE: "live" },
     });
     const card = matrix.find((row) => row.key === "PAYSTACK_CARD");
 

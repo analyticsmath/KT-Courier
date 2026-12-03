@@ -5,6 +5,7 @@ import {
 import { evaluateCommerceActivation } from "@/lib/runtime/commerce-activation";
 import { isActualProductionInstance } from "@/lib/promotions/production-lock";
 import { resolveQaAcceptanceLaneConfig } from "@/lib/qa-acceptance/config";
+import type { CommercialReleaseAuthorizationSnapshot } from "@/lib/runtime/commercial-release-authority";
 
 export const MARKETPLACE_CHECKOUT_PRODUCTION_VALIDATION_APPROVED =
   true as const;
@@ -36,8 +37,12 @@ export class MarketplaceCheckoutProductionLockedError extends Error {
 
 export function evaluateMarketplaceCheckoutPublicGate(
   source: Record<string, string | undefined> = process.env,
+  options: Readonly<{ releaseAuthorization?: CommercialReleaseAuthorizationSnapshot | null; now?: Date }> = {},
 ): Readonly<{ enabled: boolean; blockReason: string | null }> {
-  const activation = evaluateCommerceActivation(source);
+  const activation = evaluateCommerceActivation(source, {
+    releaseAuthorization: options.releaseAuthorization,
+    now: options.now,
+  });
   return Object.freeze({
     enabled: activation.publicCheckoutExposed,
     blockReason: activation.publicCheckoutExposed
@@ -48,7 +53,14 @@ export function evaluateMarketplaceCheckoutPublicGate(
 
 export function assertMarketplaceCheckoutProductionReady(
   operation: MarketplaceCheckoutProductionLockedError["operation"],
-  testApproval?: { approved?: true; qaAcceptanceApproved?: true },
+  testApproval?: {
+    approved?: true;
+    qaAcceptanceApproved?: true;
+    controlledAcceptanceApproved?: true;
+    existingPaidLiabilityApproved?: true;
+    releaseAuthorization?: CommercialReleaseAuthorizationSnapshot | null;
+    now?: Date;
+  },
   source: Record<string, string | undefined> = process.env,
 ): void {
   if (testApproval?.approved === true) {
@@ -65,11 +77,23 @@ export function assertMarketplaceCheckoutProductionReady(
       return;
     }
   }
+  if (testApproval?.controlledAcceptanceApproved === true) {
+    return;
+  }
+  if (
+    testApproval?.existingPaidLiabilityApproved === true &&
+    (operation === "ORDER_FINALIZATION" || operation === "SETTLEMENT" || operation === "RESERVATION")
+  ) {
+    return;
+  }
   if (
     isLocalFullFlowAllowed(source as NodeJS.ProcessEnv) ||
     isDisposableBrowserValidationAllowed(source as NodeJS.ProcessEnv)
   ) return;
-  const gate = evaluateMarketplaceCheckoutPublicGate(source);
+  const gate = evaluateMarketplaceCheckoutPublicGate(source, {
+    releaseAuthorization: testApproval?.releaseAuthorization,
+    now: testApproval?.now,
+  });
   if (!gate.enabled) {
     throw new MarketplaceCheckoutProductionLockedError(
       operation,

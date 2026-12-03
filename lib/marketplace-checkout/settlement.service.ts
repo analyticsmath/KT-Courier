@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { MarketplaceCheckoutError } from "@/lib/marketplace-checkout/errors";
 import { assertSettlementArithmetic, parseZarToCents } from "@/lib/marketplace-checkout/policy";
 import { assertMarketplaceCheckoutProductionReady } from "@/lib/marketplace-checkout/production-lock";
+import type { CommercialReleaseAuthorizationSnapshot } from "@/lib/runtime/commercial-release-authority";
 
 export type MarketplaceSettlementLineAllocation = Readonly<{ type: "SELLER_BASIS" | "COMMISSION" | "STORE_EARNING"; amount: string }>;
 export type CanonicalMarketplaceSettlement = Readonly<{
@@ -67,15 +68,29 @@ function settlementOrderTotal(settlement: CanonicalMarketplaceSettlement): strin
 
 import { prisma } from "@/lib/db/prisma";
 
-export async function settleMarketplaceStoreOrder(input: Readonly<{ marketplaceStoreOrderReference: string; operationId: string; testApproval?: { approved?: true; qaAcceptanceApproved?: true } }>, repository: MarketplaceSettlementRepository): Promise<{ commissionAccrualReference: string; storeEarningReference: string; replayed: boolean }> {
+export async function settleMarketplaceStoreOrder(input: Readonly<{ marketplaceStoreOrderReference: string; operationId: string; testApproval?: { approved?: true; qaAcceptanceApproved?: true; controlledAcceptanceApproved?: true; existingPaidLiabilityApproved?: true; releaseAuthorization?: CommercialReleaseAuthorizationSnapshot | null } }>, repository: MarketplaceSettlementRepository): Promise<{ commissionAccrualReference: string; storeEarningReference: string; replayed: boolean }> {
   let effectiveApproval = input.testApproval;
-  if (!effectiveApproval?.approved && !effectiveApproval?.qaAcceptanceApproved && typeof prisma.marketplaceStoreOrder?.findFirst === "function") {
-    const qaStoreOrder = await prisma.marketplaceStoreOrder.findFirst({
+  if (
+    !effectiveApproval?.approved &&
+    !effectiveApproval?.qaAcceptanceApproved &&
+    !effectiveApproval?.controlledAcceptanceApproved &&
+    !effectiveApproval?.existingPaidLiabilityApproved &&
+    typeof prisma.marketplaceStoreOrder?.findFirst === "function"
+  ) {
+    const storeOrderMeta = await prisma.marketplaceStoreOrder.findFirst({
       where: { publicReference: input.marketplaceStoreOrderReference },
-      select: { isQaAcceptance: true },
+      select: {
+        isQaAcceptance: true,
+        marketplaceOrder: {
+          select: { payment: { select: { status: true } } },
+        },
+      },
     }).catch(() => null);
-    if (qaStoreOrder?.isQaAcceptance) {
+    if (storeOrderMeta?.isQaAcceptance) {
       effectiveApproval = { qaAcceptanceApproved: true };
+    } else if (storeOrderMeta?.marketplaceOrder?.payment?.status === "SUCCEEDED") {
+      // Existing settled obligations must complete regardless of new-commerce switch state.
+      effectiveApproval = { existingPaidLiabilityApproved: true };
     }
   }
   assertMarketplaceCheckoutProductionReady("SETTLEMENT", effectiveApproval);

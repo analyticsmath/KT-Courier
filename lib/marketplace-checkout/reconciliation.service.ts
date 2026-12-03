@@ -17,9 +17,16 @@ export async function reconcileMarketplaceReservation(reference: string, operati
     where: { id: reservation.checkoutId },
     select: { isQaAcceptance: true },
   }).catch(() => null);
+  const isTerminalCleanupOrPaid =
+    paymentStatus === "SUCCEEDED" ||
+    ["FAILED", "CANCELLED", "EXPIRED"].includes(paymentStatus ?? "");
   assertMarketplaceCheckoutProductionReady(
     "RESERVATION",
-    qaCheckout?.isQaAcceptance ? { qaAcceptanceApproved: true } : undefined,
+    qaCheckout?.isQaAcceptance
+      ? { qaAcceptanceApproved: true }
+      : isTerminalCleanupOrPaid
+        ? { existingPaidLiabilityApproved: true }
+        : undefined,
   );
   if (["PENDING", "PROCESSING", "REQUIRES_ACTION", "UNKNOWN"].includes(paymentStatus ?? "")) {
     await holdReservationForUncertainPayment(repository, canonical, reservation.paymentId ?? "payment-unknown");

@@ -2,6 +2,10 @@ import { PaymentError } from "../../errors";
 import type { SafeProviderConfigurationState } from "../provider-config";
 import { classifyRuntimeEnvironment } from "@/lib/runtime/deployment-classification";
 import { resolveCommerceSwitch } from "@/lib/runtime/commerce-switch";
+import {
+  validateCommercialReleaseAuthorizationSnapshot,
+  type CommercialReleaseAuthorizationSnapshot,
+} from "@/lib/runtime/commercial-release-authority";
 
 export const PAYSTACK_PROVIDER_IDENTITY = "South African Paystack Gateway" as const;
 export const PAYSTACK_API_BASE_URL = "https://api.paystack.co" as const;
@@ -82,8 +86,15 @@ function resolveSafeAppOrigin(value: string | undefined, isProduction: boolean):
   }
 }
 
+export type PaystackConfigurationOptions = Readonly<{
+  releaseAuthorization?: CommercialReleaseAuthorizationSnapshot | null;
+  controlledAcceptanceApproved?: boolean;
+  now?: Date;
+}>;
+
 export function resolvePaystackConfiguration(
   source: EnvironmentSource = process.env,
+  options?: PaystackConfigurationOptions,
 ): PaystackConfigurationResolution {
   // Time-limited sandbox override for the existing live site. The original
   // PAYSTACK_SECRET_KEY and PAYSTACK_MODE remain untouched and recoverable.
@@ -195,13 +206,32 @@ export function resolvePaystackConfiguration(
 
   const commerceSwitch = resolveCommerceSwitch(source);
   const checkoutPublicEnabled = commerceSwitch.globalRequested;
-  const productionValidationApproved = isProductionRuntime ? (checkoutPublicEnabled || temporarySandboxRequested) : true;
+  const controlledApproved = Boolean(
+    isProductionRuntime &&
+    rawMode === "live" &&
+    !temporarySandboxRequested &&
+    options?.controlledAcceptanceApproved === true,
+  );
+  const releaseAuthApproved = !isProductionRuntime || rawMode !== "live" || temporarySandboxRequested
+    ? true
+    : controlledApproved
+      ? true
+      : Boolean(
+          checkoutPublicEnabled &&
+          validateCommercialReleaseAuthorizationSnapshot(options?.releaseAuthorization, {
+            source,
+            now: options?.now,
+          }).ok,
+        );
+  const productionValidationApproved = isProductionRuntime
+    ? Boolean(temporarySandboxRequested || controlledApproved || (checkoutPublicEnabled && releaseAuthApproved))
+    : true;
   const active = rawMode === "test"
     ? (!isProductionRuntime || temporarySandboxRequested)
-    : (rawMode === "live" && checkoutPublicEnabled);
+    : (rawMode === "live" && (controlledApproved || (checkoutPublicEnabled && releaseAuthApproved)));
 
   const blockReason = !active
-    ? (isProductionRuntime && !checkoutPublicEnabled ? "CONSOLIDATED_VALIDATION_NOT_APPROVED" : "PAYSTACK_DISABLED")
+    ? (isProductionRuntime ? "CONSOLIDATED_VALIDATION_NOT_APPROVED" : "PAYSTACK_DISABLED")
     : null;
 
   const runtime: PaystackRuntimeConfiguration = Object.freeze({

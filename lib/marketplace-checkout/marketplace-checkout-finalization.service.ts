@@ -1,6 +1,7 @@
 import { assertMarketplacePaymentPlanTotals } from "./payment-plan";
 import { MarketplaceCheckoutError } from "@/lib/marketplace-checkout/errors";
 import { assertMarketplaceCheckoutProductionReady } from "@/lib/marketplace-checkout/production-lock";
+import type { CommercialReleaseAuthorizationSnapshot } from "@/lib/runtime/commercial-release-authority";
 
 export type PaidMarketplaceCheckout = Readonly<{ id: string; publicReference: string; cartId: string; status: string; currency: string; promotionDiscount?: string; grandTotal: string; digitalRequired?: string; cashRequired?: string; commercialFingerprint: string; customerUserId: string | null; storeGroups: readonly MarketplacePaidStoreGroup[] }>;
 export type MarketplacePaidStoreGroup = Readonly<{ checkoutStoreGroupId?: string; paymentPlan?: unknown; fulfilmentMode?: string; storeId: string; storeReference: string; merchandiseSubtotal: string; modifierSubtotal: string; deliveryFee: string; groupTotal: string; sellerIdentityEvidence: unknown; taxEvidence: unknown; termsReference: string | null; refundPolicyReference: string | null; lines: readonly MarketplacePaidLine[]; settlement: Readonly<{ commissionPlanReference: string | null; commissionPlanVersion: string | null; sellerBasis: string; commissionAmount: string; storeEarningAmount: string; deliveryFeeResidual: string; sourceEvidenceFingerprint: string; sourceSettlementEvidenceId: string; sourceCheckoutId: string; sourceCheckoutReviewVersion: number; sourceCheckoutStoreGroupId: string; sourceCommercialFingerprint: string }> }>;
@@ -22,7 +23,7 @@ export type MarketplaceFinalizationRepository = Readonly<{
   completeCheckoutAndConvertCart(checkoutId: string, cartId: string): Promise<void>;
 }>;
 
-export async function finalizePaidMarketplaceCheckout(repository: MarketplaceFinalizationRepository, input: Readonly<{ paymentId: string; checkoutId: string; operationId: string; guestConfirmationHash?: string | null; testApproval?: { approved?: true; qaAcceptanceApproved?: true } }>): Promise<{ publicReference: string; replayed: boolean }> {
+export async function finalizePaidMarketplaceCheckout(repository: MarketplaceFinalizationRepository, input: Readonly<{ paymentId: string; checkoutId: string; operationId: string; guestConfirmationHash?: string | null; testApproval?: { approved?: true; qaAcceptanceApproved?: true; controlledAcceptanceApproved?: true; existingPaidLiabilityApproved?: true; releaseAuthorization?: CommercialReleaseAuthorizationSnapshot | null } }>): Promise<{ publicReference: string; replayed: boolean }> {
   assertMarketplaceCheckoutProductionReady("ORDER_FINALIZATION", input.testApproval);
   return repository.transaction(async () => {
     const payment = await repository.lockVerifiedSuccessfulPayment(input.paymentId);

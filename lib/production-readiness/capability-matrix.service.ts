@@ -2,6 +2,7 @@ import { evidenceIsCurrent, type AcceptanceRecord } from "./evidence";
 import type { Capability } from "./contracts";
 import type { SafeProviderConfigurationState } from "@/lib/payments/providers/provider-config";
 import { evaluateCommerceActivation, type CommerceActivation } from "@/lib/runtime/commerce-activation";
+import type { CommercialReleaseAuthorizationSnapshot } from "@/lib/runtime/commercial-release-authority";
 import { isPaystackEftChannelApproved } from "@/lib/payments/providers/paystack/paystack-config";
 import { evaluateRefundProductionReadiness } from "@/lib/refunds/refund-production-readiness";
 import {
@@ -67,6 +68,7 @@ export interface CapabilityMatrixInputs {
   readonly referralRewardIssuingEnabled?: boolean;
   readonly reportingActivation?: GovernedModuleActivationState | null;
   readonly developerApiActivation?: GovernedModuleActivationState | null;
+  readonly releaseAuthorization?: CommercialReleaseAuthorizationSnapshot | null;
   readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
@@ -124,7 +126,11 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
   const env = inputs.env ?? process.env;
   const caps = inputs.capabilities;
   const isolatedSha = resolveIsolatedTestPassSha(inputs.acceptanceRecords, inputs.releaseSha, inputs.now);
-  const activation: CommerceActivation = evaluateCommerceActivation(env, { paystackStateOverride: inputs.paystack });
+  const activation: CommerceActivation = evaluateCommerceActivation(env, {
+    paystackStateOverride: inputs.paystack,
+    releaseAuthorization: inputs.releaseAuthorization,
+    now: inputs.now,
+  });
   const eftChannelFlagged = isPaystackEftChannelApproved(env);
   const paystackLiveConfigured = inputs.paystack.configured && inputs.paystack.active;
   const paystackLiveProd = paystackLiveConfigured && inputs.paystack.environment === "production";

@@ -184,5 +184,27 @@ describe("marketplace checkout policy", () => {
         PAYSTACK_MODE: "test",
       }),
     ).not.toThrow();
+
+    const shutdownProd = {
+      NODE_ENV: "production",
+      KT_DATABASE_CLASSIFICATION: "production",
+      KT_COMMERCE_ENABLED: "false",
+      PAYSTACK_MODE: "live",
+      PAYSTACK_SECRET_KEY: "sk_live_test_fixture",
+      PAYSTACK_PUBLIC_KEY: "pk_live_test_fixture",
+      PAYMENT_APP_ORIGIN: "https://ktcouriers.com",
+    };
+    expect(() =>
+      assertMarketplaceCheckoutProductionReady("ORDER_FINALIZATION", { existingPaidLiabilityApproved: true }, shutdownProd),
+    ).not.toThrow();
+    expect(() =>
+      assertMarketplaceCheckoutProductionReady("SETTLEMENT", { existingPaidLiabilityApproved: true }, shutdownProd),
+    ).not.toThrow();
+    expect(() =>
+      assertMarketplaceCheckoutProductionReady("RESERVATION", { existingPaidLiabilityApproved: true }, shutdownProd),
+    ).not.toThrow();
+    expect(() =>
+      assertMarketplaceCheckoutProductionReady("PAYMENT", { existingPaidLiabilityApproved: true }, shutdownProd),
+    ).toThrow(/PAYMENT is inactive/);
   });
 });

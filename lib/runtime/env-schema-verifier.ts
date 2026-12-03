@@ -16,7 +16,7 @@
  */
 
 import { classifyRuntimeEnvironment, type KtRuntimeEnvironment } from "@/lib/runtime/deployment-classification";
-import { evaluateCommerceActivation } from "@/lib/runtime/commerce-activation";
+import { evaluateCommerceActivation, type CommerceActivationPolicyContext } from "@/lib/runtime/commerce-activation";
 import { resolveCommerceSwitch, type EnvironmentRecord } from "@/lib/runtime/commerce-switch";
 import { isSafeLocalTestDatabaseUrl } from "@/lib/testing/safe-postgres-validator";
 import { isPlaceholderValue } from "@/lib/config/production-validation";
@@ -111,11 +111,12 @@ function checkSecretKeyPresence(
  */
 export function verifyEnvironmentSchema(
   source: EnvironmentRecord = process.env,
+  context: CommerceActivationPolicyContext = {},
 ): EnvSchemaVerificationReport {
   const checks: EnvSchemaCheckResult[] = [];
   const classification = classifyRuntimeEnvironment(source);
   const switchState = resolveCommerceSwitch(source);
-  const activation = evaluateCommerceActivation(source);
+  const activation = evaluateCommerceActivation(source, context);
 
   const isProduction = classification.runtime === "production";
   const isProductionCommerceRequested = isProduction && switchState.globalRequested;

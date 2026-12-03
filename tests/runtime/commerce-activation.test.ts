@@ -5,7 +5,32 @@ import {
   evaluateCommerceActivation,
   resolveCommerceSwitch,
 } from "@/lib/runtime/commerce-activation";
+import {
+  computeLiveCommerceConfigDigest,
+  type CommercialReleaseAuthorizationSnapshot,
+} from "@/lib/runtime/commercial-release-authority";
 import { verifyEnvironmentSchema } from "@/lib/runtime/env-schema-verifier";
+
+function makeValidReleaseAuthorization(
+  source: Record<string, string | undefined>,
+  now = new Date("2026-12-03T10:00:00.000Z"),
+): CommercialReleaseAuthorizationSnapshot {
+  return {
+    authorized: true,
+    status: "RELEASE_AUTHORIZED",
+    reason: "AUTHORIZED",
+    releaseSha: "a".repeat(40),
+    issuanceId: "issuance_commerce_activation_test_1",
+    receiptId: "rcpt_commerce_activation_test_1",
+    runtimeConfigDigest: computeLiveCommerceConfigDigest(source),
+    deployments: null,
+    authorizedAt: new Date(now.getTime() - 60_000).toISOString(),
+    authorizationExpiresAt: new Date(now.getTime() + 3_600_000).toISOString(),
+    verifiedAt: now.toISOString(),
+    leaseExpiresAt: new Date(now.getTime() + 60_000).toISOString(),
+    revoked: false,
+  };
+}
 import {
   resolvePaystackConfiguration,
   resolvePaystackStoredEventSecretKey,
@@ -75,10 +100,22 @@ describe("Authoritative KT_COMMERCE_ENABLED switch & CommerceActivation (C01 / C
       PAYMENT_APP_ORIGIN: "https://www.ktcouriers.com",
     };
 
+    const unapprovedProd = evaluateCommerceActivation(prodEnabled, {
+      parcelPolicyEligible: true,
+      storePolicyEligible: true,
+      codPolicyEligible: true,
+    });
+    expect(unapprovedProd.publicCheckoutExposed).toBe(false);
+    expect(unapprovedProd.primaryBlockReason).toBe("RELEASE_AUTHORIZATION_REQUIRED");
+
+    const now = new Date("2026-12-03T10:00:00.000Z");
+    const releaseAuthorization = makeValidReleaseAuthorization(prodEnabled, now);
     const active = evaluateCommerceActivation(prodEnabled, {
       parcelPolicyEligible: true,
       storePolicyEligible: true,
       codPolicyEligible: true,
+      releaseAuthorization,
+      now,
     });
     expect(active).toMatchObject({
       globalRequested: true,
@@ -100,6 +137,8 @@ describe("Authoritative KT_COMMERCE_ENABLED switch & CommerceActivation (C01 / C
       parcelPolicyEligible: true,
       storePolicyEligible: true,
       codPolicyEligible: true,
+      releaseAuthorization,
+      now,
     });
     expect(closed).toMatchObject({
       globalRequested: false,
@@ -110,7 +149,7 @@ describe("Authoritative KT_COMMERCE_ENABLED switch & CommerceActivation (C01 / C
     });
 
     // ...WITHOUT suppressing verified webhook / Verify recovery / external refunds!
-    const paystack = resolvePaystackConfiguration(prodDisabled);
+    const paystack = resolvePaystackConfiguration(prodDisabled, { releaseAuthorization, now });
     expect(paystack.runtime).not.toBeNull();
     expect(resolvePaystackWebhookSecretKey(prodDisabled)).toBe("sk_live_unit_test_secret_fixture");
     expect(resolvePaystackStoredEventSecretKey("PRODUCTION", true, prodDisabled)).toBe(
@@ -177,7 +216,11 @@ describe("Redacted Environment Schema Verifier (§B.4)", () => {
       RESEND_API_KEY: "re_valid_fixture_key",
     };
 
-    const report = verifyEnvironmentSchema(validProd);
+    const now = new Date("2026-12-03T10:00:00.000Z");
+    const report = verifyEnvironmentSchema(validProd, {
+      releaseAuthorization: makeValidReleaseAuthorization(validProd, now),
+      now,
+    });
     expect(report.valid).toBe(true);
     expect(report.errorCount).toBe(0);
     expect(report.commerceRequested).toBe(true);

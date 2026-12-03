@@ -40,6 +40,10 @@ import {
   isLocalCheckoutValidationAllowed,
   isLocalFullFlowAllowed,
 } from "@/lib/testing/safe-postgres-validator";
+import {
+  validateCommercialReleaseAuthorizationSnapshot,
+  type CommercialReleaseAuthorizationSnapshot,
+} from "@/lib/runtime/commercial-release-authority";
 
 export { resolveCommerceSwitch, type CommerceSwitchResolution, type CommerceSwitchSource } from "./commerce-switch";
 
@@ -52,6 +56,12 @@ export type CommerceActivationPolicyContext = Readonly<{
   codPolicyEligible?: boolean;
   /** Optional pre-resolved Paystack provider state for read-only admin projections. */
   paystackStateOverride?: SafeProviderConfigurationState;
+  /** Verified active RELEASE_AUTHORIZED snapshot required for public production activation. */
+  releaseAuthorization?: CommercialReleaseAuthorizationSnapshot | null;
+  /** Server-verified scoped Controlled Production Acceptance authorization while public commerce is closed. */
+  controlledAcceptanceApproved?: boolean;
+  /** Reference clock for bounded lease / expiration validation. */
+  now?: Date;
 }>;
 
 export type CommerceActivation = Readonly<{
@@ -84,7 +94,11 @@ export function evaluateCommerceActivation(
 ): CommerceActivation {
   const switchState = resolveCommerceSwitch(source);
   const classification = classifyRuntimeEnvironment(source);
-  const paystack = resolvePaystackConfiguration(source);
+  const paystack = resolvePaystackConfiguration(source, {
+    releaseAuthorization: context.releaseAuthorization,
+    controlledAcceptanceApproved: context.controlledAcceptanceApproved,
+    now: context.now,
+  });
   const paystackState = context.paystackStateOverride ?? paystack.state;
   const eftApproved = isPaystackEftChannelApproved(source);
 
@@ -132,6 +146,37 @@ export function evaluateCommerceActivation(
     if (!exposureAllowedInPrinciple) {
       primaryBlockReason = "CHECKOUT_VALIDATION_FAILED";
       reasonCodes.push("CHECKOUT_VALIDATION_FAILED");
+    } else if (
+      classification.runtime === "production" &&
+      !temporarySandboxActive &&
+      !localCheckoutValidation &&
+      context.controlledAcceptanceApproved !== true
+    ) {
+      const authCheck = validateCommercialReleaseAuthorizationSnapshot(
+        context.releaseAuthorization,
+        { source, now: context.now },
+      );
+      if (!authCheck.ok) {
+        const reason = authCheck.reason ?? "RELEASE_AUTHORIZATION_REQUIRED";
+        primaryBlockReason = reason;
+        reasonCodes.push(reason);
+      } else {
+        const readiness = evaluatePaystackCheckoutReadiness(paystackState, {
+          adapterPresent: context.paystackStateOverride ? paystackState.configured : Boolean(paystack.runtime),
+          requireAdapterPresent: !context.paystackStateOverride,
+          requiredChannel: "card",
+        });
+
+        if (!readiness.ready) {
+          primaryBlockReason = paystackState.blockReason ?? readiness.reasonCode ?? "PAYSTACK_DISABLED";
+          reasonCodes.push(readiness.reasonCode);
+          if (paystackState.blockReason && !reasonCodes.includes(paystackState.blockReason)) {
+            reasonCodes.push(paystackState.blockReason);
+          }
+        } else {
+          publicCheckoutExposed = true;
+        }
+      }
     } else {
       const readiness = evaluatePaystackCheckoutReadiness(paystackState, {
         adapterPresent: context.paystackStateOverride ? paystackState.configured : Boolean(paystack.runtime),

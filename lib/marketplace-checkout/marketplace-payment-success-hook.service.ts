@@ -5,6 +5,7 @@ import { assertPaymentSubjectIntegrity } from "@/lib/payments/payment-subject-po
 import { prisma } from "@/lib/db/prisma";
 import { createPrismaMarketplaceFinalizationRepository } from "@/lib/marketplace-checkout/prisma-marketplace-finalization.repository";
 import { assertMarketplaceCheckoutProductionReady } from "@/lib/marketplace-checkout/production-lock";
+import type { CommercialReleaseAuthorizationSnapshot } from "@/lib/runtime/commercial-release-authority";
 import { recordAdminAlertIntentInTx } from "@/lib/notifications/admin-alert-dispatch.service";
 
 export type MarketplacePaymentSuccessHookRepository = Readonly<{
@@ -26,7 +27,13 @@ export async function onVerifiedMarketplacePaymentSucceeded(
   repository: MarketplacePaymentSuccessHookRepository,
   finalizationRepository: MarketplaceFinalizationRepository,
   paymentId: string,
-  testApproval?: { approved?: true; qaAcceptanceApproved?: true },
+  testApproval?: {
+    approved?: true;
+    qaAcceptanceApproved?: true;
+    controlledAcceptanceApproved?: true;
+    existingPaidLiabilityApproved?: true;
+    releaseAuthorization?: CommercialReleaseAuthorizationSnapshot | null;
+  },
 ): Promise<void> {
   const payment = await repository.getPaymentSubject(paymentId);
   if (!payment || payment.subjectType !== "MARKETPLACE_CHECKOUT") return;
@@ -34,12 +41,20 @@ export async function onVerifiedMarketplacePaymentSucceeded(
   const receipt = await repository.createOrResolveFinalizationReceipt({ paymentId: payment.id, checkoutId: payment.marketplaceCheckoutId!, operationId: `marketplace-finalization:${payment.id}` });
   try {
     let effectiveApproval = testApproval;
-    if (!effectiveApproval?.approved && !effectiveApproval?.qaAcceptanceApproved) {
-      const qaPayment = typeof prisma.payment?.findUnique === "function"
-        ? await prisma.payment.findUnique({ where: { id: payment.id }, select: { isQaAcceptance: true } }).catch(() => null)
+    if (
+      !effectiveApproval?.approved &&
+      !effectiveApproval?.qaAcceptanceApproved &&
+      !effectiveApproval?.controlledAcceptanceApproved &&
+      !effectiveApproval?.existingPaidLiabilityApproved
+    ) {
+      const paymentMeta = typeof prisma.payment?.findUnique === "function"
+        ? await prisma.payment.findUnique({ where: { id: payment.id }, select: { isQaAcceptance: true, status: true } }).catch(() => null)
         : null;
-      if (qaPayment?.isQaAcceptance) {
+      if (paymentMeta?.isQaAcceptance) {
         effectiveApproval = { qaAcceptanceApproved: true };
+      } else if (paymentMeta?.status === "SUCCEEDED") {
+        // Already-captured customer funds must finalize even if new public commerce was paused.
+        effectiveApproval = { existingPaidLiabilityApproved: true };
       }
     }
     // The provider receipt and durable finalization intent are safe evidence;

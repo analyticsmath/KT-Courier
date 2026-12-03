@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getIntegrationRegistry, getReadinessLockRegistry } from "@/lib/security/integration-registry";
+import { computeLiveCommerceConfigDigest } from "@/lib/runtime/commercial-release-authority";
 
 describe("Integration Registry Truthfulness", () => {
   afterEach(() => vi.unstubAllEnvs());
@@ -34,7 +35,24 @@ describe("Integration Registry Truthfulness", () => {
     vi.stubEnv("PAYMENT_APP_ORIGIN", "http://localhost:3000");
     expect(getIntegrationRegistry().find((item) => item.id === "paystack")?.productionEligible).toBe(false);
     vi.stubEnv("PAYMENT_APP_ORIGIN", "https://ktcouriers.com");
-    expect(getIntegrationRegistry().find((item) => item.id === "paystack")).toMatchObject({ readiness: "LIVE_READY", productionEligible: true });
+    expect(getIntegrationRegistry().find((item) => item.id === "paystack")).toMatchObject({ readiness: "ACTIVATION_PENDING", productionEligible: false });
+    const now = new Date();
+    const releaseAuthorization = {
+      authorized: true,
+      status: "RELEASE_AUTHORIZED" as const,
+      reason: "AUTHORIZED",
+      releaseSha: "a".repeat(40),
+      issuanceId: "issuance_integration_registry_1",
+      receiptId: "rcpt_integration_registry_1",
+      runtimeConfigDigest: computeLiveCommerceConfigDigest(process.env),
+      deployments: null,
+      authorizedAt: new Date(now.getTime() - 60_000).toISOString(),
+      authorizationExpiresAt: new Date(now.getTime() + 3_600_000).toISOString(),
+      verifiedAt: now.toISOString(),
+      leaseExpiresAt: new Date(now.getTime() + 60_000).toISOString(),
+      revoked: false,
+    };
+    expect(getIntegrationRegistry({ releaseAuthorization }).find((item) => item.id === "paystack")).toMatchObject({ readiness: "LIVE_READY", productionEligible: true });
   });
   it("contains no ambiguous PARTIAL readiness states", () => {
     const registry = getIntegrationRegistry();

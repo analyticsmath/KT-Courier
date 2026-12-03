@@ -32,20 +32,24 @@ import {
 import { evaluateRequiredNotificationGovernance } from "./notification-governance";
 import { verifyEnvironmentSchema } from "@/lib/runtime/env-schema-verifier";
 import { evaluateCommerceActivation } from "@/lib/runtime/commerce-activation";
+import { resolveVerifiedCommercialReleaseAuthorization } from "@/lib/runtime/commercial-release-authority.server";
 import type { AcceptanceRecord } from "./evidence";
 
 const processorJobs = ["apply-paystack-webhook-events", "consume-verified-payment-events"] as const;
 
 export async function getProductionReadiness() {
   const now = new Date();
-  const health = await checkReadiness();
+  const [health, releaseAuthorization] = await Promise.all([
+    checkReadiness(),
+    resolveVerifiedCommercialReleaseAuthorization({ bypassCache: true }).catch(() => null),
+  ]);
   const entries: Capability[] = [
     configurationCapability("database", health.database === "reachable", "Database reachability probe.", "ENGINEERING"),
     configurationCapability("redis", health.redis.configured && health.redis.connected, "Distributed controls connectivity probe.", "ENGINEERING"),
   ];
-  const paystack = resolvePaystackConfiguration().state;
+  const paystack = resolvePaystackConfiguration(process.env, { releaseAuthorization, now }).state;
   entries.push(configurationCapability("payment_provider", paystack.configured && paystack.active && paystack.environment === "production", "Active live Paystack configuration; configuration does not certify a live charge.", "FINANCE"));
-  const providers = getIntegrationRegistry();
+  const providers = getIntegrationRegistry({ releaseAuthorization });
   for (const [key, id] of [["email_provider", "resend-email"], ["google_maps_browser", "google-maps-browser"], ["google_maps_server", "google-maps-server"], ["private_media_storage", "object-storage"]]) {
     const provider = providers.find((p) => p.id === id);
     entries.push(configurationCapability(key, provider?.readiness === "LIVE_READY", "Provider configuration must be eligible for this production runtime."));
@@ -406,10 +410,15 @@ export async function getProductionReadiness() {
     referralRewardIssuingEnabled: referralSettingRow?.type === "BOOLEAN" && referralSettingRow.value === true,
     reportingActivation,
     developerApiActivation,
+    releaseAuthorization,
   });
 
-  const envSchema = verifyEnvironmentSchema(process.env);
-  const commerceActivation = evaluateCommerceActivation(process.env, { paystackStateOverride: paystack });
+  const envSchema = verifyEnvironmentSchema(process.env, { releaseAuthorization, now });
+  const commerceActivation = evaluateCommerceActivation(process.env, {
+    paystackStateOverride: paystack,
+    releaseAuthorization,
+    now,
+  });
 
   const safePrisma = prisma as unknown as {
     store?: { count?: (args?: unknown) => Promise<number> };
@@ -460,6 +469,21 @@ export async function getProductionReadiness() {
     },
     envSchema,
     commerceActivation,
+    releaseAuthorityAuthorization: releaseAuthorization
+      ? {
+          authorized: releaseAuthorization.authorized,
+          status: releaseAuthorization.status,
+          reason: releaseAuthorization.reason,
+          releaseSha: releaseAuthorization.releaseSha,
+          issuanceId: releaseAuthorization.issuanceId,
+          receiptId: releaseAuthorization.receiptId,
+          runtimeConfigDigest: releaseAuthorization.runtimeConfigDigest,
+          authorizedAt: releaseAuthorization.authorizedAt,
+          authorizationExpiresAt: releaseAuthorization.authorizationExpiresAt,
+          verifiedAt: releaseAuthorization.verifiedAt,
+          leaseExpiresAt: releaseAuthorization.leaseExpiresAt,
+        }
+      : null,
     codeCapabilities,
     entityConfigurationStatus,
     qaFunctionalAcceptance,

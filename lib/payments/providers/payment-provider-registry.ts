@@ -6,8 +6,12 @@ import {
   evaluatePaystackCheckoutReadiness,
   isPaystackEftChannelApproved,
   resolvePaystackConfiguration,
+  type PaystackConfigurationOptions,
   type PaystackCheckoutReadinessResult,
 } from "./paystack/paystack-config";
+import { resolveVerifiedCommercialReleaseAuthorization } from "@/lib/runtime/commercial-release-authority.server";
+import { classifyRuntimeEnvironment } from "@/lib/runtime/deployment-classification";
+import { resolveCommerceSwitch } from "@/lib/runtime/commerce-switch";
 import {
   injectedTestProviderState,
   type SafeProviderConfigurationState,
@@ -109,8 +113,11 @@ export class PaymentProviderRegistry {
   }
 }
 
-export function createProductionPaymentProviderRegistry(): PaymentProviderRegistry {
-  const paystackResolution = resolvePaystackConfiguration();
+export function createProductionPaymentProviderRegistry(
+  options?: PaystackConfigurationOptions,
+  source: Readonly<Record<string, string | undefined>> = process.env,
+): PaymentProviderRegistry {
+  const paystackResolution = resolvePaystackConfiguration(source, options);
 
   const adapters: PaymentProviderAdapter[] = [];
   if (paystackResolution.runtime && paystackResolution.state.active) {
@@ -121,4 +128,36 @@ export function createProductionPaymentProviderRegistry(): PaymentProviderRegist
     adapters,
     configuration: [paystackResolution.state],
   });
+}
+
+export async function createAuthorizedProductionPaymentProviderRegistry(
+  options?: PaystackConfigurationOptions & Readonly<{ bypassCache?: boolean }>,
+  source: Readonly<Record<string, string | undefined>> = process.env,
+): Promise<PaymentProviderRegistry> {
+  const classification = classifyRuntimeEnvironment(source);
+  const switchState = resolveCommerceSwitch(source);
+  const rawMode = source.PAYSTACK_MODE?.trim().toLowerCase() ?? "disabled";
+  const tempSandbox = source.PAYSTACK_TEMPORARY_SANDBOX_ENABLED === "true";
+
+  let releaseAuthorization = options?.releaseAuthorization;
+  if (
+    releaseAuthorization === undefined &&
+    options?.controlledAcceptanceApproved !== true &&
+    classification.isValid &&
+    classification.runtime === "production" &&
+    rawMode === "live" &&
+    !tempSandbox &&
+    switchState.globalRequested
+  ) {
+    releaseAuthorization = await resolveVerifiedCommercialReleaseAuthorization({
+      env: source,
+      bypassCache: options?.bypassCache,
+      now: options?.now,
+    });
+  }
+
+  return createProductionPaymentProviderRegistry(
+    { ...options, releaseAuthorization },
+    source,
+  );
 }

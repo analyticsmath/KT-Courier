@@ -1,4 +1,5 @@
 import { resolvePaystackConfiguration } from "@/lib/payments/providers/paystack/paystack-config";
+import type { CommercialReleaseAuthorizationSnapshot } from "@/lib/runtime/commercial-release-authority";
 
 export type IntegrationMode = "disabled" | "mock" | "sandbox" | "live";
 
@@ -63,9 +64,13 @@ function mapIntegrationReadiness(readiness: IntegrationReadiness): ReadinessLock
   }
 }
 
+export type IntegrationRegistryOptions = Readonly<{
+  releaseAuthorization?: CommercialReleaseAuthorizationSnapshot | null;
+}>;
+
 /** The sole operational lock projection for provider capabilities. */
-export function getReadinessLockRegistry(): ReadinessLockRecord[] {
-  return getIntegrationRegistry().map((integration) => ({
+export function getReadinessLockRegistry(options?: IntegrationRegistryOptions): ReadinessLockRecord[] {
+  return getIntegrationRegistry(options).map((integration) => ({
     id: integration.id,
     category: integration.category,
     state: mapIntegrationReadiness(integration.readiness),
@@ -74,12 +79,14 @@ export function getReadinessLockRegistry(): ReadinessLockRecord[] {
   }));
 }
 
-export function getIntegrationRegistry(): IntegrationRecord[] {
+export function getIntegrationRegistry(options?: IntegrationRegistryOptions): IntegrationRecord[] {
   const isProd = process.env.NODE_ENV === "production";
 
   // 1. Paystack (Active Payment Gateway)
   const paystackModeRaw = (process.env.PAYSTACK_MODE || "disabled").toLowerCase();
-  const paystack = resolvePaystackConfiguration().state;
+  const paystack = resolvePaystackConfiguration(process.env, {
+    releaseAuthorization: options?.releaseAuthorization,
+  }).state;
   const paystackMode: IntegrationMode =
     paystackModeRaw === "test" ? "sandbox" :
     (paystackModeRaw === "live" || paystackModeRaw === "mock" || paystackModeRaw === "sandbox" || paystackModeRaw === "disabled"

@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { resolvePaystackConfiguration } from "@/lib/payments/providers/paystack/paystack-config";
+import { computeLiveCommerceConfigDigest } from "@/lib/runtime/commercial-release-authority";
 
 describe("Staging Checkout & Paystack Configuration Matrix", () => {
   const validStagingBase = {
@@ -119,10 +120,11 @@ describe("Staging Checkout & Paystack Configuration Matrix", () => {
       expect(res.runtime).toBeNull();
     });
 
-    it("accepts valid live configuration with live key and HTTPS origin in production", () => {
-      const res = resolvePaystackConfiguration({
+    it("accepts valid live configuration with live key, HTTPS origin, and verified release authorization in production", () => {
+      const prodEnv = {
         NODE_ENV: "production",
         KT_RUNTIME_ENV: "production",
+        KT_DATABASE_CLASSIFICATION: "production",
         DATABASE_URL: "postgresql://postgres:pass@localhost:5432/kt_courier_live",
         PAYMENT_APP_ORIGIN: "https://ktcourier.co.za",
         CHECKOUT_PUBLIC_ENABLED: "true",
@@ -130,6 +132,30 @@ describe("Staging Checkout & Paystack Configuration Matrix", () => {
         PAYSTACK_MODE: "live",
         PAYSTACK_SECRET_KEY: DUMMY_LIVE_SECRET,
         PAYSTACK_PUBLIC_KEY: DUMMY_LIVE_PUBLIC,
+      };
+      const unauthRes = resolvePaystackConfiguration(prodEnv);
+      expect(unauthRes.state.configured).toBe(true);
+      expect(unauthRes.state.active).toBe(false);
+      expect(unauthRes.state.blockReason).toBe("CONSOLIDATED_VALIDATION_NOT_APPROVED");
+
+      const now = new Date("2026-12-03T10:00:00.000Z");
+      const res = resolvePaystackConfiguration(prodEnv, {
+        now,
+        releaseAuthorization: {
+          authorized: true,
+          status: "RELEASE_AUTHORIZED",
+          reason: "AUTHORIZED",
+          releaseSha: "a".repeat(40),
+          issuanceId: "issuance_staging_paystack_test_1",
+          receiptId: "rcpt_staging_paystack_test_1",
+          runtimeConfigDigest: computeLiveCommerceConfigDigest(prodEnv),
+          deployments: null,
+          authorizedAt: new Date(now.getTime() - 60_000).toISOString(),
+          authorizationExpiresAt: new Date(now.getTime() + 3_600_000).toISOString(),
+          verifiedAt: now.toISOString(),
+          leaseExpiresAt: new Date(now.getTime() + 60_000).toISOString(),
+          revoked: false,
+        },
       });
       expect(res.state.configured).toBe(true);
       expect(res.state.active).toBe(true);
