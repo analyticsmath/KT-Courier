@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { resolveExpectedServerReleaseSha } from "@/lib/runtime/commercial-release-authority";
@@ -30,9 +30,55 @@ export type ControlledAcceptanceSubjectEntry = {
   userId: string;
   storeIds: string[];
   amountCents: number;
+  currency?: string;
+  bindingState?: "RESERVED" | "COMMITTED";
+  fingerprint?: string | null;
   consumedAt: string;
   operationId: string;
 };
+
+function computeControlledSlotFingerprint(input: {
+  windowId: string;
+  windowVersion: number;
+  releaseSha: string | null;
+  userId: string;
+  kind: ControlledAcceptanceSubjectKind;
+  storeIds: readonly string[];
+  slotKey?: string | null;
+  subjectId: string;
+  amountCents: number;
+  currency: string;
+}): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify({
+        windowId: input.windowId,
+        windowVersion: input.windowVersion,
+        releaseSha: input.releaseSha,
+        userId: input.userId,
+        kind: input.kind,
+        storeIds: [...input.storeIds].sort(),
+        slotKey: input.slotKey ?? null,
+        subjectId: input.subjectId,
+        amountCents: input.amountCents,
+        currency: input.currency,
+      }),
+    )
+    .digest("hex");
+}
+
+function isReleaseShaValidForEnvironment(
+  windowReleaseSha: string | null | undefined,
+  env: EnvironmentRecord,
+): boolean {
+  const classification = classifyRuntimeEnvironment(env);
+  if (!classification.isValid) return false;
+  const serverSha = resolveExpectedServerReleaseSha(env);
+  if (classification.runtime === "production") {
+    return Boolean(serverSha && windowReleaseSha && SHA_HEX.test(serverSha) && SHA_HEX.test(windowReleaseSha) && serverSha === windowReleaseSha);
+  }
+  return !serverSha || !windowReleaseSha || serverSha === windowReleaseSha;
+}
 
 export type ControlledAcceptanceWindowRecord = {
   version: 1;
@@ -272,7 +318,7 @@ export async function getControlledAcceptanceStatus(
     : null;
   const parsed = parseWindowRecord(row?.value ?? null);
   const redacted = parsed ? redactWindow(parsed, now) : null;
-  const shaMatch = !redacted?.releaseSha || !serverReleaseSha || redacted.releaseSha === serverReleaseSha;
+  const shaMatch = redacted ? isReleaseShaValidForEnvironment(redacted.releaseSha, env) : false;
   const activeForServerSha = Boolean(
     redacted && redacted.effectiveStatus === "ACTIVE" && shaMatch,
   );
@@ -368,10 +414,21 @@ export async function requestControlledAcceptanceWindow(
     );
   }
 
+  const classification = classifyRuntimeEnvironment(env);
+  if (!classification.isValid) {
+    throw new ControlledAcceptanceError("CONTROLLED_ACCEPTANCE_RUNTIME_INVALID", "Runtime classification is invalid.", 503);
+  }
   const serverSha = resolveExpectedServerReleaseSha(env);
   const requestedSha = input.releaseSha?.trim().toLowerCase() ?? null;
   if (requestedSha && !SHA_HEX.test(requestedSha)) {
     throw new ControlledAcceptanceError("CONTROLLED_ACCEPTANCE_INVALID_INPUT", "Invalid releaseSha format.", 422);
+  }
+  if (classification.runtime === "production" && !serverSha && !requestedSha) {
+    throw new ControlledAcceptanceError(
+      "CONTROLLED_ACCEPTANCE_SHA_MISMATCH",
+      "Production controlled acceptance requires a non-empty running server commit SHA.",
+      409,
+    );
   }
   if (serverSha && requestedSha && requestedSha !== serverSha) {
     throw new ControlledAcceptanceError(
@@ -382,11 +439,11 @@ export async function requestControlledAcceptanceWindow(
   }
   const boundSha = requestedSha ?? serverSha ?? null;
 
-  // Validate allowlisted users & stores are genuine non-QA entities.
+  // Validate allowlisted users & stores are genuine active non-QA entities.
   const userRows = await db.user.findMany({
     where: { id: { in: allowedUserIds } },
-    select: { id: true, role: true, isQaAcceptance: true },
-  });
+    select: { id: true, role: true, isQaAcceptance: true, status: true },
+  }) as Array<{ id: string; role: string; isQaAcceptance: boolean; status?: string }>;
   if (userRows.length !== allowedUserIds.length) {
     throw new ControlledAcceptanceError(
       "CONTROLLED_ACCEPTANCE_INVALID_INPUT",
@@ -398,6 +455,13 @@ export async function requestControlledAcceptanceWindow(
     throw new ControlledAcceptanceError(
       "CONTROLLED_ACCEPTANCE_QA_FORBIDDEN",
       "QA acceptance accounts cannot be enrolled into controlled live acceptance.",
+      409,
+    );
+  }
+  if (userRows.some((u) => u.status != null && u.status !== "ACTIVE")) {
+    throw new ControlledAcceptanceError(
+      "CONTROLLED_ACCEPTANCE_INACTIVE_ACCOUNT",
+      "Inactive accounts cannot be enrolled into controlled live acceptance.",
       409,
     );
   }
@@ -418,6 +482,13 @@ export async function requestControlledAcceptanceWindow(
       throw new ControlledAcceptanceError(
         "CONTROLLED_ACCEPTANCE_QA_FORBIDDEN",
         "QA acceptance stores cannot be enrolled into controlled live acceptance.",
+        409,
+      );
+    }
+    if (storeRows.some((s) => s.status !== "ACTIVE")) {
+      throw new ControlledAcceptanceError(
+        "CONTROLLED_ACCEPTANCE_STORE_INACTIVE",
+        "Only active stores may be enrolled into controlled live acceptance.",
         409,
       );
     }
@@ -514,8 +585,7 @@ export async function approveControlledAcceptanceWindow(
         409,
       );
     }
-    const serverSha = resolveExpectedServerReleaseSha(env);
-    if (serverSha && current.releaseSha && serverSha !== current.releaseSha) {
+    if (!isReleaseShaValidForEnvironment(current.releaseSha, env)) {
       throw new ControlledAcceptanceError(
         "CONTROLLED_ACCEPTANCE_SHA_MISMATCH",
         "Window releaseSha does not match running server commit SHA.",
@@ -646,8 +716,7 @@ export async function evaluateControlledAcceptanceAccess(
   if (window.status === "PENDING_APPROVAL" || !window.approvedByUserId) {
     return deny("CONTROLLED_ACCEPTANCE_NOT_ACTIVE", window.windowId);
   }
-  const serverSha = resolveExpectedServerReleaseSha(env);
-  if (serverSha && window.releaseSha && serverSha !== window.releaseSha) {
+  if (!isReleaseShaValidForEnvironment(window.releaseSha, env)) {
     return deny("CONTROLLED_ACCEPTANCE_SHA_MISMATCH", window.windowId);
   }
   const expMs = Date.parse(window.expiresAt);
@@ -677,17 +746,27 @@ export async function evaluateControlledAcceptanceAccess(
         entry.userId === userId &&
         (entry.subjectId === input.subject!.subjectId || entry.slotKey === input.subject!.subjectId),
     );
-    if (matched) {
-      return Object.freeze({
-        eligible: true,
-        windowId: window.windowId,
-        maxAmountCents: window.maxAmountCents,
-        remainingOrders: Math.max(0, window.maxOrders - window.ordersUsed),
-        allowedStoreIds: [...window.allowedStoreIds],
-        alreadyConsumedSubject: true,
-        reason: "CONTROLLED_ACCEPTANCE_SUBJECT_AUTHORIZED",
-      });
+    if (!matched) {
+      return deny("CONTROLLED_ACCEPTANCE_SUBJECT_NOT_AUTHORIZED", window.windowId);
     }
+    if (matched.amountCents > window.maxAmountCents) {
+      return deny("CONTROLLED_ACCEPTANCE_AMOUNT_EXCEEDED", window.windowId);
+    }
+    if (typeof input.amountCents === "number" && input.amountCents > matched.amountCents) {
+      return deny("CONTROLLED_ACCEPTANCE_AMOUNT_EXCEEDED", window.windowId);
+    }
+    if (requestedStores.length > 0 && requestedStores.some((s) => !matched.storeIds.includes(s))) {
+      return deny("CONTROLLED_ACCEPTANCE_STORE_NOT_ALLOWED", window.windowId);
+    }
+    return Object.freeze({
+      eligible: true,
+      windowId: window.windowId,
+      maxAmountCents: window.maxAmountCents,
+      remainingOrders: Math.max(0, window.maxOrders - window.ordersUsed),
+      allowedStoreIds: [...window.allowedStoreIds],
+      alreadyConsumedSubject: true,
+      reason: "CONTROLLED_ACCEPTANCE_SUBJECT_AUTHORIZED",
+    });
   }
 
   if (window.ordersUsed >= window.maxOrders) {
@@ -710,9 +789,11 @@ export async function consumeControlledAcceptanceSlot(
     userId: string;
     storeIds?: readonly string[];
     amountCents: number;
+    currency?: string;
     kind: ControlledAcceptanceSubjectKind;
     subjectId: string;
     slotKey?: string;
+    bindingState?: "RESERVED" | "COMMITTED";
     reference: string;
     operationId: string;
   }>,
@@ -722,6 +803,7 @@ export async function consumeControlledAcceptanceSlot(
   const now = options.now ?? new Date();
   const env = options.env ?? process.env;
   const requestedStores = normalizeIds(input.storeIds);
+  const currency = (input.currency ?? "ZAR").trim().toUpperCase();
 
   return runLockedWindowMutation(db, async (tx, current) => {
     if (!current) {
@@ -733,8 +815,7 @@ export async function consumeControlledAcceptanceSlot(
     if (current.status === "PENDING_APPROVAL" || !current.approvedByUserId) {
       throw new ControlledAcceptanceError("CONTROLLED_ACCEPTANCE_NOT_ACTIVE", "Controlled acceptance window awaits dual approval.", 503);
     }
-    const serverSha = resolveExpectedServerReleaseSha(env);
-    if (serverSha && current.releaseSha && serverSha !== current.releaseSha) {
+    if (!isReleaseShaValidForEnvironment(current.releaseSha, env)) {
       throw new ControlledAcceptanceError("CONTROLLED_ACCEPTANCE_SHA_MISMATCH", "Controlled acceptance window does not match running release SHA.", 503);
     }
     const expMs = Date.parse(current.expiresAt);
@@ -754,15 +835,48 @@ export async function consumeControlledAcceptanceSlot(
         403,
       );
     }
+    if (currency !== "ZAR") {
+      throw new ControlledAcceptanceError("CONTROLLED_ACCEPTANCE_INVALID_INPUT", "Controlled acceptance requires ZAR currency.", 422);
+    }
+
+    const requestFingerprint = computeControlledSlotFingerprint({
+      windowId: current.windowId,
+      windowVersion: current.version,
+      releaseSha: current.releaseSha,
+      userId: input.userId,
+      kind: input.kind,
+      storeIds: requestedStores,
+      slotKey: input.slotKey ?? null,
+      subjectId: input.subjectId,
+      amountCents: input.amountCents,
+      currency,
+    });
 
     const existing = current.consumedSubjects.find(
       (entry) =>
-        entry.kind === input.kind &&
-        (entry.subjectId === input.subjectId ||
-          (input.slotKey && entry.slotKey === input.slotKey) ||
-          entry.operationId === input.operationId),
+        entry.operationId === input.operationId ||
+        entry.subjectId === input.subjectId ||
+        (input.slotKey && (entry.slotKey === input.slotKey || entry.subjectId === input.slotKey)),
     );
     if (existing) {
+      const sameStores =
+        existing.storeIds.length === requestedStores.length &&
+        [...existing.storeIds].sort().every((s, idx) => s === [...requestedStores].sort()[idx]);
+      const exactFactMatch =
+        existing.kind === input.kind &&
+        existing.userId === input.userId &&
+        existing.amountCents === input.amountCents &&
+        (existing.currency ?? "ZAR") === currency &&
+        sameStores &&
+        (existing.subjectId === input.subjectId || (input.slotKey && existing.slotKey === input.slotKey)) &&
+        existing.reference === input.reference;
+      if (!exactFactMatch) {
+        throw new ControlledAcceptanceError(
+          "CONTROLLED_ACCEPTANCE_CONFLICT",
+          "Idempotency key or subject slot collides with different booking or payment facts.",
+          409,
+        );
+      }
       return Object.freeze({
         windowId: current.windowId,
         ordersUsed: current.ordersUsed,
@@ -795,8 +909,11 @@ export async function consumeControlledAcceptanceSlot(
           subjectId: input.subjectId,
           reference: input.reference,
           userId: input.userId,
-          storeIds: requestedStores,
+          storeIds: [...requestedStores].sort(),
           amountCents: input.amountCents,
+          currency,
+          bindingState: input.bindingState ?? "COMMITTED",
+          fingerprint: requestFingerprint,
           consumedAt: now.toISOString(),
           operationId: input.operationId,
         },
@@ -829,25 +946,39 @@ export async function consumeControlledAcceptanceSlot(
 export async function bindControlledAcceptanceSubject(
   input: Readonly<{ windowId: string; fromSubjectId: string; toSubjectId: string; reference?: string }>,
   options: Readonly<{ db?: DbLike }> = {},
-): Promise<void> {
+): Promise<boolean> {
   const db = options.db ?? prisma;
-  await runLockedWindowMutation(db, async (tx, current) => {
-    if (!current || current.windowId !== input.windowId) return;
+  return runLockedWindowMutation(db, async (tx, current) => {
+    if (!current || current.windowId !== input.windowId) {
+      throw new ControlledAcceptanceError("CONTROLLED_ACCEPTANCE_NOT_FOUND", "Controlled acceptance window disappeared during binding.", 409);
+    }
     let changed = false;
+    let matched = false;
     const consumedSubjects = current.consumedSubjects.map((entry) => {
+      if (entry.subjectId === input.toSubjectId && entry.bindingState === "COMMITTED") {
+        matched = true;
+        return entry;
+      }
       if (entry.subjectId === input.fromSubjectId || entry.slotKey === input.fromSubjectId) {
+        matched = true;
         changed = true;
         return {
           ...entry,
           slotKey: entry.slotKey ?? input.fromSubjectId,
           subjectId: input.toSubjectId,
           reference: input.reference ?? entry.reference,
+          bindingState: "COMMITTED" as const,
         };
       }
       return entry;
     });
-    if (!changed) return;
-    await persistWindow(tx, { ...current, consumedSubjects });
+    if (!matched) {
+      throw new ControlledAcceptanceError("CONTROLLED_ACCEPTANCE_SUBJECT_NOT_FOUND", "Controlled acceptance reservation slot could not be bound.", 409);
+    }
+    if (changed) {
+      await persistWindow(tx, { ...current, consumedSubjects });
+    }
+    return true;
   });
 }
 
@@ -894,6 +1025,7 @@ export async function executeWithControlledAcceptanceCourierSlot<
     slotKey: string;
     reference: string;
     operationId: string;
+    verifyCommittedSubject?: () => Promise<{ id: string; orderNumber: string } | null>;
   }>,
   work: () => Promise<T>,
   options: Readonly<{ db?: DbLike; now?: Date; env?: EnvironmentRecord }> = {},
@@ -906,13 +1038,16 @@ export async function executeWithControlledAcceptanceCourierSlot<
       kind: "COURIER_ORDER",
       subjectId: input.slotKey,
       slotKey: input.slotKey,
+      bindingState: "RESERVED",
       reference: input.reference,
       operationId: input.operationId,
     },
     options,
   );
+  let committedOrder: { id: string; orderNumber: string } | null = null;
   try {
     const order = await work();
+    committedOrder = { id: order.id, orderNumber: order.orderNumber };
     await bindControlledAcceptanceSubject(
       {
         windowId: slot.windowId,
@@ -921,9 +1056,23 @@ export async function executeWithControlledAcceptanceCourierSlot<
         reference: order.orderNumber,
       },
       options,
-    ).catch(() => {});
+    );
     return order;
   } catch (error) {
+    const verifiedAfterError = committedOrder ?? (await input.verifyCommittedSubject?.().catch(() => null));
+    if (verifiedAfterError) {
+      // Order committed in DB: NEVER release quota; ensure durable subject binding instead.
+      await bindControlledAcceptanceSubject(
+        {
+          windowId: slot.windowId,
+          fromSubjectId: input.slotKey,
+          toSubjectId: verifiedAfterError.id,
+          reference: verifiedAfterError.orderNumber,
+        },
+        options,
+      ).catch(() => {});
+      throw error;
+    }
     if (!slot.replayed) {
       await releaseControlledAcceptanceSlot(
         { windowId: slot.windowId, subjectId: input.slotKey },
@@ -943,7 +1092,7 @@ export async function isControlledAcceptancePaymentAuthorized(
   if (!paymentId || !userId || typeof db.payment?.findUnique !== "function") {
     return false;
   }
-  const payment = await db.payment.findUnique({
+  const payment = (await db.payment.findUnique({
     where: { id: paymentId },
     select: {
       id: true,
@@ -952,7 +1101,7 @@ export async function isControlledAcceptancePaymentAuthorized(
       marketplaceCheckoutId: true,
       amount: true,
       isQaAcceptance: true,
-      order: { select: { id: true, storeId: true, priceEstimate: true, isQaAcceptance: true } },
+      order: { select: { id: true, customerId: true, storeId: true, priceEstimate: true, isQaAcceptance: true } },
       marketplaceCheckout: {
         select: {
           id: true,
@@ -963,7 +1112,22 @@ export async function isControlledAcceptancePaymentAuthorized(
         },
       },
     },
-  }).catch(() => null);
+  }).catch(() => null)) as {
+    id: string;
+    userId: string | null;
+    orderId: string | null;
+    marketplaceCheckoutId: string | null;
+    amount: unknown;
+    isQaAcceptance: boolean;
+    order: { id: string; customerId?: string; userId?: string; storeId: string | null; priceEstimate?: unknown; totalAmount?: unknown; isQaAcceptance: boolean } | null;
+    marketplaceCheckout: {
+      id: string;
+      customerUserId: string | null;
+      grandTotal: unknown;
+      isQaAcceptance: boolean;
+      storeGroups: Array<{ storeId: string }>;
+    } | null;
+  } | null;
   if (!payment || payment.isQaAcceptance) return false;
   if (payment.order?.isQaAcceptance || payment.marketplaceCheckout?.isQaAcceptance) return false;
   if (payment.userId && payment.userId !== userId) return false;
@@ -982,20 +1146,26 @@ export async function isControlledAcceptancePaymentAuthorized(
       },
       options,
     );
-    return access.eligible;
+    return access.eligible && access.alreadyConsumedSubject;
   }
   if (payment.orderId && payment.order) {
+    const orderOwnerId = payment.order.customerId ?? payment.order.userId;
+    if (orderOwnerId && orderOwnerId !== userId) return false;
+    const grossOrderCents = Math.max(
+      amountCents,
+      toControlledAcceptanceCents(payment.order.priceEstimate ?? payment.order.totalAmount),
+    );
     const storeIds = payment.order.storeId ? [payment.order.storeId] : undefined;
     const access = await evaluateControlledAcceptanceAccess(
       {
         userId,
         storeIds,
-        amountCents,
+        amountCents: grossOrderCents,
         subject: { kind: "COURIER_ORDER", subjectId: payment.orderId },
       },
       options,
     );
-    return access.eligible;
+    return access.eligible && access.alreadyConsumedSubject;
   }
   return false;
 }

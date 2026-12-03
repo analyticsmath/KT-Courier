@@ -1,4 +1,4 @@
-import test from "node:test";
+﻿import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { createServer } from "node:http";
@@ -77,8 +77,9 @@ function buildFixture(overrides = {}) {
     retention: "ret-v1",
   };
 
+  const runtimeConfigDigest = overrides.runtimeConfigDigest ?? "c".repeat(64);
   const payload = {
-    version: 2,
+    version: 3,
     repository: "analyticsmath/KT-Courier",
     environment: "production",
     audience: "kt-couriers-release",
@@ -97,6 +98,8 @@ function buildFixture(overrides = {}) {
     excludedCapabilities: [...scope.excludedCapabilities],
     policies,
     evidence: attestedEvidence,
+    runtimeConfigDigest,
+    authorizationNotAfter: "2027-02-20T12:00:00.000Z",
     maker: "maker-author-01",
     issuanceId,
     issuedAt: "2026-11-24T11:55:00.000Z",
@@ -203,10 +206,18 @@ async function startDisposableAuthority(fixture, serverBehavior = {}) {
   const claimed = new Set();
   const inFlight = new Set();
   const expectedToken = serverBehavior.expectedToken ?? "authority_secret_bearer_token_for_isolated_tests_only";
+  const expectedClaimToken = serverBehavior.expectedClaimToken ?? "claim_token_super_secret_0987654321";
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, "http://127.0.0.1");
-    if (req.headers.authorization !== `Bearer ${expectedToken}`) {
+    const isClaim = req.method === "POST" && url.pathname === "/v1/release-authority/issuances/claim";
+    if (isClaim) {
+      if (req.headers.authorization !== `Bearer ${expectedClaimToken}`) {
+        res.writeHead(403, { "content-type": "application/json" });
+        res.end(JSON.stringify({ code: "CLAIM_UNAUTHORIZED", error: "UNAUTHORIZED_CLAIM" }));
+        return;
+      }
+    } else if (req.headers.authorization !== `Bearer ${expectedToken}`) {
       res.writeHead(401, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: "UNAUTHORIZED" }));
       return;
@@ -241,7 +252,7 @@ async function startDisposableAuthority(fixture, serverBehavior = {}) {
       return sendJson(200, { trust: fixture.trust });
     }
 
-    if (req.method === "POST" && url.pathname === "/v1/release-authority/issuances/claim") {
+    if (isClaim) {
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -266,6 +277,8 @@ async function startDisposableAuthority(fixture, serverBehavior = {}) {
           issuanceId: serverBehavior.wrongReceiptIssuance ? "wrong-id-from-bug" : body.issuanceId,
           receiptId: `rcpt_${sha256(body.issuanceId).slice(0, 24)}`,
           claimedAt: new Date("2026-11-24T12:00:01.000Z").toISOString(),
+          authorizationExpiresAt: fixture.envelope?.payload?.authorizationNotAfter ?? null,
+          runtimeConfigDigest: fixture.envelope?.payload?.runtimeConfigDigest ?? null,
         });
       } finally {
         inFlight.delete(body.issuanceId);
@@ -281,6 +294,7 @@ async function startDisposableAuthority(fixture, serverBehavior = {}) {
   return {
     origin,
     token: expectedToken,
+    claimToken: expectedClaimToken,
     claimed,
     close: () => new Promise((resolve) => server.close(() => resolve())),
   };
@@ -308,6 +322,7 @@ test("authorizes valid release against disposable authority, emits redacted succ
         RELEASE_AUTHORITY_ORIGIN: authority.origin,
         RELEASE_AUTHORITY_ALLOWED_ORIGIN: authority.origin,
         RELEASE_AUTHORITY_TOKEN: authority.token,
+      RELEASE_AUTHORITY_CLAIM_TOKEN: authority.claimToken,
         RELEASE_AUTHORITY_TRUST_ANCHORS: JSON.stringify(fixture.trust),
         RELEASE_AUTHORITY_TRUST_SHA256: sha256(canonicalBytes(fixture.trust)),
       },
@@ -354,6 +369,7 @@ test("refuses replay and concurrent authorization attempts with single-use claim
       RELEASE_AUTHORITY_ORIGIN: authority.origin,
       RELEASE_AUTHORITY_ALLOWED_ORIGIN: authority.origin,
       RELEASE_AUTHORITY_TOKEN: authority.token,
+      RELEASE_AUTHORITY_CLAIM_TOKEN: authority.claimToken,
       RELEASE_AUTHORITY_TRUST_ANCHORS: JSON.stringify(fixture.trust),
     },
   });
@@ -410,6 +426,7 @@ test("refuses unconfigured authority, missing trust anchors, trust hash mismatch
         RELEASE_AUTHORITY_ORIGIN: authority.origin,
         RELEASE_AUTHORITY_ALLOWED_ORIGIN: authority.origin,
         RELEASE_AUTHORITY_TOKEN: authority.token,
+      RELEASE_AUTHORITY_CLAIM_TOKEN: authority.claimToken,
       },
     });
     assert.equal(noTrust.releaseAuthorized, false);
@@ -428,6 +445,7 @@ test("refuses unconfigured authority, missing trust anchors, trust hash mismatch
         RELEASE_AUTHORITY_ORIGIN: authority.origin,
         RELEASE_AUTHORITY_ALLOWED_ORIGIN: authority.origin,
         RELEASE_AUTHORITY_TOKEN: authority.token,
+      RELEASE_AUTHORITY_CLAIM_TOKEN: authority.claimToken,
         RELEASE_AUTHORITY_TRUST_ANCHORS: JSON.stringify(fixture.trust),
         RELEASE_AUTHORITY_TRUST_SHA256: "0".repeat(64),
       },
@@ -454,6 +472,7 @@ test("refuses unconfigured authority, missing trust anchors, trust hash mismatch
           RELEASE_AUTHORITY_ORIGIN: ssrfUrl,
           RELEASE_AUTHORITY_ALLOWED_ORIGIN: ssrfUrl,
           RELEASE_AUTHORITY_TOKEN: authority.token,
+          RELEASE_AUTHORITY_CLAIM_TOKEN: authority.claimToken,
           RELEASE_AUTHORITY_TRUST_ANCHORS: JSON.stringify(fixture.trust),
         },
       });
@@ -474,6 +493,7 @@ test("refuses unconfigured authority, missing trust anchors, trust hash mismatch
         RELEASE_AUTHORITY_ORIGIN: "http://127.0.0.1:1",
         RELEASE_AUTHORITY_ALLOWED_ORIGIN: "http://127.0.0.1:1",
         RELEASE_AUTHORITY_TOKEN: authority.token,
+      RELEASE_AUTHORITY_CLAIM_TOKEN: authority.claimToken,
         RELEASE_AUTHORITY_TRUST_ANCHORS: JSON.stringify(fixture.trust),
       },
     });
@@ -566,6 +586,7 @@ test("refuses bad signature, wrong role, duplicate principal, maker self-sign, r
           RELEASE_AUTHORITY_ORIGIN: authority.origin,
           RELEASE_AUTHORITY_ALLOWED_ORIGIN: authority.origin,
           RELEASE_AUTHORITY_TOKEN: authority.token,
+          RELEASE_AUTHORITY_CLAIM_TOKEN: authority.claimToken,
           RELEASE_AUTHORITY_TRUST_ANCHORS: JSON.stringify(fixture.trust),
         },
       });
@@ -696,6 +717,7 @@ test("refuses wrong tree, CI/cert failure, deployment SHA mismatch, health failu
           RELEASE_AUTHORITY_ORIGIN: authority.origin,
           RELEASE_AUTHORITY_ALLOWED_ORIGIN: authority.origin,
           RELEASE_AUTHORITY_TOKEN: authority.token,
+          RELEASE_AUTHORITY_CLAIM_TOKEN: authority.claimToken,
           RELEASE_AUTHORITY_TRUST_ANCHORS: JSON.stringify(fixture.trust),
         },
       });
@@ -722,7 +744,9 @@ test("protected release authorization workflow stays fail-closed, least-privileg
   assert.equal(authStep.env.RELEASE_AUTHORITY_ORIGIN, "${{ vars.RELEASE_AUTHORITY_ORIGIN }}");
   assert.equal(authStep.env.RELEASE_AUTHORITY_ALLOWED_ORIGIN, "${{ vars.RELEASE_AUTHORITY_ALLOWED_ORIGIN }}");
   assert.equal(authStep.env.RELEASE_AUTHORITY_TRUST_SHA256, "${{ vars.RELEASE_AUTHORITY_TRUST_SHA256 }}");
+  assert.equal(authStep.env.RELEASE_RUNTIME_CONFIG_DIGEST, "${{ vars.RELEASE_RUNTIME_CONFIG_DIGEST }}");
   assert.equal(authStep.env.RELEASE_AUTHORITY_TOKEN, "${{ secrets.RELEASE_AUTHORITY_TOKEN }}");
+  assert.equal(authStep.env.RELEASE_AUTHORITY_CLAIM_TOKEN, "${{ secrets.RELEASE_AUTHORITY_CLAIM_TOKEN }}");
   assert.equal(authStep.env.RELEASE_AUTHORITY_TRUST_ANCHORS, "${{ secrets.RELEASE_AUTHORITY_TRUST_ANCHORS }}");
 });
 
@@ -744,6 +768,7 @@ test("supports remote trust fetch when pinned via SHA-256 and refuses unauthoriz
         RELEASE_AUTHORITY_ORIGIN: authority.origin,
         RELEASE_AUTHORITY_ALLOWED_ORIGIN: authority.origin,
         RELEASE_AUTHORITY_TOKEN: authority.token,
+      RELEASE_AUTHORITY_CLAIM_TOKEN: authority.claimToken,
         RELEASE_AUTHORITY_TRUST_SHA256: sha256(canonicalBytes(fixture.trust)),
       },
     });
@@ -781,6 +806,7 @@ test("supports remote trust fetch when pinned via SHA-256 and refuses unauthoriz
         RELEASE_AUTHORITY_ORIGIN: "https://release-authority.example",
         RELEASE_AUTHORITY_ALLOWED_ORIGIN: "https://release-authority.example",
         RELEASE_AUTHORITY_TOKEN: authority.token,
+      RELEASE_AUTHORITY_CLAIM_TOKEN: authority.claimToken,
         RELEASE_AUTHORITY_TRUST_ANCHORS: JSON.stringify(fixture.trust),
       },
     });

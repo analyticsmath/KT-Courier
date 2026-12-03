@@ -78,14 +78,20 @@ function resolveAllowedVerifierHosts(source: EnvironmentRecord): Set<string> {
 }
 
 function buildExpectedDeploymentBinding(source: EnvironmentRecord): Record<string, string> | undefined {
+  const out: Record<string, string> = {};
   const deploymentId = source.RAILWAY_DEPLOYMENT_ID?.trim();
   const serviceName = source.RAILWAY_SERVICE_NAME?.trim();
-  if (!deploymentId || !serviceName) return undefined;
-  if (serviceName === "web") return { railwayWeb: deploymentId };
-  if (serviceName === "operations") return { railwayOperations: deploymentId };
-  if (serviceName === "query-storefront-categories") return { railwayQuery: deploymentId };
-  if (serviceName === "release-authority") return { railwayReleaseAuthority: deploymentId };
-  return undefined;
+  if (deploymentId && serviceName) {
+    if (serviceName === "web") out.railwayWeb = deploymentId;
+    if (serviceName === "operations") out.railwayOperations = deploymentId;
+    if (serviceName === "query-storefront-categories") out.railwayQuery = deploymentId;
+    if (serviceName === "release-authority") out.railwayReleaseAuthority = deploymentId;
+  }
+  const vercelDeploymentId = source.VERCEL_DEPLOYMENT_ID?.trim();
+  if (vercelDeploymentId) {
+    out.vercel = vercelDeploymentId;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 export async function resolveVerifiedCommercialReleaseAuthorization(
@@ -209,6 +215,9 @@ export async function resolveVerifiedCommercialReleaseAuthorization(
     authorizationExpiresAt: typeof body?.authorizationExpiresAt === "string" ? body.authorizationExpiresAt : null,
     verifiedAt: typeof body?.verifiedAt === "string" ? body.verifiedAt : null,
     leaseExpiresAt: typeof body?.leaseExpiresAt === "string" ? body.leaseExpiresAt : null,
+    envelopeExpiresAt: typeof body?.envelopeExpiresAt === "string" ? body.envelopeExpiresAt : null,
+    remainingMs: typeof body?.remainingMs === "number" ? body.remainingMs : null,
+    renewalRecommended: body?.renewalRecommended === true,
     revoked: body?.revoked === true,
   });
 
@@ -263,6 +272,27 @@ export async function evaluateLiveCommerceActivation(
     return evaluateCommerceActivation(source, context);
   }
 
+  let governedControlPaused = context.governedControlPaused;
+  if (governedControlPaused === undefined) {
+    try {
+      const { prisma } = await import("@/lib/db/prisma");
+      const ctrl = typeof prisma?.systemSetting?.findUnique === "function"
+        ? await prisma.systemSetting.findUnique({ where: { key: "kt_commercial_activation_control" }, select: { value: true } }).catch(() => null)
+        : null;
+      const val = ctrl?.value as { state?: unknown } | null;
+      governedControlPaused = val?.state === "PAUSED";
+    } catch {
+      governedControlPaused = false;
+    }
+  }
+
+  if (governedControlPaused) {
+    return evaluateCommerceActivation(source, {
+      ...context,
+      governedControlPaused: true,
+    });
+  }
+
   const releaseAuthorization =
     context.releaseAuthorization ??
     (await resolveVerifiedCommercialReleaseAuthorization({
@@ -275,6 +305,7 @@ export async function evaluateLiveCommerceActivation(
 
   return evaluateCommerceActivation(source, {
     ...context,
+    governedControlPaused: false,
     releaseAuthorization,
   });
 }

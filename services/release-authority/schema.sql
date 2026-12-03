@@ -71,10 +71,18 @@ CREATE TABLE IF NOT EXISTS ra_issuance_claims (
   runtime_config_digest TEXT,
   claimed_at TIMESTAMPTZ NOT NULL,
   authorization_expires_at TIMESTAMPTZ,
+  payload_version INT NOT NULL DEFAULT 2,
+  claim_fingerprint TEXT,
+  audit_receipt_reference TEXT,
+  audit_receipt_digest TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 ALTER TABLE ra_issuance_claims ADD COLUMN IF NOT EXISTS runtime_config_digest TEXT;
 ALTER TABLE ra_issuance_claims ADD COLUMN IF NOT EXISTS authorization_expires_at TIMESTAMPTZ;
+ALTER TABLE ra_issuance_claims ADD COLUMN IF NOT EXISTS payload_version INT NOT NULL DEFAULT 2;
+ALTER TABLE ra_issuance_claims ADD COLUMN IF NOT EXISTS claim_fingerprint TEXT;
+ALTER TABLE ra_issuance_claims ADD COLUMN IF NOT EXISTS audit_receipt_reference TEXT;
+ALTER TABLE ra_issuance_claims ADD COLUMN IF NOT EXISTS audit_receipt_digest TEXT;
 
 CREATE INDEX IF NOT EXISTS idx_ra_claims_commit_sha ON ra_issuance_claims (commit_sha);

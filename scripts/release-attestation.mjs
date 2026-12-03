@@ -12,6 +12,9 @@ const EVIDENCE = [
   "database_audit",
 ];
 const EXPECTED_EXCLUDED_CAPABILITIES = ["ADVERTISING", "PROMOTERS", "SUBSCRIPTIONS"];
+const OPTIONAL_PROGRAM_CAPABILITIES = ["ADVERTISING", "PROMOTERS", "SUBSCRIPTIONS"];
+const MAX_ENVELOPE_CLAIM_WINDOW_MS = 900_000;
+const MAX_OPERATING_AUTHORIZATION_MS = 90 * 24 * 60 * 60_000;
 const REQUIRED_DEPLOYMENTS = [
   "vercel",
   "railwayWeb",
@@ -64,30 +67,63 @@ export function canonicalBytes(value) {
 export function verifyReleaseAttestation(envelope, trust, context) {
   fields(envelope, ["payload", "approvals"]);
   const p = envelope.payload;
-  fields(p, [
-    "version",
-    "repository",
-    "environment",
-    "audience",
-    "commitSha",
-    "treeSha",
-    "ciRunId",
-    "ciEvidenceDigest",
-    "deployments",
-    "scope",
-    "excludedCapabilities",
-    "policies",
-    "evidence",
-    "maker",
-    "issuanceId",
-    "issuedAt",
-    "expiresAt",
-  ]);
+  const version = p?.version;
+  if (version !== 2 && version !== 3) {
+    fail();
+  }
+  if (context?.requireV3 === true && version !== 3) {
+    fail();
+  }
+  const expectedFields = version === 3
+    ? [
+        "version",
+        "repository",
+        "environment",
+        "audience",
+        "commitSha",
+        "treeSha",
+        "ciRunId",
+        "ciEvidenceDigest",
+        "deployments",
+        "scope",
+        "excludedCapabilities",
+        "policies",
+        "evidence",
+        "runtimeConfigDigest",
+        "authorizationNotAfter",
+        "maker",
+        "issuanceId",
+        "issuedAt",
+        "expiresAt",
+      ]
+    : [
+        "version",
+        "repository",
+        "environment",
+        "audience",
+        "commitSha",
+        "treeSha",
+        "ciRunId",
+        "ciEvidenceDigest",
+        "deployments",
+        "scope",
+        "excludedCapabilities",
+        "policies",
+        "evidence",
+        "maker",
+        "issuanceId",
+        "issuedAt",
+        "expiresAt",
+      ];
+  fields(p, expectedFields);
   fields(p.deployments, REQUIRED_DEPLOYMENTS);
   fields(p.evidence, EVIDENCE);
 
+  const expectedExcluded = Array.isArray(context?.excludedCapabilities)
+    ? [...context.excludedCapabilities].sort()
+    : EXPECTED_EXCLUDED_CAPABILITIES;
+
   if (
-    p.version !== 2 ||
     p.repository !== "analyticsmath/KT-Courier" ||
     p.environment !== "production" ||
     p.audience !== "kt-couriers-release" ||
@@ -110,7 +146,10 @@ export function verifyReleaseAttestation(envelope, trust, context) {
     new Set(p.scope).size !== p.scope.length ||
     !p.scope.every((x) => typeof x === "string" && ID.test(x)) ||
     !Array.isArray(p.excludedCapabilities) ||
-    canonical([...p.excludedCapabilities].sort()) !== canonical(EXPECTED_EXCLUDED_CAPABILITIES) ||
+    new Set(p.excludedCapabilities).size !== p.excludedCapabilities.length ||
+    !p.excludedCapabilities.every((item) => OPTIONAL_PROGRAM_CAPABILITIES.includes(item)) ||
+    (version === 2 && canonical([...p.excludedCapabilities].sort()) !== canonical(EXPECTED_EXCLUDED_CAPABILITIES)) ||
+    canonical([...p.excludedCapabilities].sort()) !== canonical(expectedExcluded) ||
     !isPlainObject(p.policies) ||
     Object.keys(p.policies).length === 0 ||
     !Object.entries(p.policies).every(([k, v]) => ID.test(k) && typeof v === "string" && ID.test(v))
@@ -138,12 +177,33 @@ export function verifyReleaseAttestation(envelope, trust, context) {
     issued > now ||
     now >= expires ||
     expires <= issued ||
-    expires - issued > 900_000
+    expires - issued > MAX_ENVELOPE_CLAIM_WINDOW_MS
   ) {
     fail();
   }
 
-  const expectedExcluded = Array.isArray(context.excludedCapabilities) ? [...context.excludedCapabilities].sort() : [];
+  if (version === 3) {
+    if (typeof p.runtimeConfigDigest !== "string" || !DIGEST.test(p.runtimeConfigDigest)) {
+      fail();
+    }
+    if (
+      typeof context?.runtimeConfigDigest === "string" &&
+      p.runtimeConfigDigest !== context.runtimeConfigDigest.trim().toLowerCase()
+    ) {
+      fail();
+    }
+    const authNotAfterMs = Date.parse(p.authorizationNotAfter);
+    if (
+      typeof p.authorizationNotAfter !== "string" ||
+      !Number.isFinite(authNotAfterMs) ||
+      new Date(authNotAfterMs).toISOString() !== p.authorizationNotAfter ||
+      authNotAfterMs <= expires ||
+      authNotAfterMs - issued > MAX_OPERATING_AUTHORIZATION_MS
+    ) {
+      fail();
+    }
+  }
+
   if (
     context.commitSha !== p.commitSha ||
     context.treeSha !== p.treeSha ||
@@ -154,8 +214,7 @@ export function verifyReleaseAttestation(envelope, trust, context) {
     canonical(context.evidence) !== canonical(p.evidence) ||
     canonical(context.policies) !== canonical(p.policies) ||
     !Array.isArray(context.requestedScope) ||
-    canonical([...context.requestedScope].sort()) !== canonical([...p.scope].sort()) ||
-    canonical(expectedExcluded) !== canonical([...p.excludedCapabilities].sort())
+    canonical([...context.requestedScope].sort()) !== canonical([...p.scope].sort())
   ) {
     fail();
   }

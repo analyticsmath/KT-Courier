@@ -159,11 +159,16 @@ export async function POST(
         ? await executeWithControlledAcceptanceCourierSlot(
             {
               userId: user.id,
-              storeIds: store ? [store.id] : undefined,
+              storeIds: store ? [store.id] : quote.storeId ? [quote.storeId] : undefined,
               amountCents: toControlledAcceptanceCents(quote.total),
               slotKey: `quote:${id}`,
               reference: id,
               operationId: `quote-book:${id}`,
+              verifyCommittedSubject: () =>
+                prisma.order.findFirst({
+                  where: { pricingQuoteId: id, customerId: user.id },
+                  select: { id: true, orderNumber: true },
+                }),
             },
             bookOrder,
           )

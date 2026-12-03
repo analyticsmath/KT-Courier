@@ -60,6 +60,8 @@ export type CommerceActivationPolicyContext = Readonly<{
   releaseAuthorization?: CommercialReleaseAuthorizationSnapshot | null;
   /** Server-verified scoped Controlled Production Acceptance authorization while public commerce is closed. */
   controlledAcceptanceApproved?: boolean;
+  /** Governed control-plane pause active without requiring an env toggle redeploy. */
+  governedControlPaused?: boolean;
   /** Reference clock for bounded lease / expiration validation. */
   now?: Date;
 }>;
@@ -137,6 +139,9 @@ export function evaluateCommerceActivation(
   } else if (!switchState.globalRequested && !temporarySandboxActive && !localCheckoutValidation) {
     primaryBlockReason = "CHECKOUT_PUBLIC_DISABLED";
     reasonCodes.push("COMMERCE_DISABLED_BY_GLOBAL_SWITCH", "CHECKOUT_PUBLIC_DISABLED");
+  } else if (context.governedControlPaused === true && context.controlledAcceptanceApproved !== true) {
+    primaryBlockReason = "COMMERCIAL_ACTIVATION_PAUSED";
+    reasonCodes.push("COMMERCIAL_ACTIVATION_PAUSED");
   } else {
     const exposureAllowedInPrinciple =
       temporarySandboxActive ||

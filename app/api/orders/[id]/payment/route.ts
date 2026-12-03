@@ -44,7 +44,7 @@ export async function POST(
           isQaAcceptance: true,
           storeId: true,
           priceEstimate: true,
-          payments: { select: { id: true }, take: 1 },
+          payments: { where: { status: "SUCCEEDED" }, select: { id: true }, take: 1 },
         },
       }).catch(() => null),
     ]);

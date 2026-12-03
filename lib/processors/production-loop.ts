@@ -78,8 +78,90 @@ export function summarizeProductionCycleReadiness(results: readonly ProductionCy
 }
 
 export type ProductionProcessor = typeof productionProcessors[number];
-type Executor = (input: { name: ProductionProcessor; mode: "APPLY"; operationId: string }) => Promise<{ itemsCompleted: number; itemsRetried: number }>;
+type Executor = (input: { name: ProductionProcessor; mode: "APPLY"; operationId: string; coalesceZeroWorkHeartbeat?: boolean }) => Promise<{ itemsCompleted: number; itemsRetried: number }>;
 type WorkCheck = (name: ProductionProcessor) => Promise<boolean>;
+
+export type ProcessorWorkerRole =
+  | "ALL"
+  | "CORE"
+  | "STOREFRONT_AND_CATALOG"
+  | "PASSIVE_STANDBY";
+
+const STOREFRONT_AND_CATALOG_PROCESSORS = new Set<ProductionProcessor>([
+  "settle-marketplace-store-orders",
+  "initialize-marketplace-store-orders",
+  "expire-marketplace-reservations",
+  "dispatch-marketplace-orders",
+  "process-managed-marketing-lifecycle",
+  "process-subscription-renewals",
+  "process-promoter-qualifications",
+  "process-valid-click-charges",
+]);
+
+export function resolveProcessorRole(
+  source: Readonly<Record<string, string | undefined>> = process.env,
+): ProcessorWorkerRole {
+  const raw = (source.KT_PROCESSOR_ROLE ?? "ALL").trim().toUpperCase();
+  if (
+    raw === "CORE" ||
+    raw === "STOREFRONT_AND_CATALOG" ||
+    raw === "PASSIVE_STANDBY"
+  ) {
+    return raw;
+  }
+  return "ALL";
+}
+
+export function resolveRoleScopedProcessors(input: Readonly<{
+  env?: Readonly<Record<string, string | undefined>>;
+  clusterHeartbeat?: {
+    observedAt?: string;
+    processors?: readonly { name?: string; status?: string; lastSuccessAt?: string | null }[];
+  } | null;
+  now?: Date;
+  failoverStaleMs?: number;
+}> = {}): Set<ProductionProcessor> {
+  const role = resolveProcessorRole(input.env);
+  if (role === "ALL") {
+    return new Set(productionProcessors);
+  }
+  const nowMs = (input.now ?? new Date()).getTime();
+  const staleMs = input.failoverStaleMs ?? 120_000;
+  const clusterObsMs = input.clusterHeartbeat?.observedAt
+    ? Date.parse(input.clusterHeartbeat.observedAt)
+    : Number.NaN;
+  const clusterIsFresh =
+    Number.isFinite(clusterObsMs) && nowMs - clusterObsMs <= staleMs;
+  const entryByName = new Map(
+    (input.clusterHeartbeat?.processors ?? []).map((p) => [p.name, p]),
+  );
+
+  const owned = new Set<ProductionProcessor>();
+  for (const name of productionProcessors) {
+    const isStorefront = STOREFRONT_AND_CATALOG_PROCESSORS.has(name);
+    const nativeOwner =
+      (role === "CORE" && !isStorefront) ||
+      (role === "STOREFRONT_AND_CATALOG" && isStorefront);
+    if (nativeOwner) {
+      owned.add(name);
+      continue;
+    }
+    // Failover protection: cover peer processors automatically if cluster heartbeat is absent, stale, or failed.
+    const peer = entryByName.get(name);
+    const peerFailed = peer?.status === "FAILED";
+    const peerSuccessMs = peer?.lastSuccessAt
+      ? Date.parse(peer.lastSuccessAt)
+      : Number.NaN;
+    const peerStale =
+      !clusterIsFresh ||
+      !peer ||
+      (Number.isFinite(peerSuccessMs) && nowMs - peerSuccessMs > staleMs * 2 && peer.status !== "IDLE");
+    if (peerFailed || peerStale) {
+      owned.add(name);
+    }
+  }
+  return owned;
+}
 
 export const DEFAULT_PRODUCTION_PROCESSOR_CADENCE_MS: Readonly<Partial<Record<ProductionProcessor, number>>> = {
   "process-ordinary-referral-awards": 300_000,
@@ -387,16 +469,25 @@ export function mergeClusterProcessorHeartbeats(input: {
   };
 }
 
-export async function runProductionCycle(execute: Executor, stopping: () => boolean = () => false, hasWork?: (name: ProductionProcessor) => Promise<boolean>) {
+export async function runProductionCycle(
+  execute: Executor,
+  stopping: () => boolean = () => false,
+  hasWork?: (name: ProductionProcessor) => Promise<boolean>,
+  options?: { shouldExecuteProcessor?: (name: ProductionProcessor) => boolean },
+) {
   const results: { name: ProductionProcessor; status: "COMPLETED" | "PEER_LEASE" | "FAILED" | "IDLE"; itemsCompleted: number; itemsRetried: number }[] = [];
   for (const name of productionProcessors) {
     if (stopping()) break;
     try {
+      if (options?.shouldExecuteProcessor && !options.shouldExecuteProcessor(name)) {
+        results.push({ name, status: "IDLE", itemsCompleted: 0, itemsRetried: 0 });
+        continue;
+      }
       if (hasWork && !await hasWork(name)) {
         results.push({ name, status: "IDLE", itemsCompleted: 0, itemsRetried: 0 });
         continue;
       }
-      const result = await execute({ name, mode: "APPLY", operationId: `PROD-${randomUUID()}` });
+      const result = await execute({ name, mode: "APPLY", operationId: `PROD-${randomUUID()}`, coalesceZeroWorkHeartbeat: true });
       results.push({ name, status: "COMPLETED", itemsCompleted: result.itemsCompleted, itemsRetried: result.itemsRetried });
     } catch (error) {
       const peerLease = error instanceof Error && /Active unexpired lease|Concurrent lease acquisition/.test(error.message);

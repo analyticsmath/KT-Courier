@@ -1,0 +1,260 @@
+import { describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+import {
+  evaluateGovernedCommercialLaunchScope,
+  GOVERNED_COMMERCE_CONTROL_KEY,
+  GOVERNED_COMMERCIAL_LAUNCH_SCOPE_KEY,
+} from "@/lib/governance/commercial-scope";
+import { diagnoseStorefrontProjectionEligibility } from "@/lib/production-readiness/storefront-diagnostics";
+import {
+  buildConvergenceSummary,
+  buildExecutableClosurePlan,
+} from "@/lib/production-readiness/closure-prefill";
+import {
+  reconcileBoardWithCapabilityMatrix,
+  resolveExcludedCapabilityMatrixKeys,
+} from "@/lib/production-readiness/reconciliation";
+import { capability } from "@/lib/production-readiness/contracts";
+import type { CapabilityMatrixEntry } from "@/lib/production-readiness/capability-matrix.service";
+
+const SHA = "d083785b26f128cec029133e442e5313553c495c";
+
+describe("P3-FIX-04 & §8 Convergence DTO, Storefront Eligibility Diagnostics, and Governed Scope", () => {
+  it("defaults safely to CORE_LAUNCH_V1 / APPROVED_CORE_SCOPE_ONLY and transitions under valid dual control", () => {
+    const now = new Date("2026-12-03T12:00:00.000Z");
+    const defaultScope = evaluateGovernedCommercialLaunchScope(null, now);
+    expect(defaultScope.mode).toBe("CORE_LAUNCH_V1");
+    expect(defaultScope.scopeLabel).toBe("APPROVED_CORE_SCOPE_ONLY");
+    expect(defaultScope.excludedCapabilities).toEqual([
+      "ADVERTISING",
+      "PROMOTERS",
+      "SUBSCRIPTIONS",
+    ]);
+
+    // Self-approved record MUST fail closed back to default CORE_LAUNCH_V1
+    const selfApproved = evaluateGovernedCommercialLaunchScope(
+      {
+        status: "APPROVED",
+        mode: "FULL_COMMERCIAL_SCOPE",
+        excludedCapabilities: [],
+        requestedByUserId: "admin-1",
+        requestedAt: "2026-12-03T10:00:00.000Z",
+        reason: "Trying self approval",
+        approvedByUserId: "admin-1",
+        approvedAt: "2026-12-03T11:00:00.000Z",
+        approvalNote: "Self approve attempt",
+        revokedByUserId: null,
+        revokedAt: null,
+        version: 2,
+      },
+      now,
+    );
+    expect(selfApproved.mode).toBe("CORE_LAUNCH_V1");
+    expect(selfApproved.approved).toBe(false);
+
+    // Distinct checker full commercial scope succeeds cleanly
+    const fullScope = evaluateGovernedCommercialLaunchScope(
+      {
+        status: "APPROVED",
+        mode: "FULL_COMMERCIAL_SCOPE",
+        excludedCapabilities: [],
+        requestedByUserId: "admin-1",
+        requestedAt: "2026-12-03T10:00:00.000Z",
+        reason: "Enable full commercial scope after readiness review",
+        approvedByUserId: "admin-2",
+        approvedAt: "2026-12-03T11:00:00.000Z",
+        approvalNote: "Verified all modules ready",
+        revokedByUserId: null,
+        revokedAt: null,
+        version: 2,
+      },
+      now,
+    );
+    expect(fullScope.mode).toBe("FULL_COMMERCIAL_SCOPE");
+    expect(fullScope.scopeLabel).toBe("FULL_COMMERCIAL_SCOPE");
+    expect(fullScope.excludedCapabilities).toEqual([]);
+    expect(GOVERNED_COMMERCIAL_LAUNCH_SCOPE_KEY).toBe("platform.commercial_launch_scope");
+    expect(GOVERNED_COMMERCE_CONTROL_KEY).toBe("kt_commercial_activation_control");
+  });
+
+  it("diagnoses active DB stores vs 0 public StorefrontStoreDocument projections accurately", async () => {
+    const now = new Date("2026-12-03T12:00:00.000Z");
+    const mockDb = {
+      store: {
+        findMany: vi.fn(async () => [
+          {
+            id: "st-missing-cert",
+            slug: "store-1",
+            status: "ACTIVE",
+            isQaAcceptance: false,
+            checkoutCertification: null,
+            storefrontDocument: null,
+          },
+          {
+            id: "st-pending-cert",
+            slug: "store-2",
+            status: "ACTIVE",
+            isQaAcceptance: false,
+            checkoutCertification: {
+              status: "PENDING_REVIEW",
+              preparedByUserId: "op-1",
+              approvedByUserId: null,
+              approvedAt: null,
+              expiresAt: new Date("2027-01-01T00:00:00Z"),
+            },
+            storefrontDocument: { publicStatus: "INELIGIBLE", publishedOfferCount: 0 },
+          },
+          {
+            id: "st-ok",
+            slug: "store-3",
+            status: "ACTIVE",
+            isQaAcceptance: false,
+            checkoutCertification: {
+              status: "APPROVED",
+              preparedByUserId: "op-1",
+              approvedByUserId: "op-2",
+              approvedAt: new Date("2026-12-01T00:00:00Z"),
+              expiresAt: new Date("2027-01-01T00:00:00Z"),
+            },
+            storefrontDocument: { publicStatus: "ACTIVE", publishedOfferCount: 12 },
+          },
+          {
+            id: "st-qa",
+            slug: "qa-store",
+            status: "ACTIVE",
+            isQaAcceptance: true,
+            checkoutCertification: null,
+            storefrontDocument: null,
+          },
+        ]),
+      },
+      storefrontProductDocument: {
+        count: vi.fn(async () => 12),
+      },
+    };
+
+    const diag = await diagnoseStorefrontProjectionEligibility(mockDb, now);
+    expect(diag).not.toBeNull();
+    expect(diag?.activeDbStores).toBe(4);
+    expect(diag?.nonQaActiveStores).toBe(3);
+    expect(diag?.publiclyCertifiedActiveStores).toBe(1);
+    expect(diag?.publicProductDocumentsActive).toBe(12);
+    expect(diag?.blockingReasons).toEqual({
+      missingCertification: 1,
+      certificationNotApproved: 1,
+      certificationSelfApproved: 1,
+      certificationExpired: 0,
+      projectionMissingOrInactive: 2,
+      zeroPublishedOffers: 0,
+    });
+    expect(diag?.summary).toContain("3 active non-QA DB stores vs 1 publicly certified stores");
+  });
+
+  it("reconciles dynamic excluded capability keys and builds actionable closure plan", () => {
+    const now = new Date("2026-12-03T12:00:00.000Z");
+    const excludedKeys = resolveExcludedCapabilityMatrixKeys(["ADVERTISING", "PROMOTERS"]);
+    const entries = [
+      capability("current_ci_certification", "BLOCKED_CONFIGURATION", "EVIDENCE_RELEASE_SHA_MISMATCH", "CI stale", "ENGINEERING"),
+      capability("payment_integration_acceptance", "BLOCKED_LIVE_ACCEPTANCE", "EVIDENCE_RELEASE_SHA_MISMATCH", "Need payment acceptance", "FINANCE"),
+    ];
+    const matrix: CapabilityMatrixEntry[] = [
+      {
+        key: "PAYSTACK_CARD",
+        label: "Paystack Card",
+        sourceImplemented: true,
+        isolatedTestPassSha: SHA,
+        runtimeConfigured: true,
+        externalEntitlementApproved: true,
+        adminPolicyEffective: true,
+        schedulerRegisteredAndHealthy: true,
+        eligibleForLiveUse: true,
+        lastBlockerCode: null,
+      },
+      {
+        key: "SUBSCRIPTIONS",
+        label: "Subscriptions",
+        sourceImplemented: true,
+        isolatedTestPassSha: SHA,
+        runtimeConfigured: true,
+        externalEntitlementApproved: false,
+        adminPolicyEffective: false,
+        schedulerRegisteredAndHealthy: true,
+        eligibleForLiveUse: false,
+        lastBlockerCode: "SUBSCRIPTIONS_CONSOLIDATED_VALIDATION_NOT_APPROVED",
+      },
+    ];
+    const reconciled = reconcileBoardWithCapabilityMatrix(entries, matrix, excludedKeys);
+    expect(reconciled.inScopeMatrixBlockers).toEqual(["SUBSCRIPTIONS"]);
+
+    const convergence = buildConvergenceSummary({
+      env: { RAILWAY_GIT_COMMIT_SHA: SHA, VERCEL_DEPLOYMENT_ID: "dpl_123" },
+      activation: {
+        globalRequested: true,
+        switchSource: "KT_COMMERCE_ENABLED",
+        hasConflictingLegacySwitch: false,
+        runtime: "production",
+        runtimeValid: true,
+        publicCheckoutExposed: false,
+        parcelCardAllowed: false,
+        storeCardAllowed: false,
+        eftChannelAllowed: false,
+        codOffered: false,
+        paystackMode: "live",
+        paystackEnvironment: "production",
+        temporarySandboxActive: false,
+        localValidationBypassActive: false,
+        primaryBlockReason: "COMMERCIAL_ACTIVATION_PAUSED",
+        reasonCodes: ["COMMERCIAL_ACTIVATION_PAUSED"],
+        warnings: [],
+      },
+      releaseAuth: {
+        authorized: true,
+        status: "RELEASE_AUTHORIZED",
+        reason: "AUTHORIZED",
+        releaseSha: SHA,
+        issuanceId: "iss_1",
+        receiptId: "rcpt_1",
+        runtimeConfigDigest: "d".repeat(64),
+        deployments: null,
+        authorizedAt: "2026-12-03T10:00:00.000Z",
+        authorizationExpiresAt: "2026-12-10T12:00:00.000Z",
+        verifiedAt: now.toISOString(),
+        leaseExpiresAt: "2026-12-03T12:02:00.000Z",
+        revoked: false,
+      },
+      controlState: {
+        state: "PAUSED",
+        paused: true,
+        reason: "Awaiting parity approval",
+        updatedByUserId: "admin-1",
+        updatedAt: now.toISOString(),
+        version: 1,
+      },
+      controlledWindow: null,
+      controlledActiveForServerSha: false,
+      commercialScope: evaluateGovernedCommercialLaunchScope(null, now),
+      storefrontEligibility: null,
+      capabilities: entries,
+      capabilityMatrix: matrix,
+      excludedMatrixKeys: excludedKeys,
+      overallStatus: reconciled.overallStatus,
+      now,
+    });
+
+    expect(convergence.governedControlPaused).toBe(true);
+    expect(convergence.releaseAuthorization.renewalRecommended).toBe(true); // < 14d remaining
+    expect(convergence.servingSha).toBe(SHA);
+
+    const plan = buildExecutableClosurePlan({
+      capabilities: entries,
+      acceptanceRecords: [],
+      convergence,
+    });
+    expect(plan.map((p) => p.actionKind)).toEqual([
+      "PREFILL_CI_DRAFT",
+      "CONTROLLED_ACCEPTANCE",
+    ]);
+    // Keep unused NextRequest import clean via compile-time check
+    expect(typeof NextRequest).toBe("function");
+  });
+});

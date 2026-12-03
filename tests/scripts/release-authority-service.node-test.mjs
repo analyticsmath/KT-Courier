@@ -14,6 +14,7 @@ import {
   assembleSignedEnvelope,
   buildTrustBundle,
   buildUnsignedPayloadV2,
+  buildUnsignedPayloadV3,
   generateRoleKeypair,
   signRoleApproval,
 } from "../../services/release-authority/src/signing.mjs";
@@ -367,6 +368,7 @@ async function exerciseFullServiceLifecycle(store, { name }) {
   const treeSha = "2222222222222222222222222222222222222222";
   const evidenceReference = "rel-auth-2026-11-24-live-01";
   const readToken = "read_bearer_token_for_service_test_001";
+  const claimToken = "claim_bearer_token_for_service_test_003";
   const adminToken = "admin_bearer_token_for_service_test_002";
 
   const keys = {
@@ -381,6 +383,7 @@ async function exerciseFullServiceLifecycle(store, { name }) {
   const handler = createReleaseAuthorityHandler({
     store,
     readToken,
+    claimToken,
     adminToken,
     now: () => currentNow,
     allowLoopbackForTest: true,
@@ -443,6 +446,14 @@ async function exerciseFullServiceLifecycle(store, { name }) {
     });
     assert.equal(collectWithoutAuditRes.ok, false, `${name}: expected unpersisted audit collect to reject`);
 
+    // Extend domain evidence + audit expiry to cover 30-day operating test assertions
+    const thirtyDaysLaterIso = new Date(now.getTime() + 30 * 24 * 60 * 60_000).toISOString();
+    for (const evEntry of Object.values(evidence)) {
+      evEntry.expiresAt = thirtyDaysLaterIso;
+    }
+    auditReceipt.expiresAt = thirtyDaysLaterIso;
+    auditReceipt.receiptDigest = computeAuditReceiptDigest(auditReceipt);
+
     const putAuditRes = await fetch(`${origin}/v1/release-authority/admin/audits`, {
       method: "PUT",
       headers: { authorization: `Bearer ${adminToken}`, "content-type": "application/json" },
@@ -476,10 +487,13 @@ async function exerciseFullServiceLifecycle(store, { name }) {
     const { context } = await collectRes.json();
     assert.equal(context.treeSha, treeSha);
 
-    // 3. Offline 4-role human signing ceremony (never stored on server)
-    const unsignedPayload = buildUnsignedPayloadV2({
+    // 3. Offline 4-role human signing ceremony (never stored on server) — v3 binds runtimeConfigDigest + authorizationNotAfter
+    const testConfigDigest = "c".repeat(64);
+    const unsignedPayload = buildUnsignedPayloadV3({
       verifiedContext: context,
       maker: "release-maker-01",
+      runtimeConfigDigest: testConfigDigest,
+      operatingDays: 30,
       issuanceId: `issuance-${name}-20261124-0001`,
       issuedAt: new Date(now.getTime() - 2 * 60_000).toISOString(),
       expiresAt: new Date(now.getTime() + 10 * 60_000).toISOString(),
@@ -507,16 +521,32 @@ async function exerciseFullServiceLifecycle(store, { name }) {
     });
     assert.equal(putEnvRes.status, 201);
 
-    // 4. authorizeProductionRelease executes end-to-end against live HTTP service using remote pinned trust SHA-256
-    const beforeClaimRes = await fetch(`${origin}/v1/release-authority/authorizations/verify`, {
+    // 3b. Read bearer token MUST be rejected from /issuances/claim
+    const readTokenClaimRes = await fetch(`${origin}/v1/release-authority/issuances/claim`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${readToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ issuanceId: unsignedPayload.issuanceId, commitSha, treeSha }),
+    });
+    assert.equal(readTokenClaimRes.status, 403, `${name}: readToken must never be accepted for /issuances/claim`);
+    assert.equal((await readTokenClaimRes.json()).code, "CLAIM_FORBIDDEN_FOR_READ_TOKEN");
+
+    // 4. Missing config digest on verify refuses 400; valid config digest before claim refuses 409
+    const missingConfigVerify = await fetch(`${origin}/v1/release-authority/authorizations/verify`, {
       method: "POST",
       headers: { authorization: `Bearer ${readToken}`, "content-type": "application/json" },
       body: JSON.stringify({ releaseSha: commitSha }),
     });
+    assert.equal(missingConfigVerify.status, 400);
+    assert.equal((await missingConfigVerify.json()).code, "RELEASE_AUTHORIZATION_CONFIG_MISMATCH");
+
+    const beforeClaimRes = await fetch(`${origin}/v1/release-authority/authorizations/verify`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${readToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ releaseSha: commitSha, runtimeConfigDigest: testConfigDigest }),
+    });
     assert.equal(beforeClaimRes.status, 409, `${name}: unclaimed release must refuse`);
     assert.equal((await beforeClaimRes.json()).code, "RELEASE_AUTHORIZATION_NOT_FOUND");
 
-    const testConfigDigest = "c".repeat(64);
     const authResult = await authorizeProductionRelease({
       releaseSha: commitSha,
       workflowSha: commitSha,
@@ -530,6 +560,7 @@ async function exerciseFullServiceLifecycle(store, { name }) {
         RELEASE_AUTHORITY_ORIGIN: origin,
         RELEASE_AUTHORITY_ALLOWED_ORIGIN: origin,
         RELEASE_AUTHORITY_TOKEN: readToken,
+        RELEASE_AUTHORITY_CLAIM_TOKEN: claimToken,
         RELEASE_AUTHORITY_TRUST_SHA256: trustSha256,
         RELEASE_RUNTIME_CONFIG_DIGEST: testConfigDigest,
       },
@@ -539,7 +570,21 @@ async function exerciseFullServiceLifecycle(store, { name }) {
     assert.ok(authResult.receiptId.startsWith("rcpt_"));
     assert.equal(authResult.deployments.railwayReleaseAuthority, "d931ef12-ad8c-4188-aa79-a087ce91260d");
 
-    // 4b. Verify live commercial activation authorization endpoint enforces SHA, deployments, config digest, expiry, replay, and revocation
+    // 4b. Verify live commercial activation continues cleanly at t0+16m AND t0+24h AFTER 15m envelope expires!
+    for (const offsetMs of [0, 16 * 60_000, 24 * 60 * 60_000]) {
+      currentNow = new Date(now.getTime() + offsetMs);
+      const verifyAtOffset = await fetch(`${origin}/v1/release-authority/authorizations/verify`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${readToken}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          releaseSha: commitSha,
+          runtimeConfigDigest: testConfigDigest,
+          expectedDeployments: authResult.deployments,
+        }),
+      });
+      assert.equal(verifyAtOffset.status, 200, `${name}: expected verified authorization at offset ${offsetMs}ms`);
+    }
+    currentNow = now;
     const verifyValidRes = await fetch(`${origin}/v1/release-authority/authorizations/verify`, {
       method: "POST",
       headers: { authorization: `Bearer ${readToken}`, "content-type": "application/json" },
@@ -556,7 +601,7 @@ async function exerciseFullServiceLifecycle(store, { name }) {
     assert.equal(verifyValidBody.issuanceId, authResult.issuanceId);
     assert.equal(verifyValidBody.receiptId, authResult.receiptId);
     assert.equal(verifyValidBody.runtimeConfigDigest, testConfigDigest);
-    assert.ok(Date.parse(verifyValidBody.authorizationExpiresAt) > currentNow.getTime());
+    assert.ok(Date.parse(verifyValidBody.authorizationExpiresAt) > currentNow.getTime() + 20 * 24 * 60 * 60_000);
 
     const wrongConfigRes = await fetch(`${origin}/v1/release-authority/authorizations/verify`, {
       method: "POST",
@@ -572,7 +617,7 @@ async function exerciseFullServiceLifecycle(store, { name }) {
     const wrongShaRes = await fetch(`${origin}/v1/release-authority/authorizations/verify`, {
       method: "POST",
       headers: { authorization: `Bearer ${readToken}`, "content-type": "application/json" },
-      body: JSON.stringify({ releaseSha: "f".repeat(40), issuanceId: authResult.issuanceId }),
+      body: JSON.stringify({ releaseSha: "f".repeat(40), issuanceId: authResult.issuanceId, runtimeConfigDigest: testConfigDigest }),
     });
     assert.equal(wrongShaRes.status, 409);
     assert.equal((await wrongShaRes.json()).code, "RELEASE_AUTHORIZATION_SHA_MISMATCH");
@@ -611,27 +656,28 @@ async function exerciseFullServiceLifecycle(store, { name }) {
     assert.equal((await expiredAuthRes.json()).code, "RELEASE_AUTHORIZATION_EXPIRED");
     currentNow = now;
 
-    // 5. Immediate replay of same issuanceId fails atomically with ISSUANCE_REPLAYED
-    const replayResult = await authorizeProductionRelease({
-      releaseSha: commitSha,
-      workflowSha: commitSha,
-      sourceSha: commitSha,
-      treeSha,
-      evidenceReference,
-      now,
-      outputDir: outDir,
-      allowLoopbackForTest: true,
-      env: {
-        RELEASE_AUTHORITY_ORIGIN: origin,
-        RELEASE_AUTHORITY_ALLOWED_ORIGIN: origin,
-        RELEASE_AUTHORITY_TOKEN: readToken,
-        RELEASE_AUTHORITY_TRUST_SHA256: trustSha256,
-      },
+    // 5. Idempotent lost-response retry on exact same claim returns existing receipt; differing claim request rejects 409
+    const idempotentRetry = await fetch(`${origin}/v1/release-authority/issuances/claim`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${claimToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ issuanceId: unsignedPayload.issuanceId, commitSha, treeSha, runtimeConfigDigest: testConfigDigest }),
     });
-    assert.equal(replayResult.releaseAuthorized, false);
-    assert.equal(replayResult.reason, "ISSUANCE_REPLAYED");
+    assert.equal(idempotentRetry.status, 201);
+    const idempotentBody = await idempotentRetry.json();
+    assert.equal(idempotentBody.idempotentReplay, true);
+    assert.equal(idempotentBody.receiptId, authResult.receiptId);
 
-    // 6. Revocation of a key/evidence immediately blocks fresh issuance for same reference
+    const conflictingClaimRes = await fetch(`${origin}/v1/release-authority/issuances/claim`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${claimToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ issuanceId: unsignedPayload.issuanceId, commitSha, treeSha, runtimeConfigDigest: "e".repeat(64) }),
+    });
+    assert.equal(conflictingClaimRes.status, 409);
+
+    // Historical v2 envelope check remains available for migration reference
+    assert.equal(buildUnsignedPayloadV2({ verifiedContext: context, maker: "release-maker-01" }).version, 2);
+
+    // 6. Revocation of a key/evidence immediately blocks fresh issuance and invalidates existing authorization
     const revRes = await fetch(`${origin}/v1/release-authority/admin/revocations`, {
       method: "POST",
       headers: { authorization: `Bearer ${adminToken}`, "content-type": "application/json" },
@@ -651,6 +697,7 @@ async function exerciseFullServiceLifecycle(store, { name }) {
         RELEASE_AUTHORITY_ORIGIN: origin,
         RELEASE_AUTHORITY_ALLOWED_ORIGIN: origin,
         RELEASE_AUTHORITY_TOKEN: readToken,
+        RELEASE_AUTHORITY_CLAIM_TOKEN: claimToken,
         RELEASE_AUTHORITY_TRUST_SHA256: trustSha256,
       },
     });
@@ -660,7 +707,7 @@ async function exerciseFullServiceLifecycle(store, { name }) {
     const verifyAfterRevRes = await fetch(`${origin}/v1/release-authority/authorizations/verify`, {
       method: "POST",
       headers: { authorization: `Bearer ${readToken}`, "content-type": "application/json" },
-      body: JSON.stringify({ releaseSha: commitSha }),
+      body: JSON.stringify({ releaseSha: commitSha, runtimeConfigDigest: testConfigDigest }),
     });
     assert.equal(verifyAfterRevRes.status, 410);
     assert.equal((await verifyAfterRevRes.json()).code, "RELEASE_AUTHORIZATION_REVOKED");

@@ -117,4 +117,16 @@ export const RETENTION_POLICY_REGISTRY: Record<string, RetentionPolicyDefinition
     immutabilityClassification: "AUDIT_LOG",
     requiredPermission: "settings.update",
   },
+  OPERATIONAL_PROCESSOR_TELEMETRY: {
+    category: "OPERATIONAL_PROCESSOR_TELEMETRY",
+    description: "Zero-work completed processor telemetry runs older than 30 days (preserving work, failure, latest heartbeat, and held records)",
+    dataAuthority: "OperationalProcessorRun",
+    eligibilityField: "completedAt",
+    minimumRetentionDays: 30,
+    actionType: "DELETE",
+    defaultBatchSize: 500,
+    holdApplicable: true,
+    immutabilityClassification: "OPERATIONAL_TEMPORARY",
+    requiredPermission: "settings.update",
+  },
 };

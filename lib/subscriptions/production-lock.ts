@@ -29,3 +29,12 @@ export function assertSubscriptionsProductionReady(
 export function subscriptionsProductionReady(): boolean {
   return SUBSCRIPTIONS_PRODUCTION_VALIDATION_APPROVED;
 }
+
+export async function resolveSubscriptionsGovernedReady(
+  options: Readonly<{ db?: unknown; env?: NodeJS.ProcessEnv | Record<string, string | undefined>; now?: Date }> = {},
+): Promise<boolean> {
+  if (SUBSCRIPTIONS_PRODUCTION_VALIDATION_APPROVED) return true;
+  const { readOptionalModuleActivation } = await import("@/lib/governance/commercial-scope");
+  const state = await readOptionalModuleActivation("SUBSCRIPTIONS", options as never);
+  return state.active;
+}

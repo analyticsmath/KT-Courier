@@ -16,6 +16,7 @@ import {
   mergeClusterProcessorHeartbeats,
   productionProcessors,
   resolveProcessorWorkerIdentity,
+  resolveRoleScopedProcessors,
   runProductionCycle,
   summarizeProductionCycleReadiness,
   type ProcessorActivationState,
@@ -343,7 +344,20 @@ async function main() {
   }
   while (!stopping) {
     cycleDiscoveredBlockers = [];
-    const results = await runProductionCycle(executeRegisteredProcessor, () => stopping, createProductionCycleWorkCheck(hasWork, firstCycle, cadenceTracker));
+    const existingHeartbeatRow = await prisma.systemSetting
+      .findUnique({ where: { key: "production_processor_heartbeat" }, select: { value: true } })
+      .catch(() => null);
+    const scopedProcessors = resolveRoleScopedProcessors({
+      env: process.env,
+      clusterHeartbeat: (existingHeartbeatRow?.value as { observedAt?: string; processors?: Array<{ name?: string; status?: "COMPLETED" | "PEER_LEASE" | "FAILED" | "IDLE"; lastSuccessAt?: string | null }> } | null) ?? null,
+      now: new Date(),
+    });
+    const results = await runProductionCycle(
+      executeRegisteredProcessor,
+      () => stopping,
+      createProductionCycleWorkCheck(hasWork, firstCycle, cadenceTracker),
+      { shouldExecuteProcessor: (name) => scopedProcessors.has(name) },
+    );
     firstCycle = false;
     lastCycleAt = Date.now();
     const cycleIso = new Date(lastCycleAt).toISOString();

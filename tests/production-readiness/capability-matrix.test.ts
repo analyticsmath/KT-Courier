@@ -23,7 +23,13 @@ function makeAuthorizedSnapshot(
     issuanceId: "issuance_capability_matrix_test_1",
     receiptId: "rcpt_capability_matrix_test_1",
     runtimeConfigDigest: computeLiveCommerceConfigDigest(env),
-    deployments: null,
+    deployments: {
+      vercel: "dpl_cap_test_1",
+      railwayWeb: "dep_web_cap_1",
+      railwayOperations: "dep_ops_cap_1",
+      railwayQuery: "dep_query_cap_1",
+      railwayReleaseAuthority: "dep_ra_cap_1",
+    },
     authorizedAt: new Date(now.getTime() - 60_000).toISOString(),
     authorizationExpiresAt: new Date(now.getTime() + 3_600_000).toISOString(),
     verifiedAt: now.toISOString(),
@@ -141,6 +147,7 @@ describe("Central Read-Only Capability Matrix (F08 / CR-162 / CR-165)", () => {
       PAYSTACK_MODE: "live",
       PAYSTACK_SECRET_KEY: "sk_live_test_fixture_only",
       PAYSTACK_EFT_CHANNEL_ENABLED: "false",
+      RAILWAY_GIT_COMMIT_SHA: SHA,
     };
     const matrix = buildCapabilityMatrix({
       now,
@@ -242,8 +249,9 @@ describe("Central Read-Only Capability Matrix (F08 / CR-162 / CR-165)", () => {
         KT_DATABASE_CLASSIFICATION: "production",
         KT_COMMERCE_ENABLED: "true",
         PAYSTACK_MODE: "live",
+        RAILWAY_GIT_COMMIT_SHA: SHA,
       }, now),
-      env: { NODE_ENV: "production", KT_DATABASE_CLASSIFICATION: "production", CHECKOUT_PUBLIC_ENABLED: "true", PAYSTACK_MODE: "live" },
+      env: { NODE_ENV: "production", KT_DATABASE_CLASSIFICATION: "production", CHECKOUT_PUBLIC_ENABLED: "true", PAYSTACK_MODE: "live", RAILWAY_GIT_COMMIT_SHA: SHA },
     });
     const card = matrix.find((row) => row.key === "PAYSTACK_CARD");
 

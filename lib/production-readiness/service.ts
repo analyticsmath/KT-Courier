@@ -1,7 +1,22 @@
 import { prisma } from "@/lib/db/prisma";
 import { evaluateCodPolicyReadiness } from "@/lib/production-readiness/cod-readiness";
 import { applyReleaseAndParityGuardsToEntries } from "@/lib/production-readiness/readiness-guards";
-import { reconcileBoardWithCapabilityMatrix } from "@/lib/production-readiness/reconciliation";
+import {
+  reconcileBoardWithCapabilityMatrix,
+  resolveExcludedCapabilityMatrixKeys,
+} from "@/lib/production-readiness/reconciliation";
+import {
+  readGovernedCommerceControlState,
+  readGovernedCommercialLaunchScope,
+  readOptionalModuleActivation,
+  type OptionalCommercialCapabilityKey,
+} from "@/lib/governance/commercial-scope";
+import { getControlledAcceptanceStatus } from "@/lib/payments/controlled-acceptance.service";
+import { diagnoseStorefrontProjectionEligibility } from "@/lib/production-readiness/storefront-diagnostics";
+import {
+  buildConvergenceSummary,
+  buildExecutableClosurePlan,
+} from "@/lib/production-readiness/closure-prefill";
 
 export { reconcileBoardWithCapabilityMatrix };
 import { checkReadiness } from "@/lib/health/checks";
@@ -39,10 +54,32 @@ const processorJobs = ["apply-paystack-webhook-events", "consume-verified-paymen
 
 export async function getProductionReadiness() {
   const now = new Date();
-  const [health, releaseAuthorization] = await Promise.all([
+  const [
+    health,
+    releaseAuthorization,
+    commercialLaunchScope,
+    commerceControl,
+    subscriptionsActivation,
+    promotersActivation,
+    advertisingActivation,
+    controlledAcceptance,
+    storefrontEligibility,
+  ] = await Promise.all([
     checkReadiness(),
     resolveVerifiedCommercialReleaseAuthorization({ bypassCache: true }).catch(() => null),
+    readGovernedCommercialLaunchScope({ db: prisma, now }),
+    readGovernedCommerceControlState({ db: prisma }),
+    readOptionalModuleActivation("SUBSCRIPTIONS", { db: prisma, now }),
+    readOptionalModuleActivation("PROMOTERS", { db: prisma, now }),
+    readOptionalModuleActivation("ADVERTISING", { db: prisma, now }),
+    getControlledAcceptanceStatus({ db: prisma, now }).catch(() => null),
+    diagnoseStorefrontProjectionEligibility(prisma, now).catch(() => null),
   ]);
+  const optionalActivationByCapability = {
+    SUBSCRIPTIONS: subscriptionsActivation,
+    PROMOTERS: promotersActivation,
+    ADVERTISING: advertisingActivation,
+  } as const;
   const entries: Capability[] = [
     configurationCapability("database", health.database === "reachable", "Database reachability probe.", "ENGINEERING"),
     configurationCapability("redis", health.redis.configured && health.redis.connected, "Distributed controls connectivity probe.", "ENGINEERING"),
@@ -147,30 +184,63 @@ export async function getProductionReadiness() {
 
   // Launch scope policy: Subscriptions, promoter recruitment, and paid advertising
   // are out of initial launch scope per client authority decision record (2026-10-16).
-  for (const [key, load, programLabel] of [
-    ["store_subscription_configuration", () => prisma.subscriptionPlanVersion.count({ where: { status: "ACTIVE", approvedAt: { not: null }, effectiveFrom: { lte: now }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: now } }] } }), "Store subscription program"],
-    ["promoter_commercial_configuration", () => prisma.promoterProgramVersion.count({ where: { status: "ACTIVE", approvedAt: { not: null }, startsAt: { lte: now }, OR: [{ endsAt: null }, { endsAt: { gt: now } }] } }), "Promoter recruitment and payouts"],
-    ["advertising_package_configuration", () => prisma.advertisingRateCardVersion.count({ where: { status: "ACTIVE", approvedAt: { not: null }, effectiveFrom: { lte: now }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: now } }] } }), "Paid advertising rate cards"],
-  ] as const) {
+  for (const [key, capabilityKey, load, programLabel] of [
+    ["store_subscription_configuration", "SUBSCRIPTIONS", () => prisma.subscriptionPlanVersion.count({ where: { status: "ACTIVE", approvedAt: { not: null }, effectiveFrom: { lte: now }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: now } }] } }), "Store subscription program"],
+    ["promoter_commercial_configuration", "PROMOTERS", () => prisma.promoterProgramVersion.count({ where: { status: "ACTIVE", approvedAt: { not: null }, startsAt: { lte: now }, OR: [{ endsAt: null }, { endsAt: { gt: now } }] } }), "Promoter recruitment and payouts"],
+    ["advertising_package_configuration", "ADVERTISING", () => prisma.advertisingRateCardVersion.count({ where: { status: "ACTIVE", approvedAt: { not: null }, effectiveFrom: { lte: now }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: now } }] } }), "Paid advertising rate cards"],
+  ] as readonly [string, OptionalCommercialCapabilityKey, () => Promise<number>, string][]) {
     await probe(key, async () => {
       const count = await load();
-      if (count > 0) {
+      const excludedByScope = commercialLaunchScope.excludedCapabilities.includes(capabilityKey);
+      if (excludedByScope) {
+        if (count > 0) {
+          return capability(
+            key,
+            "BLOCKED_CONFIGURATION",
+            "COMMERCIAL_SCOPE_CONFLICT",
+            `${programLabel} has ${count} active version(s) configured in the database, but this program is excluded from launch scope by policy. Either retire the active versions or formally update the launch scope.`,
+            "CLIENT",
+            { approvedEffectiveCount: count, launchScope: "EXCLUDED_BY_POLICY_v1" }
+          );
+        }
+        return capability(
+          key,
+          "DISABLED_BY_POLICY",
+          "COMMERCIAL_PROGRAM_INACTIVE_BY_POLICY",
+          `${programLabel} is an inactive optional commercial program outside initial delivery and marketplace launch scope.`,
+          "CLIENT",
+          { approvedEffectiveCount: 0, launchScope: "EXCLUDED_BY_POLICY_v1" }
+        );
+      }
+
+      const modActivation = optionalActivationByCapability[capabilityKey];
+      if (!modActivation.approved) {
+        return capability(
+          key,
+          "BLOCKED_HUMAN_APPROVAL",
+          modActivation.blockerCode ?? `${capabilityKey}_APPROVAL_REQUIRED`,
+          `${programLabel} is included in the governed commercial launch scope and requires independent dual-control module approval.`,
+          "CLIENT",
+          { approvedEffectiveCount: count, launchScope: commercialLaunchScope.scopeLabel, activationStatus: modActivation.status },
+        );
+      }
+      if (!modActivation.runtimeConfigured || count <= 0) {
         return capability(
           key,
           "BLOCKED_CONFIGURATION",
-          "COMMERCIAL_SCOPE_CONFLICT",
-          `${programLabel} has ${count} active version(s) configured in the database, but this program is excluded from launch scope by policy. Either retire the active versions or formally update the launch scope.`,
+          count <= 0 ? "COMMERCIAL_PROGRAM_CONFIGURATION_REQUIRED" : (modActivation.blockerCode ?? "COMMERCIAL_PROGRAM_RUNTIME_UNCONFIGURED"),
+          `${programLabel} is in governed launch scope (${commercialLaunchScope.scopeLabel}) and approved, but active commercial configuration/runtime prerequisites are missing.`,
           "CLIENT",
-          { approvedEffectiveCount: count, launchScope: "EXCLUDED_BY_POLICY_v1" }
+          { approvedEffectiveCount: count, launchScope: commercialLaunchScope.scopeLabel, runtimeConfigured: modActivation.runtimeConfigured },
         );
       }
       return capability(
         key,
-        "DISABLED_BY_POLICY",
-        "COMMERCIAL_PROGRAM_INACTIVE_BY_POLICY",
-        `${programLabel} is an inactive optional commercial program outside initial delivery and marketplace launch scope.`,
+        "READY",
+        "COMMERCIAL_PROGRAM_ACTIVE",
+        `${programLabel} is included in governed launch scope, independently approved, and active.`,
         "CLIENT",
-        { approvedEffectiveCount: 0, launchScope: "EXCLUDED_BY_POLICY_v1" }
+        { approvedEffectiveCount: count, launchScope: commercialLaunchScope.scopeLabel },
       );
     });
   }
@@ -410,6 +480,9 @@ export async function getProductionReadiness() {
     referralRewardIssuingEnabled: referralSettingRow?.type === "BOOLEAN" && referralSettingRow.value === true,
     reportingActivation,
     developerApiActivation,
+    subscriptionsActivation,
+    promotersActivation,
+    advertisingActivation,
     releaseAuthorization,
   });
 
@@ -417,6 +490,7 @@ export async function getProductionReadiness() {
   const commerceActivation = evaluateCommerceActivation(process.env, {
     paystackStateOverride: paystack,
     releaseAuthorization,
+    governedControlPaused: commerceControl.paused,
     now,
   });
 
@@ -452,20 +526,70 @@ export async function getProductionReadiness() {
     repairLinks: PRODUCTION_READINESS_REPAIR_LINKS,
   };
 
-  const matrixReconciliation = reconcileBoardWithCapabilityMatrix(guardedEntries, capabilityMatrix);
+  const excludedMatrixKeys = resolveExcludedCapabilityMatrixKeys(
+    commercialLaunchScope.excludedCapabilities,
+  );
+  const matrixReconciliation = reconcileBoardWithCapabilityMatrix(
+    guardedEntries,
+    capabilityMatrix,
+    excludedMatrixKeys,
+  );
   const qaFunctionalAcceptance =
     typeof safePrisma.systemSetting?.findMany === "function"
       ? await listQaFunctionalAcceptanceEvidence().catch(() => [])
       : [];
+  const defaultReleaseAuth = {
+    authorized: false,
+    status: "RELEASE_NOT_AUTHORIZED" as const,
+    reason: "RELEASE_AUTHORIZATION_UNAVAILABLE",
+    releaseSha: null,
+    issuanceId: null,
+    receiptId: null,
+    runtimeConfigDigest: null,
+    deployments: null,
+    authorizedAt: null,
+    authorizationExpiresAt: null,
+    verifiedAt: now.toISOString(),
+    leaseExpiresAt: null,
+    revoked: false,
+  };
+  const convergence = buildConvergenceSummary({
+    env: process.env,
+    activation: commerceActivation,
+    releaseAuth: releaseAuthorization ?? defaultReleaseAuth,
+    controlState: commerceControl,
+    controlledWindow: controlledAcceptance?.window ?? null,
+    controlledActiveForServerSha: controlledAcceptance?.activeForServerSha ?? false,
+    commercialScope: commercialLaunchScope,
+    storefrontEligibility,
+    capabilities: guardedEntries,
+    capabilityMatrix,
+    excludedMatrixKeys,
+    overallStatus: matrixReconciliation.overallStatus,
+    now,
+  });
+  const closurePlan = buildExecutableClosurePlan({
+    capabilities: guardedEntries,
+    acceptanceRecords,
+    convergence,
+  });
   return {
     generatedAt: now.toISOString(),
     status: matrixReconciliation.overallStatus,
     capabilities: guardedEntries,
     capabilityMatrix,
     matrixReconciliation,
+    commercialLaunchScope,
+    commerceControl,
+    storefrontEligibility,
+    convergence,
+    closurePlan,
     moduleActivations: {
       reporting: reportingActivation,
       developerApi: developerApiActivation,
+      subscriptions: subscriptionsActivation,
+      promoters: promotersActivation,
+      advertising: advertisingActivation,
     },
     envSchema,
     commerceActivation,

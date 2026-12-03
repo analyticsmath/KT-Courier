@@ -4,6 +4,7 @@ import {
   assembleSignedEnvelope,
   buildTrustBundle,
   buildUnsignedPayloadV2,
+  buildUnsignedPayloadV3,
   generateRoleKeypair,
   signRoleApproval,
 } from "./signing.mjs";
@@ -59,16 +60,28 @@ if (command === "init-keypair") {
   console.log(JSON.stringify({ trustSha256: bundle.trustSha256, keys: Object.keys(bundle.trust).length }));
 } else if (command === "build-payload") {
   const context = readJson(flags.context);
-  const payload = buildUnsignedPayloadV2({
-    verifiedContext: context,
-    maker: flags.maker,
-    issuanceId: flags.issuanceId,
-    issuedAt: flags.issuedAt,
-    expiresAt: flags.expiresAt,
-  });
+  const payload =
+    flags.v2 === "true"
+      ? buildUnsignedPayloadV2({
+          verifiedContext: context,
+          maker: flags.maker,
+          issuanceId: flags.issuanceId,
+          issuedAt: flags.issuedAt,
+          expiresAt: flags.expiresAt,
+        })
+      : buildUnsignedPayloadV3({
+          verifiedContext: context,
+          maker: flags.maker,
+          runtimeConfigDigest: flags.runtimeConfigDigest ?? context?.runtimeConfigDigest,
+          authorizationNotAfter: flags.authorizationNotAfter,
+          operatingDays: flags.operatingDays ? Number(flags.operatingDays) : 90,
+          issuanceId: flags.issuanceId,
+          issuedAt: flags.issuedAt,
+          expiresAt: flags.expiresAt,
+        });
   if (!flags.out) throw new Error("--out path required.");
   writeJson(flags.out, payload);
-  console.log(JSON.stringify({ issuanceId: payload.issuanceId, commitSha: payload.commitSha }));
+  console.log(JSON.stringify({ version: payload.version, issuanceId: payload.issuanceId, commitSha: payload.commitSha, authorizationNotAfter: payload.authorizationNotAfter ?? null }));
 } else if (command === "sign-approval") {
   const payload = readJson(flags.payload);
   const priv = readJson(flags.privateKey);

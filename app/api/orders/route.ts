@@ -120,6 +120,14 @@ export async function POST(req: NextRequest) {
             slotKey: useControlledSlot.slotKey,
             reference: useControlledSlot.reference,
             operationId: `order-book:${useControlledSlot.slotKey}`,
+            verifyCommittedSubject: () =>
+              prisma.order.findFirst({
+                where: {
+                  pricingQuoteId: parsed.data.pricingQuoteId,
+                  customerId: user.id,
+                },
+                select: { id: true, orderNumber: true },
+              }),
           },
           runCreate,
         )

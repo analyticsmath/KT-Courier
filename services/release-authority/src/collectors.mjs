@@ -12,6 +12,7 @@ import {
   SHA_PATTERN,
   assertSafeTargetUrl,
   canonicalBytes,
+  normalizeExcludedCapabilities,
   sha256Hex,
 } from "./security.mjs";
 
@@ -887,7 +888,9 @@ export async function collectVerifiedReleaseContext(params, options = {}) {
 
   const scope = {
     mandatoryChecks: [...(params.scope?.mandatoryChecks ?? REQUIRED_LAUNCH_SCOPE)],
-    excludedCapabilities: [...EXPECTED_EXCLUDED_CAPABILITIES],
+    excludedCapabilities: normalizeExcludedCapabilities(
+      params.scope?.excludedCapabilities ?? EXPECTED_EXCLUDED_CAPABILITIES,
+    ),
   };
 
   return {

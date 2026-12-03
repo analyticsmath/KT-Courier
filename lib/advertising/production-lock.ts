@@ -28,3 +28,12 @@ export function assertAdvertisingProductionReady(
 export function advertisingProductionReady(): boolean {
   return ADVERTISING_PRODUCTION_VALIDATION_APPROVED;
 }
+
+export async function resolveAdvertisingGovernedReady(
+  options: Readonly<{ db?: unknown; env?: NodeJS.ProcessEnv | Record<string, string | undefined>; now?: Date }> = {},
+): Promise<boolean> {
+  if (ADVERTISING_PRODUCTION_VALIDATION_APPROVED) return true;
+  const { readOptionalModuleActivation } = await import("@/lib/governance/commercial-scope");
+  const state = await readOptionalModuleActivation("ADVERTISING", options as never);
+  return state.active;
+}

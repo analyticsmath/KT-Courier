@@ -8,11 +8,15 @@ import {
   type CapabilityStatus,
 } from "@/lib/production-readiness/contracts";
 import type { CapabilityMatrixEntry } from "@/lib/production-readiness/capability-matrix.service";
-import { EXCLUDED_CAPABILITY_MATRIX_KEYS } from "@/lib/production-readiness/reconciliation";
+import { resolveExcludedCapabilityMatrixKeys } from "@/lib/production-readiness/reconciliation";
 import type { MatrixReconciliationSummary } from "@/lib/production-readiness/reconciliation";
 import type { EnvSchemaVerificationReport } from "@/lib/runtime/env-schema-verifier";
 import type { CommerceActivation } from "@/lib/runtime/commerce-activation";
 import type { GovernedModuleActivationState } from "@/lib/governance/module-activation";
+import type {
+  ExecutableClosureActionItem,
+  ProductionConvergenceSummary,
+} from "@/lib/production-readiness/closure-prefill";
 
 type EntityConfigurationStatus = Readonly<{
   storefrontStoresTotal: number | null;
@@ -43,6 +47,8 @@ export function ProductionReadinessBoard({
   envSchema,
   commerceActivation,
   entityConfigurationStatus,
+  convergence,
+  closurePlan = [],
 }: {
   capabilities: Capability[];
   capabilityMatrix?: readonly CapabilityMatrixEntry[];
@@ -50,12 +56,20 @@ export function ProductionReadinessBoard({
   moduleActivations?: {
     reporting: GovernedModuleActivationState | null;
     developerApi: GovernedModuleActivationState | null;
+    subscriptions?: GovernedModuleActivationState | null;
+    promoters?: GovernedModuleActivationState | null;
+    advertising?: GovernedModuleActivationState | null;
   };
   envSchema?: EnvSchemaVerificationReport;
   commerceActivation?: CommerceActivation;
   entityConfigurationStatus?: EntityConfigurationStatus;
+  convergence?: ProductionConvergenceSummary;
+  closurePlan?: readonly ExecutableClosureActionItem[];
 }) {
   const [view, setView] = useState<"ALL" | "BLOCKERS">("ALL");
+  const excludedSet = resolveExcludedCapabilityMatrixKeys(
+    convergence?.commercialScope.excludedCapabilities,
+  );
   const ready = capabilities.filter(c => c.status === "READY").length;
   const excluded = capabilities.filter(c => c.status === "DISABLED_BY_POLICY").length;
   const blocked = capabilities.filter(c => isBlocker(c.status)).length;
@@ -97,16 +111,94 @@ export function ProductionReadinessBoard({
         )}
       </div>
     )}
-    {moduleActivations && (moduleActivations.reporting || moduleActivations.developerApi) && (
+    {(convergence || closurePlan.length > 0) && (
+      <section aria-labelledby="convergence-posture-heading" className="space-y-4 rounded-xl border border-[var(--kt-border)] bg-white p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 id="convergence-posture-heading" className="text-sm font-semibold text-[var(--kt-brand-navy)]">
+            Runtime convergence, storefront eligibility &amp; closure queue
+          </h3>
+          {convergence && (
+            <span className="rounded bg-[var(--kt-surface-muted)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--kt-brand-navy)]">
+              {convergence.commercialScope.scopeLabel}
+            </span>
+          )}
+        </div>
+        {convergence && (
+          <dl className="grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <dt className="text-[var(--kt-text-muted)]">Serving SHA / Deployment</dt>
+              <dd className="font-mono font-semibold text-[var(--kt-brand-navy)]">
+                {convergence.servingSha ? convergence.servingSha.slice(0, 12) : "UNSET"}
+                {convergence.servingDeploymentId ? ` (${convergence.servingDeploymentId.slice(0, 12)})` : ""}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[var(--kt-text-muted)]">Control Pause / Effective Checkout</dt>
+              <dd className="font-semibold text-[var(--kt-brand-navy)]">
+                {convergence.governedControlPaused ? "PAUSED" : "ACTIVE"} / {convergence.effectivePublicCheckoutExposed ? "EXPOSED" : `LOCKED (${convergence.commercePrimaryBlockReason ?? "BLOCKED"})`}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[var(--kt-text-muted)]">Release Operating Grant</dt>
+              <dd className="font-mono font-semibold text-[var(--kt-brand-navy)]">
+                {convergence.releaseAuthorization.status}
+                {convergence.releaseAuthorization.remainingMs !== null
+                  ? ` (${Math.floor(convergence.releaseAuthorization.remainingMs / 86_400_000)}d left${convergence.releaseAuthorization.renewalRecommended ? " · RENEW" : ""})`
+                  : ""}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[var(--kt-text-muted)]">Storefront Certified / DB Active</dt>
+              <dd className="font-semibold text-[var(--kt-brand-navy)]">
+                {convergence.storefrontEligibility
+                  ? `${convergence.storefrontEligibility.publiclyCertifiedActiveStores} public / ${convergence.storefrontEligibility.nonQaActiveStores} active`
+                  : "Unavailable"}
+              </dd>
+            </div>
+          </dl>
+        )}
+        {convergence?.storefrontEligibility && (
+          <p className="rounded-lg bg-[var(--kt-surface-muted)] p-3 text-xs text-[var(--kt-text-soft)]">
+            {convergence.storefrontEligibility.summary}
+          </p>
+        )}
+        {closurePlan.length > 0 && (
+          <div className="space-y-2">
+            <h4 className="text-xs font-semibold uppercase tracking-wide text-[var(--kt-text-soft)]">
+              Ordered closure steps ({closurePlan.length})
+            </h4>
+            <ul className="space-y-2 text-xs">
+              {closurePlan.map((step) => (
+                <li key={step.id} className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-[var(--kt-border)] p-3">
+                  <div className="space-y-1">
+                    <div className="font-semibold text-[var(--kt-brand-navy)]">
+                      {step.title} <span className="font-mono text-[11px] font-normal text-[var(--kt-text-muted)]">[{step.blockerCode}]</span>
+                    </div>
+                    <p className="text-[var(--kt-text-soft)]">{step.summary}</p>
+                  </div>
+                  <Link href={step.targetRoute} className="shrink-0 font-mono text-[11px] font-semibold text-[var(--kt-brand-blue)] underline underline-offset-2">
+                    {step.actionKind}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </section>
+    )}
+    {moduleActivations && (moduleActivations.reporting || moduleActivations.developerApi || moduleActivations.subscriptions || moduleActivations.promoters || moduleActivations.advertising) && (
       <div className="rounded-xl border border-[var(--kt-border)] bg-white p-4 text-xs text-[var(--kt-text-soft)]">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="font-semibold text-[var(--kt-brand-navy)]">Governed module dual-control activations</span>
-          <span>Activate individually via Admin Reports or Admin Developers consoles</span>
+          <span>Activate individually via Admin Reports, Developers, or Scope Governance consoles</span>
         </div>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {[
             { label: "Reporting & CSV exports", state: moduleActivations.reporting, href: "/admin/reports" },
             { label: "Developer API & webhooks", state: moduleActivations.developerApi, href: "/admin/developers" },
+            ...(moduleActivations.subscriptions ? [{ label: "Merchant Subscriptions", state: moduleActivations.subscriptions, href: "/admin/production-readiness" }] : []),
+            ...(moduleActivations.promoters ? [{ label: "Promoters / KT50", state: moduleActivations.promoters, href: "/admin/production-readiness" }] : []),
+            ...(moduleActivations.advertising ? [{ label: "Advertising & Marketing", state: moduleActivations.advertising, href: "/admin/production-readiness" }] : []),
           ].map(({ label, state, href }) => (
             <div key={label} className="rounded-lg bg-[var(--kt-surface-muted)] p-3">
               <div className="flex items-center justify-between gap-2">
@@ -221,9 +313,9 @@ export function ProductionReadinessBoard({
           <h3 id="capability-matrix-heading" className="font-semibold text-[var(--kt-brand-navy)]">Read-only capability &amp; live activation matrix</h3>
           <p className="mt-1 text-sm text-[var(--kt-text-soft)]">Source implementation, runtime credentials, external entitlements, admin policy, and worker health are measured independently so no software deployment can claim live activation prematurely. Capabilities excluded from initial v1 launch policy remain activation-locked without counting as in-scope launch blockers.</p>
           <p className="mt-1 text-xs font-mono text-[var(--kt-text-soft)]">
-            In-scope eligible: {capabilityMatrix.filter((r) => !EXCLUDED_CAPABILITY_MATRIX_KEYS.has(r.key) && r.eligibleForLiveUse).length} / {capabilityMatrix.filter((r) => !EXCLUDED_CAPABILITY_MATRIX_KEYS.has(r.key)).length}
-            {" · "}In-scope blockers: {capabilityMatrix.filter((r) => !EXCLUDED_CAPABILITY_MATRIX_KEYS.has(r.key) && !r.eligibleForLiveUse).length}
-            {" · "}Excluded by policy (locked): {capabilityMatrix.filter((r) => EXCLUDED_CAPABILITY_MATRIX_KEYS.has(r.key)).length}
+            In-scope eligible: {capabilityMatrix.filter((r) => !excludedSet.has(r.key) && r.eligibleForLiveUse).length} / {capabilityMatrix.filter((r) => !excludedSet.has(r.key)).length}
+            {" · "}In-scope blockers: {capabilityMatrix.filter((r) => !excludedSet.has(r.key) && !r.eligibleForLiveUse).length}
+            {" · "}Excluded by policy (locked): {capabilityMatrix.filter((r) => excludedSet.has(r.key)).length}
           </p>
         </div>
         <div className="overflow-x-auto rounded-xl border border-[var(--kt-border)] bg-white">
@@ -243,7 +335,7 @@ export function ProductionReadinessBoard({
             </thead>
             <tbody className="divide-y divide-[var(--kt-border)]">
               {capabilityMatrix.map((row) => {
-                const excludedByPolicy = EXCLUDED_CAPABILITY_MATRIX_KEYS.has(row.key);
+                const excludedByPolicy = excludedSet.has(row.key);
                 return (
                   <tr key={row.key}>
                     <td className="p-3 font-medium text-[var(--kt-brand-navy)]">{row.label}</td>

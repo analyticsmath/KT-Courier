@@ -1,5 +1,5 @@
 import { verifyAuditReceipt } from "./audit-receipt.mjs";
-import { verifyClaimedReleaseAuthorization } from "./authorization.mjs";
+import { claimAuthorizedRelease, verifyClaimedReleaseAuthorization } from "./authorization.mjs";
 import { collectVerifiedReleaseContext, verifyCiRemote, verifyParityRemote } from "./collectors.mjs";
 import {
   extractBearerToken,
@@ -40,6 +40,7 @@ function sendJson(res, status, payload) {
 export function createReleaseAuthorityHandler({
   store,
   readToken,
+  claimToken = "",
   adminToken,
   env = process.env,
   fetchImpl = fetch,
@@ -51,6 +52,11 @@ export function createReleaseAuthorityHandler({
   if (typeof readToken !== "string" || readToken.trim().length < 16) {
     throw new Error("RELEASE_AUTHORITY_BEARER_TOKEN (>= 16 chars) is required.");
   }
+  const hasDistinctClaimToken =
+    typeof claimToken === "string" &&
+    claimToken.trim().length >= 16 &&
+    !timingSafeTokenMatch(claimToken, readToken) &&
+    (!adminToken || !timingSafeTokenMatch(claimToken, adminToken));
 
   return async function handleRequest(req, res) {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
@@ -65,12 +71,26 @@ export function createReleaseAuthorityHandler({
 
     const token = extractBearerToken(req.headers.authorization);
     const isAdminRoute = url.pathname.startsWith("/v1/release-authority/admin/");
+    const isClaimRoute = url.pathname === "/v1/release-authority/issuances/claim";
 
     if (isAdminRoute) {
       if (typeof adminToken !== "string" || adminToken.trim().length < 16 || !timingSafeTokenMatch(token, adminToken)) {
         return sendJson(res, 403, { code: "ADMIN_UNAUTHORIZED", error: "Unauthorized administrative bearer credential." });
       }
-    } else if (!timingSafeTokenMatch(token, readToken)) {
+    } else if (isClaimRoute) {
+      if (timingSafeTokenMatch(token, readToken)) {
+        return sendJson(res, 403, {
+          code: "CLAIM_FORBIDDEN_FOR_READ_TOKEN",
+          error: "Runtime read bearer credential cannot claim release authorizations.",
+        });
+      }
+      if (!hasDistinctClaimToken || !timingSafeTokenMatch(token, claimToken)) {
+        return sendJson(res, 403, {
+          code: "CLAIM_UNAUTHORIZED",
+          error: "Protected distinct release-claim credential is required.",
+        });
+      }
+    } else if (!timingSafeTokenMatch(token, readToken) && !(hasDistinctClaimToken && timingSafeTokenMatch(token, claimToken))) {
       return sendJson(res, 401, { code: "UNAUTHORIZED", error: "Invalid release authority bearer token." });
     }
 
@@ -222,7 +242,7 @@ export function createReleaseAuthorityHandler({
 
       if (req.method === "POST" && url.pathname === "/v1/release-authority/issuances/claim") {
         const body = await readJsonBody(req);
-        const receipt = await store.claimSingleUseIssuance(body);
+        const receipt = await claimAuthorizedRelease({ store, input: body, now });
         return sendJson(res, 201, receipt);
       }
 

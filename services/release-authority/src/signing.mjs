@@ -1,9 +1,12 @@
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import {
   AUDIENCE,
+  DEFAULT_OPERATING_AUTHORIZATION_MS,
+  DIGEST_PATTERN,
   ENVIRONMENT,
   EVIDENCE_KEYS,
   EXPECTED_EXCLUDED_CAPABILITIES,
+  MAX_OPERATING_AUTHORIZATION_MS,
   REPOSITORY,
   SAFE_ID_PATTERN,
   VALID_ROLES,
@@ -106,6 +109,64 @@ export function buildUnsignedPayloadV2({
     issuanceId: resolvedIssuanceId,
     issuedAt: resolvedIssuedAt,
     expiresAt: resolvedExpiresAt,
+  };
+}
+
+export function buildUnsignedPayloadV3({
+  verifiedContext,
+  maker,
+  runtimeConfigDigest,
+  authorizationNotAfter,
+  operatingDays = 90,
+  issuanceId,
+  issuedAt,
+  expiresAt,
+}) {
+  const base = buildUnsignedPayloadV2({
+    verifiedContext,
+    maker,
+    issuanceId,
+    issuedAt,
+    expiresAt,
+  });
+  const digest = typeof runtimeConfigDigest === "string" ? runtimeConfigDigest.trim().toLowerCase() : "";
+  if (!DIGEST_PATTERN.test(digest)) {
+    throw new Error("Signed v3 payload requires a valid 64-hex runtimeConfigDigest.");
+  }
+  const issuedMs = Date.parse(base.issuedAt);
+  const envelopeExpMs = Date.parse(base.expiresAt);
+  let notAfterMs;
+  if (authorizationNotAfter) {
+    notAfterMs = Date.parse(String(authorizationNotAfter));
+  } else {
+    const requestedMs = Number.isFinite(Number(operatingDays))
+      ? Math.min(Math.max(1, Math.floor(Number(operatingDays))) * 24 * 60 * 60_000, MAX_OPERATING_AUTHORIZATION_MS)
+      : DEFAULT_OPERATING_AUTHORIZATION_MS;
+    notAfterMs = issuedMs + requestedMs;
+    const evidenceExpiries = Object.values(verifiedContext.evidence ?? {})
+      .map((item) => Date.parse(String(item?.expiresAt ?? "")))
+      .filter((ms) => Number.isFinite(ms));
+    const auditExpMs = Date.parse(String(verifiedContext.auditReceipt?.expiresAt ?? ""));
+    if (Number.isFinite(auditExpMs)) evidenceExpiries.push(auditExpMs);
+    if (evidenceExpiries.length > 0) {
+      const minEvidenceMs = Math.min(...evidenceExpiries);
+      if (minEvidenceMs > envelopeExpMs && minEvidenceMs < notAfterMs) {
+        notAfterMs = minEvidenceMs;
+      }
+    }
+  }
+  if (
+    !Number.isFinite(notAfterMs) ||
+    notAfterMs <= envelopeExpMs ||
+    notAfterMs - issuedMs > MAX_OPERATING_AUTHORIZATION_MS
+  ) {
+    throw new Error("Signed v3 authorizationNotAfter window must follow envelope expiresAt and not exceed 90 days.");
+  }
+  return {
+    ...base,
+    version: 3,
+    runtimeConfigDigest: digest,
+    authorizationNotAfter: new Date(notAfterMs).toISOString(),
   };
 }
 

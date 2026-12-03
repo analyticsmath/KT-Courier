@@ -18,6 +18,7 @@ export interface ExecuteProcessorOptions {
   batchSize?: number;
   actorUserId?: string;
   operationId?: string;
+  coalesceZeroWorkHeartbeat?: boolean;
 }
 
 export interface ProcessorExecutionResult {
@@ -912,6 +913,8 @@ export async function executeRegisteredProcessor(
         itemsRetried: outcome.itemsRetried,
         itemsReconciled: outcome.itemsReconciled,
         safeSummary: outcome.safeSummary,
+        coalesceZeroWorkHeartbeat:
+          options.coalesceZeroWorkHeartbeat === true && !options.actorUserId && mode === "APPLY",
       });
       if (!completed) throw new Error("PROCESSOR_LEASE_LOST: Processor completion requires its current unexpired lease.");
     }

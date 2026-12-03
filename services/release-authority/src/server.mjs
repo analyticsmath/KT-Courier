@@ -21,12 +21,13 @@ async function resolveStore(env) {
 
 export async function startReleaseAuthorityServer(env = process.env) {
   const readToken = env.RELEASE_AUTHORITY_BEARER_TOKEN?.trim() ?? "";
+  const claimToken = env.RELEASE_AUTHORITY_CLAIM_TOKEN?.trim() ?? "";
   const adminToken = env.RELEASE_AUTHORITY_ADMIN_TOKEN?.trim() ?? "";
   const host = env.HOST?.trim() || "0.0.0.0";
   const port = Number(env.PORT || 8080);
 
   const { store, closeStore } = await resolveStore(env);
-  const handler = createReleaseAuthorityHandler({ store, readToken, adminToken, env });
+  const handler = createReleaseAuthorityHandler({ store, readToken, claimToken, adminToken, env });
   const server = createServer(handler);
 
   await new Promise((resolve) => server.listen(port, host, resolve));

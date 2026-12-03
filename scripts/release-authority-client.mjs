@@ -122,6 +122,7 @@ async function readBoundedJsonResponse(response) {
 export function createHttpReleaseAuthorityAdapter({
   origin,
   bearerToken,
+  claimBearerToken,
   fetchImpl = globalThis.fetch,
 }) {
   if (typeof bearerToken !== "string" || bearerToken.trim().length < 16) {
@@ -132,18 +133,20 @@ export function createHttpReleaseAuthorityAdapter({
     if (!routePath.startsWith("/v1/release-authority/")) {
       throw Object.assign(new Error("Disallowed authority route."), { code: "AUTHORITY_ENDPOINT_INVALID" });
     }
+    const { tokenOverride, ...fetchInit } = init;
+    const effectiveToken = tokenOverride ?? bearerToken;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     let response;
     try {
       response = await fetchImpl(`${origin}${routePath}`, {
-        ...init,
+        ...fetchInit,
         redirect: "error",
         signal: controller.signal,
         headers: {
           accept: "application/json",
-          authorization: `Bearer ${bearerToken}`,
-          ...(init.body ? { "content-type": "application/json" } : {}),
+          authorization: `Bearer ${effectiveToken}`,
+          ...(fetchInit.body ? { "content-type": "application/json" } : {}),
         },
       });
     } catch (error) {
@@ -233,13 +236,23 @@ export function createHttpReleaseAuthorityAdapter({
     },
 
     async claimSingleUseIssuance(claimPayload) {
+      if (typeof claimBearerToken !== "string" || claimBearerToken.trim().length < 16) {
+        throw Object.assign(new Error("Protected issuance claim credential is required."), {
+          code: "AUTHORITY_UNAUTHORIZED",
+        });
+      }
       const res = await requestJson("/v1/release-authority/issuances/claim", {
         method: "POST",
+        tokenOverride: claimBearerToken.trim(),
         body: JSON.stringify(claimPayload),
       });
       if (res.status === 409) {
-        const code = res.body?.code === "ISSUANCE_CONCURRENT" ? "CONCURRENT_AUTHORIZATION_CONFLICT" : "ISSUANCE_REPLAYED";
-        throw Object.assign(new Error("Single-use issuance claim rejected."), { code });
+        const code = res.body?.code === "ISSUANCE_CONCURRENT"
+          ? "CONCURRENT_AUTHORIZATION_CONFLICT"
+          : typeof res.body?.code === "string" && res.body.code.startsWith("RELEASE_AUTHORIZATION_")
+            ? res.body.code
+            : "ISSUANCE_REPLAYED";
+        throw Object.assign(new Error(res.body?.error ?? "Single-use issuance claim rejected."), { code });
       }
       if (res.status === 403 || res.status === 410) {
         if (res.body?.code === "REVOKED" || res.body?.code === "ISSUANCE_REVOKED" || res.body?.code === "EVIDENCE_REVOKED") {
@@ -252,9 +265,12 @@ export function createHttpReleaseAuthorityAdapter({
       }
       return {
         claimed: true,
+        idempotentReplay: Boolean(res.body.idempotentReplay),
         issuanceId: res.body.issuanceId,
         receiptId: res.body.receiptId,
         claimedAt: typeof res.body.claimedAt === "string" ? res.body.claimedAt : new Date().toISOString(),
+        authorizationExpiresAt: typeof res.body.authorizationExpiresAt === "string" ? res.body.authorizationExpiresAt : null,
+        runtimeConfigDigest: typeof res.body.runtimeConfigDigest === "string" ? res.body.runtimeConfigDigest : null,
       };
     },
   };

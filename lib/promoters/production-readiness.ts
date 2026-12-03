@@ -17,3 +17,12 @@ export function assertPromotersProductionReady(): void {
 export function promotersProductionReady(): boolean {
   return PROMOTERS_PRODUCTION_VALIDATION_APPROVED;
 }
+
+export async function resolvePromotersGovernedReady(
+  options: Readonly<{ db?: unknown; env?: NodeJS.ProcessEnv | Record<string, string | undefined>; now?: Date }> = {},
+): Promise<boolean> {
+  if (PROMOTERS_PRODUCTION_VALIDATION_APPROVED) return true;
+  const { readOptionalModuleActivation } = await import("@/lib/governance/commercial-scope");
+  const state = await readOptionalModuleActivation("PROMOTERS", options as never);
+  return state.active;
+}

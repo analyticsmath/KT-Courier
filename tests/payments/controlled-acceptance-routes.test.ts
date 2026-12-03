@@ -53,6 +53,22 @@ const mocks = vi.hoisted(() => ({
     isQaAcceptance?: boolean;
     storeGroups?: Array<{ storeId: string }>;
   } | null,
+  orderMeta: null as {
+    id: string;
+    isQaAcceptance: boolean;
+    storeId: string | null;
+    priceEstimate: string;
+    payments: Array<{ id: string }>;
+  } | null,
+  prepareOrderPayment: vi.fn(async () => ({
+    publicReference: "pay_prepared_1",
+    order: { reference: "KT-ORD-1" },
+    amount: "25.00",
+    currency: "ZAR",
+    provider: "PAYSTACK",
+    status: "CREATED",
+    updatedAt: "2026-12-03T12:00:00.000Z",
+  })),
 }));
 
 vi.mock("@/lib/auth/current-user", () => ({
@@ -104,6 +120,10 @@ vi.mock("@/lib/db/prisma", () => ({
     pricingQuote: {
       findFirst: vi.fn(async () => mocks.quote),
     },
+    order: {
+      findUnique: vi.fn(async () => mocks.orderMeta),
+      findFirst: vi.fn(async () => null),
+    },
     payment: {
       findUnique: vi.fn(async () => ({ isQaAcceptance: false })),
     },
@@ -111,6 +131,10 @@ vi.mock("@/lib/db/prisma", () => ({
       findFirst: vi.fn(async () => mocks.checkoutRow),
     },
   },
+}));
+
+vi.mock("@/lib/services/payment-preparation.service", () => ({
+  prepareOrderPayment: mocks.prepareOrderPayment,
 }));
 
 vi.mock("@/lib/services/payment-customer-query.service", () => ({
@@ -157,6 +181,7 @@ vi.mock("@/lib/payments/controlled-acceptance.service", async (original) => {
 
 import { GET as getControlledStatus, POST as postControlledAction } from "@/app/api/admin/payment-providers/controlled-acceptance/route";
 import { POST as postOrders } from "@/app/api/orders/route";
+import { POST as postOrderPayment } from "@/app/api/orders/[id]/payment/route";
 import { POST as postCheckoutSession } from "@/app/api/payments/[publicReference]/checkout-session/route";
 import { resolveMarketplaceOperationApproval } from "@/lib/marketplace-checkout/controlled-acceptance-bridge";
 import { assertMarketplaceCheckoutProductionReady } from "@/lib/marketplace-checkout/production-lock";
@@ -364,5 +389,77 @@ describe("Decision 3 Controlled Acceptance HTTP Routes & Marketplace Bridge", ()
     });
     expect(approved).toEqual({ controlledAcceptanceApproved: true });
     expect(() => assertMarketplaceCheckoutProductionReady("PAYMENT", approved)).not.toThrow();
+
+    // Non-consuming payment/order checks require BOTH eligible AND alreadyConsumedSubject=true
+    mocks.accessResult = {
+      eligible: true,
+      windowId: "ctrla_1",
+      maxAmountCents: 5000,
+      remainingOrders: 2,
+      allowedStoreIds: ["store-real-1"],
+      alreadyConsumedSubject: false,
+      reason: "CONTROLLED_ACCEPTANCE_ACTIVE",
+    };
+    const notConsumedApproval = await resolveMarketplaceOperationApproval({
+      reference: "MCHK_CTRL_1",
+      owner: { type: "CUSTOMER", userId: "cust-enrolled" },
+      consumeControlledSlot: false,
+    });
+    expect(notConsumedApproval).toBeUndefined();
+
+    mocks.accessResult = { ...mocks.accessResult, alreadyConsumedSubject: true };
+    const consumedApproval = await resolveMarketplaceOperationApproval({
+      reference: "MCHK_CTRL_1",
+      owner: { type: "CUSTOMER", userId: "cust-enrolled" },
+      consumeControlledSlot: false,
+    });
+    expect(consumedApproval).toEqual({ controlledAcceptanceApproved: true });
+  });
+
+  it("blocks /api/orders/[id]/payment for unpaid/revoked orders while allowing pre-existing SUCCEEDED liability lookups", async () => {
+    mocks.currentUser = { id: "cust-enrolled", role: "CUSTOMER", email: "enrolled@ktcouriers.com", status: "ACTIVE" };
+    mocks.orderMeta = {
+      id: "ord_unpaid_1",
+      isQaAcceptance: false,
+      storeId: null,
+      priceEstimate: "25.00",
+      payments: [], // query filters where: { status: "SUCCEEDED" }, so unpaid PENDING attempts return []
+    };
+    mocks.accessResult = {
+      eligible: false,
+      windowId: null,
+      maxAmountCents: null,
+      remainingOrders: 0,
+      allowedStoreIds: [],
+      alreadyConsumedSubject: false,
+      reason: "CONTROLLED_ACCEPTANCE_REVOKED",
+    };
+
+    const payReq = () =>
+      new NextRequest("https://ktcouriers.com/api/orders/cm0000000000000000000009/payment", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ operationId: "00000000-0000-4000-8000-000000000009" }),
+      });
+
+    const deniedPay = await postOrderPayment(payReq(), {
+      params: Promise.resolve({ id: "cm0000000000000000000009" }),
+    });
+    expect(deniedPay.status).toBe(503);
+    expect(mocks.prepareOrderPayment).not.toHaveBeenCalled();
+
+    // Existing paid (SUCCEEDED) order continues uninterrupted even after window revoke
+    mocks.orderMeta = {
+      id: "ord_paid_1",
+      isQaAcceptance: false,
+      storeId: null,
+      priceEstimate: "25.00",
+      payments: [{ id: "pay_succeeded_1" }],
+    };
+    const paidRes = await postOrderPayment(payReq(), {
+      params: Promise.resolve({ id: "cm0000000000000000000009" }),
+    });
+    expect(paidRes.status).toBe(200);
+    expect(mocks.prepareOrderPayment).toHaveBeenCalledTimes(1);
   });
 });

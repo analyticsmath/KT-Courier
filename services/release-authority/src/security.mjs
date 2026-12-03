@@ -26,6 +26,10 @@ export const REQUIRED_LAUNCH_SCOPE = Object.freeze([
   "store_operational_policy",
 ]);
 export const EXPECTED_EXCLUDED_CAPABILITIES = Object.freeze(["ADVERTISING", "PROMOTERS", "SUBSCRIPTIONS"]);
+export const OPTIONAL_PROGRAM_CAPABILITIES = Object.freeze(["ADVERTISING", "PROMOTERS", "SUBSCRIPTIONS"]);
+export const MAX_ENVELOPE_CLAIM_WINDOW_MS = 900_000;
+export const DEFAULT_OPERATING_AUTHORIZATION_MS = 90 * 24 * 60 * 60_000;
+export const MAX_OPERATING_AUTHORIZATION_MS = 90 * 24 * 60 * 60_000;
 export const REQUIRED_DEPLOYMENTS = Object.freeze([
   "vercel",
   "railwayWeb",
@@ -156,33 +160,86 @@ function assertExactKeys(value, expected) {
   }
 }
 
+export function normalizeExcludedCapabilities(excludedCapabilities, options = {}) {
+  if (!Array.isArray(excludedCapabilities)) {
+    throw Object.assign(new Error("excludedCapabilities must be an array."), { code: "ATTESTATION_INVALID", status: 400 });
+  }
+  const sorted = [...excludedCapabilities].sort();
+  if (new Set(sorted).size !== sorted.length || !sorted.every((item) => OPTIONAL_PROGRAM_CAPABILITIES.includes(item))) {
+    throw Object.assign(new Error("excludedCapabilities contains unknown or duplicate capabilities."), { code: "ATTESTATION_INVALID", status: 400 });
+  }
+  if (Array.isArray(options.expectedExcludedCapabilities)) {
+    const expected = [...options.expectedExcludedCapabilities].sort();
+    if (canonicalString(sorted) !== canonicalString(expected)) {
+      throw Object.assign(new Error("excludedCapabilities does not match governed launch scope."), { code: "ATTESTATION_INVALID", status: 400 });
+    }
+  } else if (options.strictDefaultExclusions === true && canonicalString(sorted) !== canonicalString([...EXPECTED_EXCLUDED_CAPABILITIES])) {
+    throw Object.assign(new Error("Legacy v2 envelope must use default excludedCapabilities."), { code: "ATTESTATION_INVALID", status: 400 });
+  }
+  return sorted;
+}
+
 export function verifySignedEnvelope(envelope, trust, options = {}) {
   assertExactKeys(envelope, ["payload", "approvals"]);
   const p = envelope.payload;
-  assertExactKeys(p, [
-    "version",
-    "repository",
-    "environment",
-    "audience",
-    "commitSha",
-    "treeSha",
-    "ciRunId",
-    "ciEvidenceDigest",
-    "deployments",
-    "scope",
-    "excludedCapabilities",
-    "policies",
-    "evidence",
-    "maker",
-    "issuanceId",
-    "issuedAt",
-    "expiresAt",
-  ]);
+  const version = p?.version;
+  if (version !== 2 && version !== 3) {
+    throw Object.assign(new Error("Unsupported attestation payload version."), { code: "ATTESTATION_INVALID", status: 400 });
+  }
+  if (options.requireV3 === true && version !== 3) {
+    throw Object.assign(new Error("Release authorization requires signed payload v3."), { code: "ATTESTATION_VERSION_UNSUPPORTED", status: 400 });
+  }
+  const expectedKeys = version === 3
+    ? [
+        "version",
+        "repository",
+        "environment",
+        "audience",
+        "commitSha",
+        "treeSha",
+        "ciRunId",
+        "ciEvidenceDigest",
+        "deployments",
+        "scope",
+        "excludedCapabilities",
+        "policies",
+        "evidence",
+        "runtimeConfigDigest",
+        "authorizationNotAfter",
+        "maker",
+        "issuanceId",
+        "issuedAt",
+        "expiresAt",
+      ]
+    : [
+        "version",
+        "repository",
+        "environment",
+        "audience",
+        "commitSha",
+        "treeSha",
+        "ciRunId",
+        "ciEvidenceDigest",
+        "deployments",
+        "scope",
+        "excludedCapabilities",
+        "policies",
+        "evidence",
+        "maker",
+        "issuanceId",
+        "issuedAt",
+        "expiresAt",
+      ];
+  assertExactKeys(p, expectedKeys);
   assertExactKeys(p.deployments, REQUIRED_DEPLOYMENTS);
   assertExactKeys(p.evidence, EVIDENCE_KEYS);
 
+  normalizeExcludedCapabilities(p.excludedCapabilities, {
+    strictDefaultExclusions: version === 2,
+    expectedExcludedCapabilities: options.expectedExcludedCapabilities,
+  });
+
   if (
-    p.version !== 2 ||
     p.repository !== REPOSITORY ||
     p.environment !== ENVIRONMENT ||
     p.audience !== AUDIENCE ||
@@ -204,8 +261,6 @@ export function verifySignedEnvelope(envelope, trust, options = {}) {
     p.scope.length === 0 ||
     new Set(p.scope).size !== p.scope.length ||
     !p.scope.every((x) => typeof x === "string" && SAFE_ID_PATTERN.test(x)) ||
-    !Array.isArray(p.excludedCapabilities) ||
-    canonicalString([...p.excludedCapabilities].sort()) !== canonicalString([...EXPECTED_EXCLUDED_CAPABILITIES]) ||
     !isPlainObject(p.policies) ||
     Object.keys(p.policies).length === 0 ||
     !Object.entries(p.policies).every(([k, v]) => SAFE_ID_PATTERN.test(k) && typeof v === "string" && SAFE_ID_PATTERN.test(v))
@@ -228,9 +283,25 @@ export function verifySignedEnvelope(envelope, trust, options = {}) {
     new Date(issuedMs).toISOString() !== p.issuedAt ||
     new Date(expiresMs).toISOString() !== p.expiresAt ||
     expiresMs <= issuedMs ||
-    expiresMs - issuedMs > 900_000
+    expiresMs - issuedMs > MAX_ENVELOPE_CLAIM_WINDOW_MS
   ) {
     throw Object.assign(new Error("Attestation timestamps or 15-minute validity window invalid."), { code: "ATTESTATION_INVALID", status: 400 });
+  }
+
+  if (version === 3) {
+    if (typeof p.runtimeConfigDigest !== "string" || !DIGEST_PATTERN.test(p.runtimeConfigDigest)) {
+      throw Object.assign(new Error("Signed v3 attestation requires 64-hex runtimeConfigDigest."), { code: "ATTESTATION_INVALID", status: 400 });
+    }
+    const authNotAfterMs = Date.parse(p.authorizationNotAfter);
+    if (
+      typeof p.authorizationNotAfter !== "string" ||
+      !Number.isFinite(authNotAfterMs) ||
+      new Date(authNotAfterMs).toISOString() !== p.authorizationNotAfter ||
+      authNotAfterMs <= expiresMs ||
+      authNotAfterMs - issuedMs > MAX_OPERATING_AUTHORIZATION_MS
+    ) {
+      throw Object.assign(new Error("Signed v3 attestation authorizationNotAfter window is invalid or exceeds 90 days."), { code: "ATTESTATION_INVALID", status: 400 });
+    }
   }
 
   if (options.enforceTimeWindow !== false) {

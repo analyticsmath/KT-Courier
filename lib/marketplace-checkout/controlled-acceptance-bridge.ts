@@ -113,5 +113,7 @@ export async function resolveMarketplaceOperationApproval(input: {
     amountCents: amountCents > 0 ? amountCents : undefined,
     subject: { kind: "MARKETPLACE_CHECKOUT", subjectId: checkout.id },
   });
-  return access.eligible ? { controlledAcceptanceApproved: true } : undefined;
+  return access.eligible && access.alreadyConsumedSubject
+    ? { controlledAcceptanceApproved: true }
+    : undefined;
 }

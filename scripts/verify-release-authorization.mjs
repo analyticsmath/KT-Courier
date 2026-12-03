@@ -197,9 +197,10 @@ function verifyIndependentContext(context, { sourceSha, treeSha, evidenceReferen
   if (
     mandatory.length === 0 ||
     !REQUIRED_LAUNCH_SCOPE.every((reqKey) => mandatorySet.has(reqKey)) ||
-    !stableEqual(excluded, EXPECTED_EXCLUDED_CAPABILITIES)
+    new Set(excluded).size !== excluded.length ||
+    !excluded.every((item) => EXPECTED_EXCLUDED_CAPABILITIES.includes(item))
   ) {
-    return { ok: false, reason: "SCOPE_OR_POLICY_MISMATCH", detail: "Scope must preserve canonical launch checks and only the three approved exclusions." };
+    return { ok: false, reason: "SCOPE_OR_POLICY_MISMATCH", detail: "Scope must preserve canonical launch checks and only governed optional exclusions." };
   }
 
   if (
@@ -397,6 +398,7 @@ export async function authorizeProductionRelease({
     adapter = createHttpReleaseAuthorityAdapter({
       origin: endpointCheck.origin,
       bearerToken: tokenConfig,
+      claimBearerToken: env.RELEASE_AUTHORITY_CLAIM_TOKEN,
     });
   }
 
@@ -495,7 +497,48 @@ export async function authorizeProductionRelease({
       ]),
     );
 
+    const envDigestOverride =
+      typeof env?.RELEASE_RUNTIME_CONFIG_DIGEST === "string" && env.RELEASE_RUNTIME_CONFIG_DIGEST.trim()
+        ? env.RELEASE_RUNTIME_CONFIG_DIGEST.trim().toLowerCase()
+        : null;
+    if (envDigestOverride && !DIGEST_HEX.test(envDigestOverride)) {
+      return refusalResult({
+        sourceSha,
+        treeSha,
+        evidenceReference,
+        reason: "RELEASE_AUTHORIZATION_CONFIG_MISMATCH",
+        detail: "RELEASE_RUNTIME_CONFIG_DIGEST environment override is malformed.",
+        outputDir,
+      });
+    }
+
+    const signedDigest =
+      typeof envelope?.payload?.runtimeConfigDigest === "string"
+        ? envelope.payload.runtimeConfigDigest.trim().toLowerCase()
+        : "";
+    if (!DIGEST_HEX.test(signedDigest)) {
+      return refusalResult({
+        sourceSha,
+        treeSha,
+        evidenceReference,
+        reason: "ATTESTATION_INVALID",
+        detail: "Commercial release requires a v3 signed envelope binding runtimeConfigDigest and authorizationNotAfter.",
+        outputDir,
+      });
+    }
+    if (envDigestOverride && envDigestOverride !== signedDigest) {
+      return refusalResult({
+        sourceSha,
+        treeSha,
+        evidenceReference,
+        reason: "RELEASE_AUTHORIZATION_CONFIG_MISMATCH",
+        detail: "Signed runtimeConfigDigest disagrees with verified target RELEASE_RUNTIME_CONFIG_DIGEST.",
+        outputDir,
+      });
+    }
+
     const attestationContext = {
+      requireV3: true,
       commitSha: verifiedContext.commitSha,
       treeSha: verifiedContext.treeSha,
       ciRunId: String(verifiedContext.certificationRun.id),
@@ -517,6 +560,7 @@ export async function authorizeProductionRelease({
       ),
       requestedScope: verifiedContext.scope.mandatoryChecks,
       excludedCapabilities: verifiedContext.scope.excludedCapabilities,
+      runtimeConfigDigest: envDigestOverride ?? signedDigest,
       now: nowMs,
     };
 
@@ -533,11 +577,6 @@ export async function authorizeProductionRelease({
       });
     }
 
-    const runtimeConfigDigest =
-      typeof env?.RELEASE_RUNTIME_CONFIG_DIGEST === "string" && DIGEST_HEX.test(env.RELEASE_RUNTIME_CONFIG_DIGEST.trim().toLowerCase())
-        ? env.RELEASE_RUNTIME_CONFIG_DIGEST.trim().toLowerCase()
-        : null;
-
     const claimReceipt = await adapter.claimSingleUseIssuance({
       repository: REPO,
       environment: "production",
@@ -545,6 +584,7 @@ export async function authorizeProductionRelease({
       commitSha: sourceSha,
       treeSha,
       issuanceId,
+      evidenceReference,
       evidenceReferenceDigest: sha256Hex(evidenceReference),
       ciRunId: verifiedContext.ciRun.id,
       certificationRunId: verifiedContext.certificationRun.id,
@@ -552,9 +592,8 @@ export async function authorizeProductionRelease({
       deployments: attestationContext.deployments,
       scopeDigest: sha256Hex(canonicalBytes(verifiedContext.scope)),
       policyDigest: sha256Hex(canonicalBytes(verifiedContext.policies)),
-      runtimeConfigDigest,
-      authorizationExpiresAt: envelope.payload.expiresAt,
-      claimedAt: new Date(nowMs).toISOString(),
+      runtimeConfigDigest: signedDigest,
+      authorizationExpiresAt: envelope.payload.authorizationNotAfter,
     });
 
     const redactedSigners = envelope.approvals.map((approval) => ({
@@ -564,7 +603,7 @@ export async function authorizeProductionRelease({
     }));
 
     const successResult = {
-      schemaVersion: 2,
+      schemaVersion: 3,
       releaseAuthorized: true,
       status: "RELEASE_AUTHORIZED",
       reason: "AUTHORIZED",
@@ -580,9 +619,11 @@ export async function authorizeProductionRelease({
       certificationRunId: verifiedContext.certificationRun.id,
       ciEvidenceDigest: verifiedContext.certificationRun.evidenceDigest,
       deployments: attestationContext.deployments,
+      runtimeConfigDigest: claimReceipt.runtimeConfigDigest ?? signedDigest,
       signers: redactedSigners,
       issuedAt: envelope.payload.issuedAt,
       expiresAt: envelope.payload.expiresAt,
+      authorizationExpiresAt: claimReceipt.authorizationExpiresAt ?? envelope.payload.authorizationNotAfter,
       authorizedAt: claimReceipt.claimedAt,
     };
 

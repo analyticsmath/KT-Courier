@@ -75,6 +75,7 @@ jobs:
         run: |
           node --test scripts/staging-isolation.test.mjs scripts/phase3-evidence.test.mjs scripts/final-closure-evidence.test.mjs scripts/edge-build-refusal.test.mjs
           node --test scripts/check-closure-engineering-gates.test.mjs tests/report-phase3-blockers.test.mjs tests/scripts/release-attestation.node-test.mjs tests/scripts/release-status.node-test.mjs tests/scripts/release-authorization-entry.node-test.mjs tests/scripts/release-authorization-composition.node-test.mjs tests/scripts/release-authority-service.node-test.mjs
+          npm run test:release-runtime-lifecycle
           node scripts/validate-phase3-evidence.mjs
 
       - name: Audit production dependencies
@@ -370,10 +371,10 @@ jobs:
         run: npm run test:security:bola
       - name: Refund lifecycle & reconciliation tests
         run: npm run test:refunds
-      - name: Delivery OTP atomicity and concurrency on isolated PostgreSQL
+      - name: Delivery OTP atomicity and Phase 3 PG lifecycle concurrency on isolated PostgreSQL
         env:
           KT_ALLOW_ISOLATED_POSTGRES_TESTS: '1'
-        run: npx vitest run --config vitest.integration.config.ts tests/integration/delivery-otp-atomicity.integration.test.ts tests/integration/marketplace-reservation-expiry.integration.test.ts
+        run: npx vitest run --config vitest.integration.config.ts tests/integration/delivery-otp-atomicity.integration.test.ts tests/integration/marketplace-reservation-expiry.integration.test.ts tests/integration/controlled-acceptance-lifecycle.integration.test.ts tests/integration/processor-telemetry-retention-postgres.integration.test.ts
 
   phase-1-financial-concurrency-integration:
     name: Phase 1 PostgreSQL Webhook Concurrency Integration

@@ -114,7 +114,26 @@ export async function runRetentionProcessor(options: RetentionRunOptions): Promi
   };
 }
 
-async function processSinglePolicy(policy: RetentionPolicyDefinition, mode: "DRY_RUN" | "APPLY", limit: number): Promise<PolicyRunResult> {
+export async function executeRetentionPolicy(
+  category: string,
+  mode: "DRY_RUN" | "APPLY",
+  limit = 500,
+  clientOverride?: typeof db,
+): Promise<PolicyRunResult> {
+  const policy = RETENTION_POLICY_REGISTRY[category];
+  if (!policy) {
+    throw new Error(`Unknown retention policy category: ${category}`);
+  }
+  return processSinglePolicy(policy, mode, limit, clientOverride);
+}
+
+async function processSinglePolicy(
+  policy: RetentionPolicyDefinition,
+  mode: "DRY_RUN" | "APPLY",
+  limit: number,
+  clientOverride?: typeof db,
+): Promise<PolicyRunResult> {
+  const targetDb = clientOverride ?? db;
   const cutoffDate = new Date(Date.now() - policy.minimumRetentionDays * 24 * 60 * 60 * 1000);
 
   let itemsExamined = 0;
@@ -259,6 +278,89 @@ async function processSinglePolicy(policy: RetentionPolicyDefinition, mode: "DRY
                 .then((res) => (res ? itemsProcessed++ : itemsFailed++));
             }
           }
+        }
+        break;
+      }
+
+      case "OPERATIONAL_PROCESSOR_TELEMETRY": {
+        if (
+          typeof targetDb.operationalProcessorRun?.findMany !== "function" ||
+          typeof targetDb.operationalProcessorRun?.deleteMany !== "function"
+        ) {
+          itemsExamined = 0;
+          itemsEligible = 0;
+          break;
+        }
+        const nowTs = new Date();
+        // Protect latest run per (jobName, partition) so readiness and heartbeat probes stay intact
+        const latestGroups = await withTimeout(
+          targetDb.operationalProcessorRun.findMany({
+            distinct: ["jobName", "partition"],
+            orderBy: [{ startedAt: "desc" }, { id: "desc" }],
+            select: { id: true },
+          }),
+          400,
+          [],
+        );
+        const protectedIds = latestGroups.map((r) => r.id);
+        const candidates = await withTimeout(
+          targetDb.operationalProcessorRun.findMany({
+            where: {
+              status: "APPLY_COMPLETED",
+              safeErrorCategory: null,
+              itemsClaimed: 0,
+              itemsCompleted: 0,
+              itemsRetried: 0,
+              itemsReconciled: 0,
+              ...(protectedIds.length > 0 ? { id: { notIn: protectedIds } } : {}),
+              AND: [
+                { OR: [{ leaseExpiresAt: null }, { leaseExpiresAt: { lte: nowTs } }] },
+                { OR: [{ completedAt: { lt: cutoffDate } }, { completedAt: null, startedAt: { lt: cutoffDate } }] },
+              ],
+            },
+            orderBy: [{ completedAt: "asc" }, { startedAt: "asc" }],
+            select: { id: true, jobName: true },
+            take: Math.min(limit, 500),
+          }),
+          400,
+          [],
+        );
+
+        itemsExamined = candidates.length;
+        const heldJobs = new Map<string, boolean>();
+        const deletableIds: string[] = [];
+        for (const row of candidates) {
+          let jobHeld = heldJobs.get(row.jobName);
+          if (jobHeld === undefined) {
+            const h = await evaluateRetentionHolds({
+              subjectType: "OperationalProcessorRun",
+              subjectReference: row.jobName,
+            });
+            jobHeld = h.hasHold;
+            heldJobs.set(row.jobName, jobHeld);
+          }
+          const rowHold = jobHeld
+            ? { hasHold: true }
+            : await evaluateRetentionHolds({
+                subjectType: "OperationalProcessorRun",
+                subjectReference: row.id,
+              });
+          if (rowHold.hasHold) {
+            itemsHeld++;
+          } else {
+            itemsEligible++;
+            deletableIds.push(row.id);
+          }
+        }
+        if (mode === "APPLY" && deletableIds.length > 0) {
+          const res = await withTimeout(
+            targetDb.operationalProcessorRun.deleteMany({
+              where: { id: { in: deletableIds } },
+            }),
+            400,
+            { count: 0 },
+          );
+          itemsProcessed = res.count;
         }
         break;
       }

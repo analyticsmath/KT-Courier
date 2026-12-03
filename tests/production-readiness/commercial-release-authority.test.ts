@@ -127,11 +127,16 @@ describe("Decision 4: Commercial Release Authority Control-Plane Binding", () =>
 
     const cases: Array<[string, Partial<CommercialReleaseAuthorizationSnapshot> | undefined, Record<string, string | undefined>?, string?]> = [
       ["expired authorization window", { authorizationExpiresAt: new Date(now.getTime() - 1_000).toISOString() }, undefined, "RELEASE_AUTHORIZATION_EXPIRED"],
+      ["oversized authorization window (>90d)", { authorizationExpiresAt: new Date(now.getTime() + 91 * 24 * 60 * 60_000).toISOString() }, undefined, "RELEASE_AUTHORIZATION_EXPIRED"],
       ["expired verification lease", { leaseExpiresAt: new Date(now.getTime() - 1_000).toISOString() }, undefined, "RELEASE_AUTHORIZATION_EXPIRED"],
       ["oversized lease TTL (>5m)", { verifiedAt: now.toISOString(), leaseExpiresAt: new Date(now.getTime() + 60 * 60_000).toISOString() }, undefined, "RELEASE_AUTHORIZATION_EXPIRED"],
       ["wrong SHA", { releaseSha: "f".repeat(40) }, undefined, "RELEASE_AUTHORIZATION_SHA_MISMATCH"],
+      ["missing server SHA in production", undefined, { RAILWAY_GIT_COMMIT_SHA: undefined, VERCEL_GIT_COMMIT_SHA: undefined }, "RELEASE_AUTHORIZATION_SHA_MISMATCH"],
+      ["null runtimeConfigDigest", { runtimeConfigDigest: null }, undefined, "RELEASE_AUTHORIZATION_CONFIG_MISMATCH"],
       ["wrong runtimeConfigDigest", { runtimeConfigDigest: createHash("sha256").update("tampered").digest("hex") }, undefined, "RELEASE_AUTHORIZATION_CONFIG_MISMATCH"],
+      ["webhook secret rotation drift config mismatch", undefined, { PAYSTACK_WEBHOOK_SIGNING_SECRET: "whsec_rotated_secret" }, "RELEASE_AUTHORIZATION_CONFIG_MISMATCH"],
       ["origin drift config mismatch", undefined, { PAYMENT_APP_ORIGIN: "https://ktcouriers.com" }, "RELEASE_AUTHORIZATION_CONFIG_MISMATCH"],
+      ["null deployments in production", { deployments: null }, undefined, "RELEASE_AUTHORIZATION_DEPLOYMENT_MISMATCH"],
       ["deployment ID mismatch", { deployments: { ...valid.deployments, railwayWeb: "wrong-web-dep" } }, undefined, "RELEASE_AUTHORIZATION_DEPLOYMENT_MISMATCH"],
       ["revoked flag", { revoked: true }, undefined, "RELEASE_AUTHORIZATION_REVOKED"],
       ["replayed / malformed receipt", { receiptId: "bad" }, undefined, "RELEASE_AUTHORIZATION_REPLAYED"],

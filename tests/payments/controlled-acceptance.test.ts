@@ -6,6 +6,7 @@ import {
   approveControlledAcceptanceWindow,
   consumeControlledAcceptanceSlot,
   evaluateControlledAcceptanceAccess,
+  executeWithControlledAcceptanceCourierSlot,
   getControlledAcceptanceStatus,
   isControlledAcceptancePaymentAuthorized,
   releaseControlledAcceptanceSlot,
@@ -441,5 +442,250 @@ describe("Decision 3: Dual-Control Bounded Controlled Production Acceptance (KT_
     expect(
       await isControlledAcceptancePaymentAuthorized("pay-other-user", "cust-other", { db: db as never, now, env: prodEnv }),
     ).toBe(false);
+  });
+
+  it("enforces fail-closed SHA presence, subject authorization without slot-count fallthrough, replay conflict 409, split/gross caps, and post-commit preservation", async () => {
+    const now = new Date("2026-12-03T12:00:00.000Z");
+    const db = makeInMemoryDb({
+      users: {
+        "admin-1": { id: "admin-1", role: "SUPER_ADMIN", isQaAcceptance: false },
+        "admin-2": { id: "admin-2", role: "ADMIN", isQaAcceptance: false },
+        "cust-1": { id: "cust-1", role: "CUSTOMER", isQaAcceptance: false },
+        "inactive-cust": { id: "inactive-cust", role: "CUSTOMER", isQaAcceptance: false, status: "SUSPENDED" } as never,
+      },
+      stores: {
+        "store-real-1": { id: "store-real-1", isQaAcceptance: false, status: "ACTIVE" },
+        "store-suspended": { id: "store-suspended", isQaAcceptance: false, status: "SUSPENDED" },
+      },
+      payments: {
+        "pay-split-over-cap": {
+          id: "pay-split-over-cap",
+          userId: "cust-1",
+          orderId: "ord-consumed-split",
+          marketplaceCheckoutId: null,
+          amount: 10, // Card portion within R50 cap...
+          isQaAcceptance: false,
+          order: { id: "ord-consumed-split", storeId: null, totalAmount: 80, isQaAcceptance: false }, // ...but gross order R80 exceeds R50 cap!
+          marketplaceCheckout: null,
+        },
+        "pay-split-within-cap": {
+          id: "pay-split-within-cap",
+          userId: "cust-1",
+          orderId: "ord-consumed-split",
+          marketplaceCheckoutId: null,
+          amount: 10,
+          isQaAcceptance: false,
+          order: { id: "ord-consumed-split", storeId: null, totalAmount: 45, isQaAcceptance: false },
+          marketplaceCheckout: null,
+        },
+      },
+    });
+
+    // Missing production server SHA is denied on window request
+    await expect(
+      requestControlledAcceptanceWindow(
+        {
+          actorUserId: "admin-1",
+          operationId: "req-no-sha",
+          requestReason: "Missing SHA must be rejected",
+          allowedUserIds: ["cust-1"],
+          maxAmountCents: 2000,
+          maxOrders: 1,
+        },
+        { db: db as never, now, env: { ...prodEnv, RAILWAY_GIT_COMMIT_SHA: "" } },
+      ),
+    ).rejects.toMatchObject({ code: "CONTROLLED_ACCEPTANCE_SHA_MISMATCH" });
+
+    // Inactive customer & non-ACTIVE store rejected at enrollment
+    await expect(
+      requestControlledAcceptanceWindow(
+        {
+          actorUserId: "admin-1",
+          operationId: "req-inactive-user",
+          requestReason: "Inactive user must be rejected",
+          allowedUserIds: ["inactive-cust"],
+          maxAmountCents: 2000,
+          maxOrders: 1,
+        },
+        { db: db as never, now, env: prodEnv },
+      ),
+    ).rejects.toBeInstanceOf(Error);
+
+    await expect(
+      requestControlledAcceptanceWindow(
+        {
+          actorUserId: "admin-1",
+          operationId: "req-suspended-store",
+          requestReason: "Suspended store must be rejected",
+          allowedUserIds: ["cust-1"],
+          allowedStoreIds: ["store-suspended"],
+          maxAmountCents: 2000,
+          maxOrders: 1,
+        },
+        { db: db as never, now, env: prodEnv },
+      ),
+    ).rejects.toBeInstanceOf(Error);
+
+    // Activate valid 5-order window
+    const pending = await requestControlledAcceptanceWindow(
+      {
+        actorUserId: "admin-1",
+        operationId: "req-p3fix03",
+        requestReason: "Phase 3 P3-FIX-03 hardening checks",
+        allowedUserIds: ["cust-1"],
+        allowedStoreIds: ["store-real-1"],
+        maxAmountCents: 5000,
+        maxOrders: CONTROLLED_ACCEPTANCE_MAX_ORDERS,
+        durationMinutes: 60,
+      },
+      { db: db as never, now, env: prodEnv },
+    );
+    await approveControlledAcceptanceWindow(
+      { actorUserId: "admin-2", operationId: "app-p3fix03", windowId: pending.windowId },
+      { db: db as never, now, env: prodEnv },
+    );
+
+    // Non-ZAR currency fails closed
+    await expect(
+      consumeControlledAcceptanceSlot(
+        {
+          userId: "cust-1",
+          storeIds: ["store-real-1"],
+          amountCents: 1500,
+          currency: "USD",
+          kind: "COURIER_ORDER",
+          subjectId: "ord-usd",
+          reference: "KT-USD",
+          operationId: "slot-usd",
+        },
+        { db: db as never, now, env: prodEnv },
+      ),
+    ).rejects.toMatchObject({ status: 422 });
+
+    // Subject query NEVER falls through to remaining capacity when subject was NOT consumed
+    const unconsumedSubject = await evaluateControlledAcceptanceAccess(
+      {
+        userId: "cust-1",
+        storeIds: ["store-real-1"],
+        amountCents: 1500,
+        subject: { kind: "COURIER_ORDER", subjectId: "ord-preexisting-unpaid" },
+      },
+      { db: db as never, now, env: prodEnv },
+    );
+    expect(unconsumedSubject).toMatchObject({
+      eligible: false,
+      alreadyConsumedSubject: false,
+      reason: "CONTROLLED_ACCEPTANCE_SUBJECT_NOT_AUTHORIZED",
+    });
+
+    // Consume slot for ord-consumed-split
+    await consumeControlledAcceptanceSlot(
+      {
+        userId: "cust-1",
+        storeIds: ["store-real-1"],
+        amountCents: 4500,
+        kind: "COURIER_ORDER",
+        subjectId: "ord-consumed-split",
+        reference: "KT-SPLIT-1",
+        operationId: "slot-split-1",
+      },
+      { db: db as never, now, env: prodEnv },
+    );
+
+    // Replay conflict with altered amount throws 409 CONFLICT
+    await expect(
+      consumeControlledAcceptanceSlot(
+        {
+          userId: "cust-1",
+          storeIds: ["store-real-1"],
+          amountCents: 4600,
+          kind: "COURIER_ORDER",
+          subjectId: "ord-consumed-split",
+          reference: "KT-SPLIT-1",
+          operationId: "slot-split-1",
+        },
+        { db: db as never, now, env: prodEnv },
+      ),
+    ).rejects.toMatchObject({ status: 409, code: "CONTROLLED_ACCEPTANCE_CONFLICT" });
+
+    // Split/gross cap checks Math.max(payment.amount, order.priceEstimate/totalAmount)
+    expect(
+      await isControlledAcceptancePaymentAuthorized("pay-split-over-cap", "cust-1", { db: db as never, now, env: prodEnv }),
+    ).toBe(false);
+    expect(
+      await isControlledAcceptancePaymentAuthorized("pay-split-within-cap", "cust-1", { db: db as never, now, env: prodEnv }),
+    ).toBe(true);
+
+    // Post-commit recovery preserves quota and commits binding when order exists in DB
+    await expect(
+      executeWithControlledAcceptanceCourierSlot(
+        {
+          userId: "cust-1",
+          storeIds: ["store-real-1"],
+          amountCents: 2000,
+          slotKey: "quote:post-commit-1",
+          reference: "quote:post-commit-1",
+          operationId: "slot-post-commit-1",
+          verifyCommittedSubject: async () => ({ id: "ord-committed-2", orderNumber: "KT-COMMITTED-2" }),
+        },
+        async () => {
+          throw new Error("Post-commit response failure");
+        },
+        { db: db as never, now, env: prodEnv },
+      ),
+    ).rejects.toThrow("Post-commit response failure");
+    const statusAfterPostCommit = await getControlledAcceptanceStatus({ db: db as never, now, env: prodEnv });
+    expect(statusAfterPostCommit.window?.ordersUsed).toBe(2);
+    expect(statusAfterPostCommit.window?.consumedSubjects.some((s) => s.subjectId === "ord-committed-2" && s.bindingState === "COMMITTED")).toBe(true);
+
+    // Genuine pre-commit failure releases quota cleanly
+    await expect(
+      executeWithControlledAcceptanceCourierSlot(
+        {
+          userId: "cust-1",
+          storeIds: ["store-real-1"],
+          amountCents: 2000,
+          slotKey: "quote:pre-commit-fail",
+          reference: "quote:pre-commit-fail",
+          operationId: "slot-pre-commit-fail",
+          verifyCommittedSubject: async () => null,
+        },
+        async () => {
+          throw new Error("Validation abort");
+        },
+        { db: db as never, now, env: prodEnv },
+      ),
+    ).rejects.toThrow("Validation abort");
+    expect((await getControlledAcceptanceStatus({ db: db as never, now, env: prodEnv })).window?.ordersUsed).toBe(2);
+
+    // Fill slots 3, 4, 5 -> 5th succeeds, 6th denied
+    for (let i = 3; i <= CONTROLLED_ACCEPTANCE_MAX_ORDERS; i++) {
+      await consumeControlledAcceptanceSlot(
+        {
+          userId: "cust-1",
+          storeIds: ["store-real-1"],
+          amountCents: 1000,
+          kind: "COURIER_ORDER",
+          subjectId: `ord-fill-${i}`,
+          reference: `KT-FILL-${i}`,
+          operationId: `slot-fill-${i}`,
+        },
+        { db: db as never, now, env: prodEnv },
+      );
+    }
+    await expect(
+      consumeControlledAcceptanceSlot(
+        {
+          userId: "cust-1",
+          storeIds: ["store-real-1"],
+          amountCents: 1000,
+          kind: "COURIER_ORDER",
+          subjectId: "ord-fill-6",
+          reference: "KT-FILL-6",
+          operationId: "slot-fill-6",
+        },
+        { db: db as never, now, env: prodEnv },
+      ),
+    ).rejects.toMatchObject({ code: "CONTROLLED_ACCEPTANCE_ORDER_LIMIT_REACHED" });
   });
 });

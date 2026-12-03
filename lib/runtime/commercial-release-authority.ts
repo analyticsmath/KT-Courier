@@ -3,9 +3,40 @@ import { classifyRuntimeEnvironment } from "@/lib/runtime/deployment-classificat
 import type { EnvironmentRecord } from "@/lib/runtime/commerce-switch";
 
 export const RELEASE_AUTHORIZATION_MAX_LEASE_MS = 300_000;
+export const RELEASE_AUTHORIZATION_MAX_OPERATING_WINDOW_MS = 90 * 24 * 60 * 60_000;
 const SHA_HEX = /^[a-f0-9]{40}$/;
 const DIGEST_HEX = /^[a-f0-9]{64}$/;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9:._-]{7,199}$/;
+
+export const ALL_OPTIONAL_PROGRAM_KEYS = ["ADVERTISING", "PROMOTERS", "SUBSCRIPTIONS"] as const;
+export type OptionalProgramKey = (typeof ALL_OPTIONAL_PROGRAM_KEYS)[number];
+
+export type LaunchScopeConfig = Readonly<{
+  mode: "CORE_LAUNCH_V1" | "GOVERNED_EXPANDED_SCOPE_V1";
+  includedOptionalPrograms: readonly OptionalProgramKey[];
+  excludedCapabilities: readonly OptionalProgramKey[];
+}>;
+
+export function resolveGovernedLaunchScope(
+  source: EnvironmentRecord = process.env,
+  explicitIncluded?: readonly OptionalProgramKey[],
+): LaunchScopeConfig {
+  const rawIncluded = explicitIncluded ??
+    (source.KT_COMMERCIAL_INCLUDED_OPTIONAL_PROGRAMS ?? "")
+      .split(",")
+      .map((s) => s.trim().toUpperCase())
+      .filter((s): s is OptionalProgramKey =>
+        (ALL_OPTIONAL_PROGRAM_KEYS as readonly string[]).includes(s),
+      );
+  const includedSet = new Set<OptionalProgramKey>(rawIncluded);
+  const included = ALL_OPTIONAL_PROGRAM_KEYS.filter((k) => includedSet.has(k));
+  const excluded = ALL_OPTIONAL_PROGRAM_KEYS.filter((k) => !includedSet.has(k));
+  return Object.freeze({
+    mode: included.length > 0 ? "GOVERNED_EXPANDED_SCOPE_V1" : "CORE_LAUNCH_V1",
+    includedOptionalPrograms: Object.freeze(included),
+    excludedCapabilities: Object.freeze(excluded),
+  });
+}
 
 export type CommercialReleaseAuthorizationDeployments = Readonly<{
   vercel?: string | null;
@@ -28,6 +59,9 @@ export type CommercialReleaseAuthorizationSnapshot = Readonly<{
   authorizationExpiresAt: string | null;
   verifiedAt: string | null;
   leaseExpiresAt: string | null;
+  envelopeExpiresAt?: string | null;
+  remainingMs?: number | null;
+  renewalRecommended?: boolean;
   revoked?: boolean;
 }>;
 
@@ -51,22 +85,42 @@ function normalizeSafeOrigin(raw: string | undefined): string | null {
   }
 }
 
+function nonSecretFingerprint(raw: string | undefined): string {
+  const trimmed = raw?.trim() ?? "";
+  if (!trimmed) return "unset";
+  return `set:${createHash("sha256").update(trimmed).digest("hex").slice(0, 12)}`;
+}
+
 export function computeLiveCommerceConfigDigest(
   source: EnvironmentRecord = process.env,
+  options: Readonly<{ includedOptionalPrograms?: readonly OptionalProgramKey[] }> = {},
 ): string {
   const classification = classifyRuntimeEnvironment(source);
+  const launchScope = resolveGovernedLaunchScope(source, options.includedOptionalPrograms);
   const canonicalPayload = {
     runtime: classification.runtime,
     runtimeValid: classification.isValid,
     databaseClassification: (source.KT_DATABASE_CLASSIFICATION ?? "").trim().toLowerCase(),
     paystackMode: (source.PAYSTACK_MODE ?? "").trim().toLowerCase(),
     paystackCredentialVersion: (source.PAYSTACK_CREDENTIAL_VERSION ?? "v1").trim(),
+    paystackWebhookKeyFingerprint: nonSecretFingerprint(source.PAYSTACK_WEBHOOK_SIGNING_SECRET),
+    paystackEftChannelApproved: source.PAYSTACK_EFT_CHANNEL_ENABLED === "true",
+    withdrawalPayoutEnabled: source.WITHDRAWAL_PAYOUT_ENABLED === "true",
     temporarySandboxEnabled: source.PAYSTACK_TEMPORARY_SANDBOX_ENABLED === "true",
     nextPublicAppUrl: normalizeSafeOrigin(source.NEXT_PUBLIC_APP_URL),
     paymentAppOrigin: normalizeSafeOrigin(source.PAYMENT_APP_ORIGIN),
     expectedAuditClassification: (source.KT_EXPECTED_AUDIT_CLASSIFICATION ?? "").trim().toLowerCase(),
     expectedAuditDatabase: (source.KT_EXPECTED_AUDIT_DATABASE ?? "").trim(),
-    excludedCapabilities: ["ADVERTISING", "PROMOTERS", "SUBSCRIPTIONS"],
+    auditReadonlyConfigured: Boolean(source.KT_AUDIT_READONLY_DATABASE_URL?.trim()),
+    launchScopeMode: launchScope.mode,
+    includedOptionalPrograms: [...launchScope.includedOptionalPrograms],
+    excludedCapabilities: [...launchScope.excludedCapabilities],
+    policyVersions: {
+      storeOrder: (source.KT_STORE_ORDER_POLICY_VERSION ?? "v1").trim(),
+      commission: (source.KT_COMMISSION_PLAN_REVISION ?? "v1").trim(),
+      cod: (source.KT_COD_POLICY_VERSION ?? "v1").trim(),
+      retention: (source.KT_RETENTION_POLICY_VERSION ?? "v1").trim(),
+    },
   };
   return createHash("sha256").update(JSON.stringify(canonicalPayload)).digest("hex");
 }
@@ -112,6 +166,10 @@ export function validateCommercialReleaseAuthorizationSnapshot(
     return { ok: false, reason: "RELEASE_AUTHORIZATION_SHA_MISMATCH" };
   }
   const serverSha = resolveExpectedServerReleaseSha(source);
+  const classificationPre = classifyRuntimeEnvironment(source);
+  if (classificationPre.runtime === "production" && !serverSha) {
+    return { ok: false, reason: "RELEASE_AUTHORIZATION_SHA_MISMATCH" };
+  }
   if (serverSha && releaseSha !== serverSha) {
     return { ok: false, reason: "RELEASE_AUTHORIZATION_SHA_MISMATCH" };
   }
@@ -139,6 +197,7 @@ export function validateCommercialReleaseAuthorizationSnapshot(
     !Number.isFinite(leaseExpiresMs) ||
     authorizedMs > nowMs + 60_000 ||
     authExpiresMs <= nowMs ||
+    authExpiresMs - authorizedMs > RELEASE_AUTHORIZATION_MAX_OPERATING_WINDOW_MS ||
     leaseExpiresMs <= nowMs ||
     leaseExpiresMs <= verifiedMs ||
     leaseExpiresMs - verifiedMs > RELEASE_AUTHORIZATION_MAX_LEASE_MS
@@ -163,17 +222,26 @@ export function validateCommercialReleaseAuthorizationSnapshot(
   const snapshotDigest = typeof snapshot.runtimeConfigDigest === "string"
     ? snapshot.runtimeConfigDigest.trim().toLowerCase()
     : "";
-  if (snapshot.runtimeConfigDigest !== null) {
-    if (!DIGEST_HEX.test(snapshotDigest) || snapshotDigest !== expectedDigest) {
-      return { ok: false, reason: "RELEASE_AUTHORIZATION_CONFIG_MISMATCH" };
-    }
+  if (!DIGEST_HEX.test(snapshotDigest) || snapshotDigest !== expectedDigest) {
+    return { ok: false, reason: "RELEASE_AUTHORIZATION_CONFIG_MISMATCH" };
   }
 
-  const activeDeploymentId = source.RAILWAY_DEPLOYMENT_ID?.trim();
+  if (classification.runtime === "production" && !snapshot.deployments) {
+    return { ok: false, reason: "RELEASE_AUTHORIZATION_DEPLOYMENT_MISMATCH" };
+  }
+
+  const activeRailwayDeploymentId = source.RAILWAY_DEPLOYMENT_ID?.trim();
   const serviceKey = mapRailwayServiceKey(source.RAILWAY_SERVICE_NAME);
-  if (activeDeploymentId && serviceKey && snapshot.deployments) {
-    const authorizedDeploymentId = snapshot.deployments[serviceKey];
-    if (typeof authorizedDeploymentId === "string" && authorizedDeploymentId !== activeDeploymentId) {
+  if (activeRailwayDeploymentId && serviceKey) {
+    const authorizedDeploymentId = snapshot.deployments?.[serviceKey];
+    if (typeof authorizedDeploymentId !== "string" || !authorizedDeploymentId || authorizedDeploymentId !== activeRailwayDeploymentId) {
+      return { ok: false, reason: "RELEASE_AUTHORIZATION_DEPLOYMENT_MISMATCH" };
+    }
+  }
+  const activeVercelDeploymentId = source.VERCEL_DEPLOYMENT_ID?.trim();
+  if (activeVercelDeploymentId) {
+    const authorizedVercelId = snapshot.deployments?.vercel;
+    if (typeof authorizedVercelId !== "string" || !authorizedVercelId || authorizedVercelId !== activeVercelDeploymentId) {
       return { ok: false, reason: "RELEASE_AUTHORIZATION_DEPLOYMENT_MISMATCH" };
     }
   }

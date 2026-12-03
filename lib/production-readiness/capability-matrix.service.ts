@@ -68,6 +68,9 @@ export interface CapabilityMatrixInputs {
   readonly referralRewardIssuingEnabled?: boolean;
   readonly reportingActivation?: GovernedModuleActivationState | null;
   readonly developerApiActivation?: GovernedModuleActivationState | null;
+  readonly subscriptionsActivation?: GovernedModuleActivationState | null;
+  readonly promotersActivation?: GovernedModuleActivationState | null;
+  readonly advertisingActivation?: GovernedModuleActivationState | null;
   readonly releaseAuthorization?: CommercialReleaseAuthorizationSnapshot | null;
   readonly env?: Readonly<Record<string, string | undefined>>;
 }
@@ -421,10 +424,12 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
       sourceImplemented: true,
       isolatedTestPassSha: isolatedSha,
       runtimeConfigured: databaseReady && paystackLiveConfigured,
-      externalEntitlementApproved: SUBSCRIPTIONS_PRODUCTION_VALIDATION_APPROVED,
-      adminPolicyEffective: SUBSCRIPTIONS_PRODUCTION_VALIDATION_APPROVED,
+      externalEntitlementApproved: SUBSCRIPTIONS_PRODUCTION_VALIDATION_APPROVED || Boolean(inputs.subscriptionsActivation?.approved),
+      adminPolicyEffective: SUBSCRIPTIONS_PRODUCTION_VALIDATION_APPROVED || Boolean(inputs.subscriptionsActivation?.approved),
       schedulerRegisteredAndHealthy: isHeartbeatHealthy(inputs.heartbeat, inputs.now, ["process-subscription-renewals"]),
-      lastBlockerCode: SUBSCRIPTIONS_PRODUCTION_VALIDATION_APPROVED ? null : "SUBSCRIPTIONS_CONSOLIDATED_VALIDATION_NOT_APPROVED",
+      lastBlockerCode: (SUBSCRIPTIONS_PRODUCTION_VALIDATION_APPROVED || Boolean(inputs.subscriptionsActivation?.approved))
+        ? (!databaseReady || !paystackLiveConfigured ? (inputs.paystack.blockReason ?? "PAYSTACK_DISABLED") : null)
+        : "SUBSCRIPTIONS_CONSOLIDATED_VALIDATION_NOT_APPROVED",
     }),
     buildRow({
       key: "PROMOTERS",
@@ -432,10 +437,12 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
       sourceImplemented: true,
       isolatedTestPassSha: isolatedSha,
       runtimeConfigured: databaseReady,
-      externalEntitlementApproved: PROMOTERS_PRODUCTION_VALIDATION_APPROVED,
-      adminPolicyEffective: PROMOTERS_PRODUCTION_VALIDATION_APPROVED,
+      externalEntitlementApproved: PROMOTERS_PRODUCTION_VALIDATION_APPROVED || Boolean(inputs.promotersActivation?.approved),
+      adminPolicyEffective: PROMOTERS_PRODUCTION_VALIDATION_APPROVED || Boolean(inputs.promotersActivation?.approved),
       schedulerRegisteredAndHealthy: isHeartbeatHealthy(inputs.heartbeat, inputs.now, ["process-promoter-qualifications"]),
-      lastBlockerCode: PROMOTERS_PRODUCTION_VALIDATION_APPROVED ? null : "PROMOTERS_CONSOLIDATED_VALIDATION_NOT_APPROVED",
+      lastBlockerCode: (PROMOTERS_PRODUCTION_VALIDATION_APPROVED || Boolean(inputs.promotersActivation?.approved))
+        ? null
+        : "PROMOTERS_CONSOLIDATED_VALIDATION_NOT_APPROVED",
     }),
     buildRow({
       key: "ADVERTISING",
@@ -443,10 +450,12 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
       sourceImplemented: true,
       isolatedTestPassSha: isolatedSha,
       runtimeConfigured: databaseReady,
-      externalEntitlementApproved: ADVERTISING_PRODUCTION_VALIDATION_APPROVED,
-      adminPolicyEffective: ADVERTISING_PRODUCTION_VALIDATION_APPROVED,
+      externalEntitlementApproved: ADVERTISING_PRODUCTION_VALIDATION_APPROVED || Boolean(inputs.advertisingActivation?.approved),
+      adminPolicyEffective: ADVERTISING_PRODUCTION_VALIDATION_APPROVED || Boolean(inputs.advertisingActivation?.approved),
       schedulerRegisteredAndHealthy: isHeartbeatHealthy(inputs.heartbeat, inputs.now, ["process-valid-click-charges", "process-managed-marketing-lifecycle"]),
-      lastBlockerCode: ADVERTISING_PRODUCTION_VALIDATION_APPROVED ? null : "ADVERTISING_CONSOLIDATED_VALIDATION_NOT_APPROVED",
+      lastBlockerCode: (ADVERTISING_PRODUCTION_VALIDATION_APPROVED || Boolean(inputs.advertisingActivation?.approved))
+        ? null
+        : "ADVERTISING_CONSOLIDATED_VALIDATION_NOT_APPROVED",
     }),
     buildRow({
       key: "REPORTING",

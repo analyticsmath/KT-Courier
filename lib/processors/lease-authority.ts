@@ -44,6 +44,7 @@ export interface CompleteRunParams {
   itemsReconciled?: number;
   safeErrorCategory?: string;
   safeSummary?: string;
+  coalesceZeroWorkHeartbeat?: boolean;
 }
 
 /**
@@ -175,21 +176,91 @@ export async function completeProcessorRun(params: CompleteRunParams): Promise<b
   }
 
   const now = new Date();
+  const itemsClaimed = params.itemsClaimed ?? Number(run.itemsClaimed ?? 0);
+  const itemsCompleted = params.itemsCompleted ?? Number(run.itemsCompleted ?? 0);
+  const itemsRetried = params.itemsRetried ?? Number(run.itemsRetried ?? 0);
+  const itemsReconciled = params.itemsReconciled ?? Number(run.itemsReconciled ?? 0);
+  const safeErrorCategory = params.safeErrorCategory ? safeOperationalText(params.safeErrorCategory, 80) : null;
+  const safeSummary = params.safeSummary ? safeOperationalText(params.safeSummary, 256) : null;
+
   const result = await prisma.operationalProcessorRun.updateMany({
     where: { id: run.id, operationId: params.operationId, leaseOwner: params.leaseOwner, status: { in: ["LEASE_ACQUIRED", "RUNNING"] }, leaseExpiresAt: { gt: now } },
     data: {
       status: params.status,
       completedAt: now,
-      itemsClaimed: params.itemsClaimed ?? Number(run.itemsClaimed ?? 0),
-      itemsCompleted: params.itemsCompleted ?? Number(run.itemsCompleted ?? 0),
-      itemsRetried: params.itemsRetried ?? Number(run.itemsRetried ?? 0),
-      itemsReconciled: params.itemsReconciled ?? Number(run.itemsReconciled ?? 0),
-      safeErrorCategory: params.safeErrorCategory ? safeOperationalText(params.safeErrorCategory, 80) : null,
-      safeSummary: params.safeSummary ? safeOperationalText(params.safeSummary, 256) : null,
+      itemsClaimed,
+      itemsCompleted,
+      itemsRetried,
+      itemsReconciled,
+      safeErrorCategory,
+      safeSummary,
       leaseExpiresAt: null, // release lease
     },
   });
-  return result.count === 1;
+  if (result.count !== 1) return false;
+
+  const isCoalesceableZeroWork =
+    params.coalesceZeroWorkHeartbeat === true &&
+    params.status === "APPLY_COMPLETED" &&
+    !safeErrorCategory &&
+    itemsClaimed === 0 &&
+    itemsCompleted === 0 &&
+    itemsRetried === 0 &&
+    itemsReconciled === 0 &&
+    !String(params.operationId).startsWith("MAN");
+
+  if (
+    isCoalesceableZeroWork &&
+    typeof prisma.$transaction === "function" &&
+    typeof prisma.operationalProcessorRun?.upsert === "function"
+  ) {
+    const partition = run.partition ?? "default";
+    const heartbeatOpId = `HEARTBEAT:${run.jobName}:${partition}`;
+    await prisma.$transaction(async (tx) => {
+      if (typeof tx.$executeRaw === "function") {
+        await tx.$executeRaw(
+          Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${heartbeatOpId}))`,
+        );
+      }
+      await tx.operationalProcessorRun.upsert({
+        where: { operationId: heartbeatOpId },
+        create: {
+          jobName: run.jobName,
+          partition,
+          version: run.version,
+          operationId: heartbeatOpId,
+          status: "APPLY_COMPLETED",
+          leaseOwner: params.leaseOwner,
+          leaseExpiresAt: null,
+          startedAt: run.startedAt,
+          completedAt: now,
+          itemsClaimed: 0,
+          itemsCompleted: 0,
+          itemsRetried: 0,
+          itemsReconciled: 0,
+          safeErrorCategory: null,
+          safeSummary,
+        },
+        update: {
+          version: run.version,
+          status: "APPLY_COMPLETED",
+          leaseOwner: params.leaseOwner,
+          leaseExpiresAt: null,
+          startedAt: run.startedAt,
+          completedAt: now,
+          safeErrorCategory: null,
+          safeSummary,
+        },
+      });
+      if (params.operationId !== heartbeatOpId && typeof tx.operationalProcessorRun?.deleteMany === "function") {
+        await tx.operationalProcessorRun.deleteMany({
+          where: { id: run.id, operationId: params.operationId },
+        });
+      }
+    }).catch(() => {});
+  }
+
+  return true;
 }
 
 export async function listProcessorRuns(jobName?: string, limit = 50) {

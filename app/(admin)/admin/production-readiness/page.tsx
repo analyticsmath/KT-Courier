@@ -30,6 +30,8 @@ export default async function ProductionReadinessPage() {
         envSchema={matrix.envSchema}
         commerceActivation={matrix.commerceActivation}
         entityConfigurationStatus={matrix.entityConfigurationStatus}
+        convergence={matrix.convergence}
+        closurePlan={matrix.closurePlan}
       />
       <div className="mt-10 border-t border-[var(--kt-border)] pt-8">
         <ProductionAcceptanceEvidence records={records} qaRecords={qaRecords} canManage={canManage} />

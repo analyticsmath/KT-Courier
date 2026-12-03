@@ -77,6 +77,8 @@
     "test:refunds": "vitest run tests/refunds/",
     "test:security:bola": "vitest run tests/security/bola-negative-authorization.test.ts tests/security/bola-object-authorization.test.ts",
     "test:processors": "vitest run tests/processors/",
+    "test:release-runtime-lifecycle": "node --import tsx --test tests/scripts/release-runtime-lifecycle.lifecycle-test.mjs",
+    "test:integration:phase3-hardening": "vitest run --config vitest.integration.config.ts tests/integration/controlled-acceptance-lifecycle.integration.test.ts tests/integration/processor-telemetry-retention-postgres.integration.test.ts",
     "test:integration:webhook-concurrency": "vitest run --config vitest.integration.config.ts tests/integration/paystack-webhook-concurrency.integration.test.ts",
     "test:integration:redis-rate-limit": "node scripts/run-strict-redis-integration.mjs",
     "test:integration:bola-authority": "node scripts/run-strict-bola-integration.mjs",
