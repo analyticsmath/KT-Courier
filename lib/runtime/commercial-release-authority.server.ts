@@ -1,4 +1,4 @@
-import { assertSafeRemoteUrl } from "@/lib/production-readiness/verification-adapters.server";
+import { assertSafeRemoteUrl } from "@/lib/security/safe-remote-url";
 import { classifyRuntimeEnvironment } from "@/lib/runtime/deployment-classification";
 import { resolveCommerceSwitch, type EnvironmentRecord } from "@/lib/runtime/commerce-switch";
 import {
