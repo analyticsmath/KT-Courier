@@ -1,7 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/db/prisma";
-import { requireDisposableStoreSettlementDatabase } from "@/scripts/disposable-store-settlement-guard";
+
+function requireDisposableIntegrationDb() {
+  const url = new URL(process.env.DATABASE_URL ?? "postgres://localhost/absent");
+  if (
+    process.env.NODE_ENV === "production" ||
+    process.env.KT_ALLOW_ISOLATED_POSTGRES_TESTS !== "1" ||
+    !["/kt_launch_test", "/kt_courier_test"].includes(url.pathname) ||
+    !["localhost", "127.0.0.1"].includes(url.hostname)
+  ) {
+    throw new Error("Isolated disposable CI or launch PostgreSQL database required.");
+  }
+}
 import {
   approveControlledAcceptanceWindow,
   consumeControlledAcceptanceSlot,
@@ -34,7 +45,7 @@ describe("real PostgreSQL controlled production acceptance concurrency & durabil
   };
 
   beforeAll(async () => {
-    requireDisposableStoreSettlementDatabase();
+    requireDisposableIntegrationDb();
     const salt = randomUUID();
     const [maker, checker, customer, storeOwner] = await Promise.all([
       prisma.user.create({

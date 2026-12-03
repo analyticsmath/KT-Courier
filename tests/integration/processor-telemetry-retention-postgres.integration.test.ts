@@ -1,14 +1,25 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/db/prisma";
-import { requireDisposableStoreSettlementDatabase } from "@/scripts/disposable-store-settlement-guard";
 import { acquireProcessorLease, completeProcessorRun } from "@/lib/processors/lease-authority";
 import { createRetentionHold, releaseRetentionHold } from "@/lib/retention/hold-evaluator";
 import { executeRetentionPolicy } from "@/lib/retention/retention-processor";
 
+function requireDisposableIntegrationDb() {
+  const url = new URL(process.env.DATABASE_URL ?? "postgres://localhost/absent");
+  if (
+    process.env.NODE_ENV === "production" ||
+    process.env.KT_ALLOW_ISOLATED_POSTGRES_TESTS !== "1" ||
+    !["/kt_launch_test", "/kt_courier_test"].includes(url.pathname) ||
+    !["localhost", "127.0.0.1"].includes(url.hostname)
+  ) {
+    throw new Error("Isolated disposable CI or launch PostgreSQL database required.");
+  }
+}
+
 describe("real PostgreSQL OperationalProcessorRun coalescing and OPERATIONAL_PROCESSOR_TELEMETRY retention", () => {
   beforeAll(() => {
-    requireDisposableStoreSettlementDatabase();
+    requireDisposableIntegrationDb();
   });
 
   beforeEach(async () => {

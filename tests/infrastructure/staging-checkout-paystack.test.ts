@@ -132,6 +132,7 @@ describe("Staging Checkout & Paystack Configuration Matrix", () => {
         PAYSTACK_MODE: "live",
         PAYSTACK_SECRET_KEY: DUMMY_LIVE_SECRET,
         PAYSTACK_PUBLIC_KEY: DUMMY_LIVE_PUBLIC,
+        RAILWAY_GIT_COMMIT_SHA: "a".repeat(40),
       };
       const unauthRes = resolvePaystackConfiguration(prodEnv);
       expect(unauthRes.state.configured).toBe(true);
@@ -149,7 +150,13 @@ describe("Staging Checkout & Paystack Configuration Matrix", () => {
           issuanceId: "issuance_staging_paystack_test_1",
           receiptId: "rcpt_staging_paystack_test_1",
           runtimeConfigDigest: computeLiveCommerceConfigDigest(prodEnv),
-          deployments: null,
+          deployments: {
+            vercel: "dpl_staging_1",
+            railwayWeb: "dep_web_1",
+            railwayOperations: "dep_ops_1",
+            railwayQuery: "dep_query_1",
+            railwayReleaseAuthority: "dep_ra_1",
+          },
           authorizedAt: new Date(now.getTime() - 60_000).toISOString(),
           authorizationExpiresAt: new Date(now.getTime() + 3_600_000).toISOString(),
           verifiedAt: now.toISOString(),

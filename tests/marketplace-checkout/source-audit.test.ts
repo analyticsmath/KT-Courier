@@ -25,7 +25,7 @@ describe("Phase 20 source contract", () => {
   });
   it("enforces the canonical switch, runtime and provider readiness at checkout", () => {
     const now = new Date("2026-12-03T10:00:00.000Z");
-    const env = { NODE_ENV: "production", KT_DATABASE_CLASSIFICATION: "production", KT_COMMERCE_ENABLED: "true", PAYSTACK_MODE: "live", PAYSTACK_SECRET_KEY: "sk_live_unit_test_secret_fixture", PAYSTACK_PUBLIC_KEY: "pk_live_unit_test_public_fixture", PAYMENT_APP_ORIGIN: "https://www.ktcouriers.com" };
+    const env = { NODE_ENV: "production", KT_DATABASE_CLASSIFICATION: "production", KT_COMMERCE_ENABLED: "true", PAYSTACK_MODE: "live", PAYSTACK_SECRET_KEY: "sk_live_unit_test_secret_fixture", PAYSTACK_PUBLIC_KEY: "pk_live_unit_test_public_fixture", PAYMENT_APP_ORIGIN: "https://www.ktcouriers.com", RAILWAY_GIT_COMMIT_SHA: "a".repeat(40) };
     const releaseAuthorization: CommercialReleaseAuthorizationSnapshot = {
       authorized: true,
       status: "RELEASE_AUTHORIZED",
@@ -34,7 +34,13 @@ describe("Phase 20 source contract", () => {
       issuanceId: "issuance_source_audit_test_1",
       receiptId: "rcpt_source_audit_test_1",
       runtimeConfigDigest: computeLiveCommerceConfigDigest(env),
-      deployments: null,
+      deployments: {
+        vercel: "dpl_source_audit_1",
+        railwayWeb: "dep_web_audit_1",
+        railwayOperations: "dep_ops_audit_1",
+        railwayQuery: "dep_query_audit_1",
+        railwayReleaseAuthority: "dep_ra_audit_1",
+      },
       authorizedAt: new Date(now.getTime() - 60_000).toISOString(),
       authorizationExpiresAt: new Date(now.getTime() + 3_600_000).toISOString(),
       verifiedAt: now.toISOString(),

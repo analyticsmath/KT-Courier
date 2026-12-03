@@ -35,6 +35,7 @@ describe("Integration Registry Truthfulness", () => {
     vi.stubEnv("PAYMENT_APP_ORIGIN", "http://localhost:3000");
     expect(getIntegrationRegistry().find((item) => item.id === "paystack")?.productionEligible).toBe(false);
     vi.stubEnv("PAYMENT_APP_ORIGIN", "https://ktcouriers.com");
+    vi.stubEnv("RAILWAY_GIT_COMMIT_SHA", "a".repeat(40));
     expect(getIntegrationRegistry().find((item) => item.id === "paystack")).toMatchObject({ readiness: "ACTIVATION_PENDING", productionEligible: false });
     const now = new Date();
     const releaseAuthorization = {
@@ -45,7 +46,13 @@ describe("Integration Registry Truthfulness", () => {
       issuanceId: "issuance_integration_registry_1",
       receiptId: "rcpt_integration_registry_1",
       runtimeConfigDigest: computeLiveCommerceConfigDigest(process.env),
-      deployments: null,
+      deployments: {
+        vercel: "dpl_reg_1",
+        railwayWeb: "dep_web_reg_1",
+        railwayOperations: "dep_ops_reg_1",
+        railwayQuery: "dep_query_reg_1",
+        railwayReleaseAuthority: "dep_ra_reg_1",
+      },
       authorizedAt: new Date(now.getTime() - 60_000).toISOString(),
       authorizationExpiresAt: new Date(now.getTime() + 3_600_000).toISOString(),
       verifiedAt: now.toISOString(),

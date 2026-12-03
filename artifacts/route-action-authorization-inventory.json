@@ -1,13 +1,13 @@
 {
   "summary": {
-    "totalRoutes": 811,
+    "totalRoutes": 814,
     "totalServerActions": 0,
     "publicRoutes": 100,
-    "authenticatedRoutes": 706,
-    "permissionGatedRoutes": 553,
+    "authenticatedRoutes": 709,
+    "permissionGatedRoutes": 556,
     "webhookSignatureRoutes": 5,
-    "rateLimitedRoutes": 253,
-    "generatedAt": "2026-12-03T09:35:17.196Z"
+    "rateLimitedRoutes": 256,
+    "generatedAt": "2026-12-03T16:23:04.837Z"
   },
   "serverActions": [],
   "routes": [
@@ -4549,6 +4549,47 @@
       "authorizationEvidence": "Static route inventory; service authority and runtime behavior require separate verification."
     },
     {
+      "routePath": "app/api/admin/production-readiness/closure-prefill/route.ts",
+      "httpMethods": [
+        "POST"
+      ],
+      "authorizationMechanism": "ADMIN_SESSION_PERMISSION",
+      "requiredRoles": [
+        "ADMIN",
+        "SUPER_ADMIN"
+      ],
+      "requiredPermissions": [
+        "system_readiness.manage"
+      ],
+      "rateLimitingApplied": true,
+      "idempotencyEnforced": false,
+      "bolaOwnershipValidated": true,
+      "originProtection": "DELEGATED_TO_GUARD_HELPER",
+      "remediationStatus": "COMPLIANT",
+      "authorizationEvidence": "Static route inventory; service authority and runtime behavior require separate verification."
+    },
+    {
+      "routePath": "app/api/admin/production-readiness/control/route.ts",
+      "httpMethods": [
+        "GET",
+        "POST"
+      ],
+      "authorizationMechanism": "ADMIN_SESSION_PERMISSION",
+      "requiredRoles": [
+        "ADMIN",
+        "SUPER_ADMIN"
+      ],
+      "requiredPermissions": [
+        "system_readiness.manage"
+      ],
+      "rateLimitingApplied": true,
+      "idempotencyEnforced": false,
+      "bolaOwnershipValidated": true,
+      "originProtection": "DELEGATED_TO_GUARD_HELPER",
+      "remediationStatus": "COMPLIANT",
+      "authorizationEvidence": "Static route inventory; service authority and runtime behavior require separate verification."
+    },
+    {
       "routePath": "app/api/admin/production-readiness/route.ts",
       "httpMethods": [
         "GET",
@@ -4562,6 +4603,27 @@
       ],
       "requiredPermissions": [
         "system_readiness.read",
+        "system_readiness.manage"
+      ],
+      "rateLimitingApplied": true,
+      "idempotencyEnforced": false,
+      "bolaOwnershipValidated": true,
+      "originProtection": "DELEGATED_TO_GUARD_HELPER",
+      "remediationStatus": "COMPLIANT",
+      "authorizationEvidence": "Static route inventory; service authority and runtime behavior require separate verification."
+    },
+    {
+      "routePath": "app/api/admin/production-readiness/scope/route.ts",
+      "httpMethods": [
+        "GET",
+        "POST"
+      ],
+      "authorizationMechanism": "ADMIN_SESSION_PERMISSION",
+      "requiredRoles": [
+        "ADMIN",
+        "SUPER_ADMIN"
+      ],
+      "requiredPermissions": [
         "system_readiness.manage"
       ],
       "rateLimitingApplied": true,
