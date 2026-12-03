@@ -6,6 +6,35 @@ import { fileURLToPath } from "node:url";
 
 const SAFE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9:._-]{0,199}$/;
 const SHA_HEX = /^[a-f0-9]{40}$/;
+const DIGEST_HEX = /^[a-f0-9]{64}$/;
+const DEFAULT_AUTHORIZATION_WINDOW_MS = 90 * 24 * 60 * 60_000;
+const MAX_AUTHORIZATION_WINDOW_MS = 365 * 24 * 60 * 60_000;
+
+function resolveClaimAuthorizationWindow(claimPayload, claimedAt) {
+  const claimedMs = Date.parse(claimedAt);
+  if (!Number.isFinite(claimedMs) || new Date(claimedMs).toISOString() !== claimedAt) {
+    throw Object.assign(new Error("Invalid claimedAt timestamp."), { status: 400, code: "ATTESTATION_INVALID" });
+  }
+  const authorizationExpiresAt = claimPayload?.authorizationExpiresAt
+    ? String(claimPayload.authorizationExpiresAt).trim()
+    : new Date(claimedMs + DEFAULT_AUTHORIZATION_WINDOW_MS).toISOString();
+  const authExpMs = Date.parse(authorizationExpiresAt);
+  if (
+    !Number.isFinite(authExpMs) ||
+    new Date(authExpMs).toISOString() !== authorizationExpiresAt ||
+    authExpMs <= claimedMs ||
+    authExpMs - claimedMs > MAX_AUTHORIZATION_WINDOW_MS
+  ) {
+    throw Object.assign(new Error("Invalid authorizationExpiresAt window."), { status: 400, code: "ATTESTATION_INVALID" });
+  }
+  const runtimeConfigDigest = claimPayload?.runtimeConfigDigest
+    ? String(claimPayload.runtimeConfigDigest).trim().toLowerCase()
+    : null;
+  if (runtimeConfigDigest && !DIGEST_HEX.test(runtimeConfigDigest)) {
+    throw Object.assign(new Error("Invalid runtimeConfigDigest."), { status: 400, code: "ATTESTATION_INVALID" });
+  }
+  return { authorizationExpiresAt, runtimeConfigDigest };
+}
 
 function assertSegment(value, label) {
   if (typeof value !== "string" || !SAFE_SEGMENT.test(value) || value.includes("..")) {
@@ -326,12 +355,15 @@ export function createDurableFileStore(dataDir, options = {}) {
       }
 
       const claimedAt = claimPayload.claimedAt ?? nowFn().toISOString();
+      const { authorizationExpiresAt, runtimeConfigDigest } = resolveClaimAuthorizationWindow(claimPayload, claimedAt);
       const receiptId = `rcpt_${sha256Short(`${claimPayload.issuanceId}:${claimedAt}:${claimPayload.commitSha}`)}`;
       const receipt = {
         claimed: true,
         issuanceId: claimPayload.issuanceId,
         receiptId,
         claimedAt,
+        authorizationExpiresAt,
+        runtimeConfigDigest,
         payload: claimPayload,
       };
 
@@ -348,11 +380,54 @@ export function createDurableFileStore(dataDir, options = {}) {
         issuanceId: receipt.issuanceId,
         receiptId: receipt.receiptId,
         claimedAt: receipt.claimedAt,
+        authorizationExpiresAt: receipt.authorizationExpiresAt,
+        runtimeConfigDigest: receipt.runtimeConfigDigest,
       };
     } finally {
       await lockHandle.close().catch(() => {});
       await unlink(lockPath).catch(() => {});
     }
+  }
+
+  async function findIssuanceClaims({ releaseSha, issuanceId } = {}) {
+    await init();
+    const files = await readdir(claimsDir).catch(() => []);
+    const out = [];
+    for (const file of files) {
+      if (!file.endsWith(".json")) continue;
+      const row = await readJsonOrNull(path.join(claimsDir, file));
+      if (!row?.payload) continue;
+      if (issuanceId && row.issuanceId !== issuanceId) continue;
+      if (!issuanceId && releaseSha && row.payload.commitSha !== releaseSha) continue;
+      out.push({
+        issuanceId: row.issuanceId,
+        receiptId: row.receiptId,
+        commitSha: row.payload.commitSha,
+        treeSha: row.payload.treeSha,
+        deployments: row.payload.deployments,
+        scopeDigest: row.payload.scopeDigest,
+        policyDigest: row.payload.policyDigest,
+        runtimeConfigDigest: row.runtimeConfigDigest ?? null,
+        claimedAt: row.claimedAt,
+        authorizationExpiresAt:
+          row.authorizationExpiresAt ??
+          new Date(Date.parse(row.claimedAt) + DEFAULT_AUTHORIZATION_WINDOW_MS).toISOString(),
+      });
+    }
+    return out;
+  }
+
+  async function getEvidenceEnvelopeByIssuanceId(issuanceId) {
+    assertSegment(issuanceId, "issuanceId");
+    const files = await readdir(envelopesDir).catch(() => []);
+    for (const file of files) {
+      if (!file.endsWith(".json")) continue;
+      const record = await readJsonOrNull(path.join(envelopesDir, file));
+      if (record?.issuanceId === issuanceId || record?.envelope?.payload?.issuanceId === issuanceId) {
+        return record;
+      }
+    }
+    return null;
   }
 
   return {
@@ -362,12 +437,14 @@ export function createDurableFileStore(dataDir, options = {}) {
     getReleaseContext,
     putReleaseContext,
     getEvidenceEnvelope,
+    getEvidenceEnvelopeByIssuanceId,
     putEvidenceEnvelope,
     getAuditReceipt,
     putAuditReceipt,
     getRevocationStatus,
     recordRevocation,
     claimSingleUseIssuance,
+    findIssuanceClaims,
   };
 }
 
@@ -693,6 +770,7 @@ export function createPostgresStore({ pool, schemaSql, now } = {}) {
     assertSegment(claimPayload?.issuanceId, "issuanceId");
     assertSha(claimPayload?.commitSha);
     const claimedAt = claimPayload.claimedAt ?? nowFn().toISOString();
+    const { authorizationExpiresAt, runtimeConfigDigest } = resolveClaimAuthorizationWindow(claimPayload, claimedAt);
     const receiptId = `rcpt_${sha256Short(`${claimPayload.issuanceId}:${claimedAt}:${claimPayload.commitSha}`)}`;
 
     return withClient(async (client) => {
@@ -714,11 +792,12 @@ export function createPostgresStore({ pool, schemaSql, now } = {}) {
              issuance_id, receipt_id, repository, environment, audience,
              commit_sha, tree_sha, evidence_reference_digest,
              ci_run_id, certification_run_id, ci_evidence_digest,
-             deployments_json, scope_digest, policy_digest, claimed_at
+             deployments_json, scope_digest, policy_digest, runtime_config_digest,
+             claimed_at, authorization_expires_at
            )
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14, $15::timestamptz)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14, $15, $16::timestamptz, $17::timestamptz)
            ON CONFLICT (issuance_id) DO NOTHING
-           RETURNING issuance_id, receipt_id, claimed_at`,
+           RETURNING issuance_id, receipt_id, claimed_at, authorization_expires_at, runtime_config_digest`,
           [
             claimPayload.issuanceId,
             receiptId,
@@ -734,7 +813,9 @@ export function createPostgresStore({ pool, schemaSql, now } = {}) {
             JSON.stringify(claimPayload.deployments),
             claimPayload.scopeDigest,
             claimPayload.policyDigest,
+            runtimeConfigDigest,
             claimedAt,
+            authorizationExpiresAt,
           ],
         );
 
@@ -752,12 +833,63 @@ export function createPostgresStore({ pool, schemaSql, now } = {}) {
           issuanceId: row.issuance_id,
           receiptId: row.receipt_id,
           claimedAt: new Date(row.claimed_at).toISOString(),
+          authorizationExpiresAt: new Date(row.authorization_expires_at ?? authorizationExpiresAt).toISOString(),
+          runtimeConfigDigest: row.runtime_config_digest ?? null,
         };
       } catch (error) {
         await client.query("ROLLBACK").catch(() => {});
         throw error;
       }
     });
+  }
+
+  async function findIssuanceClaims({ releaseSha, issuanceId } = {}) {
+    const query = issuanceId
+      ? `SELECT issuance_id, receipt_id, commit_sha, tree_sha, deployments_json, scope_digest, policy_digest, runtime_config_digest, claimed_at, authorization_expires_at
+         FROM ra_issuance_claims WHERE issuance_id = $1 ORDER BY claimed_at DESC`
+      : `SELECT issuance_id, receipt_id, commit_sha, tree_sha, deployments_json, scope_digest, policy_digest, runtime_config_digest, claimed_at, authorization_expires_at
+         FROM ra_issuance_claims WHERE commit_sha = $1 ORDER BY claimed_at DESC`;
+    const param = issuanceId ?? releaseSha;
+    if (!param) return [];
+    const res = await pool.query(query, [param]);
+    return res.rows.map((row) => {
+      const claimedIso = new Date(row.claimed_at).toISOString();
+      return {
+        issuanceId: row.issuance_id,
+        receiptId: row.receipt_id,
+        commitSha: row.commit_sha,
+        treeSha: row.tree_sha,
+        deployments: typeof row.deployments_json === "string" ? JSON.parse(row.deployments_json) : row.deployments_json,
+        scopeDigest: row.scope_digest,
+        policyDigest: row.policy_digest,
+        runtimeConfigDigest: row.runtime_config_digest ?? null,
+        claimedAt: claimedIso,
+        authorizationExpiresAt: row.authorization_expires_at
+          ? new Date(row.authorization_expires_at).toISOString()
+          : new Date(Date.parse(claimedIso) + DEFAULT_AUTHORIZATION_WINDOW_MS).toISOString(),
+      };
+    });
+  }
+
+  async function getEvidenceEnvelopeByIssuanceId(issuanceId) {
+    assertSegment(issuanceId, "issuanceId");
+    const res = await pool.query(
+      `SELECT release_sha, evidence_reference, issuance_id, payload_json, approvals_json, revoked
+       FROM ra_evidence_envelopes WHERE issuance_id = $1`,
+      [issuanceId],
+    );
+    const row = res.rows[0];
+    if (!row) return null;
+    return {
+      releaseSha: row.release_sha,
+      evidenceReference: row.evidence_reference,
+      issuanceId: row.issuance_id,
+      revoked: Boolean(row.revoked),
+      envelope: {
+        payload: typeof row.payload_json === "string" ? JSON.parse(row.payload_json) : row.payload_json,
+        approvals: typeof row.approvals_json === "string" ? JSON.parse(row.approvals_json) : row.approvals_json,
+      },
+    };
   }
 
   return {
@@ -767,12 +899,14 @@ export function createPostgresStore({ pool, schemaSql, now } = {}) {
     getReleaseContext,
     putReleaseContext,
     getEvidenceEnvelope,
+    getEvidenceEnvelopeByIssuanceId,
     putEvidenceEnvelope,
     getAuditReceipt,
     putAuditReceipt,
     getRevocationStatus,
     recordRevocation,
     claimSingleUseIssuance,
+    findIssuanceClaims,
   };
 }
 

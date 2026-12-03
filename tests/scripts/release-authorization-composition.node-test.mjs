@@ -45,6 +45,7 @@ function buildFixture(overrides = {}) {
     railwayWeb: "545fd6ec-13d6-4d33-9f31-073f1ea3440e",
     railwayOperations: "98beae70-56e2-426f-87e2-955c56fda0e5",
     railwayQuery: "266e4ccf-ac8e-4bff-8362-a925597debe0",
+    railwayReleaseAuthority: "d931ef12-ad8c-4188-aa79-a087ce91260d",
     ...overrides.deployments,
   };
 
@@ -90,6 +91,7 @@ function buildFixture(overrides = {}) {
       railwayWeb: deployments.railwayWeb,
       railwayOperations: deployments.railwayOperations,
       railwayQuery: deployments.railwayQuery,
+      railwayReleaseAuthority: deployments.railwayReleaseAuthority,
     },
     scope: [...scope.mandatoryChecks],
     excludedCapabilities: [...scope.excludedCapabilities],
@@ -160,6 +162,7 @@ function buildFixture(overrides = {}) {
       railwayWeb: { id: deployments.railwayWeb, sha: commitSha, status: "SUCCESS", serviceName: "web" },
       railwayOperations: { id: deployments.railwayOperations, sha: commitSha, status: "SUCCESS", serviceName: "operations" },
       railwayQuery: { id: deployments.railwayQuery, sha: commitSha, status: "SUCCESS", serviceName: "query-storefront-categories" },
+      railwayReleaseAuthority: { id: deployments.railwayReleaseAuthority, sha: commitSha, status: "SUCCESS", serviceName: "release-authority" },
     },
     health: { postgresOnline: true, redisOnline: true, healthy: true },
     scope,
@@ -183,6 +186,7 @@ function buildFixture(overrides = {}) {
         webDeploymentId: deployments.railwayWeb,
         operationsDeploymentId: deployments.railwayOperations,
         queryDeploymentId: deployments.railwayQuery,
+        releaseAuthorityDeploymentId: deployments.railwayReleaseAuthority,
       },
       observedAt: contextEvidence.database_audit.observedAt,
       expiresAt: contextEvidence.database_audit.expiresAt,
@@ -605,6 +609,24 @@ test("refuses wrong tree, CI/cert failure, deployment SHA mismatch, health failu
       build: () => {
         const f = buildFixture();
         f.verifiedContext.deployments.railwayQuery.sha = "3".repeat(40);
+        return f;
+      },
+      expectedReason: "DEPLOYMENT_PARITY_MISMATCH",
+    },
+    {
+      name: "Railway release-authority deployment SHA mismatch",
+      build: () => {
+        const f = buildFixture();
+        f.verifiedContext.deployments.railwayReleaseAuthority.sha = "3".repeat(40);
+        return f;
+      },
+      expectedReason: "DEPLOYMENT_PARITY_MISMATCH",
+    },
+    {
+      name: "Audit releaseAuthorityDeploymentId mismatch",
+      build: () => {
+        const f = buildFixture();
+        f.verifiedContext.auditReceipt.deployments.releaseAuthorityDeploymentId = "wrong-ra-id";
         return f;
       },
       expectedReason: "DEPLOYMENT_PARITY_MISMATCH",

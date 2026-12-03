@@ -31,6 +31,7 @@ export const REQUIRED_DEPLOYMENTS = Object.freeze([
   "railwayWeb",
   "railwayOperations",
   "railwayQuery",
+  "railwayReleaseAuthority",
 ]);
 
 export const SHA_PATTERN = /^[a-f0-9]{40}$/;

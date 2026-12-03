@@ -68,8 +68,13 @@ CREATE TABLE IF NOT EXISTS ra_issuance_claims (
   deployments_json JSONB NOT NULL,
   scope_digest TEXT NOT NULL,
   policy_digest TEXT NOT NULL,
+  runtime_config_digest TEXT,
   claimed_at TIMESTAMPTZ NOT NULL,
+  authorization_expires_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE ra_issuance_claims ADD COLUMN IF NOT EXISTS runtime_config_digest TEXT;
+ALTER TABLE ra_issuance_claims ADD COLUMN IF NOT EXISTS authorization_expires_at TIMESTAMPTZ;
 
 CREATE INDEX IF NOT EXISTS idx_ra_claims_commit_sha ON ra_issuance_claims (commit_sha);

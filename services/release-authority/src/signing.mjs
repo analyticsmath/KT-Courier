@@ -96,6 +96,7 @@ export function buildUnsignedPayloadV2({
       railwayWeb: verifiedContext.deployments.railwayWeb.id,
       railwayOperations: verifiedContext.deployments.railwayOperations.id,
       railwayQuery: verifiedContext.deployments.railwayQuery.id,
+      railwayReleaseAuthority: verifiedContext.deployments.railwayReleaseAuthority.id,
     },
     scope: [...verifiedContext.scope.mandatoryChecks],
     excludedCapabilities: [...(verifiedContext.scope.excludedCapabilities ?? EXPECTED_EXCLUDED_CAPABILITIES)],

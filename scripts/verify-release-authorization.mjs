@@ -156,6 +156,7 @@ function verifyIndependentContext(context, { sourceSha, treeSha, evidenceReferen
   const web = deployments?.railwayWeb;
   const ops = deployments?.railwayOperations;
   const query = deployments?.railwayQuery;
+  const releaseAuthority = deployments?.railwayReleaseAuthority;
   if (
     !vercel?.id ||
     vercel.sha !== sourceSha ||
@@ -172,12 +173,16 @@ function verifyIndependentContext(context, { sourceSha, treeSha, evidenceReferen
     !query?.id ||
     query.sha !== sourceSha ||
     query.status !== "SUCCESS" ||
-    (query.serviceName !== undefined && query.serviceName !== "query-storefront-categories")
+    (query.serviceName !== undefined && query.serviceName !== "query-storefront-categories") ||
+    !releaseAuthority?.id ||
+    releaseAuthority.sha !== sourceSha ||
+    releaseAuthority.status !== "SUCCESS" ||
+    (releaseAuthority.serviceName !== undefined && releaseAuthority.serviceName !== "release-authority")
   ) {
     return {
       ok: false,
       reason: "DEPLOYMENT_PARITY_MISMATCH",
-      detail: "Production Vercel and Railway (web, operations, query-storefront-categories) deployments must all match candidate SHA in ready state.",
+      detail: "Production Vercel and Railway (web, operations, query-storefront-categories, release-authority) deployments must all match candidate SHA in ready state.",
     };
   }
 
@@ -280,7 +285,8 @@ function verifyIndependentContext(context, { sourceSha, treeSha, evidenceReferen
       dep.vercelDeploymentId !== vercel.id ||
       dep.webDeploymentId !== web.id ||
       dep.operationsDeploymentId !== ops.id ||
-      dep.queryDeploymentId !== query.id
+      dep.queryDeploymentId !== query.id ||
+      dep.releaseAuthorityDeploymentId !== releaseAuthority.id
     ) {
       return {
         ok: false,
@@ -500,6 +506,7 @@ export async function authorizeProductionRelease({
         railwayWeb: verifiedContext.deployments.railwayWeb.id,
         railwayOperations: verifiedContext.deployments.railwayOperations.id,
         railwayQuery: verifiedContext.deployments.railwayQuery.id,
+        railwayReleaseAuthority: verifiedContext.deployments.railwayReleaseAuthority.id,
       },
       policies: verifiedContext.policies,
       evidence: Object.fromEntries(
@@ -526,6 +533,11 @@ export async function authorizeProductionRelease({
       });
     }
 
+    const runtimeConfigDigest =
+      typeof env?.RELEASE_RUNTIME_CONFIG_DIGEST === "string" && DIGEST_HEX.test(env.RELEASE_RUNTIME_CONFIG_DIGEST.trim().toLowerCase())
+        ? env.RELEASE_RUNTIME_CONFIG_DIGEST.trim().toLowerCase()
+        : null;
+
     const claimReceipt = await adapter.claimSingleUseIssuance({
       repository: REPO,
       environment: "production",
@@ -540,6 +552,8 @@ export async function authorizeProductionRelease({
       deployments: attestationContext.deployments,
       scopeDigest: sha256Hex(canonicalBytes(verifiedContext.scope)),
       policyDigest: sha256Hex(canonicalBytes(verifiedContext.policies)),
+      runtimeConfigDigest,
+      authorizationExpiresAt: envelope.payload.expiresAt,
       claimedAt: new Date(nowMs).toISOString(),
     });
 

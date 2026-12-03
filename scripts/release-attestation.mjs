@@ -12,7 +12,13 @@ const EVIDENCE = [
   "database_audit",
 ];
 const EXPECTED_EXCLUDED_CAPABILITIES = ["ADVERTISING", "PROMOTERS", "SUBSCRIPTIONS"];
-const REQUIRED_DEPLOYMENTS = ["vercel", "railwayWeb", "railwayOperations", "railwayQuery"];
+const REQUIRED_DEPLOYMENTS = [
+  "vercel",
+  "railwayWeb",
+  "railwayOperations",
+  "railwayQuery",
+  "railwayReleaseAuthority",
+];
 const SHA = /^[a-f0-9]{40}$/;
 const DIGEST = /^[a-f0-9]{64}$/;
 const ID = /^[A-Za-z0-9][A-Za-z0-9:._-]{0,199}$/;

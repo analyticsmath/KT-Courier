@@ -1,4 +1,5 @@
 import { verifyAuditReceipt } from "./audit-receipt.mjs";
+import { verifyClaimedReleaseAuthorization } from "./authorization.mjs";
 import { collectVerifiedReleaseContext, verifyCiRemote, verifyParityRemote } from "./collectors.mjs";
 import {
   extractBearerToken,
@@ -234,6 +235,12 @@ export function createReleaseAuthorityHandler({
       if (req.method === "POST" && url.pathname === "/v1/release-authority/ci/verify") {
         const body = await readJsonBody(req);
         const verified = await verifyCiRemote(body, { env, fetchImpl, now });
+        return sendJson(res, 200, verified);
+      }
+
+      if (req.method === "POST" && url.pathname === "/v1/release-authority/authorizations/verify") {
+        const body = await readJsonBody(req);
+        const verified = await verifyClaimedReleaseAuthorization({ store, input: body, now });
         return sendJson(res, 200, verified);
       }
 

@@ -362,6 +362,7 @@ function buildDomainInputs(nowMs, commitSha, receiptReference = `audit-${commitS
 
 async function exerciseFullServiceLifecycle(store, { name }) {
   const now = new Date("2026-11-24T12:00:00.000Z");
+  let currentNow = now;
   const commitSha = "07a5f71a482f32e93d6f211fe99961e024fc9551";
   const treeSha = "2222222222222222222222222222222222222222";
   const evidenceReference = "rel-auth-2026-11-24-live-01";
@@ -381,7 +382,7 @@ async function exerciseFullServiceLifecycle(store, { name }) {
     store,
     readToken,
     adminToken,
-    now: () => now,
+    now: () => currentNow,
     allowLoopbackForTest: true,
     fetchImpl: buildMockUpstreamFetch(commitSha, treeSha),
     env: {
@@ -507,6 +508,15 @@ async function exerciseFullServiceLifecycle(store, { name }) {
     assert.equal(putEnvRes.status, 201);
 
     // 4. authorizeProductionRelease executes end-to-end against live HTTP service using remote pinned trust SHA-256
+    const beforeClaimRes = await fetch(`${origin}/v1/release-authority/authorizations/verify`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${readToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ releaseSha: commitSha }),
+    });
+    assert.equal(beforeClaimRes.status, 409, `${name}: unclaimed release must refuse`);
+    assert.equal((await beforeClaimRes.json()).code, "RELEASE_AUTHORIZATION_NOT_FOUND");
+
+    const testConfigDigest = "c".repeat(64);
     const authResult = await authorizeProductionRelease({
       releaseSha: commitSha,
       workflowSha: commitSha,
@@ -521,11 +531,85 @@ async function exerciseFullServiceLifecycle(store, { name }) {
         RELEASE_AUTHORITY_ALLOWED_ORIGIN: origin,
         RELEASE_AUTHORITY_TOKEN: readToken,
         RELEASE_AUTHORITY_TRUST_SHA256: trustSha256,
+        RELEASE_RUNTIME_CONFIG_DIGEST: testConfigDigest,
       },
     });
     assert.equal(authResult.releaseAuthorized, true, `${name}: expected authorized`);
     assert.equal(authResult.status, "RELEASE_AUTHORIZED");
     assert.ok(authResult.receiptId.startsWith("rcpt_"));
+    assert.equal(authResult.deployments.railwayReleaseAuthority, "d931ef12-ad8c-4188-aa79-a087ce91260d");
+
+    // 4b. Verify live commercial activation authorization endpoint enforces SHA, deployments, config digest, expiry, replay, and revocation
+    const verifyValidRes = await fetch(`${origin}/v1/release-authority/authorizations/verify`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${readToken}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        releaseSha: commitSha,
+        runtimeConfigDigest: testConfigDigest,
+        expectedDeployments: authResult.deployments,
+      }),
+    });
+    assert.equal(verifyValidRes.status, 200, `${name}: expected verified authorization`);
+    const verifyValidBody = await verifyValidRes.json();
+    assert.equal(verifyValidBody.authorized, true);
+    assert.equal(verifyValidBody.status, "RELEASE_AUTHORIZED");
+    assert.equal(verifyValidBody.issuanceId, authResult.issuanceId);
+    assert.equal(verifyValidBody.receiptId, authResult.receiptId);
+    assert.equal(verifyValidBody.runtimeConfigDigest, testConfigDigest);
+    assert.ok(Date.parse(verifyValidBody.authorizationExpiresAt) > currentNow.getTime());
+
+    const wrongConfigRes = await fetch(`${origin}/v1/release-authority/authorizations/verify`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${readToken}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        releaseSha: commitSha,
+        runtimeConfigDigest: "d".repeat(64),
+      }),
+    });
+    assert.equal(wrongConfigRes.status, 409);
+    assert.equal((await wrongConfigRes.json()).code, "RELEASE_AUTHORIZATION_CONFIG_MISMATCH");
+
+    const wrongShaRes = await fetch(`${origin}/v1/release-authority/authorizations/verify`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${readToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ releaseSha: "f".repeat(40), issuanceId: authResult.issuanceId }),
+    });
+    assert.equal(wrongShaRes.status, 409);
+    assert.equal((await wrongShaRes.json()).code, "RELEASE_AUTHORIZATION_SHA_MISMATCH");
+
+    const wrongDeployRes = await fetch(`${origin}/v1/release-authority/authorizations/verify`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${readToken}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        releaseSha: commitSha,
+        runtimeConfigDigest: testConfigDigest,
+        expectedDeployments: { ...authResult.deployments, railwayReleaseAuthority: "different-ra-id" },
+      }),
+    });
+    assert.equal(wrongDeployRes.status, 409);
+    assert.equal((await wrongDeployRes.json()).code, "RELEASE_AUTHORIZATION_DEPLOYMENT_MISMATCH");
+
+    const wrongReceiptRes = await fetch(`${origin}/v1/release-authority/authorizations/verify`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${readToken}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        releaseSha: commitSha,
+        runtimeConfigDigest: testConfigDigest,
+        receiptId: "rcpt_forged_or_replayed_000",
+      }),
+    });
+    assert.equal(wrongReceiptRes.status, 409);
+    assert.equal((await wrongReceiptRes.json()).code, "RELEASE_AUTHORIZATION_REPLAYED");
+
+    currentNow = new Date(Date.parse(verifyValidBody.authorizationExpiresAt) + 1_000);
+    const expiredAuthRes = await fetch(`${origin}/v1/release-authority/authorizations/verify`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${readToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ releaseSha: commitSha, runtimeConfigDigest: testConfigDigest }),
+    });
+    assert.equal(expiredAuthRes.status, 409);
+    assert.equal((await expiredAuthRes.json()).code, "RELEASE_AUTHORIZATION_EXPIRED");
+    currentNow = now;
 
     // 5. Immediate replay of same issuanceId fails atomically with ISSUANCE_REPLAYED
     const replayResult = await authorizeProductionRelease({
@@ -572,6 +656,14 @@ async function exerciseFullServiceLifecycle(store, { name }) {
     });
     assert.equal(afterRevRes.releaseAuthorized, false);
     assert.equal(afterRevRes.reason, "EVIDENCE_REVOKED");
+
+    const verifyAfterRevRes = await fetch(`${origin}/v1/release-authority/authorizations/verify`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${readToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ releaseSha: commitSha }),
+    });
+    assert.equal(verifyAfterRevRes.status, 410);
+    assert.equal((await verifyAfterRevRes.json()).code, "RELEASE_AUTHORIZATION_REVOKED");
   } finally {
     await new Promise((resolve) => server.close(() => resolve()));
     rmSync(outDir, { recursive: true, force: true });
