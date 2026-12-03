@@ -13,9 +13,9 @@ import {
 import { assertMarketplaceCheckoutProductionReady } from "@/lib/marketplace-checkout/production-lock";
 import {
   resolveQaAcceptanceSessionContext,
-  resolveQaApprovalForCheckout,
   resolveQaVisibleStoreIdsForViewer,
 } from "@/lib/qa-acceptance/access";
+import { resolveMarketplaceOperationApproval } from "@/lib/marketplace-checkout/controlled-acceptance-bridge";
 import { resolveMarketplaceCheckoutProductionComposition } from "@/lib/marketplace-checkout/composition-root";
 import { createPrismaMarketplacePaymentPreparationRepository } from "@/lib/marketplace-checkout/prisma-marketplace-payment-preparation.repository";
 import {
@@ -757,7 +757,13 @@ export async function beginMarketplaceReservation(input: {
       };
     }),
   );
-  const effectiveApproval = input.testApproval ?? await resolveQaApprovalForCheckout(input.reference, input.owner);
+  const effectiveApproval = await resolveMarketplaceOperationApproval({
+    reference: input.reference,
+    owner: input.owner,
+    testApproval: input.testApproval,
+    consumeControlledSlot: true,
+    operationId: input.operationId,
+  });
   assertMarketplaceCheckoutProductionReady("RESERVATION", effectiveApproval);
   const reserved = await reserveMarketplaceCheckoutInventory(
     createPrismaMarketplaceReservationRepository(),
@@ -811,7 +817,13 @@ export async function prepareMarketplacePayment(input: {
   // Resume unresolved payments without creating another provider attempt if
   // their held quote has since expired.
   if (!await prisma.payment.findUnique({ where: { marketplaceCheckoutId: checkout.id } })) await assertAcceptedCheckoutEvidence(checkout.id);
-  const effectiveApproval = input.testApproval ?? await resolveQaApprovalForCheckout(input.reference, input.owner);
+  const effectiveApproval = await resolveMarketplaceOperationApproval({
+    reference: input.reference,
+    owner: input.owner,
+    testApproval: input.testApproval,
+    consumeControlledSlot: true,
+    operationId: input.operationId,
+  });
   const prepared = await prepareMarketplaceCheckoutPayment(
     createPrismaMarketplacePaymentPreparationRepository(),
     createPhase10And11MarketplacePaymentOrchestrator(),
@@ -860,7 +872,12 @@ export async function cancelMarketplaceCheckout(input: {
     );
   const repository = createPrismaMarketplaceReservationRepository();
   const reservation = await repository.findActiveReservation(checkout.id);
-  const effectiveApproval = input.testApproval ?? await resolveQaApprovalForCheckout(input.reference, input.owner);
+  const effectiveApproval = await resolveMarketplaceOperationApproval({
+    reference: input.reference,
+    owner: input.owner,
+    testApproval: input.testApproval,
+    consumeControlledSlot: false,
+  });
   assertMarketplaceCheckoutProductionReady("CANCELLATION", effectiveApproval);
   if (!reservation)
     return Object.freeze({ released: false, status: checkout.status });

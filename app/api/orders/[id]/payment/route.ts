@@ -1,8 +1,15 @@
 import { type NextRequest } from "next/server";
 import { getCurrentUser } from "@/lib/auth/current-user";
+import { prisma } from "@/lib/db/prisma";
 import { noStoreJson, paymentApiError, readBoundedPaymentJsonRequest, resolveExplicitStoreContextId } from "@/lib/payments/customer-api-policy";
 import { enforceSameOriginRequest } from "@/lib/security/request-origin";
 import { checkIpRateLimit, RATE_LIMITS } from "@/lib/security/rate-limit";
+import { evaluateLiveCommerceActivation } from "@/lib/runtime/commercial-release-authority.server";
+import {
+  evaluateControlledAcceptanceAccess,
+  toControlledAcceptanceCents,
+} from "@/lib/payments/controlled-acceptance.service";
+import { resolveQaAcceptanceSessionContext } from "@/lib/qa-acceptance/access";
 import { prepareOrderPayment } from "@/lib/services/payment-preparation.service";
 import { OrderPaymentParamsSchema, PaymentOperationSchema } from "@/lib/validation/payments";
 
@@ -28,6 +35,44 @@ export async function POST(
   if (!parsed.success) return noStoreJson({ error: "A valid operationId is required." }, 422);
   try {
     const storeContextId = resolveExplicitStoreContextId(request, parsed.data.storeContextId);
+    const [qaCtx, orderMeta] = await Promise.all([
+      resolveQaAcceptanceSessionContext(user.id).catch(() => null),
+      prisma.order.findUnique({
+        where: { id: parsedParams.data.orderId },
+        select: {
+          id: true,
+          isQaAcceptance: true,
+          storeId: true,
+          priceEstimate: true,
+          payments: { select: { id: true }, take: 1 },
+        },
+      }).catch(() => null),
+    ]);
+    const hasExistingPayment = Boolean(orderMeta?.payments?.length);
+    if (!qaCtx && !orderMeta?.isQaAcceptance && !hasExistingPayment) {
+      const activation = await evaluateLiveCommerceActivation(process.env);
+      const commerceBlocked =
+        !activation.localValidationBypassActive &&
+        ((activation.runtime === "production" && !activation.publicCheckoutExposed) ||
+          (activation.switchSource === "KT_COMMERCE_ENABLED" && !activation.globalRequested));
+      if (commerceBlocked) {
+        const controlled = await evaluateControlledAcceptanceAccess({
+          userId: user.id,
+          storeIds: orderMeta?.storeId ? [orderMeta.storeId] : undefined,
+          amountCents: orderMeta?.priceEstimate ? toControlledAcceptanceCents(orderMeta.priceEstimate) : undefined,
+          subject: orderMeta?.id ? { kind: "COURIER_ORDER", subjectId: orderMeta.id } : undefined,
+        }).catch(() => null);
+        if (!controlled?.eligible) {
+          return noStoreJson(
+            {
+              error: "Public parcel payment preparation is currently unavailable.",
+              code: controlled?.reason ?? activation.primaryBlockReason ?? "CHECKOUT_PUBLIC_DISABLED",
+            },
+            503,
+          );
+        }
+      }
+    }
     const payment = await prepareOrderPayment(
       { id: user.id, email: user.email },
       {

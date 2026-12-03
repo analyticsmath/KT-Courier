@@ -7,6 +7,7 @@ import { MarketplaceUnavailable } from "@/components/public-v2/marketplace";
 import { getCurrentUser } from "@/lib/auth/current-user";
 import { noIndexPublicMetadata } from "@/lib/public-site/site-metadata";
 import { evaluateMarketplaceCheckoutPublicGate } from "@/lib/marketplace-checkout/production-lock";
+import { resolvePublicCheckoutSurfaceContext } from "@/lib/runtime/commercial-release-authority.server";
 import { resolveQaAcceptanceSessionContext } from "@/lib/qa-acceptance/access";
 
 export const metadata: Metadata = {
@@ -17,14 +18,26 @@ export const metadata: Metadata = {
 
 export default async function MarketplaceCheckoutPage() {
   await connection();
-  const gate = evaluateMarketplaceCheckoutPublicGate();
   const user = await getCurrentUser().catch(() => null);
-  const qaCtx = user ? await resolveQaAcceptanceSessionContext(user.id).catch(() => null) : null;
-  if (!gate.enabled && !qaCtx) {
+  const [{ releaseAuthorization, controlledAccess }, qaCtx] = await Promise.all([
+    resolvePublicCheckoutSurfaceContext(user?.id),
+    user ? resolveQaAcceptanceSessionContext(user.id).catch(() => null) : Promise.resolve(null),
+  ]);
+  const gate = evaluateMarketplaceCheckoutPublicGate(process.env, { releaseAuthorization });
+  if (!gate.enabled && !qaCtx && !controlledAccess?.eligible) {
     return <MarketplaceUnavailable routeContext="checkout" />;
   }
   return (
     <>
+      {controlledAccess?.eligible ? (
+        <div
+          className="mx-auto mt-4 max-w-5xl rounded-xl border border-[var(--kt-public-border-default)] bg-[var(--kt-public-surface-secondary)] px-4 py-3 text-sm text-[var(--kt-public-text-primary)]"
+          role="status"
+        >
+          <strong>Controlled Production Acceptance Window</strong> — Bounded live Paystack acceptance active for this enrolled account (remaining orders: {controlledAccess.remainingOrders}).{" "}
+          Public commerce remains paused for non-enrolled users.
+        </div>
+      ) : null}
       {qaCtx ? (
         <div
           className="mx-auto mt-4 max-w-5xl rounded-xl border border-[var(--kt-public-border-default)] bg-[var(--kt-public-surface-secondary)] px-4 py-3 text-sm text-[var(--kt-public-text-primary)]"

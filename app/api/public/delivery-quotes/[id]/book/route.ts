@@ -17,7 +17,13 @@ import { assertStoreParcelPickupMatches } from "@/lib/client-platform/store-parc
 import { getStorePickupAddressForStore } from "@/lib/services/store-addresses.service";
 import { recoverCommittedParcelBooking } from "@/lib/client-platform/parcel-booking-recovery";
 import { assertQuoteStoreScope } from "@/lib/client-platform/parcel-quote-store-scope";
-import { evaluateCommerceActivation } from "@/lib/runtime/commerce-activation";
+import { evaluateLiveCommerceActivation } from "@/lib/runtime/commercial-release-authority.server";
+import {
+  ControlledAcceptanceError,
+  evaluateControlledAcceptanceAccess,
+  executeWithControlledAcceptanceCourierSlot,
+  toControlledAcceptanceCents,
+} from "@/lib/payments/controlled-acceptance.service";
 import { resolveQaAcceptanceSessionContext } from "@/lib/qa-acceptance/access";
 export async function POST(
   req: NextRequest,
@@ -50,18 +56,24 @@ export async function POST(
     const recovered = await recoverCommittedParcelBooking(replayInput);
     if (recovered) return json(recovered, 200);
     const qaCtx = await resolveQaAcceptanceSessionContext(user.id).catch(() => null);
-    const activation = evaluateCommerceActivation(process.env);
-    if (
+    const activation = await evaluateLiveCommerceActivation(process.env);
+    const commerceBlocked =
       !qaCtx &&
       !activation.localValidationBypassActive &&
       ((activation.runtime === "production" && !activation.publicCheckoutExposed) ||
-        (activation.switchSource === "KT_COMMERCE_ENABLED" && !activation.globalRequested))
-    ) {
-      throw new PlatformError(
-        activation.primaryBlockReason ?? "CHECKOUT_PUBLIC_DISABLED",
-        "Public parcel checkout is currently unavailable.",
-        503,
-      );
+        (activation.switchSource === "KT_COMMERCE_ENABLED" && !activation.globalRequested));
+    if (commerceBlocked) {
+      const preCheck = await evaluateControlledAcceptanceAccess({
+        userId: user.id,
+        storeIds: store ? [store.id] : undefined,
+      }).catch(() => null);
+      if (!preCheck?.eligible) {
+        throw new PlatformError(
+          activation.primaryBlockReason ?? "CHECKOUT_PUBLIC_DISABLED",
+          "Public parcel checkout is currently unavailable.",
+          503,
+        );
+      }
     }
     let quote;
     try {
@@ -125,24 +137,41 @@ export async function POST(
     // Strict order schema excludes sender helper fields rather than accepting extra client facts.
     let order;
     try {
-      order = await prisma.$transaction(async tx => {
-        const claimed = await tx.pricingQuote.updateMany({
-          where: { id, ownerId: quote.ownerId, storeId: quote.storeId, status: "ACTIVE", expiresAt: { gt: new Date() }, calculationVersion: "client-delivery-v1" },
-          data: { ownerId: user.id, ownerType: business ? "STORE" : "CUSTOMER", storeId: store?.id ?? null },
+      const bookOrder = () =>
+        prisma.$transaction(async tx => {
+          const claimed = await tx.pricingQuote.updateMany({
+            where: { id, ownerId: quote.ownerId, storeId: quote.storeId, status: "ACTIVE", expiresAt: { gt: new Date() }, calculationVersion: "client-delivery-v1" },
+            data: { ownerId: user.id, ownerType: business ? "STORE" : "CUSTOMER", storeId: store?.id ?? null },
+          });
+          if (claimed.count !== 1) throw new PlatformError("QUOTE_EXPIRED", "Request a new quote before booking.", 409);
+          // Ownership, consumption, contacts and the canonical order commit together.
+          // A refused payment policy must leave the anonymous quote usable by its owner.
+          return createOrder(
+            user,
+            input,
+            business,
+            tx,
+            explicitStoreId,
+            qaCtx ? { isQaAcceptance: true, qaAcceptanceRunId: qaCtx.activeRunId } : undefined,
+          );
         });
-        if (claimed.count !== 1) throw new PlatformError("QUOTE_EXPIRED", "Request a new quote before booking.", 409);
-        // Ownership, consumption, contacts and the canonical order commit together.
-        // A refused payment policy must leave the anonymous quote usable by its owner.
-        return createOrder(
-          user,
-          input,
-          business,
-          tx,
-          explicitStoreId,
-          qaCtx ? { isQaAcceptance: true, qaAcceptanceRunId: qaCtx.activeRunId } : undefined,
-        );
-      });
+      order = commerceBlocked
+        ? await executeWithControlledAcceptanceCourierSlot(
+            {
+              userId: user.id,
+              storeIds: store ? [store.id] : undefined,
+              amountCents: toControlledAcceptanceCents(quote.total),
+              slotKey: `quote:${id}`,
+              reference: id,
+              operationId: `quote-book:${id}`,
+            },
+            bookOrder,
+          )
+        : await bookOrder();
     } catch (cause) {
+      if (cause instanceof ControlledAcceptanceError) {
+        throw new PlatformError(cause.code, cause.message, cause.status);
+      }
       // Another concurrent POST can win the single-use quote race after our
       // initial read. Recover only the exact committed owner/order tuple.
       if (cause instanceof PlatformError && cause.code === "QUOTE_EXPIRED") {

@@ -1,7 +1,11 @@
 import { type NextRequest } from "next/server";
 import { getCurrentUser } from "@/lib/auth/current-user";
 import { noStoreJson, paymentApiError, readBoundedPaymentJsonRequest, resolveExplicitStoreContextId } from "@/lib/payments/customer-api-policy";
-import { createProductionPaymentProviderRegistry, PaymentProviderRegistry } from "@/lib/payments/providers/payment-provider-registry";
+import {
+  createAuthorizedProductionPaymentProviderRegistry,
+  PaymentProviderRegistry,
+} from "@/lib/payments/providers/payment-provider-registry";
+import { isControlledAcceptancePaymentAuthorized } from "@/lib/payments/controlled-acceptance.service";
 import { isPaystackEftChannelApproved } from "@/lib/payments/providers/paystack/paystack-config";
 import { buildQaSandboxProviderReadiness, createQaPaystackAdapter } from "@/lib/qa-acceptance/config";
 import { prisma } from "@/lib/db/prisma";
@@ -66,7 +70,13 @@ export async function POST(
         configuration: [...configuration],
       });
     } else {
-      registry = createProductionPaymentProviderRegistry();
+      const controlledAcceptanceApproved = await isControlledAcceptancePaymentAuthorized(
+        payment.id,
+        user.id,
+      ).catch(() => false);
+      registry = await createAuthorizedProductionPaymentProviderRegistry(
+        controlledAcceptanceApproved ? { controlledAcceptanceApproved: true } : undefined,
+      );
     }
     registry.getAdapter("PAYSTACK");
     const channel = parsed.data.channel ?? "CARD";

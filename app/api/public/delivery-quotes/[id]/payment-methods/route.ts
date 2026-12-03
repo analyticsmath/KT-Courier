@@ -15,7 +15,14 @@ import {
   evaluatePaystackEftReadiness,
   resolvePaystackConfiguration,
 } from "@/lib/payments/providers/paystack/paystack-config";
-import { evaluateCommerceActivation } from "@/lib/runtime/commerce-activation";
+import {
+  evaluateLiveCommerceActivation,
+  resolveVerifiedCommercialReleaseAuthorization,
+} from "@/lib/runtime/commercial-release-authority.server";
+import {
+  evaluateControlledAcceptanceAccess,
+  toControlledAcceptanceCents,
+} from "@/lib/payments/controlled-acceptance.service";
 import { resolveQaAcceptanceSessionContext } from "@/lib/qa-acceptance/access";
 import { buildQaSandboxProviderReadiness } from "@/lib/qa-acceptance/config";
 export async function GET(
@@ -115,12 +122,34 @@ export async function GET(
     // A payable quote does not prove an initialized payment gateway.
     // All checkout surfaces share the single canonical evaluateCommerceActivation() authority.
     const qaCtx = await resolveQaAcceptanceSessionContext(u.id).catch(() => null);
-    const activation = evaluateCommerceActivation(process.env, {
+    let activation = await evaluateLiveCommerceActivation(process.env, {
       parcelPolicyEligible: true,
       codPolicyEligible: cod.eligible,
     });
+    const controlledAccess =
+      !qaCtx && !activation.publicCheckoutExposed && !activation.localValidationBypassActive
+        ? await evaluateControlledAcceptanceAccess({
+            userId: u.id,
+            storeIds: q.storeId ? [q.storeId] : undefined,
+            amountCents: toControlledAcceptanceCents(q.total),
+          }).catch(() => null)
+        : null;
+    if (controlledAccess?.eligible) {
+      activation = await evaluateLiveCommerceActivation(process.env, {
+        parcelPolicyEligible: true,
+        codPolicyEligible: cod.eligible,
+        controlledAcceptanceApproved: true,
+      });
+    }
     const qaSandboxReady = Boolean(qaCtx && buildQaSandboxProviderReadiness()[0]?.checkoutReadiness.ready);
-    const paystackResolution = resolvePaystackConfiguration();
+    const releaseAuthorization =
+      !qaCtx && activation.globalRequested && activation.runtime === "production" && !controlledAccess?.eligible
+        ? await resolveVerifiedCommercialReleaseAuthorization().catch(() => null)
+        : null;
+    const paystackResolution = resolvePaystackConfiguration(process.env, {
+      releaseAuthorization,
+      controlledAcceptanceApproved: controlledAccess?.eligible ? true : undefined,
+    });
     const paystackReadiness = evaluatePaystackCheckoutReadiness(paystackResolution.state, {
       adapterPresent: Boolean(paystackResolution.runtime),
       requireAdapterPresent: true,
@@ -131,6 +160,7 @@ export async function GET(
     const eftConfigured = qaCtx ? false : (activation.eftChannelAllowed && eftReadiness.ready);
     if (
       !qaCtx &&
+      !controlledAccess?.eligible &&
       activation.runtime === "production" &&
       !activation.publicCheckoutExposed &&
       !activation.localValidationBypassActive

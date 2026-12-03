@@ -7,7 +7,7 @@ import { resolveMarketplaceCartLine, type CartOwner } from "@/lib/marketplace-ch
 import type { PromotionEvaluationAdapter, ReviewLine, RevalidatedLine, WelcomeEligibilityAdapter } from "@/lib/marketplace-checkout/checkout-review.service";
 import { createPrismaCustomerDeliveryEntitlementRepository, SubscriptionAwareMarketplaceDeliveryQuoteAdapter } from "@/lib/subscriptions/subscription-delivery-benefit.service";
 import { resolvePromotionProductionComposition } from "@/lib/promotions/promotion-composition-root";
-import { resolveQaApprovalForCheckout } from "@/lib/qa-acceptance/access";
+import { resolveMarketplaceOperationApproval } from "@/lib/marketplace-checkout/controlled-acceptance-bridge";
 import { Prisma } from "@prisma/client";
 import { createHash } from "node:crypto";
 import { reservePromotions } from "@/lib/promotions/checkout-promotions.service";
@@ -87,8 +87,12 @@ export async function executeMarketplaceCheckoutReview(input: Readonly<{
   reference: string; owner: CartOwner; operationId: string; requestHash: string; expectedVersion: number;
   welcomeEligibilityAdapter?: WelcomeEligibilityAdapter;
 }>) {
-  const qaApproval = await resolveQaApprovalForCheckout(input.reference, input.owner);
-  const composition = resolveAndAssertMarketplaceCheckoutOperation("CHECKOUT_REVIEW", qaApproval);
+  const effectiveApproval = await resolveMarketplaceOperationApproval({
+    reference: input.reference,
+    owner: input.owner,
+  });
+  const composition = resolveAndAssertMarketplaceCheckoutOperation("CHECKOUT_REVIEW", effectiveApproval);
+  const qaApproval = effectiveApproval?.qaAcceptanceApproved ? effectiveApproval : null;
   const quoteAdapter = input.owner.type === "CUSTOMER"
     ? new SubscriptionAwareMarketplaceDeliveryQuoteAdapter(composition.deliveryQuotes, createPrismaCustomerDeliveryEntitlementRepository(), input.owner.userId, input.operationId)
     : composition.deliveryQuotes;
@@ -115,16 +119,22 @@ export async function executeMarketplaceCheckoutAcknowledgement(input: Readonly<
   reference: string; owner: CartOwner; operationId: string; requestHash: string; expectedVersion: number;
   reviewVersion: number; commercialFingerprint: string; acknowledgedTotalReference: string; termsVersion: string; privacyVersion: string; refundPolicyReferences: readonly string[];
 }>) {
-  const qaApproval = await resolveQaApprovalForCheckout(input.reference, input.owner);
-  resolveAndAssertMarketplaceCheckoutOperation("ACKNOWLEDGEMENT", qaApproval);
+  const effectiveApproval = await resolveMarketplaceOperationApproval({
+    reference: input.reference,
+    owner: input.owner,
+  });
+  resolveAndAssertMarketplaceCheckoutOperation("ACKNOWLEDGEMENT", effectiveApproval);
   return acknowledgeMarketplaceCheckoutReviewPersisted(createPrismaMarketplaceAcknowledgementRepository(), input);
 }
 
 export async function executeMarketplaceDeliveryQuotes(input: Readonly<{
   reference: string; owner: CartOwner; expectedVersion: number; courierServiceKey?: string;
 }>) {
-  const qaApproval = await resolveQaApprovalForCheckout(input.reference, input.owner);
-  const composition = resolveAndAssertMarketplaceCheckoutOperation("DELIVERY_QUOTE", qaApproval);
+  const effectiveApproval = await resolveMarketplaceOperationApproval({
+    reference: input.reference,
+    owner: input.owner,
+  });
+  const composition = resolveAndAssertMarketplaceCheckoutOperation("DELIVERY_QUOTE", effectiveApproval);
   const repository = createPrismaMarketplaceReviewRepository();
   return repository.transaction(async () => {
     const checkout = await repository.lockCheckout(input.reference, input.owner);

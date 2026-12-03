@@ -10,7 +10,11 @@ import { toPaymentAttemptDto } from "@/lib/payments/payment-dto-mappers";
 import { assertPaymentAttemptTransition } from "@/lib/payments/payment-attempt-state-machine";
 import { assertPaymentTransition } from "@/lib/payments/payment-state-machine";
 import { sanitizeProviderSnapshot } from "@/lib/payments/provider-snapshot-policy";
-import { PaymentProviderRegistry, createProductionPaymentProviderRegistry } from "@/lib/payments/providers/payment-provider-registry";
+import {
+  PaymentProviderRegistry,
+  createAuthorizedProductionPaymentProviderRegistry,
+} from "@/lib/payments/providers/payment-provider-registry";
+import { isControlledAcceptancePaymentAuthorized } from "@/lib/payments/controlled-acceptance.service";
 import { isPaystackEftChannelApproved } from "@/lib/payments/providers/paystack/paystack-config";
 import type {
   PaymentChannel,
@@ -75,7 +79,13 @@ async function resolveRegistryForPayment(
       });
     }
   }
-  return createProductionPaymentProviderRegistry();
+  const payerId = expectedPayerUserId ?? paymentId;
+  const controlledAcceptanceApproved = paymentId
+    ? await isControlledAcceptancePaymentAuthorized(paymentId, payerId).catch(() => false)
+    : false;
+  return createAuthorizedProductionPaymentProviderRegistry(
+    controlledAcceptanceApproved ? { controlledAcceptanceApproved: true } : undefined,
+  );
 }
 
 type ReservedAttemptRecord = Parameters<typeof toPaymentAttemptDto>[0] & Readonly<{

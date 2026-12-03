@@ -1,5 +1,6 @@
 import { type NextRequest } from "next/server";
 import { getCurrentUser } from "@/lib/auth/current-user";
+import { prisma } from "@/lib/db/prisma";
 import { createOrder, listOrders } from "@/lib/services/orders.service";
 import { CreateOrderSchema } from "@/lib/validation/order";
 import { formatZodErrors } from "@/lib/validation/auth";
@@ -19,6 +20,13 @@ import { checkIpRateLimit, RATE_LIMITS } from "@/lib/security/rate-limit";
 import { enforceSameOriginRequest } from "@/lib/security/request-origin";
 import { PricingError } from "@/lib/pricing/errors";
 import { resolveQaAcceptanceSessionContext } from "@/lib/qa-acceptance/access";
+import { evaluateLiveCommerceActivation } from "@/lib/runtime/commercial-release-authority.server";
+import {
+  ControlledAcceptanceError,
+  evaluateControlledAcceptanceAccess,
+  executeWithControlledAcceptanceCourierSlot,
+  toControlledAcceptanceCents,
+} from "@/lib/payments/controlled-acceptance.service";
 
 const ALLOWED_ROLES = ["CUSTOMER", "STORE"] as const;
 
@@ -56,16 +64,73 @@ export async function POST(req: NextRequest) {
 
   try {
     const qaCtx = await resolveQaAcceptanceSessionContext(user.id).catch(() => null);
-    const order = await createOrder(
-      user,
-      parsed.data,
-      user.role === "STORE" || req.headers.get("X-KT-Workspace") === "STORE",
-      undefined,
-      undefined,
-      qaCtx ? { isQaAcceptance: true, qaAcceptanceRunId: qaCtx.activeRunId } : undefined,
-    );
+    const business = user.role === "STORE" || req.headers.get("X-KT-Workspace") === "STORE";
+    let useControlledSlot: { amountCents: number; storeIds?: string[]; slotKey: string; reference: string } | null = null;
+    if (!qaCtx) {
+      const activation = await evaluateLiveCommerceActivation(process.env);
+      const commerceBlocked =
+        !activation.localValidationBypassActive &&
+        ((activation.runtime === "production" && !activation.publicCheckoutExposed) ||
+          (activation.switchSource === "KT_COMMERCE_ENABLED" && !activation.globalRequested));
+      if (commerceBlocked) {
+        const preCheck = await evaluateControlledAcceptanceAccess({ userId: user.id }).catch(() => null);
+        if (!preCheck?.eligible) {
+          return Response.json(
+            {
+              error: "Public parcel checkout is currently unavailable.",
+              code: activation.primaryBlockReason ?? "CHECKOUT_PUBLIC_DISABLED",
+            },
+            { status: 503, headers: { "Cache-Control": "no-store" } },
+          );
+        }
+        const quote = await prisma.pricingQuote.findFirst({
+          where: { id: parsed.data.pricingQuoteId },
+          select: { id: true, total: true, storeId: true },
+        }).catch(() => null);
+        const amountCents = quote ? toControlledAcceptanceCents(quote.total) : 0;
+        if (!quote || amountCents <= 0) {
+          return Response.json(
+            { error: "Public parcel checkout is currently unavailable.", code: "CONTROLLED_ACCEPTANCE_QUOTE_REQUIRED" },
+            { status: 503, headers: { "Cache-Control": "no-store" } },
+          );
+        }
+        useControlledSlot = {
+          amountCents,
+          storeIds: quote.storeId ? [quote.storeId] : undefined,
+          slotKey: `quote:${quote.id}`,
+          reference: quote.id,
+        };
+      }
+    }
+    const runCreate = () =>
+      createOrder(
+        user,
+        parsed.data,
+        business,
+        undefined,
+        undefined,
+        qaCtx ? { isQaAcceptance: true, qaAcceptanceRunId: qaCtx.activeRunId } : undefined,
+      );
+    const order = useControlledSlot
+      ? await executeWithControlledAcceptanceCourierSlot(
+          {
+            userId: user.id,
+            storeIds: useControlledSlot.storeIds,
+            amountCents: useControlledSlot.amountCents,
+            slotKey: useControlledSlot.slotKey,
+            reference: useControlledSlot.reference,
+            operationId: `order-book:${useControlledSlot.slotKey}`,
+          },
+          runCreate,
+        )
+      : await runCreate();
     return created(order);
   } catch (err) {
+    if (err instanceof ControlledAcceptanceError) {
+      if (err.status === 403) return forbidden(err.message);
+      if (err.status === 422) return unprocessable(err.message, { code: err.code });
+      return Response.json({ error: err.message, code: err.code }, { status: err.status, headers: { "Cache-Control": "no-store" } });
+    }
     const msg = err instanceof Error ? err.message : "Unknown error";
     if (msg === "No store found for this account.") {
       return forbidden(
