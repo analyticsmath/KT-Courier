@@ -4,6 +4,7 @@ import path from "node:path";
 import process from "node:process";
 import { disposableProviderEnvironment } from "./e2e-runner-policy.mjs";
 import { resolveHostHeapMb } from "./e2e-host-memory.mjs";
+import { materializeStandaloneNextSymlinks } from "./e2e-standalone-symlink.mjs";
 
 const cwd = process.cwd();
 const startedAtMs = Date.now();
@@ -112,6 +113,7 @@ try {
   ensureSuccessful(run(npm, ["run", "build"], { env: cleanHostBuildEnvironment(), shell: process.platform === "win32", timeout: 1_200_000 }), "Host Next standalone build");
 
   const standalone = path.resolve(cwd, ".next", "standalone");
+  materializeStandaloneNextSymlinks(path.join(standalone, ".next"));
   const staticAssets = path.resolve(cwd, ".next", "static");
   const publicAssets = path.resolve(cwd, "public");
   const catalogMedia = path.resolve(cwd, "var", "catalog-media");

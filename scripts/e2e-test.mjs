@@ -145,7 +145,7 @@ function prepareHostStandaloneImage() {
   const contextDirectory = path.resolve(outputRoot, `e2e-host-runtime-context-${nonce}`);
   try {
     mkdirSync(contextDirectory, { recursive: false });
-    cpSync(path.join(standalone, ".next"), path.join(contextDirectory, "standalone-next"), { recursive: true, errorOnExist: true });
+    cpSync(path.join(standalone, ".next"), path.join(contextDirectory, "standalone-next"), { recursive: true, dereference: true, errorOnExist: true });
     cpSync(path.join(standalone, "server.js"), path.join(contextDirectory, "standalone-server.js"));
     cpSync(path.resolve(".next", "static"), path.join(contextDirectory, "static"), { recursive: true, errorOnExist: true });
     cpSync(path.resolve("public"), path.join(contextDirectory, "public"), { recursive: true, errorOnExist: true });
