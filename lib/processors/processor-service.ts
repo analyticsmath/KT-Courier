@@ -66,8 +66,12 @@ export const PROCESSOR_HANDLERS: Record<ImplementedProcessorName, ProcessorHandl
   },
   "process-promoter-qualifications": async ({ mode, batchSize }) => {
     if (mode === "APPLY") {
-      const { assertPromotersProductionReady } = await import("@/lib/promoters/production-readiness");
-      assertPromotersProductionReady();
+      const { enforceGovernedModuleOrFallback } = await import("@/lib/governance/module-activation");
+      const readiness = await import("@/lib/promoters/production-readiness");
+      await enforceGovernedModuleOrFallback(
+        () => readiness.resolvePromotersGovernedReady(),
+        () => readiness.assertPromotersProductionReady(),
+      );
     }
     const candidates = await prisma.promoterQualification.findMany({
       where: { status: "EVIDENCE_OBSERVED" },

@@ -501,8 +501,27 @@ export type AcceptanceVerificationOptions = Readonly<{
   now?: Date;
   env?: Record<string, string | undefined>;
   requireServerVerification?: boolean;
+  actorRole?: string;
   adapters?: AcceptanceVerificationAdapters;
 }>;
+
+const STRICT_FINANCIAL_DISBURSEMENT_ACCEPTANCE_KEYS = new Set<string>([
+  "settlement_acceptance",
+  "refund_acceptance",
+  "payout_acceptance",
+]);
+
+function requiresIndependentAcceptanceReview(
+  key: string,
+  priorAuthorId: string,
+  actorId: string,
+  options?: AcceptanceVerificationOptions,
+): boolean {
+  if (priorAuthorId !== actorId) return false;
+  if (STRICT_FINANCIAL_DISBURSEMENT_ACCEPTANCE_KEYS.has(key)) return true;
+  if (priorAuthorId === "system:server-verified") return false;
+  return options?.actorRole !== "SUPER_ADMIN";
+}
 
 type GithubJobRow = { name?: string; status?: string; conclusion?: string | null };
 
@@ -1148,7 +1167,7 @@ export async function reviewAcceptanceEvidence(
   if (data.action === "APPROVE" && preRawJson?.evidence?.key === "live_paid_order_acceptance") {
     throw new PlatformError("EVIDENCE_CONFLICT", "Legacy acceptance evidence must be replaced before review.", 409);
   }
-  if (data.action === "APPROVE" && (prePrior.authorId === actorId || prePrior.status !== "DRAFT")) {
+  if (data.action === "APPROVE" && (requiresIndependentAcceptanceReview(prePrior.evidence.key, prePrior.authorId, actorId, options) || prePrior.status !== "DRAFT")) {
     throw new PlatformError("INDEPENDENT_REVIEW_REQUIRED", "A different authorized administrator must review the draft and its linked evidence.", 403);
   }
 
@@ -1172,7 +1191,7 @@ export async function reviewAcceptanceEvidence(
     if (data.action === "APPROVE" && rawJson?.evidence?.key === "live_paid_order_acceptance") {
       throw new PlatformError("EVIDENCE_CONFLICT", "Legacy acceptance evidence must be replaced before review.", 409);
     }
-    if (data.action === "APPROVE" && (prior.authorId === actorId || prior.status !== "DRAFT")) {
+    if (data.action === "APPROVE" && (requiresIndependentAcceptanceReview(prior.evidence.key, prior.authorId, actorId, options) || prior.status !== "DRAFT")) {
       throw new PlatformError("INDEPENDENT_REVIEW_REQUIRED", "A different authorized administrator must review the draft and its linked evidence.", 403);
     }
     if (data.action === "APPROVE") {

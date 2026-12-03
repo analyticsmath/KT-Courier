@@ -278,4 +278,60 @@ describe("Central Read-Only Capability Matrix (F08 / CR-162 / CR-165)", () => {
 
     expect(matrix.every((row) => row.isolatedTestPassSha === null)).toBe(true);
   });
+
+  it("decouples healthy payment and store checkout capabilities from an unrelated loyalty or advertising retry backlog", () => {
+    const now = new Date("2026-11-15T10:00:00.000Z");
+    const degradedLoyaltyHeartbeat = {
+      observedAt: "2026-11-15T09:59:00.000Z",
+      healthy: false,
+      readinessBlockers: ["PROCESSOR_RETRY_BACKLOG_RECONCILE_CUSTOMER_PARCEL_LOYALTY"],
+      processors: productionProcessors.map((name) =>
+        name === "reconcile-customer-parcel-loyalty"
+          ? { name, status: "COMPLETED", itemsRetried: 2 }
+          : { name, status: "IDLE", itemsRetried: 0 },
+      ),
+    };
+    const validMatrixEnv = {
+      NODE_ENV: "production",
+      KT_DATABASE_CLASSIFICATION: "production",
+      KT_COMMERCE_ENABLED: "true",
+      PAYSTACK_MODE: "live",
+      PAYSTACK_SECRET_KEY: "sk_live_test_fixture_only",
+      RAILWAY_GIT_COMMIT_SHA: SHA,
+    };
+    const matrix = buildCapabilityMatrix({
+      now,
+      releaseSha: SHA,
+      capabilities: [
+        capability("database", "READY", "CONFIGURED", "DB ok", "ENGINEERING"),
+        capability("redis", "READY", "CONFIGURED", "Redis ok", "ENGINEERING"),
+        capability("courier_services", "READY", "ACTIVE_SERVICES", "Services ok", "OPERATIONS"),
+        capability("operational_coverage", "READY", "BOUNDARIES_CONFIGURED", "Coverage ok", "OPERATIONS"),
+        capability("parcel_profiles", "READY", "ACTIVE_PARCEL_PROFILES", "Profiles ok", "OPERATIONS"),
+        capability("approved_commission_plan", "READY", "ACTIVE_COMMISSION_PLAN", "Commission ok", "FINANCE"),
+        capability("marketplace_delivery_fee_matrix", "READY", "APPROVED_MARKETPLACE_COURIER_TARIFFS", "Tariffs ok", "OPERATIONS"),
+        capability("paystack_webhook_processing", "READY", "PROCESSOR_HEALTHY", "Webhook ok", "ENGINEERING"),
+        capability("payment_event_processor", "READY", "PROCESSOR_HEALTHY", "Event proc ok", "ENGINEERING"),
+        capability("payment_integration_acceptance", "READY", "CURRENT_APPROVED_EVIDENCE", "Accepted", "FINANCE"),
+      ],
+      paystack: paystackState({ configured: true, active: true, credentialVersionConfigured: true, environment: "production", errorCategory: "NONE", blockReason: null, productionValidationApproved: true }),
+      acceptanceRecords: [makeAcceptance("current_ci_certification"), makeAcceptance("payment_integration_acceptance")],
+      heartbeat: degradedLoyaltyHeartbeat,
+      storeOrderPolicyActive: true,
+      releaseAuthorization: makeAuthorizedSnapshot(validMatrixEnv, now),
+      env: validMatrixEnv,
+    });
+
+    expect(matrix.find((r) => r.key === "PAYSTACK_CARD")?.eligibleForLiveUse).toBe(true);
+    expect(matrix.find((r) => r.key === "STORE_CHECKOUT")).toMatchObject({
+      schedulerRegisteredAndHealthy: true,
+      eligibleForLiveUse: true,
+      lastBlockerCode: null,
+    });
+    expect(matrix.find((r) => r.key === "LOYALTY_AND_REFERRALS")?.schedulerRegisteredAndHealthy).toBe(false);
+    expect(matrix.find((r) => r.key === "PROCESSOR_LOOP")).toMatchObject({
+      schedulerRegisteredAndHealthy: false,
+      lastBlockerCode: "PROCESSOR_RETRY_BACKLOG_RECONCILE_CUSTOMER_PARCEL_LOYALTY",
+    });
+  });
 });

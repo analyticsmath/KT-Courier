@@ -1,7 +1,8 @@
 import { prisma } from "@/lib/db/prisma";
 import { Prisma, StoreStatus, ProductStatus, AdvertisingCampaignStatus, AdvertisingCampaignVersionStatus, AdvertisingPlacementStatus } from "@prisma/client";
 import { createHmac } from "node:crypto";
-import { assertAdvertisingProductionReady } from "./production-lock";
+import { enforceGovernedModuleOrFallback } from "@/lib/governance/module-activation";
+import { assertAdvertisingProductionReady, resolveAdvertisingGovernedReady } from "./production-lock";
 
 function getAdSecret(): string {
   if (process.env.AD_SECRET) return process.env.AD_SECRET;
@@ -68,7 +69,10 @@ export class AdvertisingServingService {
     // Determine if serving is production-locked
     let isProductionLocked = false;
     try {
-      assertAdvertisingProductionReady("SPONSORED_SERVING");
+      await enforceGovernedModuleOrFallback(
+        () => resolveAdvertisingGovernedReady(),
+        () => assertAdvertisingProductionReady("SPONSORED_SERVING"),
+      );
     } catch {
       isProductionLocked = true;
     }

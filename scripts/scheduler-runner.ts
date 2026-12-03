@@ -6,9 +6,9 @@ import { logApplicationEvent } from "@/lib/observability/logger";
 import { isActualProductionInstance, promotionsProductionReady } from "@/lib/promotions/production-lock";
 import { resolveReportingActivationState } from "@/lib/reporting/activation";
 import { resolveDeveloperApiActivationState } from "@/lib/developer-api/activation";
-import { subscriptionsProductionReady } from "@/lib/subscriptions/production-lock";
-import { promotersProductionReady } from "@/lib/promoters/production-readiness";
-import { advertisingProductionReady } from "@/lib/advertising/production-lock";
+import { resolveSubscriptionsGovernedReady } from "@/lib/subscriptions/production-lock";
+import { resolvePromotersGovernedReady } from "@/lib/promoters/production-readiness";
+import { resolveAdvertisingGovernedReady } from "@/lib/advertising/production-lock";
 
 const SCHEDULER_ID = `scheduler:${os.hostname()}:${process.pid}`;
 
@@ -36,9 +36,9 @@ const SCHEDULED_TASKS: ScheduledTask[] = [
   ...(process.env.KT_REPORT_EXPIRY_WORKER_ENABLED === "true" ? [{ name: "expire-report-artifacts" as const, intervalMs: 3_600_000, lastRunAt: 0 }] : []),
   ...(process.env.KT_REPORT_GENERATION_WORKER_ENABLED === "true" ? [{ name: "generate-report-jobs" as const, intervalMs: 60_000, lastRunAt: 0 }] : []),
   ...(process.env.KT_DEVELOPER_CREDENTIAL_EXPIRY_ENABLED === "true" ? [{ name: "expire-developer-api-credentials" as const, intervalMs: 3_600_000, lastRunAt: 0 }] : []),
-  ...(process.env.KT_SUBSCRIPTION_RENEWAL_WORKER_ENABLED !== "false" && subscriptionsProductionReady() ? [{ name: "process-subscription-renewals" as const, intervalMs: 300_000, lastRunAt: 0 }] : []),
-  ...(process.env.KT_PROMOTER_QUALIFICATION_WORKER_ENABLED !== "false" && promotersProductionReady() ? [{ name: "process-promoter-qualifications" as const, intervalMs: 300_000, lastRunAt: 0 }] : []),
-  ...(process.env.KT_ADVERTISING_CLICK_WORKER_ENABLED !== "false" && advertisingProductionReady() ? [{ name: "process-valid-click-charges" as const, intervalMs: 300_000, lastRunAt: 0 }] : []),
+  ...(process.env.KT_SUBSCRIPTION_RENEWAL_WORKER_ENABLED !== "false" ? [{ name: "process-subscription-renewals" as const, intervalMs: 300_000, lastRunAt: 0 }] : []),
+  ...(process.env.KT_PROMOTER_QUALIFICATION_WORKER_ENABLED !== "false" ? [{ name: "process-promoter-qualifications" as const, intervalMs: 300_000, lastRunAt: 0 }] : []),
+  ...(process.env.KT_ADVERTISING_CLICK_WORKER_ENABLED !== "false" ? [{ name: "process-valid-click-charges" as const, intervalMs: 300_000, lastRunAt: 0 }] : []),
   ...(process.env.KT_DEVELOPER_WEBHOOK_WORKER_ENABLED !== "false" ? [{ name: "deliver-developer-webhooks" as const, intervalMs: 60_000, lastRunAt: 0 }] : []),
   { name: "process-managed-marketing-lifecycle", intervalMs: 300_000, lastRunAt: 0 },
   { name: "process-privacy-requests", intervalMs: 300_000, lastRunAt: 0 },
@@ -127,6 +127,15 @@ async function runSchedulerLoop() {
         if (task.name === "expire-developer-api-credentials" || task.name === "deliver-developer-webhooks") {
           const state = await resolveDeveloperApiActivationState({ db: prisma }).catch(() => null);
           if (!state?.active) { task.lastRunAt = now; continue; }
+        }
+        if (task.name === "process-subscription-renewals" && !(await resolveSubscriptionsGovernedReady({ db: prisma }).catch(() => false))) {
+          task.lastRunAt = now; continue;
+        }
+        if (task.name === "process-promoter-qualifications" && !(await resolvePromotersGovernedReady({ db: prisma }).catch(() => false))) {
+          task.lastRunAt = now; continue;
+        }
+        if (task.name === "process-valid-click-charges" && !(await resolveAdvertisingGovernedReady({ db: prisma }).catch(() => false))) {
+          task.lastRunAt = now; continue;
         }
         task.lastRunAt = now;
         runningTaskCount += 1;

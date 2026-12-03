@@ -37,8 +37,12 @@ export function generateRoleKeypair({ role, principal, keyId }) {
 }
 
 export function buildTrustBundle(entries) {
-  if (!Array.isArray(entries) || entries.length < VALID_ROLES.length) {
-    throw new Error("At least four role-separated public key entries are required.");
+  if (!Array.isArray(entries) || entries.length === 0) {
+    throw new Error("At least one owner key or four role-separated public key entries are required.");
+  }
+  const hasOwnerEntry = entries.some((entry) => entry?.role === "owner");
+  if (!hasOwnerEntry && entries.length < 4) {
+    throw new Error("An owner-authorized key or at least four role-separated public key entries are required.");
   }
   const trust = {};
   for (const entry of entries) {

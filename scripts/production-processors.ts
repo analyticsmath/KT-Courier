@@ -24,9 +24,9 @@ import {
 import { isActualProductionInstance, promotionsProductionReady } from "../lib/promotions/production-lock";
 import { resolveReportingActivationState } from "../lib/reporting/activation";
 import { resolveDeveloperApiActivationState } from "../lib/developer-api/activation";
-import { subscriptionsProductionReady } from "../lib/subscriptions/production-lock";
-import { promotersProductionReady } from "../lib/promoters/production-readiness";
-import { advertisingProductionReady } from "../lib/advertising/production-lock";
+import { resolveSubscriptionsGovernedReady } from "../lib/subscriptions/production-lock";
+import { resolvePromotersGovernedReady } from "../lib/promoters/production-readiness";
+import { resolveAdvertisingGovernedReady } from "../lib/advertising/production-lock";
 import { PROCESSOR_REGISTRY, type ProcessorName } from "../lib/processors/processor-registry";
 import { checkMarketplaceStoreOrderInitializationReadiness } from "../lib/processors/marketplace-store-order-readiness";
 import type { ProductionProcessor } from "../lib/processors/production-loop";
@@ -113,13 +113,13 @@ async function main() {
       return evaluateCommercialGateState({ enabled: process.env.KT_DEVELOPER_CREDENTIAL_EXPIRY_ENABLED === "true", approved: developerApiApproved, blockerCode: "DEVELOPER_API_PRODUCTION_LOCKED" });
     }
     if (name === "process-subscription-renewals") {
-      return evaluateCommercialGateState({ enabled: process.env.KT_SUBSCRIPTION_RENEWAL_WORKER_ENABLED !== "false", approved: subscriptionsProductionReady(), blockerCode: "SUBSCRIPTIONS_PRODUCTION_LOCKED" });
+      return evaluateCommercialGateState({ enabled: process.env.KT_SUBSCRIPTION_RENEWAL_WORKER_ENABLED !== "false", approved: await resolveSubscriptionsGovernedReady({ db: prisma }), blockerCode: "SUBSCRIPTIONS_PRODUCTION_LOCKED" });
     }
     if (name === "process-promoter-qualifications") {
-      return evaluateCommercialGateState({ enabled: process.env.KT_PROMOTER_QUALIFICATION_WORKER_ENABLED !== "false", approved: promotersProductionReady(), blockerCode: "PROMOTERS_PRODUCTION_LOCKED" });
+      return evaluateCommercialGateState({ enabled: process.env.KT_PROMOTER_QUALIFICATION_WORKER_ENABLED !== "false", approved: await resolvePromotersGovernedReady({ db: prisma }), blockerCode: "PROMOTERS_PRODUCTION_LOCKED" });
     }
     if (name === "process-valid-click-charges") {
-      return evaluateCommercialGateState({ enabled: process.env.KT_ADVERTISING_CLICK_WORKER_ENABLED !== "false", approved: advertisingProductionReady(), blockerCode: "ADVERTISING_PRODUCTION_LOCKED" });
+      return evaluateCommercialGateState({ enabled: process.env.KT_ADVERTISING_CLICK_WORKER_ENABLED !== "false", approved: await resolveAdvertisingGovernedReady({ db: prisma }), blockerCode: "ADVERTISING_PRODUCTION_LOCKED" });
     }
     if (name === "deliver-developer-webhooks") {
       return evaluateCommercialGateState({ enabled: process.env.KT_DEVELOPER_WEBHOOK_WORKER_ENABLED !== "false", approved: developerApiApproved, blockerCode: "DEVELOPER_API_PRODUCTION_LOCKED" });
@@ -289,7 +289,7 @@ async function main() {
     if (name === "process-subscription-renewals") {
       return hasEnabledCommercialProcessorWork({
         enabled: process.env.KT_SUBSCRIPTION_RENEWAL_WORKER_ENABLED !== "false",
-        approved: subscriptionsProductionReady(),
+        approved: await resolveSubscriptionsGovernedReady({ db: prisma }),
         hasPending: async () => !!await prisma.subscriptionBillingCycle.findFirst({
           where: { status: "SCHEDULED", billingDate: { lte: new Date() }, contract: { status: { in: ["ACTIVE", "GRACE", "PAST_DUE"] } } },
           select: { id: true },
@@ -299,7 +299,7 @@ async function main() {
     if (name === "process-promoter-qualifications") {
       return hasEnabledCommercialProcessorWork({
         enabled: process.env.KT_PROMOTER_QUALIFICATION_WORKER_ENABLED !== "false",
-        approved: promotersProductionReady(),
+        approved: await resolvePromotersGovernedReady({ db: prisma }),
         hasPending: async () => !!await prisma.promoterQualification.findFirst({
           where: { status: "EVIDENCE_OBSERVED" },
           select: { id: true },
@@ -309,7 +309,7 @@ async function main() {
     if (name === "process-valid-click-charges") {
       return hasEnabledCommercialProcessorWork({
         enabled: process.env.KT_ADVERTISING_CLICK_WORKER_ENABLED !== "false",
-        approved: advertisingProductionReady(),
+        approved: await resolveAdvertisingGovernedReady({ db: prisma }),
         hasPending: async () => {
           const { runAdvertisingClickBatch } = await import("../lib/advertising/click-charge-batch");
           return (await runAdvertisingClickBatch({ limit: 1, apply: false })).examined > 0;

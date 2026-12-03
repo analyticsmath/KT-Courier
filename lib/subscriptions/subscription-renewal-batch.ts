@@ -1,12 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/db/prisma";
-import { assertSubscriptionsProductionReady } from "./production-lock";
+import { enforceGovernedModuleOrFallback } from "@/lib/governance/module-activation";
+import { assertSubscriptionsProductionReady, resolveSubscriptionsGovernedReady } from "./production-lock";
 import { withSerializableRetry } from "@/lib/db/serializable-retry";
 import { createPrismaSubscriptionRenewalLifecycleRepository, prepareSubscriptionRenewalPayment } from "./subscription-renewal-lifecycle.service";
 
 /** Prepares due provider-managed renewals; it never sends a provider charge. */
 export async function runSubscriptionRenewalBatch({ limit = 50, now = new Date() }: { limit?: number; now?: Date } = {}) {
-  assertSubscriptionsProductionReady("RECURRING_CHARGE");
+  await enforceGovernedModuleOrFallback(
+    () => resolveSubscriptionsGovernedReady(),
+    () => assertSubscriptionsProductionReady("RECURRING_CHARGE"),
+  );
   if (!Number.isInteger(limit) || limit < 1 || limit > 200 || !Number.isFinite(now.getTime())) throw new Error("Invalid subscription renewal batch parameters.");
   const rows = await prisma.subscriptionBillingCycle.findMany({ where: { status: "SCHEDULED", billingDate: { lte: now }, contract: { status: { in: ["ACTIVE", "GRACE", "PAST_DUE"] } } }, select: { id: true, publicReference: true, contractId: true }, orderBy: [{ billingDate: "asc" }, { id: "asc" }], take: limit });
   const repository = createPrismaSubscriptionRenewalLifecycleRepository();

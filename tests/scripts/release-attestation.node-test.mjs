@@ -126,3 +126,51 @@ test("rejects repeated reviewers, maker approvals and malformed source values", 
     assert.throws(() => verifyReleaseAttestation(f.envelope, f.trust, f.context));
   }
 });
+
+test("verifies single genuine owner-authorized signature while rejecting revoked or tampered owner keys", () => {
+  const f = fixture();
+  const ownerKeys = generateKeyPairSync("ed25519");
+  const trust = {
+    "key-owner": {
+      publicKey: ownerKeys.publicKey,
+      principal: "owner-principal",
+      roles: ["owner"],
+      revoked: false,
+    },
+  };
+  const payload = { ...f.envelope.payload, maker: "owner-principal" };
+  const claim = { role: "owner", principal: "owner-principal", keyId: "key-owner" };
+  const ownerApproval = {
+    ...claim,
+    signature: sign(null, canonicalBytes({ payload, claim }), ownerKeys.privateKey).toString("base64"),
+  };
+  const verified = verifyReleaseAttestation({ payload, approvals: [ownerApproval] }, trust, f.context);
+  assert.deepEqual(verified, {
+    status: "ATTESTATION_VERIFIED",
+    issuanceId: payload.issuanceId,
+    releaseAuthorized: false,
+  });
+
+  // Revoked owner key or wrong role or tampered payload must fail.
+  assert.throws(() =>
+    verifyReleaseAttestation(
+      { payload, approvals: [ownerApproval] },
+      { "key-owner": { ...trust["key-owner"], revoked: true } },
+      f.context,
+    ),
+  );
+  assert.throws(() =>
+    verifyReleaseAttestation(
+      { payload: { ...payload, commitSha: "d".repeat(40) }, approvals: [ownerApproval] },
+      trust,
+      f.context,
+    ),
+  );
+  assert.throws(() =>
+    verifyReleaseAttestation(
+      { payload, approvals: [ownerApproval] },
+      { "key-owner": { ...trust["key-owner"], roles: ["operator"] } },
+      f.context,
+    ),
+  );
+});

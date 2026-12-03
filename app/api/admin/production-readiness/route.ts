@@ -59,5 +59,5 @@ export async function PATCH(request: NextRequest) {
     }
   }
   const parsed = AcceptanceReviewSchema.safeParse(body.body); if (!parsed.success) return json({ error: "Invalid evidence review." }, 422);
-  try { return json(await reviewAcceptanceEvidence(auth.user.id, parsed.data, buildProductionVerificationOptions())); } catch (error) { return failure(error); }
+  try { return json(await reviewAcceptanceEvidence(auth.user.id, parsed.data, { ...buildProductionVerificationOptions(), actorRole: auth.user.role })); } catch (error) { return failure(error); }
 }

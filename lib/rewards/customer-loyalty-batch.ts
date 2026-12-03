@@ -82,6 +82,7 @@ export async function runCustomerParcelLoyaltyBatch(input: {
   let skipped = 0;
   let failed = 0;
   let reversed = 0;
+  const failureCounts = new Map<string, number>();
   for (const candidate of candidates) {
     try {
       const result = await reconcileCompletedParcelLoyalty(candidate.customerUserId, candidate.paymentId);
@@ -90,10 +91,19 @@ export async function runCustomerParcelLoyaltyBatch(input: {
         reversed++;
         completed++;
       } else skipped++;
-    } catch {
-      failed++; // Quarantine result from user-visible details; operator review.
+    } catch (error) {
+      failed++; // Quarantine raw error details from user-visible surfaces; log non-PII diagnostics for operator triage.
+      const code = classifyLoyaltyReconciliationFailure(error);
+      failureCounts.set(code, (failureCounts.get(code) ?? 0) + 1);
+      console.error("[reconcile-customer-parcel-loyalty] candidate requires investigation", {
+        paymentId: candidate.paymentId,
+        code,
+      });
     }
   }
+  const codeSummary = failureCounts.size > 0
+    ? ` Failure codes: ${[...failureCounts.entries()].map(([code, count]) => `${code}=${count}`).join(", ")}.`
+    : "";
   return {
     itemsExamined: candidates.length,
     itemsClaimed: candidates.length,
@@ -101,6 +111,18 @@ export async function runCustomerParcelLoyaltyBatch(input: {
     itemsSkipped: skipped,
     itemsRetried: failed,
     itemsReconciled: reversed,
-    safeSummary: `Parcel loyalty: ${completed} adjusted (${reversed} reversed), ${skipped} unchanged, ${failed} require investigation. No wallet funds transferred.`,
+    safeSummary: `Parcel loyalty: ${completed} adjusted (${reversed} reversed), ${skipped} unchanged, ${failed} require investigation.${codeSummary} No wallet funds transferred.`,
   };
+}
+
+function classifyLoyaltyReconciliationFailure(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  if (/parcel tax snapshot is missing/i.test(message)) return "MISSING_PARCEL_TAX_SNAPSHOT";
+  if (/marketplace.*tax/i.test(message)) return "MISSING_MARKETPLACE_TAX_SNAPSHOT";
+  if (/canonical|webhook|ledger|verification evidence|external funding/i.test(message)) return "UNVERIFIED_EXTERNAL_PAYMENT_EVIDENCE";
+  if (/setting|policy|whole number|decimal notation|exceeds its approved range/i.test(message)) return "INVALID_LOYALTY_POLICY_CONFIGURATION";
+  if (/active customer|ownership|mismatch/i.test(message)) return "CUSTOMER_OR_PAYMENT_MISMATCH";
+  if (/coherent|balance|exceed verified|outside the supported/i.test(message)) return "LOYALTY_LEDGER_INVARIANT";
+  if (/P2034|deadlock|serialization|timeout|connection/i.test(message)) return "TRANSIENT_DATABASE_RETRY";
+  return "UNCLASSIFIED_RECONCILIATION_ERROR";
 }

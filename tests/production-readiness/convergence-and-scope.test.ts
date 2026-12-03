@@ -257,4 +257,53 @@ describe("P3-FIX-04 & §8 Convergence DTO, Storefront Eligibility Diagnostics, a
     // Keep unused NextRequest import clean via compile-time check
     expect(typeof NextRequest).toBe("function");
   });
+
+  it("enforces governed optional-module activation at runtime while preserving fail-closed static fallback", async () => {
+    const { enforceGovernedModuleOrFallback } = await import("@/lib/governance/module-activation");
+    const { resolvePromotersGovernedReady, resolveSubscriptionsGovernedReady, resolveAdvertisingGovernedReady } =
+      await import("@/lib/governance/commercial-scope").then(async () => ({
+        resolvePromotersGovernedReady: (await import("@/lib/promoters/production-readiness")).resolvePromotersGovernedReady,
+        resolveSubscriptionsGovernedReady: (await import("@/lib/subscriptions/production-lock")).resolveSubscriptionsGovernedReady,
+        resolveAdvertisingGovernedReady: (await import("@/lib/advertising/production-lock")).resolveAdvertisingGovernedReady,
+      }));
+
+    await expect(enforceGovernedModuleOrFallback(async () => true, () => { throw new Error("locked"); })).resolves.toBeUndefined();
+    await expect(enforceGovernedModuleOrFallback(async () => false, () => { throw new Error("locked"); })).rejects.toThrow("locked");
+
+    const now = new Date("2026-12-03T12:00:00.000Z");
+    const approvedRecord = {
+      status: "APPROVED",
+      requestedByUserId: "req-1",
+      requestedAt: "2026-12-03T10:00:00.000Z",
+      reason: "Enable full commercial module activation",
+      approvedByUserId: "rev-2",
+      approvedAt: "2026-12-03T11:00:00.000Z",
+      approvalNote: "Verified ready",
+      revokedByUserId: null,
+      revokedAt: null,
+      version: 2,
+    };
+    const approvedDb = {
+      systemSetting: {
+        findUnique: async () => ({ value: approvedRecord, updatedAt: now }),
+      },
+    };
+    expect(await resolvePromotersGovernedReady({ db: approvedDb, now })).toBe(true);
+    expect(await resolveAdvertisingGovernedReady({ db: approvedDb, now })).toBe(true);
+    expect(
+      await resolveSubscriptionsGovernedReady({
+        db: approvedDb,
+        env: {
+          NODE_ENV: "test",
+          KT_DATABASE_CLASSIFICATION: "test",
+          PAYSTACK_MODE: "test",
+          PAYSTACK_SECRET_KEY: "sk_test_fixture_only",
+          PAYMENT_APP_ORIGIN: "https://example.test",
+        },
+        now,
+      }),
+    ).toBe(true);
+    // Paystack missing/disabled blocks subscription active readiness even when approved
+    expect(await resolveSubscriptionsGovernedReady({ db: approvedDb, env: { NODE_ENV: "production" }, now })).toBe(false);
+  });
 });

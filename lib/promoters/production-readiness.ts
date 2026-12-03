@@ -26,3 +26,10 @@ export async function resolvePromotersGovernedReady(
   const state = await readOptionalModuleActivation("PROMOTERS", options as never);
   return state.active;
 }
+
+export async function assertPromotersGovernedReady(
+  options: Readonly<{ db?: unknown; env?: NodeJS.ProcessEnv | Record<string, string | undefined>; now?: Date }> = {},
+): Promise<void> {
+  if (await resolvePromotersGovernedReady(options)) return;
+  throw new PromoterError("PROMOTER_PRODUCTION_LOCKED", `Promoter operations are inactive pending ${PROMOTERS_PRODUCTION_BLOCK_REASON}.`);
+}

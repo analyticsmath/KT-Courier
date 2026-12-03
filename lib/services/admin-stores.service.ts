@@ -1,7 +1,8 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { rebuildStorefrontStoreDocument } from "@/lib/services/storefront-store.service";
-import { assertAdvertisingProductionReady } from "@/lib/advertising/production-lock";
+import { enforceGovernedModuleOrFallback } from "@/lib/governance/module-activation";
+import { assertAdvertisingProductionReady, resolveAdvertisingGovernedReady } from "@/lib/advertising/production-lock";
 import {
   toAdminStoreListItem,
   type AdminStoreListItem,
@@ -339,7 +340,10 @@ export async function setStoreStatus(
 export async function setStoreFeatured(id: string, featured: boolean) {
   if (featured) {
     // The legacy admin flag cannot bypass paid campaign validation.
-    assertAdvertisingProductionReady("SPONSORED_SERVING");
+    await enforceGovernedModuleOrFallback(
+      () => resolveAdvertisingGovernedReady(),
+      () => assertAdvertisingProductionReady("SPONSORED_SERVING"),
+    );
     const now = new Date();
     const eligible = await prisma.advertisingCampaignVersion.findFirst({
       where: {

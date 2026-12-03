@@ -1,7 +1,9 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 
-const VALID_ROLES = new Set(["operator", "finance", "database", "security"]);
+const OWNER_ROLE = "owner";
+const LEGACY_QUORUM_ROLES = ["operator", "finance", "database", "security"];
+const VALID_ROLES = new Set([OWNER_ROLE, ...LEGACY_QUORUM_ROLES]);
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9:._-]{0,199}$/;
 
 export function parseHostLiteral(hostname) {
@@ -84,8 +86,8 @@ export function validateTrustBundle(raw) {
     return { ok: false, detail: "Trust bundle must be a non-array JSON object keyed by keyId." };
   }
   const entries = Object.entries(raw);
-  if (entries.length < 4) {
-    return { ok: false, detail: "Trust bundle must define at least four role-separated keys." };
+  if (entries.length === 0) {
+    return { ok: false, detail: "Trust bundle must define an owner key or four role-separated keys." };
   }
   const normalized = {};
   for (const [keyId, entry] of entries) {
@@ -107,6 +109,10 @@ export function validateTrustBundle(raw) {
       publicKey: entry.publicKey,
       revoked: entry.revoked === true,
     };
+  }
+  const hasOwnerEntry = Object.values(normalized).some((entry) => entry.roles.includes(OWNER_ROLE));
+  if (!hasOwnerEntry && entries.length < 4) {
+    return { ok: false, detail: "Trust bundle must define at least one owner key or four role-separated keys." };
   }
   return { ok: true, trust: normalized };
 }

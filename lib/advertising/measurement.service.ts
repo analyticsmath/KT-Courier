@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db/prisma";
 import { Prisma, AdvertisingMeasurementEventType, AdvertisingMeasurementValidity } from "@prisma/client";
-import { assertAdvertisingProductionReady } from "./production-lock";
+import { enforceGovernedModuleOrFallback } from "@/lib/governance/module-activation";
+import { assertAdvertisingProductionReady, resolveAdvertisingGovernedReady } from "./production-lock";
 
 export type TrackEventInput = {
   campaignVersionId: string;
@@ -26,7 +27,10 @@ export class AdvertisingMeasurementService {
 
   async trackEvent(input: TrackEventInput) {
     // Served and viewable measurement ingestion check
-    assertAdvertisingProductionReady("MEASUREMENT_INGESTION");
+    await enforceGovernedModuleOrFallback(
+      () => resolveAdvertisingGovernedReady(),
+      () => assertAdvertisingProductionReady("MEASUREMENT_INGESTION"),
+    );
 
     // Suppress duplicates for viewable impression and clicks
     if ((input.eventType === "VIEWABLE_IMPRESSION" || input.eventType === "CLICK") && (input.validityStatus ?? "VALID") === "VALID") {

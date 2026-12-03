@@ -1,11 +1,21 @@
 import type { GovernedCommerceControlState, GovernedCommercialLaunchScopeState } from "@/lib/governance/commercial-scope";
+import { prisma } from "@/lib/db/prisma";
+import { resolvePaystackConfiguration } from "@/lib/payments/providers/paystack/paystack-config";
 import type { RedactedControlledAcceptanceWindow } from "@/lib/payments/controlled-acceptance.service";
 import type { Capability } from "@/lib/production-readiness/contracts";
 import type { CapabilityMatrixEntry } from "@/lib/production-readiness/capability-matrix.service";
-import { fetchGithubCiRun, recordAcceptanceEvidence, type AcceptanceRecord } from "@/lib/production-readiness/evidence";
+import {
+  fetchGithubCiRun,
+  parseAcceptanceRecord,
+  recordAcceptanceEvidence,
+  type AcceptanceRecord,
+} from "@/lib/production-readiness/evidence";
+import { buildGithubApiHeaders, resolveGithubReadAuthorization } from "@/lib/production-readiness/github-auth";
+import { evaluateProcessorEvidence } from "@/lib/production-readiness/processor-evidence";
 import type { StorefrontEligibilityDiagnostic } from "@/lib/production-readiness/storefront-diagnostics";
 import { verifyProductionParityRemote } from "@/lib/production-readiness/verification-adapters.server";
 import type { CommercialReleaseAuthorizationSnapshot } from "@/lib/runtime/commercial-release-authority";
+import { resolveVerifiedCommercialReleaseAuthorization } from "@/lib/runtime/commercial-release-authority.server";
 import type { CommerceActivation } from "@/lib/runtime/commerce-activation";
 
 export type ProductionConvergenceSummary = Readonly<{
@@ -314,12 +324,14 @@ export async function prefillCiAcceptanceDraft(
     releaseSha?: string;
     now?: Date;
     fetchImpl?: typeof fetch;
+    env?: Record<string, string | undefined>;
   }> = {},
 ) {
   const now = options.now ?? new Date();
+  const env = options.env ?? process.env;
   const releaseSha =
     options.releaseSha ??
-    (process.env.RAILWAY_GIT_COMMIT_SHA ?? process.env.VERCEL_GIT_COMMIT_SHA ?? "").trim();
+    (env.RAILWAY_GIT_COMMIT_SHA ?? env.VERCEL_GIT_COMMIT_SHA ?? "").trim();
   const observedAt = input.observedAt ?? now.toISOString();
   const expiresAt =
     input.expiresAt ?? new Date(now.getTime() + 14 * 86_400_000).toISOString();
@@ -328,10 +340,10 @@ export async function prefillCiAcceptanceDraft(
     throw new Error("Invalid GitHub Actions runUrl; expected /actions/runs/<numericId>.");
   }
   const runId = runIdMatch[1];
-  const githubToken = (process.env.GITHUB_RELEASE_READ_TOKEN ?? "").trim() || null;
+  const githubAuth = await resolveGithubReadAuthorization(env, options.fetchImpl ?? fetch);
   const verifiedCi = await fetchGithubCiRun(
     runId,
-    githubToken,
+    githubAuth.token,
     releaseSha,
     options.fetchImpl,
   );
@@ -445,4 +457,137 @@ export async function prefillParityAcceptanceDraft(
       },
     },
   );
+}
+
+async function discoverPassingCertificationRunUrl(
+  releaseSha: string,
+  env: Record<string, string | undefined>,
+  fetchImpl: typeof fetch,
+): Promise<string | null> {
+  if (!/^[a-f0-9]{40}$/.test(releaseSha)) return null;
+  const auth = await resolveGithubReadAuthorization(env, fetchImpl);
+  const res = await fetchImpl(
+    `https://api.github.com/repos/analyticsmath/KT-Courier/actions/runs?head_sha=${encodeURIComponent(releaseSha)}&status=completed&per_page=20`,
+    {
+      headers: buildGithubApiHeaders(auth.token),
+      redirect: "error",
+      signal: AbortSignal.timeout(10_000),
+    },
+  );
+  if (!res.ok) return null;
+  const payload = (await res.json()) as {
+    workflow_runs?: Array<{ html_url?: string; path?: string; conclusion?: string | null; head_sha?: string }>;
+  };
+  const match = (payload.workflow_runs ?? []).find(
+    (run) =>
+      run.head_sha === releaseSha &&
+      run.conclusion === "success" &&
+      String(run.path ?? "").endsWith("production-certification.yml") &&
+      typeof run.html_url === "string",
+  );
+  return match?.html_url ?? null;
+}
+
+export async function collectAndPrefillTechnicalAcceptance(
+  _actorUserId: string,
+  input: Readonly<{
+    runUrl?: string;
+    protectedDataAuditReference?: string;
+    vercelDeploymentId?: string;
+    webDeploymentId?: string;
+    operationsDeploymentId?: string;
+    queryDeploymentId?: string;
+  }> = {},
+  options: Readonly<{
+    releaseSha?: string;
+    now?: Date;
+    fetchImpl?: typeof fetch;
+    env?: Record<string, string | undefined>;
+  }> = {},
+) {
+  const now = options.now ?? new Date();
+  const env = options.env ?? process.env;
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const releaseSha =
+    options.releaseSha ??
+    (env.RAILWAY_GIT_COMMIT_SHA ?? env.VERCEL_GIT_COMMIT_SHA ?? "").trim();
+
+  const [ciRow, parityRow, heartbeatRow, releaseAuthorization] = await Promise.all([
+    prisma.systemSetting.findUnique({ where: { key: "production_acceptance_current_ci_certification" }, select: { value: true } }),
+    prisma.systemSetting.findUnique({ where: { key: "production_acceptance_production_deployment_sha_parity" }, select: { value: true } }),
+    prisma.systemSetting.findUnique({ where: { key: "production_processor_heartbeat" }, select: { value: true } }),
+    resolveVerifiedCommercialReleaseAuthorization({ bypassCache: true }).catch(() => null),
+  ]);
+
+  let ciDraft: AcceptanceRecord | null = null;
+  let ciStatus: "ALREADY_CURRENT" | "DRAFT_PREFILLED" | "NOT_FOUND" = "NOT_FOUND";
+  const existingCi = ciRow ? (() => { try { return parseAcceptanceRecord(ciRow.value); } catch { return null; } })() : null;
+  if (existingCi && existingCi.evidence.releaseSha === releaseSha && (existingCi.status === "APPROVED" || existingCi.status === "DRAFT")) {
+    ciDraft = existingCi;
+    ciStatus = "ALREADY_CURRENT";
+  } else {
+    const resolvedRunUrl = input.runUrl ?? (await discoverPassingCertificationRunUrl(releaseSha, env, fetchImpl));
+    if (resolvedRunUrl) {
+      ciDraft = await prefillCiAcceptanceDraft(
+        "system:server-verified",
+        {
+          runUrl: resolvedRunUrl,
+          expectedVersion: existingCi?.version ?? 0,
+        },
+        { releaseSha, now, fetchImpl, env },
+      );
+      ciStatus = "DRAFT_PREFILLED";
+    }
+  }
+
+  let parityDraft: AcceptanceRecord | null = null;
+  let parityStatus: "ALREADY_CURRENT" | "DRAFT_PREFILLED" | "INCOMPLETE_INPUTS" = "INCOMPLETE_INPUTS";
+  const existingParity = parityRow ? (() => { try { return parseAcceptanceRecord(parityRow.value); } catch { return null; } })() : null;
+  const vercelId = input.vercelDeploymentId ?? env.VERCEL_DEPLOYMENT_ID ?? releaseAuthorization?.deployments?.vercel ?? "";
+  const webId = input.webDeploymentId ?? env.RAILWAY_WEB_DEPLOYMENT_ID ?? releaseAuthorization?.deployments?.railwayWeb ?? "";
+  const opsId = input.operationsDeploymentId ?? env.RAILWAY_OPERATIONS_DEPLOYMENT_ID ?? releaseAuthorization?.deployments?.railwayOperations ?? "";
+  const queryId = input.queryDeploymentId ?? env.RAILWAY_QUERY_DEPLOYMENT_ID ?? releaseAuthorization?.deployments?.railwayQuery ?? "";
+  const auditRef = input.protectedDataAuditReference ?? env.KT_PROTECTED_DATA_AUDIT_REFERENCE ?? "";
+
+  if (existingParity && existingParity.evidence.releaseSha === releaseSha && (existingParity.status === "APPROVED" || existingParity.status === "DRAFT")) {
+    parityDraft = existingParity;
+    parityStatus = "ALREADY_CURRENT";
+  } else if (vercelId && webId && opsId && queryId && auditRef) {
+    parityDraft = await prefillParityAcceptanceDraft(
+      "system:server-verified",
+      {
+        expectedVersion: existingParity?.version ?? 0,
+        vercelDeploymentId: vercelId,
+        webDeploymentId: webId,
+        operationsDeploymentId: opsId,
+        queryDeploymentId: queryId,
+        protectedDataAuditReference: auditRef,
+      },
+      { releaseSha, now, fetchImpl, env },
+    );
+    parityStatus = "DRAFT_PREFILLED";
+  }
+
+  const paystackState = resolvePaystackConfiguration(env, { releaseAuthorization, now }).state;
+  const heartbeat = heartbeatRow?.value as Parameters<typeof evaluateProcessorEvidence>[0] | undefined;
+  const webhookProcessor = evaluateProcessorEvidence(heartbeat, "apply-paystack-webhook-events", now);
+  const paymentEventProcessor = evaluateProcessorEvidence(heartbeat, "consume-verified-payment-events", now);
+
+  return {
+    releaseSha,
+    ci: { status: ciStatus, draft: ciDraft },
+    parity: { status: parityStatus, draft: parityDraft },
+    providerDiagnostics: { paystack: paystackState },
+    processorEvidence: {
+      observedAt: heartbeat?.observedAt ?? null,
+      webhookProcessor,
+      paymentEventProcessor,
+      readinessBlockers: heartbeat?.readinessBlockers ?? [],
+    },
+    protectedAudit: {
+      auditReference: auditRef || (existingParity?.evidence.kind === "PARITY" ? existingParity.evidence.protectedDataAuditReference : null),
+      releaseAuthorizationStatus: releaseAuthorization?.status ?? "UNAVAILABLE",
+      releaseAuthorizationSha: releaseAuthorization?.releaseSha ?? null,
+    },
+  };
 }

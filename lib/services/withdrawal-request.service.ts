@@ -12,7 +12,10 @@ import {
   assertCustomerWalletBankWithdrawalForbidden,
   assertWithdrawalProductionActivation,
 } from "@/lib/withdrawals/withdrawal-production-readiness";
-import { PROMOTERS_PRODUCTION_VALIDATION_APPROVED } from "@/lib/promoters/production-readiness";
+import {
+  PROMOTERS_PRODUCTION_VALIDATION_APPROVED,
+  resolvePromotersGovernedReady,
+} from "@/lib/promoters/production-readiness";
 import { isActualProductionInstance } from "@/lib/promotions/production-lock";
 import { parseWithdrawalAmount } from "@/lib/withdrawals/withdrawal-money-policy";
 import { WithdrawalError } from "@/lib/withdrawals/errors";
@@ -62,7 +65,8 @@ export async function createWithdrawalRequest(input: Readonly<{
     if (
       owner.ownerType === "PROMOTER" &&
       isActualProductionInstance(process.env) &&
-      !PROMOTERS_PRODUCTION_VALIDATION_APPROVED
+      !PROMOTERS_PRODUCTION_VALIDATION_APPROVED &&
+      !(await resolvePromotersGovernedReady({ db: tx, env: process.env }))
     ) {
       throw new WithdrawalError(
         "WITHDRAWAL_PRODUCTION_LOCKED",

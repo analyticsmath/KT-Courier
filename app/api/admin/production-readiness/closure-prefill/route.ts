@@ -4,11 +4,23 @@ import { requireAdminApiPermission } from "@/lib/auth/admin-api";
 import { PERMISSIONS } from "@/lib/auth/permission-keys";
 import { mutation, json, failure } from "@/lib/client-platform/api";
 import {
+  collectAndPrefillTechnicalAcceptance,
   prefillCiAcceptanceDraft,
   prefillParityAcceptanceDraft,
 } from "@/lib/production-readiness/closure-prefill";
 
 const PrefillSchema = z.discriminatedUnion("kind", [
+  z
+    .object({
+      kind: z.literal("AUTO"),
+      runUrl: z.string().url().optional(),
+      protectedDataAuditReference: z.string().trim().min(4).max(160).optional(),
+      vercelDeploymentId: z.string().trim().min(4).max(160).optional(),
+      webDeploymentId: z.string().trim().min(4).max(160).optional(),
+      operationsDeploymentId: z.string().trim().min(4).max(160).optional(),
+      queryDeploymentId: z.string().trim().min(4).max(160).optional(),
+    })
+    .strict(),
   z
     .object({
       kind: z.literal("CI"),
@@ -55,6 +67,10 @@ export async function POST(request: NextRequest) {
   }
 
   try {
+    if (parsed.data.kind === "AUTO") {
+      const bundle = await collectAndPrefillTechnicalAcceptance(auth.user.id, parsed.data);
+      return json(bundle, 200);
+    }
     const draft =
       parsed.data.kind === "CI"
         ? await prefillCiAcceptanceDraft(auth.user.id, parsed.data)

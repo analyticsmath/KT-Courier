@@ -590,4 +590,130 @@ describe("production readiness API, verification adapters, and parity guards", (
     expect(guarded[0]?.status).toBe("BLOCKED_LIVE_ACCEPTANCE");
     expect(guarded[0]?.reasonCode).toBe("ACCEPTANCE_SERVER_VERIFICATION_REQUIRED");
   });
+
+  it("allows owner (SUPER_ADMIN) review for non-disbursement technical proofs while preserving segregation on financial disbursements", async () => {
+    const observedAt = new Date(Date.now() - 60_000).toISOString();
+    const expiresAt = new Date(Date.now() + 3_600_000).toISOString();
+    const reviewNow = new Date();
+
+    mocks.systemSettingFindUnique.mockResolvedValueOnce({
+      id: "set-ci",
+      updatedAt: new Date(observedAt),
+      value: {
+        evidence: {
+          kind: "CI",
+          key: "current_ci_certification",
+          releaseSha,
+          observedAt,
+          expiresAt,
+          evidenceReference: "ci-run-47097025867",
+          reason: "Verified exact-SHA CI certification run",
+          runUrl: "https://github.com/analyticsmath/KT-Courier/actions/runs/47097025867",
+          conclusion: "SUCCESS",
+          skippedCriticalTests: 0,
+          testsPassed: 28,
+        },
+        version: 1,
+        status: "DRAFT",
+        authorId: "owner-1",
+        approverId: null,
+        approvedAt: null,
+      },
+    });
+    mocks.transactionMock.mockImplementationOnce(async (cb: (tx: unknown) => Promise<unknown>) =>
+      cb({
+        $executeRaw: mocks.txExecuteRaw,
+        systemSetting: {
+          findUnique: vi.fn().mockResolvedValue({
+            id: "set-ci",
+            updatedAt: new Date(observedAt),
+            value: {
+              evidence: {
+                kind: "CI",
+                key: "current_ci_certification",
+                releaseSha,
+                observedAt,
+                expiresAt,
+                evidenceReference: "ci-run-47097025867",
+                reason: "Verified exact-SHA CI certification run",
+                runUrl: "https://github.com/analyticsmath/KT-Courier/actions/runs/47097025867",
+                conclusion: "SUCCESS",
+                skippedCriticalTests: 0,
+                testsPassed: 28,
+              },
+              version: 1,
+              status: "DRAFT",
+              authorId: "owner-1",
+              approverId: null,
+              approvedAt: null,
+            },
+          }),
+          update: vi.fn().mockResolvedValue({}),
+        },
+        adminActivityLog: { create: mocks.adminActivityLogCreate },
+      }),
+    );
+
+    const ciApproved = await reviewAcceptanceEvidence(
+      "owner-1",
+      { key: "current_ci_certification", expectedVersion: 1, action: "APPROVE", reason: "Owner-authorized exact CI run approval" },
+      {
+        now: reviewNow,
+        actorRole: "SUPER_ADMIN",
+        adapters: {
+          verifyCiRun: async () => ({
+            runId: "47097025867",
+            repository: "analyticsmath/KT-Courier",
+            workflowPath: ".github/workflows/production-certification.yml",
+            headSha: releaseSha,
+            headBranch: "main",
+            status: "completed",
+            conclusion: "success",
+            skippedJobs: 0,
+            jobsPassed: 28,
+            primaryCiVerified: true,
+            artifactsVerified: true,
+            artifactDownloadVerified: true,
+            artifactDownloadStatus: "VERIFIED",
+            missingJobs: [],
+            missingArtifacts: [],
+            completedAt: new Date(Date.parse(observedAt) - 10_000).toISOString(),
+            verifiedTestsPassed: 28,
+          }),
+        },
+      },
+    );
+    expect(ciApproved.status).toBe("APPROVED");
+
+    // Sensitive financial disbursement evidence MUST still require an independent reviewer even for SUPER_ADMIN.
+    mocks.systemSettingFindUnique.mockResolvedValueOnce({
+      id: "set-payout",
+      updatedAt: new Date(observedAt),
+      value: {
+        evidence: {
+          kind: "LIVE",
+          key: "payout_acceptance",
+          releaseSha,
+          observedAt,
+          expiresAt,
+          evidenceReference: "finance:payout-01",
+          reason: "Live payout verification draft",
+          genuineOperatorAcceptance: true,
+          financialAuthorizationReference: "FIN-PAYOUT-001",
+        },
+        version: 1,
+        status: "DRAFT",
+        authorId: "owner-1",
+        approverId: null,
+        approvedAt: null,
+      },
+    });
+    await expect(
+      reviewAcceptanceEvidence(
+        "owner-1",
+        { key: "payout_acceptance", expectedVersion: 1, action: "APPROVE", reason: "Owner attempting financial disbursement self-approval" },
+        { now: reviewNow, actorRole: "SUPER_ADMIN" },
+      ),
+    ).rejects.toMatchObject({ code: "INDEPENDENT_REVIEW_REQUIRED", status: 403 });
+  });
 });

@@ -5,7 +5,9 @@ import { isIP } from "node:net";
 export const REPOSITORY = "analyticsmath/KT-Courier";
 export const ENVIRONMENT = "production";
 export const AUDIENCE = "kt-couriers-release";
-export const VALID_ROLES = Object.freeze(["operator", "finance", "database", "security"]);
+export const OWNER_ROLE = "owner";
+export const LEGACY_QUORUM_ROLES = Object.freeze(["operator", "finance", "database", "security"]);
+export const VALID_ROLES = Object.freeze([OWNER_ROLE, ...LEGACY_QUORUM_ROLES]);
 export const EVIDENCE_KEYS = Object.freeze([
   "provider",
   "packing",
@@ -311,29 +313,38 @@ export function verifySignedEnvelope(envelope, trust, options = {}) {
     }
   }
 
-  if (!Array.isArray(envelope.approvals) || envelope.approvals.length !== VALID_ROLES.length || !isPlainObject(trust)) {
-    throw Object.assign(new Error("Four role approvals and valid trust bundle required."), { code: "ATTESTATION_INVALID", status: 400 });
+  const isOwnerAuthorized =
+    Array.isArray(envelope.approvals) &&
+    envelope.approvals.length === 1 &&
+    envelope.approvals[0]?.role === OWNER_ROLE;
+  if (
+    !Array.isArray(envelope.approvals) ||
+    (!isOwnerAuthorized && envelope.approvals.length !== LEGACY_QUORUM_ROLES.length) ||
+    !isPlainObject(trust)
+  ) {
+    throw Object.assign(new Error("Owner release authorization or four role approvals and valid trust bundle required."), { code: "ATTESTATION_INVALID", status: 400 });
   }
 
   const seenRoles = new Set();
   const seenPrincipals = new Set();
   const seenKeys = new Set();
+  const allowedRoles = isOwnerAuthorized ? [OWNER_ROLE] : LEGACY_QUORUM_ROLES;
 
   for (const approval of envelope.approvals) {
     assertExactKeys(approval, ["role", "principal", "keyId", "signature"]);
     const { role, principal, keyId, signature } = approval;
     if (
-      !VALID_ROLES.includes(role) ||
+      !allowedRoles.includes(role) ||
       typeof principal !== "string" ||
       !SAFE_ID_PATTERN.test(principal) ||
       typeof keyId !== "string" ||
       !SAFE_ID_PATTERN.test(keyId) ||
-      principal === p.maker ||
+      (!isOwnerAuthorized && principal === p.maker) ||
       seenRoles.has(role) ||
       seenPrincipals.has(principal) ||
       seenKeys.has(keyId)
     ) {
-      throw Object.assign(new Error("Role separation, principal separation, or uniqueness failed."), { code: "ATTESTATION_INVALID", status: 400 });
+      throw Object.assign(new Error("Release signing authorization or uniqueness failed."), { code: "ATTESTATION_INVALID", status: 400 });
     }
     const trustEntry = Object.hasOwn(trust, keyId) ? trust[keyId] : null;
     if (

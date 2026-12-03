@@ -2,7 +2,8 @@ import { prisma } from "@/lib/db/prisma";
 import { Prisma, AdvertisingClickChargeStatus, AdvertisingFundingStatus, AdvertisingFundingMovementType, AdvertisingCampaignStatus } from "@prisma/client";
 import { postLedgerJournalWithinTransaction } from "@/lib/services/ledger-posting.service";
 import { AdvertisingFundingService } from "./funding.service";
-import { assertAdvertisingProductionReady } from "./production-lock";
+import { enforceGovernedModuleOrFallback } from "@/lib/governance/module-activation";
+import { assertAdvertisingProductionReady, resolveAdvertisingGovernedReady } from "./production-lock";
 import { createHash } from "node:crypto";
 
 export class AdvertisingBillingError extends Error {
@@ -40,7 +41,10 @@ export class AdvertisingBillingService {
 
   async chargeClick(input: ChargeClickInput) {
     // Check production ready
-    assertAdvertisingProductionReady("CLICK_CHARGING");
+    await enforceGovernedModuleOrFallback(
+      () => resolveAdvertisingGovernedReady(),
+      () => assertAdvertisingProductionReady("CLICK_CHARGING"),
+    );
 
     const { held: platformHeld, revenue: platformRevenue } = await AdvertisingFundingService.getPlatformAccounts();
 
@@ -251,7 +255,10 @@ export class AdvertisingBillingService {
 
   async reverseClick(input: ReverseClickInput) {
     // Check production ready
-    assertAdvertisingProductionReady("INVALID_CLICK_REVERSAL");
+    await enforceGovernedModuleOrFallback(
+      () => resolveAdvertisingGovernedReady(),
+      () => assertAdvertisingProductionReady("INVALID_CLICK_REVERSAL"),
+    );
 
     const { held: platformHeld, revenue: platformRevenue } = await AdvertisingFundingService.getPlatformAccounts();
 

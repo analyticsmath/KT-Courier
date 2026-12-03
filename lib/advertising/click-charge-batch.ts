@@ -3,12 +3,18 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { withSerializableRetry } from "@/lib/db/serializable-retry";
 import { AdvertisingBillingService } from "./billing.service";
-import { assertAdvertisingProductionReady } from "./production-lock";
+import { enforceGovernedModuleOrFallback } from "@/lib/governance/module-activation";
+import { assertAdvertisingProductionReady, resolveAdvertisingGovernedReady } from "./production-lock";
 
 /** Only events with explicit billable classification may enter automated charging. */
 export async function runAdvertisingClickBatch({ limit = 50, apply = false }: { limit?: number; apply?: boolean } = {}) {
   if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new Error("Invalid advertising click batch size.");
-  if (apply) assertAdvertisingProductionReady("CLICK_CHARGING");
+  if (apply) {
+    await enforceGovernedModuleOrFallback(
+      () => resolveAdvertisingGovernedReady(),
+      () => assertAdvertisingProductionReady("CLICK_CHARGING"),
+    );
+  }
   const events = await prisma.advertisingMeasurementEvent.findMany({ where: { eventType: "CLICK", validityStatus: "VALID", safeEvidence: { path: ["classification"], equals: "VALID_BILLABLE" }, clickCharges: { none: {} }, reconciliationCases: { none: { reason: "VALID_CLICK_WITHOUT_CHARGE", status: { in: ["OPEN", "MONITORING"] } } } }, select: { id: true, publicReference: true, campaignVersionId: true, sessionFingerprint: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], take: limit });
   const result = { examined: events.length, charged: 0, reconciled: 0, failed: 0 };
   if (!apply) return result;

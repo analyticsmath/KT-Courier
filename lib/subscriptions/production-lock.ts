@@ -38,3 +38,14 @@ export async function resolveSubscriptionsGovernedReady(
   const state = await readOptionalModuleActivation("SUBSCRIPTIONS", options as never);
   return state.active;
 }
+
+export async function assertSubscriptionsGovernedReady(
+  operation: SubscriptionLockedOperation,
+  options: Readonly<{ db?: unknown; env?: NodeJS.ProcessEnv | Record<string, string | undefined>; now?: Date }> = {},
+): Promise<void> {
+  if (await resolveSubscriptionsGovernedReady(options)) return;
+  throw new SubscriptionError(
+    SUBSCRIPTIONS_PRODUCTION_BLOCK_REASON,
+    `${SUBSCRIPTIONS_PRODUCTION_BLOCK_REASON}: ${operation} is unavailable until consolidated validation is approved.`,
+  );
+}

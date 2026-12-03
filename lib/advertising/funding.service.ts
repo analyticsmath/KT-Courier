@@ -2,7 +2,8 @@ import { prisma } from "@/lib/db/prisma";
 import { Prisma, AdvertisingCampaignStatus, AdvertisingFundingStatus, AdvertisingFundingMovementType } from "@prisma/client";
 import { ensureWalletForOwner, ensureLedgerAccount } from "@/lib/services/wallet-account.service";
 import { postLedgerJournalWithinTransaction } from "@/lib/services/ledger-posting.service";
-import { assertAdvertisingProductionReady } from "./production-lock";
+import { enforceGovernedModuleOrFallback } from "@/lib/governance/module-activation";
+import { assertAdvertisingProductionReady, resolveAdvertisingGovernedReady } from "./production-lock";
 import { createHash } from "node:crypto";
 
 export class AdvertisingFundingError extends Error {
@@ -81,7 +82,10 @@ export class AdvertisingFundingService {
 
   async fundCampaign(input: FundCampaignInput) {
     // Check production ready
-    assertAdvertisingProductionReady("CAMPAIGN_FUNDING");
+    await enforceGovernedModuleOrFallback(
+      () => resolveAdvertisingGovernedReady(),
+      () => assertAdvertisingProductionReady("CAMPAIGN_FUNDING"),
+    );
 
     if (input.amount <= 0) {
       throw new AdvertisingFundingError("INVALID_AMOUNT", "Funding amount must be greater than zero.");
@@ -227,7 +231,10 @@ export class AdvertisingFundingService {
 
   async returnUnusedFunding(input: ReturnFundingInput) {
     // Check production ready
-    assertAdvertisingProductionReady("FUNDING_RETURN");
+    await enforceGovernedModuleOrFallback(
+      () => resolveAdvertisingGovernedReady(),
+      () => assertAdvertisingProductionReady("FUNDING_RETURN"),
+    );
 
     const { held: platformHeld } = await AdvertisingFundingService.getPlatformAccounts();
 

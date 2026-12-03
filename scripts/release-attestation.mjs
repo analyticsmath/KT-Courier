@@ -219,24 +219,34 @@ export function verifyReleaseAttestation(envelope, trust, context) {
     fail();
   }
 
-  if (!Array.isArray(envelope.approvals) || envelope.approvals.length !== ROLES.length || !isPlainObject(trust)) {
+  const isOwnerAuthorized =
+    Array.isArray(envelope.approvals) &&
+    envelope.approvals.length === 1 &&
+    envelope.approvals[0]?.role === "owner";
+
+  if (
+    !Array.isArray(envelope.approvals) ||
+    (!isOwnerAuthorized && envelope.approvals.length !== ROLES.length) ||
+    !isPlainObject(trust)
+  ) {
     fail();
   }
 
   const seenRoles = new Set();
   const seenPrincipals = new Set();
   const seenKeys = new Set();
+  const allowedRoles = isOwnerAuthorized ? ["owner"] : ROLES;
 
   for (const approval of envelope.approvals) {
     fields(approval, ["role", "principal", "keyId", "signature"]);
     const { role, principal, keyId, signature } = approval;
     if (
-      !ROLES.includes(role) ||
+      !allowedRoles.includes(role) ||
       typeof principal !== "string" ||
       !ID.test(principal) ||
       typeof keyId !== "string" ||
       !ID.test(keyId) ||
-      principal === p.maker ||
+      (!isOwnerAuthorized && principal === p.maker) ||
       seenRoles.has(role) ||
       seenPrincipals.has(principal) ||
       seenKeys.has(keyId)

@@ -18,6 +18,7 @@ import { REPORTING_PRODUCTION_LOCK_REASON } from "@/lib/reporting/contracts";
 import { DEVELOPER_API_PRODUCTION_LOCK_REASON } from "@/lib/developer-api/contracts";
 import { DELEGATED_COMPOSITE_PROCESSORS, productionProcessors } from "@/lib/processors/production-loop";
 import { PROCESSOR_REGISTRY } from "@/lib/processors/processor-registry";
+import { evaluateHeartbeatScopeHealth } from "./processor-evidence";
 
 export type CapabilityMatrixKey =
   | "PAYSTACK_CARD"
@@ -88,15 +89,7 @@ function isHeartbeatHealthy(
   now: Date,
   requiredProcessors: readonly string[],
 ): boolean {
-  if (!heartbeat?.observedAt || heartbeat.healthy !== true) return false;
-  const age = now.getTime() - new Date(heartbeat.observedAt).getTime();
-  if (!Number.isFinite(age) || age < 0 || age >= 420_000) return false;
-  if ((heartbeat.readinessBlockers ?? []).length > 0) return false;
-  const map = new Map((heartbeat.processors ?? []).map((p) => [p.name, p]));
-  return requiredProcessors.every((name) => {
-    const entry = map.get(name);
-    return !!entry && ["COMPLETED", "IDLE", "PEER_LEASE"].includes(entry.status) && (entry.itemsRetried ?? 0) === 0;
-  });
+  return evaluateHeartbeatScopeHealth(heartbeat, requiredProcessors, now).healthy;
 }
 
 function resolveIsolatedTestPassSha(
@@ -183,6 +176,7 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
     "deliver-notifications",
     "scan-payment-reconciliation",
   ]);
+  const fullLoopHealthy = isHeartbeatHealthy(inputs.heartbeat, inputs.now, productionProcessors);
 
   const cardBlocker = !paystackLiveConfigured
     ? (inputs.paystack.blockReason ?? "PAYSTACK_DISABLED")
@@ -411,10 +405,10 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
       runtimeConfigured: totalRegisteredCheck,
       externalEntitlementApproved: true,
       adminPolicyEffective: (inputs.heartbeat?.readinessBlockers ?? []).length === 0,
-      schedulerRegisteredAndHealthy: totalRegisteredCheck && coreLoopHealthy,
+      schedulerRegisteredAndHealthy: totalRegisteredCheck && fullLoopHealthy,
       lastBlockerCode: !totalRegisteredCheck
         ? "PROCESSOR_REGISTRY_LOOP_DRIFT"
-        : !coreLoopHealthy
+        : !fullLoopHealthy
           ? (inputs.heartbeat?.readinessBlockers?.[0] ?? "PROCESSOR_HEARTBEAT_STALE_OR_UNHEALTHY")
           : null,
     }),

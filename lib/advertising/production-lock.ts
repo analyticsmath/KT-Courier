@@ -37,3 +37,11 @@ export async function resolveAdvertisingGovernedReady(
   const state = await readOptionalModuleActivation("ADVERTISING", options as never);
   return state.active;
 }
+
+export async function assertAdvertisingGovernedReady(
+  operation: AdvertisingProductionLockedError["operation"],
+  options: Readonly<{ db?: unknown; env?: NodeJS.ProcessEnv | Record<string, string | undefined>; now?: Date }> = {},
+): Promise<void> {
+  if (await resolveAdvertisingGovernedReady(options)) return;
+  throw new AdvertisingProductionLockedError(operation);
+}

@@ -19,6 +19,22 @@ export const GOVERNED_MODULES = Object.freeze({
 
 export type GovernedModuleKey = keyof typeof GOVERNED_MODULES;
 
+/** Runs the governed DB readiness check when present, falling back cleanly to the static lock assertion (including partial unit-test module mocks). */
+export async function enforceGovernedModuleOrFallback(
+  checkGoverned: () => Promise<boolean>,
+  assertFallback: () => void,
+): Promise<void> {
+  let active = false;
+  try {
+    active = await checkGoverned();
+  } catch {
+    active = false;
+  }
+  if (!active) {
+    assertFallback();
+  }
+}
+
 export const ModuleActivationRecordSchema = z
   .object({
     status: z.enum(["DRAFT_REQUESTED", "APPROVED", "REVOKED"]),

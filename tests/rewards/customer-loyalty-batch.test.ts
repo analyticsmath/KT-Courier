@@ -61,5 +61,15 @@ describe("manual customer loyalty reconciliation processor", () => {
     expect(mocks.reconcile).toHaveBeenNthCalledWith(1, "customer-a", "payment-1");
     expect(result.safeSummary).not.toContain("sensitive provider evidence");
     expect(result.safeSummary).not.toContain("customer-a");
+    expect(result.safeSummary).toContain("UNCLASSIFIED_RECONCILIATION_ERROR=1");
+  });
+
+  it("classifies missing parcel tax snapshot safely without exposing raw error text or customer ids", async () => {
+    mocks.scan.mockResolvedValueOnce([{ paymentId: "payment-tax-missing", customerUserId: "secret-cust-99" }]);
+    mocks.reconcile.mockRejectedValueOnce(new Error("Original parcel tax snapshot is missing."));
+    const result = await runCustomerParcelLoyaltyBatch({ mode: "APPLY", batchSize: 10 });
+    expect(result).toMatchObject({ itemsRetried: 1 });
+    expect(result.safeSummary).toContain("MISSING_PARCEL_TAX_SNAPSHOT=1");
+    expect(result.safeSummary).not.toContain("secret-cust-99");
   });
 });

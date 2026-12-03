@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db/prisma";
 import { Prisma, StoreStatus, ProductStatus, AdvertisingCampaignStatus, AdvertisingCampaignVersionStatus, AdvertisingPlacementStatus, AdvertisingRateCardStatus } from "@prisma/client";
-import { assertAdvertisingProductionReady } from "./production-lock";
+import { enforceGovernedModuleOrFallback } from "@/lib/governance/module-activation";
+import { assertAdvertisingProductionReady, resolveAdvertisingGovernedReady } from "./production-lock";
 
 export class AdvertisingCampaignError extends Error {
   constructor(readonly code: string, message: string) {
@@ -358,7 +359,10 @@ export class AdvertisingCampaignService {
 
   async activateCampaign(campaignPublicReference: string) {
     // Check production readiness
-    assertAdvertisingProductionReady("CAMPAIGN_ACTIVATE");
+    await enforceGovernedModuleOrFallback(
+      () => resolveAdvertisingGovernedReady(),
+      () => assertAdvertisingProductionReady("CAMPAIGN_ACTIVATE"),
+    );
 
     const campaign = await this.db.advertisingCampaign.findUnique({
       where: { publicReference: campaignPublicReference },
