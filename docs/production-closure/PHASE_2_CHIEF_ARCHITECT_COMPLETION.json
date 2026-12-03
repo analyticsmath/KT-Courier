@@ -7,7 +7,7 @@
   "branch": "main",
   "originalBaselineSha": "3a401d9b39133f63aa3c273de0bbba5e229259cc",
   "reviewedBaselineSha": "b83e74823493586030cdb9f93c2c37c222b1b68e",
-  "preFreezeVerifiedCandidateSha": "e27b4556f6c4b1080ac0fcf8d280a7ce98d52a79",
+  "preFreezeVerifiedCandidateSha": "169199187829127854b4c3c097372ecab737bccf",
   "candidateSha": "pending-freeze-commit-sha-recorded-on-push-in-issues-36-40",
   "engineeringStatus": "LOCAL_SUITE_VERIFIED_AWAITING_ORIGIN_MAIN_PUSH_CI",
   "targetVerdictAfterGreenCi": "PHASE_2_ENGINEERING_COMPLETE_EXTERNAL_ACCEPTANCE_PENDING",
@@ -28,7 +28,9 @@
     "fdae7ddac9e6ebe9cd85a81006e41ce67779a330",
     "d3cf7796c1dc359fa6bae50fc35f822be04c41ce",
     "c8a1c5aa05edbede7a7de7d43bf304ae1dd20916",
-    "e27b4556f6c4b1080ac0fcf8d280a7ce98d52a79"
+    "e27b4556f6c4b1080ac0fcf8d280a7ce98d52a79",
+    "7b5067c8bb7ec62deb49876bb91a1086f3b4ff89",
+    "169199187829127854b4c3c097372ecab737bccf"
   ],
   "carryover": [
     {
@@ -85,9 +87,10 @@
   "tests": [
     { "name": "test:coverage (unit suite)", "sha": "e27b4556f6c4b1080ac0fcf8d280a7ce98d52a79", "filesPassed": 1209, "testsPassed": 6086, "failed": 0, "skipped": 0, "status": "PASS", "note": "Run cleanly with --maxWorkers=2 and Node 26 --no-experimental-webstorage for jsdom localStorage parity" },
     { "name": "lint + typecheck + migrations:check + env:verify + npm audit", "sha": "e27b4556f6c4b1080ac0fcf8d280a7ce98d52a79", "failed": 0, "vulnerabilities": 0, "status": "PASS" },
-    { "name": "node contract/workflow/authority suites", "sha": "e27b4556f6c4b1080ac0fcf8d280a7ce98d52a79", "testsPassed": 119, "failed": 0, "skipped": 0, "status": "PASS" },
+    { "name": "node contract/workflow/authority suites", "sha": "169199187829127854b4c3c097372ecab737bccf", "testsPassed": 120, "failed": 0, "skipped": 0, "status": "PASS" },
     { "name": "vitest security/processors/payments/refunds/readiness", "sha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce", "filesPassed": 141, "testsPassed": 872, "failed": 0, "skipped": 0, "status": "PASS" },
-    { "name": "build:e2e-host", "sha": "e27b4556f6c4b1080ac0fcf8d280a7ce98d52a79", "buildId": "rF-v8Vj4cL3L4dOhb0LqG", "routes": 559, "status": "PASS" },
+    { "name": "build:e2e-host", "sha": "169199187829127854b4c3c097372ecab737bccf", "buildId": "3wJhsaOvDcJNVR08fNAMa", "routes": 559, "status": "PASS", "symlinkDereferenced": true },
+    { "name": "GitHub Engineering Certification (prior freeze SHA)", "sha": "7b5067c8bb7ec62deb49876bb91a1086f3b4ff89", "runId": 46996934034, "jobsPassed": 28, "jobsTotal": 28, "status": "PASS" },
     { "name": "dockerignore context check (phase2-required-checks.json)", "sha": "e27b4556f6c4b1080ac0fcf8d280a7ce98d52a79", "status": "PASS" },
     { "name": "test:e2e:qa-operational (host standalone)", "sha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce", "testsPassed": 1, "failed": 0, "skipped": 0, "status": "PASS", "receipt": "output/production-closure/e2e-runtime-1796238350769-18176.json" },
     { "name": "test:e2e store-product-catalog.spec.ts", "sha": "d3cf7796c1dc359fa6bae50fc35f822be04c41ce", "testsPassed": 2, "failed": 0, "skipped": 0, "status": "PASS", "receipt": "output/production-closure/e2e-runtime-1796238989915-8716.json" },

@@ -323,7 +323,7 @@
     { "id": "P2-SEC-01", "title": "POPIA DSR, consent/preferences, retention legal hold & private media deletion", "status": "PASS_DISPOSABLE" },
     { "id": "P2-SEC-02", "title": "Auth/RBAC/BOLA/CSRF inventory, rate limiting & SQL dump secret audit", "commits": ["095ce91a"], "status": "PASS_DISPOSABLE" },
     { "id": "P2-SEC-03", "title": "Migration smoke, backup/restore drill & all 30+ leased processors health", "status": "PASS_DISPOSABLE" },
-    { "id": "P2-CICD", "title": "Pin Node 24 patch & action SHAs, build reuse (4096MB heap), Docker required-checks JSON allowlist, isolated promotion tests, qa-operational + mobile/keyboard jobs, always() gate & CI audit docs", "commits": ["0b7996a8", "d3cf7796", "e27b4556"], "status": "PASS_DISPOSABLE" },
+    { "id": "P2-CICD", "title": "Pin Node 24 patch & action SHAs, build reuse (4096MB heap & materialized standalone symlinks), Docker required-checks JSON allowlist, isolated promotion tests, qa-operational + mobile/keyboard jobs, always() gate & CI audit docs", "commits": ["0b7996a8", "d3cf7796", "e27b4556", "16919918"], "status": "PASS_DISPOSABLE" },
     { "id": "P2-RELEASE", "title": "Push verified main, GitHub CI parity, Railway/Vercel coordination, readiness reconciliation, #36/#40 updates & closure report", "commits": ["pending-freeze-commit"], "status": "PENDING_ORIGIN_MAIN_PUSH_CI_AND_ISSUE_UPDATES", "evidence": "docs/production-closure/PHASE_2_CHIEF_ARCHITECT_COMPLETION.md; docs/production-closure/PHASE_2_CHIEF_ARCHITECT_COMPLETION.json" }
   ],
   "acceptanceMatrix": [
