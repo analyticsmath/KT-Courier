@@ -260,8 +260,13 @@ describe("Commission coverage scoping across active business accounts vs commerc
       },
     ]);
 
-    const entry = (await getProductionReadiness()).capabilities.find((c) => c.key === "approved_commission_plan");
-    expect(entry).toMatchObject({ status: "READY", reasonCode: "APPROVED_COMMISSION_SCOPE_COVERAGE_CURRENT" });
+    const report = await getProductionReadiness();
+    expect(report.capabilities.find(c => c.key === "approved_commission_plan")).toMatchObject({
+      status: "READY", reasonCode: "APPROVED_COURIER_COMMISSION_PLAN_CURRENT", evidence: { courierPlanCount: 1 },
+    });
+    expect(report.capabilities.find(c => c.key === "marketplace_commission_plan_coverage")).toMatchObject({
+      status: "READY", reasonCode: "MARKETPLACE_COMMISSION_SCOPE_COVERAGE_CURRENT", evidence: { activeStoreCount: 0, missingStorePlanCount: 0 },
+    });
     expect(db.store.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
@@ -278,7 +283,7 @@ describe("Commission coverage scoping across active business accounts vs commerc
     );
   });
 
-  it("still blocks approved_commission_plan when a commercially eligible non-QA seller lacks an active STORE subtotal plan", async () => {
+  it("blocks only marketplace commission coverage when a commercially eligible non-QA seller lacks an active STORE subtotal plan", async () => {
     db.store.findMany.mockResolvedValue([{ id: "eligible-seller-1" }]);
     db.commissionPlan.findMany.mockResolvedValue([
       {
@@ -311,9 +316,12 @@ describe("Commission coverage scoping across active business accounts vs commerc
       },
     ]);
 
-    const entry = (await getProductionReadiness()).capabilities.find((c) => c.key === "approved_commission_plan");
-    expect(entry).toMatchObject({
-      status: "BLOCKED_EXTERNAL_INPUT",
+    const report = await getProductionReadiness();
+    expect(report.capabilities.find(c => c.key === "approved_commission_plan")).toMatchObject({
+      status: "READY", reasonCode: "APPROVED_COURIER_COMMISSION_PLAN_CURRENT", evidence: { courierPlanCount: 1 },
+    });
+    expect(report.capabilities.find(c => c.key === "marketplace_commission_plan_coverage")).toMatchObject({
+      status: "BLOCKED_HUMAN_APPROVAL", severity: "BLOCKER",
       reasonCode: "STORE_COMMISSION_PLAN_COVERAGE_INCOMPLETE",
       evidence: expect.objectContaining({ activeStoreCount: 1, missingStorePlanCount: 1 }),
     });

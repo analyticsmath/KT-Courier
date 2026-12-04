@@ -5,7 +5,7 @@ import process from "node:process";
 import { disposableBrowserOrigins } from "./e2e-environment.mjs";
 import { runPhase1BrowserPlan } from "./phase1-browser-plan.mjs";
 import { certificationEnvironmentProfile } from "./certification-output.mjs";
-import { disposableProviderEnvironment, e2eImageNames, e2eStandaloneRuntimeDockerfile, isExactPhase2And3DirectedSelection, PHASE2_3_DIRECTED_EXPECTED_TESTS, playwrightTimeoutMs } from "./e2e-runner-policy.mjs";
+import { disposableProviderEnvironment, e2eImageNames, e2eStandaloneRuntimeDockerfile, isExactPhase2And3DirectedSelection, PHASE2_3_DIRECTED_EXPECTED_TESTS, playwrightTimeoutMs, isTransientE2EProvisioningFailure } from "./e2e-runner-policy.mjs";
 import {
   assertSuccess,
   findAvailableLoopbackPort,
@@ -233,6 +233,20 @@ async function cleanup() {
   return true;
 }
 
+// Only build and service acquisition are retried here, never browser tests,
+// migrations, seed commands or financial assertions.
+async function runProvisioningCommand(args, options, label, maxAttempts = 3) {
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const result = runCompose(args, options);
+    if (result.status === 0) return result;
+    const output = (result.stdout || "") + "\n" + (result.stderr || "");
+    if (attempt === maxAttempts || !isTransientE2EProvisioningFailure(output)) return result;
+    safeLog(`${label}: transient dependency transport failure on attempt ${attempt}/${maxAttempts}; retrying without changing the source or test selection.`);
+    await new Promise(resolve => setTimeout(resolve, attempt * 5000));
+  }
+  throw new Error("Unreachable provisioning retry state.");
+}
+
 async function startE2EServicesWithRetry(maxAttempts = 3) {
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     let port = await findAvailableLoopbackPort();
@@ -246,14 +260,14 @@ async function startE2EServicesWithRetry(maxAttempts = 3) {
     assertSuccess(runCompose(["config", "--quiet"], { projectName, env }), "E2E compose config");
 
     // STRICT FATAL GATE: images build must succeed sequentially to avoid concurrent BuildKit memory exhaustion
-    assertSuccess(runCompose(["build", "migrate"], { projectName, env }), "E2E migrate build");
+    assertSuccess(await runProvisioningCommand(["build", "migrate"], { projectName, env }, "E2E migrate build"), "E2E migrate build");
     if (usesHostStandaloneBuild) {
       prepareHostStandaloneImage();
     } else {
-      assertSuccess(runCompose(["build", "app"], { projectName, env }), "E2E application build");
+      assertSuccess(await runProvisioningCommand(["build", "app"], { projectName, env }, "E2E application build"), "E2E application build");
     }
 
-    const dbUp = runCompose(["up", "-d", "db"], { projectName, env });
+    const dbUp = await runProvisioningCommand(["up", "-d", "db"], { projectName, env }, "E2E database startup");
     if (dbUp.status !== 0) {
       const output = (dbUp.stderr || "") + "\n" + (dbUp.stdout || "");
       if (isHostPortBindingConflict(output) && attempt < maxAttempts) {
@@ -279,7 +293,7 @@ async function startE2EServicesWithRetry(maxAttempts = 3) {
       if (process.platform !== "win32") chmodSync(qaReportsDir, 0o777);
     }
 
-    const appUp = runCompose(["up", "-d", "e2e-ingress"], { projectName, env });
+    const appUp = await runProvisioningCommand(["up", "-d", "e2e-ingress"], { projectName, env }, "E2E ingress startup");
     if (appUp.status !== 0) {
       const output = (appUp.stderr || "") + "\n" + (appUp.stdout || "");
       if (isHostPortBindingConflict(output) && attempt < maxAttempts) {
