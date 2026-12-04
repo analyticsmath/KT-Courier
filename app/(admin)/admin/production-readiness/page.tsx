@@ -9,19 +9,40 @@ import { ProductionReadinessBoard } from "@/components/admin/ProductionReadiness
 import { listAcceptanceEvidence } from "@/lib/production-readiness/evidence";
 import { listQaFunctionalAcceptanceEvidence } from "@/lib/production-readiness/qa-functional-evidence";
 import { hasPermission } from "@/lib/auth/permissions";
+import { readParcelEngineeringEvidence } from "@/lib/production-readiness/parcel-engineering-evidence";
 
 export const dynamic = "force-dynamic";
 export default async function ProductionReadinessPage() {
   const user = await requireAdminPagePermission(PERMISSIONS.SYSTEM_READINESS_READ);
-  const [canManage, records, qaRecords, matrix] = await Promise.all([
+  const [canManage, records, qaRecords, matrix, parcelEngineering] = await Promise.all([
     hasPermission({ userId: user.id, role: user.role, permissionKey: PERMISSIONS.SYSTEM_READINESS_MANAGE }),
     listAcceptanceEvidence(),
     listQaFunctionalAcceptanceEvidence(),
     getProductionReadiness(),
+    readParcelEngineeringEvidence(),
   ]);
   return <ProtectedPageFrame>
     <ProtectedPageHeader title="Production readiness" description="Live operational checks, required approvals and exact-release acceptance evidence." />
     <OperationalPanel title={`Release status: ${matrix.status}`} description={`Evidence inspected ${new Date(matrix.generatedAt).toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg", dateStyle: "medium", timeStyle: "short" })} SAST. Infrastructure health: /api/ready.`}>
+      <section aria-labelledby="parcel-engineering-heading" className="mb-8 space-y-4 rounded-xl border border-[var(--kt-border)] bg-white p-5">
+        <div>
+          <h2 id="parcel-engineering-heading" className="font-semibold text-[var(--kt-brand-navy)]">Parcel delivery — automated engineering verification</h2>
+          <p className="mt-1 text-sm text-[var(--kt-text-soft)]">Exact serving revision: {parcelEngineering.releaseSha?.slice(0, 12) ?? "Unavailable"}. Results are read automatically from the named GitHub test jobs. These are isolated engineering tests, not physical-device, live-payment or disbursement acceptance. No manual attestation is needed to display a passing test result.</p>
+        </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {parcelEngineering.checks.map(check => <div key={check.key} className="rounded-lg border border-[var(--kt-border)] p-4">
+            <h3 className="text-sm font-semibold text-[var(--kt-brand-navy)]">{check.label}</h3>
+            <p className="mt-2 text-sm font-medium">{check.status === "TESTS_PASSED" ? "Automated tests passed" : check.status === "FAILED" ? "Required test unsuccessful" : check.status === "PENDING" ? "Tests pending" : "Evidence unavailable"}</p>
+            <p className="mt-1 text-xs text-[var(--kt-text-soft)]">{check.passed} / {check.total} required jobs passed</p>
+            {check.status !== "TESTS_PASSED" && <details className="mt-2 text-xs text-[var(--kt-text-soft)]"><summary>Outstanding test jobs</summary><ul className="mt-1 list-inside list-disc">{check.checks.filter(job => job.status !== "TESTS_PASSED").map(job => <li key={job.workflow + ":" + job.name}>{job.name} — {job.status}</li>)}</ul></details>}
+          </div>)}
+        </div>
+        <div className="flex flex-wrap gap-4 text-xs">
+          {parcelEngineering.workflows.ci && <a className="underline" href={`https://github.com/analyticsmath/KT-Courier/actions/runs/${parcelEngineering.workflows.ci}`}>CI evidence</a>}
+          {parcelEngineering.workflows.certification && <a className="underline" href={`https://github.com/analyticsmath/KT-Courier/actions/runs/${parcelEngineering.workflows.certification}`}>Engineering certification evidence</a>}
+          <span>Commercial release gates remain separate below.</span>
+        </div>
+      </section>
       <ProductionReadinessBoard
         capabilities={matrix.capabilities}
         capabilityMatrix={matrix.capabilityMatrix}
