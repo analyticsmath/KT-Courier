@@ -254,6 +254,25 @@ describe("P3-FIX-04 & §8 Convergence DTO, Storefront Eligibility Diagnostics, a
       "PREFILL_CI_DRAFT",
       "CONTROLLED_ACCEPTANCE",
     ]);
+    expect(plan.map(p => p.targetRoute)).toEqual([
+      "/admin/production-readiness#acceptance-evidence",
+      "/admin/payment-providers/sandbox-acceptance",
+    ]);
+    const extraPlan = buildExecutableClosurePlan({
+      capabilities: [
+        capability("production_deployment_sha_parity", "BLOCKED_CONFIGURATION", "PROTECTED_DATA_AUDIT_REQUIRED", "Audit required", "ENGINEERING"),
+        capability("cod_policy", "BLOCKED_EXTERNAL_INPUT", "COD_APPROVED_SCOPE_MISSING", "COD policy required", "FINANCE"),
+        capability("marketplace_commission_plan_coverage", "BLOCKED_HUMAN_APPROVAL", "STORE_COMMISSION_PLAN_COVERAGE_INCOMPLETE", "Store plan required", "FINANCE"),
+      ],
+      acceptanceRecords: [],
+      convergence,
+    });
+    expect(extraPlan.map(p => p.targetRoute)).toEqual([
+      "/admin/production-readiness#acceptance-evidence",
+      "/admin/payment-policies",
+      "/admin/commission-plans",
+    ]);
+    expect([...plan, ...extraPlan].every(p => !p.targetRoute.startsWith("/api/"))).toBe(true);
     // Keep unused NextRequest import clean via compile-time check
     expect(typeof NextRequest).toBe("function");
   });

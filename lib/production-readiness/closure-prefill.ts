@@ -2,7 +2,7 @@ import type { GovernedCommerceControlState, GovernedCommercialLaunchScopeState }
 import { prisma } from "@/lib/db/prisma";
 import { resolvePaystackConfiguration } from "@/lib/payments/providers/paystack/paystack-config";
 import type { RedactedControlledAcceptanceWindow } from "@/lib/payments/controlled-acceptance.service";
-import type { Capability } from "@/lib/production-readiness/contracts";
+import { PRODUCTION_READINESS_CAPABILITY_ROUTES, type Capability } from "@/lib/production-readiness/contracts";
 import type { CapabilityMatrixEntry } from "@/lib/production-readiness/capability-matrix.service";
 import {
   fetchGithubCiRun,
@@ -231,9 +231,7 @@ export function buildExecutableClosurePlan(input: Readonly<{
         blockerCode: b.reasonCode,
         actionKind: draft ? "INDEPENDENT_REVIEW" : "PREFILL_CI_DRAFT",
         canPrefillDraft: !draft,
-        targetRoute: draft
-          ? "/api/admin/production-readiness"
-          : "/api/admin/production-readiness/closure-prefill",
+        targetRoute: "/admin/production-readiness#acceptance-evidence",
         summary: draft
           ? `Draft for CI run ${draft.evidence.evidenceReference} is saved; independent reviewer (${draft.authorId} != reviewer) must approve.`
           : "Query GitHub Actions exact-SHA CI & Certification runs to create a non-self-approved DRAFT record for independent review.",
@@ -250,12 +248,10 @@ export function buildExecutableClosurePlan(input: Readonly<{
         blockerCode: b.reasonCode,
         actionKind: draft ? "INDEPENDENT_REVIEW" : "PREFILL_PARITY_DRAFT",
         canPrefillDraft: !draft,
-        targetRoute: draft
-          ? "/api/admin/production-readiness"
-          : "/api/admin/production-readiness/closure-prefill",
+        targetRoute: "/admin/production-readiness#acceptance-evidence",
         summary: draft
           ? `Parity draft (${draft.evidence.evidenceReference}) is saved; an independent reviewer must approve.`
-          : "Query Release Authority / Vercel / Railway deployment IDs and verified protected-data audit receipt to create a parity DRAFT for independent review.",
+          : "Open acceptance evidence, select production deployment sha parity, enter the deployment IDs and genuine protected-data audit reference, and use Verify & prefill parity draft. Independent review remains required.",
       });
       continue;
     }
@@ -277,7 +273,9 @@ export function buildExecutableClosurePlan(input: Readonly<{
         blockerCode: b.reasonCode,
         actionKind: draft ? "INDEPENDENT_REVIEW" : "CONTROLLED_ACCEPTANCE",
         canPrefillDraft: false,
-        targetRoute: "/api/admin/payment-providers/controlled-acceptance",
+        targetRoute: b.key === "payment_integration_acceptance" && !draft
+          ? "/admin/payment-providers/sandbox-acceptance"
+          : "/admin/production-readiness#acceptance-evidence",
         summary: b.safeSummary,
       });
       continue;
@@ -290,7 +288,7 @@ export function buildExecutableClosurePlan(input: Readonly<{
       blockerCode: b.reasonCode,
       actionKind: "EXTERNAL_PREREQUISITE",
       canPrefillDraft: false,
-      targetRoute: "/admin/production-readiness",
+      targetRoute: PRODUCTION_READINESS_CAPABILITY_ROUTES[b.key]?.href ?? "/admin/production-readiness",
       summary: b.safeSummary,
     });
   }

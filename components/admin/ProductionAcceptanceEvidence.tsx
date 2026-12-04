@@ -114,6 +114,40 @@ export function ProductionAcceptanceEvidence({
     }
   }
 
+  async function prefillParity(form: HTMLFormElement) {
+    const fields = new FormData(form);
+    const names = [
+      "vercelDeploymentId", "webDeploymentId", "operationsDeploymentId",
+      "queryDeploymentId", "protectedDataAuditReference",
+    ] as const;
+    const values = Object.fromEntries(names.map(name => [name, String(fields.get(name) ?? "").trim()]));
+    if (names.some(name => values[name].length < 4)) {
+      setMessage("Enter all four deployment IDs and the genuine protected-data audit reference.");
+      return;
+    }
+    setBusy(true);
+    setMessage("");
+    try {
+      const response = await fetch("/api/admin/production-readiness/closure-prefill", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: "PARITY",
+          expectedVersion: records.find(record => record.evidence.key === "production_deployment_sha_parity")?.version ?? 0,
+          ...values,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error ?? "Parity verification did not pass.");
+      setMessage("Server-verified parity draft saved. A distinct authorized reviewer must approve it.");
+      router.refresh();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Parity draft could not be saved.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function submitQaFunctional(form: HTMLFormElement, review?: QaFunctionalRecord, action?: "APPROVE" | "REVOKE") {
     const f = new FormData(form);
     setBusy(true);
@@ -256,8 +290,16 @@ export function ProductionAcceptanceEvidence({
                     "protectedDataAuditReference",
                   ].map((n) => input(n, n.replace(/([A-Z])/g, " $1")))}
                   <p className="text-xs text-[var(--kt-text-muted)] sm:col-span-2">
-                    Confirm Vercel and Railway deployments (`web`, `operations`, `query-storefront-categories`) match the release SHA and protected rows are unchanged.
+                    Confirm Vercel and Railway deployments (`web`, `operations`, `query-storefront-categories`) match the release SHA and protected rows are unchanged. For server verification, only the four deployment IDs and the protected-data audit reference below are required; the server derives the SHA and verified evidence.
                   </p>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={event => { if (event.currentTarget.form) void prefillParity(event.currentTarget.form); }}
+                    className="min-h-11 rounded border border-[var(--kt-border)] px-4 font-medium sm:col-span-2"
+                  >
+                    Verify &amp; prefill parity draft
+                  </button>
                 </>
               ) : needsFinancialAuth ? (
                 <div className="sm:col-span-2">

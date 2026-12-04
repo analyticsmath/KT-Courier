@@ -136,7 +136,7 @@ export function ProductionReadinessBoard({
             <div>
               <dt className="text-[var(--kt-text-muted)]">Control Pause / Effective Checkout</dt>
               <dd className="font-semibold text-[var(--kt-brand-navy)]">
-                {convergence.governedControlPaused ? "PAUSED" : "ACTIVE"} / {convergence.effectivePublicCheckoutExposed ? "EXPOSED" : `LOCKED (${convergence.commercePrimaryBlockReason ?? "BLOCKED"})`}
+                {convergence.governedControlPaused ? "PAUSED" : "UNPAUSED"} / {convergence.effectivePublicCheckoutExposed ? "EXPOSED" : `LOCKED (${convergence.commercePrimaryBlockReason ?? "BLOCKED"})`}
               </dd>
             </div>
             <div>

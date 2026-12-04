@@ -340,6 +340,18 @@ describe("Disposable smoke seed authorization & identity", () => {
       );
     });
 
+    it("uses the real login endpoint with shared browser cookies and explicit origin, without replaying the login mutation", () => {
+      const fixture = readFileSync(path.join(root, "tests", "e2e", "fixtures", "auth.ts"), "utf8");
+      expect(fixture).toContain('page.request.post("/api/auth/login"');
+      expect(fixture).toContain("Origin: origin");
+      expect(fixture).toContain("maxRedirects: 0");
+      expect(fixture).toContain("expect(response.status()");
+      expect(fixture).toContain("await page.context().addCookies(guestCookies)");
+      expect(fixture).toContain("await page.goto(data.redirect");
+      expect(fixture).not.toContain("page.evaluate");
+      expect(fixture).not.toMatch(/maxRetries\s*:\s*[1-9]/);
+    });
+
     it("retries transport provisioning errors only and never masks deterministic failures", async () => {
       const { isTransientE2EProvisioningFailure } = await import(
         "../../scripts/e2e-runner-policy.mjs"
