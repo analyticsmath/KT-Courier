@@ -27,13 +27,13 @@ export async function applyReleaseAndParityGuardsToEntries(
 
   const replaceStatus = (
     key: Capability["key"],
-    status: "BLOCKED_LIVE_ACCEPTANCE" | "BLOCKED_HUMAN_APPROVAL",
+    status: Extract<Capability["status"], "BLOCKED_LIVE_ACCEPTANCE" | "BLOCKED_HUMAN_APPROVAL" | "BLOCKED_CONFIGURATION">,
     reasonCode: string,
     safeSummary: string,
   ) => {
     const idx = updated.findIndex((e) => e.key === key);
     if (idx >= 0) {
-      updated[idx] = { ...updated[idx], status, reasonCode, safeSummary };
+      updated[idx] = { ...updated[idx], status, severity: "BLOCKER", reasonCode, safeSummary };
     }
   };
 
