@@ -352,6 +352,41 @@ describe("Disposable smoke seed authorization & identity", () => {
       expect(fixture).not.toMatch(/maxRetries\s*:\s*[1-9]/);
     });
 
+    it("recovers bounded disposable image acquisition from BuildKit RPC EOF without replaying mutations", async () => {
+      const { isDisposableImageAcquisition, isTransientDockerProvisioningFailure, runBoundedImageAcquisition } = await import("../../scripts/docker-provisioning-policy.mjs");
+      const error = { status: 1, stderr: "target migrate: failed to receive status: rpc error: code = Unavailable desc = error reading from server: EOF" };
+      const ok = { status: 0 };
+      expect(isTransientDockerProvisioningFailure(error.stderr)).toBe(true);
+      expect(isTransientDockerProvisioningFailure("unexpected EOF")).toBe(false);
+      expect(isTransientDockerProvisioningFailure(error.stderr + " no space left on device")).toBe(false);
+      expect(isTransientDockerProvisioningFailure(error.stderr + " error TS2322")).toBe(false);
+      expect(isDisposableImageAcquisition(["build", "migrate"], "kt-couriers-baseline-smoke")).toBe(true);
+      for (const args of [["run", "--build", "migrate"], ["run", "--rm", "seed"], ["exec", "db"], ["up", "-d", "db"], ["down", "-v"]]) {
+        expect(isDisposableImageAcquisition(args, "kt-couriers-baseline-smoke")).toBe(false);
+      }
+      expect(isDisposableImageAcquisition(["build", "app"], "kt-couriers")).toBe(false);
+      expect(isDisposableImageAcquisition(["build", "app"], "production")).toBe(false);
+      let calls = 0;
+      const delays: number[] = [];
+      const attempts: number[] = [];
+      const recovered = runBoundedImageAcquisition(() => ++calls === 1 ? error : ok, (ms: number) => delays.push(ms), (attempt: number) => attempts.push(attempt));
+      expect(recovered).toBe(ok);
+      expect(calls).toBe(2);
+      expect(delays).toEqual([5000]);
+      expect(attempts).toEqual([1]);
+      calls = 0;
+      expect(runBoundedImageAcquisition(() => { calls++; return error; }, () => {}, () => {})).toBe(error);
+      expect(calls).toBe(3);
+      const fatal = { status: 1, stderr: "npm error code EINTEGRITY" };
+      calls = 0;
+      expect(runBoundedImageAcquisition(() => { calls++; return fatal; }, () => {}, () => {})).toBe(fatal);
+      expect(calls).toBe(1);
+      const migrationSmoke = readFileSync(path.join(root, "scripts", "docker-migration-smoke.mjs"), "utf8");
+      expect(migrationSmoke).toContain('runCompose(["build", "migrate"], smokeComposeOptions)');
+      expect(migrationSmoke).toContain('runCompose(["build", "seed"], smokeComposeOptions)');
+      expect(migrationSmoke).not.toContain('runCompose(["build", "migrate", "seed"]');
+    });
+
     it("retries transport provisioning errors only and never masks deterministic failures", async () => {
       const { isTransientE2EProvisioningFailure } = await import(
         "../../scripts/e2e-runner-policy.mjs"

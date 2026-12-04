@@ -247,10 +247,5 @@ export function playwrightTimeoutMs(args) {
     : DEFAULT_PLAYWRIGHT_TIMEOUT_MS;
 }
 
-// Retry only pre-test dependency acquisition failures. Never reinterpret
-// compiler, lockfile, integrity, authentication or test failures as transient.
-export function isTransientE2EProvisioningFailure(output) {
-  const value = String(output ?? "");
-  if (/error TS\d+|failed to compile|EINTEGRITY|ERESOLVE|EUSAGE|lockfile.*(?:invalid|out of sync)|certificate.*(?:invalid|expired)|unauthorized|authentication required|denied:|no space left/i.test(value)) return false;
-  return /npm (?:ERR!|error) (?:code|network read) (?:ECONNRESET|ETIMEDOUT|EAI_AGAIN|ECONNREFUSED)|registry-1\.docker\.io[^\n]*?(?:502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout)|(?:failed to (?:resolve source metadata|fetch|copy)|error response from daemon)[^\n]*(?:502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout|connection reset by peer|i\/o timeout)/i.test(value);
-}
+// All disposable runners share the same explicit infrastructure classifier.
+export { isTransientDockerProvisioningFailure as isTransientE2EProvisioningFailure } from "./docker-provisioning-policy.mjs";

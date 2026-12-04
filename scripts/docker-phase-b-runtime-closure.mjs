@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import process from "node:process";
 import { findAvailableLoopbackPort, getSchemaVerifierComposeArgs, isHostPortBindingConflict, sanitize } from "./docker-common.mjs";
+import { isDisposableImageAcquisition, runBoundedImageAcquisition } from "./docker-provisioning-policy.mjs";
 
 const projectName = process.env.KT_PHASEB_RUNTIME_PROJECT_NAME || "kt-couriers-phaseb-runtime";
 const composeFile = "compose.phase-b-runtime.yml";
@@ -13,7 +14,12 @@ const dbPassword = "phase_b_runtime_local_only";
 function fail(message) { throw new Error(message); }
 function docker(args, env = process.env, stdio = "pipe") { return spawnSync("docker", args, { cwd: process.cwd(), env, encoding: "utf8", stdio, shell: false }); }
 function assertSuccess(result, label) { if (result.status !== 0) fail(`${label} failed: ${sanitize(`${result.stdout || ""}\n${result.stderr || ""}`) || "command failed"}`); }
-function compose(args, env) { return docker(["compose", "-p", projectName, "-f", composeFile, ...args], env); }
+function compose(args, env) {
+  const execute = () => docker(["compose", "-p", projectName, "-f", composeFile, ...args], env);
+  return isDisposableImageAcquisition(args, projectName)
+    ? runBoundedImageAcquisition(execute, ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms), attempt => console.log(`Phase B image acquisition: transient transport failure on attempt ${attempt}/3.`))
+    : execute();
+}
 function assertDisposableIdentity(currentPort) {
   if (!/^kt-couriers-(?:phaseb-runtime|ci-phaseb-runtime)(?:-[a-z0-9-]+)?$/.test(projectName)) fail(`Refusing non-disposable Phase B project '${projectName}'.`);
   if (projectName === "kt-couriers" || !/^kt_courier_phase_b_runtime_disposable$/.test(dbName)) fail("Refusing normal/shared project or database identity.");

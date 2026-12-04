@@ -61,7 +61,10 @@ async function main() {
   assertDisposableProject();
   safeLog(`Fresh baseline migration smoke project: ${projectName}`);
   assertSuccess(runCompose(["config", "--quiet"], smokeComposeOptions), "compose config");
-  assertSuccess(runCompose(["build", "migrate", "seed"], smokeComposeOptions), "fresh migrator build");
+  // Sequential image acquisition avoids competing BuildKit solves; both
+  // builds must pass before the disposable database is started or mutated.
+  assertSuccess(runCompose(["build", "migrate"], smokeComposeOptions), "fresh migrator build");
+  assertSuccess(runCompose(["build", "seed"], smokeComposeOptions), "fresh seed image build");
   assertSuccess(runCompose(["up", "-d", "db"], smokeComposeOptions), "smoke db startup");
 
   const dbHealth = await waitForServiceHealth("db", {

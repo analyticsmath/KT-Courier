@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import process from "node:process";
+import { isDisposableImageAcquisition, runBoundedImageAcquisition } from "./docker-provisioning-policy.mjs";
 
 export const composeFileArgs = ["-f", "compose.yml", "-f", "compose.dev.yml"];
 export const normalComposeProject = "kt-couriers";
@@ -138,15 +139,30 @@ export function run(command, args, options = {}) {
   });
 }
 
+function executeImageAcquisition(execute) {
+  return runBoundedImageAcquisition(
+    execute,
+    (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
+    (attempt) => safeLog(`Disposable image acquisition: transient Docker transport failure on attempt ${attempt}/3; retrying only provisioning.`),
+  );
+}
+
 export function runDocker(args, options = {}) {
-  return run("docker", args, { ...options, timeout: options.timeout ?? (args[0] === "info" ? 20000 : args.includes("down") ? 60000 : undefined) });
+  const execute = () => run("docker", args, { ...options, timeout: options.timeout ?? (args[0] === "info" ? 20000 : args.includes("down") ? 60000 : undefined) });
+  return options.provisioningRetry === true && isDisposableImageAcquisition(args, options.projectName)
+    ? executeImageAcquisition(execute)
+    : execute();
 }
 
 export function runCompose(args, options = {}) {
-  return runDocker(composeArgs(args, options), {
+  const execute = () => runDocker(composeArgs(args, options), {
     ...options,
+    provisioningRetry: false,
     env: options.env ?? composeEnv(),
   });
+  return options.provisioningRetry !== false && isDisposableImageAcquisition(args, options.projectName)
+    ? executeImageAcquisition(execute)
+    : execute();
 }
 
 /**

@@ -152,7 +152,7 @@ function prepareHostStandaloneImage() {
     cpSync(path.resolve("var", "catalog-media"), path.join(contextDirectory, "catalog-media"), { recursive: true, errorOnExist: true });
     cpSync(path.resolve("docs", "client-authority", "2026-10"), path.join(contextDirectory, "client-authority"), { recursive: true, errorOnExist: true });
     writeFileSync(path.join(contextDirectory, "Dockerfile"), e2eStandaloneRuntimeDockerfile(e2eImages.migrateImage, sourceSha));
-    assertSuccess(runDocker(["build", "--tag", e2eImages.appImage, "--file", path.join(contextDirectory, "Dockerfile"), contextDirectory], { timeout: 600_000 }), "E2E host standalone runtime image build");
+    assertSuccess(runDocker(["build", "--tag", e2eImages.appImage, "--file", path.join(contextDirectory, "Dockerfile"), contextDirectory], { timeout: 600_000, projectName, provisioningRetry: true }), "E2E host standalone runtime image build");
     const labels = runDocker(["image", "inspect", "--format", "{{ index .Config.Labels \"org.ktcouriers.e2e.source-sha\" }}|{{ index .Config.Labels \"org.ktcouriers.e2e.linux-prisma-image\" }}", e2eImages.appImage]);
     if (labels.status !== 0 || labels.stdout.trim() !== `${sourceSha}|${e2eImages.migrateImage}`) {
       throw new Error("Host standalone runtime image did not retain its source and disposable Linux Prisma labels.");
@@ -237,7 +237,7 @@ async function cleanup() {
 // migrations, seed commands or financial assertions.
 async function runProvisioningCommand(args, options, label, maxAttempts = 3) {
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const result = runCompose(args, options);
+    const result = runCompose(args, { ...options, provisioningRetry: false });
     if (result.status === 0) return result;
     const output = (result.stdout || "") + "\n" + (result.stderr || "");
     if (attempt === maxAttempts || !isTransientE2EProvisioningFailure(output)) return result;
