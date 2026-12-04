@@ -38,6 +38,7 @@ import { marketplaceCourierTariffPolicy } from "@/lib/marketplace-checkout/couri
 import { listDeliveryMatrices } from "@/lib/marketplace-checkout/delivery-policy-configuration";
 import { acceptanceKeys, listAcceptanceEvidence, evidenceIsCurrent } from "./evidence";
 import { listQaFunctionalAcceptanceEvidence } from "./qa-functional-evidence";
+import { readParcelEngineeringEvidence, projectWorkflowEngineeringReadiness } from "./parcel-engineering-evidence";
 import { requiredDomainNotificationDefinitions } from "@/lib/notifications/required-domain-definitions";
 import { evaluateProcessorEvidence } from "./processor-evidence";
 import { buildCapabilityMatrix } from "./capability-matrix.service";
@@ -65,6 +66,7 @@ export async function getProductionReadiness() {
     advertisingActivation,
     controlledAcceptance,
     storefrontEligibility,
+    parcelEngineering,
   ] = await Promise.all([
     checkReadiness(),
     resolveVerifiedCommercialReleaseAuthorization({ bypassCache: true }).catch(() => null),
@@ -75,6 +77,7 @@ export async function getProductionReadiness() {
     readOptionalModuleActivation("ADVERTISING", { db: prisma, now }),
     getControlledAcceptanceStatus({ db: prisma, now }).catch(() => null),
     diagnoseStorefrontProjectionEligibility(prisma, now).catch(() => null),
+    readParcelEngineeringEvidence(),
   ]);
   const optionalActivationByCapability = {
     SUBSCRIPTIONS: subscriptionsActivation,
@@ -462,8 +465,10 @@ export async function getProductionReadiness() {
     ).length
     : 0;
 
-  const guardedEntries = await applyReleaseAndParityGuardsToEntries(entries, { now });
-  const guardedStatusByKey = new Map(guardedEntries.map((entry) => [entry.key, entry.status]));
+  const commercialEntries = await applyReleaseAndParityGuardsToEntries(entries, { now });
+  const { capabilities: guardedEntries, liveAcceptanceChecks } = projectWorkflowEngineeringReadiness(commercialEntries, parcelEngineering, releaseSha ?? null);
+  // Only actual guarded commercial records can be carried into acceptance provenance.
+  const guardedStatusByKey = new Map(commercialEntries.map((entry) => [entry.key, entry.status]));
   const effectiveAcceptanceRecords = acceptanceRecords.filter((record) => {
     const guardedStatus = guardedStatusByKey.get(record.evidence.key);
     return guardedStatus === undefined || guardedStatus === "READY";
@@ -475,6 +480,8 @@ export async function getProductionReadiness() {
     capabilities: guardedEntries,
     paystack,
     acceptanceRecords: effectiveAcceptanceRecords,
+    verifiedEngineeringSha: parcelEngineering.certifiedSha,
+    governedControlPaused: commerceControl.paused,
     heartbeat: (heartbeatRow?.value as Parameters<typeof buildCapabilityMatrix>[0]["heartbeat"]) ?? null,
     storeOrderPolicyActive: Boolean(storeOrderPolicyRow),
     activePrivacyPolicyCount: typeof activePrivacyPolicyCount === "number" ? activePrivacyPolicyCount : 0,
@@ -579,6 +586,8 @@ export async function getProductionReadiness() {
     generatedAt: now.toISOString(),
     status: matrixReconciliation.overallStatus,
     capabilities: guardedEntries,
+    liveAcceptanceChecks,
+    parcelEngineering,
     capabilityMatrix,
     matrixReconciliation,
     commercialLaunchScope,

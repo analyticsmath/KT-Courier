@@ -58,6 +58,9 @@ export interface CapabilityMatrixInputs {
   readonly capabilities: readonly Capability[];
   readonly paystack: SafeProviderConfigurationState;
   readonly acceptanceRecords: readonly AcceptanceRecord[];
+  /** Server-collected full workflow certification, not a commercial approval. */
+  readonly verifiedEngineeringSha?: string | null;
+  readonly governedControlPaused?: boolean;
   readonly heartbeat?: {
     observedAt?: string;
     healthy?: boolean;
@@ -121,10 +124,13 @@ function buildRow(row: Omit<CapabilityMatrixEntry, "eligibleForLiveUse">): Capab
 export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly CapabilityMatrixEntry[] {
   const env = inputs.env ?? process.env;
   const caps = inputs.capabilities;
-  const isolatedSha = resolveIsolatedTestPassSha(inputs.acceptanceRecords, inputs.releaseSha, inputs.now);
+  const isolatedSha = inputs.releaseSha && inputs.verifiedEngineeringSha === inputs.releaseSha && /^[a-f0-9]{40}$/.test(inputs.releaseSha)
+    ? inputs.releaseSha
+    : resolveIsolatedTestPassSha(inputs.acceptanceRecords, inputs.releaseSha, inputs.now);
   const activation: CommerceActivation = evaluateCommerceActivation(env, {
     paystackStateOverride: inputs.paystack,
     releaseAuthorization: inputs.releaseAuthorization,
+    governedControlPaused: inputs.governedControlPaused,
     now: inputs.now,
   });
   const eftChannelFlagged = isPaystackEftChannelApproved(env);
@@ -145,9 +151,9 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
   const databaseReady = isReadyCapability(caps, "database");
   const redisReady = isReadyCapability(caps, "redis");
   const paymentAccepted = isReadyCapability(caps, "payment_integration_acceptance");
-  const settlementAccepted = isReadyCapability(caps, "settlement_acceptance");
-  const refundAccepted = isReadyCapability(caps, "refund_acceptance");
-  const payoutAccepted = isReadyCapability(caps, "payout_acceptance");
+  const settlementEngineeringReady = isReadyCapability(caps, "settlement_workflow_engineering");
+  const refundEngineeringReady = isReadyCapability(caps, "refund_workflow_engineering");
+  const payoutEngineeringReady = isReadyCapability(caps, "payout_workflow_engineering");
   const vendorAccepted = isReadyCapability(caps, "vendor_onboarding_acceptance");
 
   const webhookHealthy = isReadyCapability(caps, "paystack_webhook_processing");
@@ -210,17 +216,19 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
       ? (payoutTransferReadiness.blockReason ?? "WITHDRAWAL_PAYOUT_DISABLED")
       : !paystackLiveProd
         ? "PAYSTACK_NOT_IN_PRODUCTION_MODE"
-        : !(refundAccepted && payoutAccepted)
-          ? "REFUND_AND_PAYOUT_ACCEPTANCE_REQUIRED"
+        : !(refundEngineeringReady && payoutEngineeringReady)
+          ? "REFUND_AND_PAYOUT_ENGINEERING_CERTIFICATION_REQUIRED"
           : null;
 
   const codBlocker = !codPolicyReady
     ? (findCapability(caps, "cod_policy")?.reasonCode ?? "COD_APPROVED_SCOPE_MISSING")
     : !codRemittanceReady
       ? (findCapability(caps, "cod_remittance")?.reasonCode ?? "COD_REMITTANCE_APPROVAL_REQUIRED")
-      : !settlementAccepted
-        ? "SETTLEMENT_ACCEPTANCE_REQUIRED"
-        : null;
+      : !settlementEngineeringReady
+        ? "SETTLEMENT_ENGINEERING_CERTIFICATION_REQUIRED"
+        : !checkoutGate.enabled
+          ? (checkoutGate.blockReason ?? "CHECKOUT_PUBLIC_DISABLED")
+          : null;
 
   const storeCheckoutBlocker = !databaseReady || !redisReady
     ? "INFRASTRUCTURE_UNREADY"
@@ -310,8 +318,8 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
         refundExternalReadiness.productionValidationApproved &&
         payoutTransferReadiness.productionActive &&
         paystackLiveProd &&
-        refundAccepted &&
-        payoutAccepted,
+        refundEngineeringReady &&
+        payoutEngineeringReady,
       adminPolicyEffective: payoutTransferReadiness.payoutEnabled,
       schedulerRegisteredAndHealthy: isHeartbeatHealthy(inputs.heartbeat, inputs.now, ["scan-refund-reconciliation", "scan-withdrawal-reconciliation", "scan-paystack-transfer-reconciliation"]),
       lastBlockerCode: refundBlocker,
@@ -322,7 +330,7 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
       sourceImplemented: true,
       isolatedTestPassSha: isolatedSha,
       runtimeConfigured: databaseReady && codRemittanceReady,
-      externalEntitlementApproved: codPolicyReady && codRemittanceReady && settlementAccepted,
+      externalEntitlementApproved: codPolicyReady && codRemittanceReady && settlementEngineeringReady && checkoutGate.enabled,
       adminPolicyEffective: codPolicyReady,
       schedulerRegisteredAndHealthy: isHeartbeatHealthy(inputs.heartbeat, inputs.now, ["process-earning-lifecycle"]),
       lastBlockerCode: codBlocker,

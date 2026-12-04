@@ -79,11 +79,11 @@ export function ProductionReadinessBoard({
   return <section aria-labelledby="launch-gates-heading" className="space-y-7">
     <header className="space-y-2">
       <h2 id="launch-gates-heading" className="text-xl font-semibold tracking-tight text-[var(--kt-brand-navy)]">Launch control</h2>
-      <p className="max-w-3xl text-sm leading-6 text-[var(--kt-text-soft)]">Each gate is based on current configuration or recorded acceptance evidence. A software deployment cannot substitute for finance, compliance or real-world approval.</p>
+      <p className="max-w-3xl text-sm leading-6 text-[var(--kt-text-soft)]">The readiness register distinguishes exact-release software certification from configuration and approval gates. Engineering-verified workflows do not assert completed live transactions or grant commercial authorization. The live capability matrix and operating grant remain separate.</p>
     </header>
     <dl className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-[var(--kt-border)] bg-[var(--kt-border)] sm:grid-cols-3">
       {[
-        { label: "Launch blockers", count: blocked, subtitle: "Require action or evidence", strong: true },
+        { label: "Launch blockers", count: blocked, subtitle: "Register gates requiring action or evidence; live matrix and operating grant separate", strong: true },
         { label: "Verified ready", count: ready, subtitle: "Passed their configured gate", strong: false },
         { label: "Excluded by policy", count: excluded, subtitle: "Not part of this launch", strong: false },
       ].map(k => <div key={k.label} className="space-y-3 bg-white p-5 sm:p-6">

@@ -9,18 +9,17 @@ import { ProductionReadinessBoard } from "@/components/admin/ProductionReadiness
 import { listAcceptanceEvidence } from "@/lib/production-readiness/evidence";
 import { listQaFunctionalAcceptanceEvidence } from "@/lib/production-readiness/qa-functional-evidence";
 import { hasPermission } from "@/lib/auth/permissions";
-import { readParcelEngineeringEvidence } from "@/lib/production-readiness/parcel-engineering-evidence";
 
 export const dynamic = "force-dynamic";
 export default async function ProductionReadinessPage() {
   const user = await requireAdminPagePermission(PERMISSIONS.SYSTEM_READINESS_READ);
-  const [canManage, records, qaRecords, matrix, parcelEngineering] = await Promise.all([
+  const [canManage, records, qaRecords, matrix] = await Promise.all([
     hasPermission({ userId: user.id, role: user.role, permissionKey: PERMISSIONS.SYSTEM_READINESS_MANAGE }),
     listAcceptanceEvidence(),
     listQaFunctionalAcceptanceEvidence(),
     getProductionReadiness(),
-    readParcelEngineeringEvidence(),
   ]);
+  const { parcelEngineering } = matrix;
   return <ProtectedPageFrame>
     <ProtectedPageHeader title="Production readiness" description="Live operational checks, required approvals and exact-release acceptance evidence." />
     <OperationalPanel title={`Release status: ${matrix.status}`} description={`Evidence inspected ${new Date(matrix.generatedAt).toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg", dateStyle: "medium", timeStyle: "short" })} SAST. Infrastructure health: /api/ready.`}>
@@ -40,7 +39,7 @@ export default async function ProductionReadinessPage() {
         <div className="flex flex-wrap gap-4 text-xs">
           {parcelEngineering.workflows.ci && <a className="underline" href={`https://github.com/analyticsmath/KT-Courier/actions/runs/${parcelEngineering.workflows.ci}`}>CI evidence</a>}
           {parcelEngineering.workflows.certification && <a className="underline" href={`https://github.com/analyticsmath/KT-Courier/actions/runs/${parcelEngineering.workflows.certification}`}>Engineering certification evidence</a>}
-          <span>Commercial release gates remain separate below.</span>
+          <span>Full exact-SHA certification: {parcelEngineering.certifiedSha ? "passed" : "not yet verified"}. Commercial release gates remain separate below.</span>
         </div>
       </section>
       <ProductionReadinessBoard
@@ -55,6 +54,11 @@ export default async function ProductionReadinessPage() {
         closurePlan={matrix.closurePlan}
       />
       <div className="mt-10 border-t border-[var(--kt-border)] pt-8">
+        <section aria-label="Separate live acceptance observations" className="mb-6 space-y-2 rounded-xl border border-[var(--kt-border)] p-4">
+          <h2 className="font-semibold">Commercial acceptance observations (not software certification)</h2>
+          <p className="text-sm">These six historical live acceptance checks are retained separately. Engineering evidence does not establish that a live delivery, refund, settlement or payout occurred, and does not authorize any individual operation or public checkout.</p>
+          <ul className="space-y-1 text-sm">{matrix.liveAcceptanceChecks.map(check => <li key={check.key}>{check.key.replace(/_/g, " ")}: {check.status === "READY" ? "Current approved live evidence" : check.reasonCode}</li>)}</ul>
+        </section>
         <ProductionAcceptanceEvidence records={records} qaRecords={qaRecords} canManage={canManage} />
       </div>
     </OperationalPanel>

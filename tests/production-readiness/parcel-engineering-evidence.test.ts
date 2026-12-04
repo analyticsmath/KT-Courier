@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { collectParcelEngineeringEvidence, evaluateParcelEngineeringJobs, type EngineeringWorkflowEvidence } from "@/lib/production-readiness/parcel-engineering-evidence";
+import { collectParcelEngineeringEvidence, evaluateParcelEngineeringJobs, hasCompleteEngineeringCertification, projectWorkflowEngineeringReadiness, type EngineeringWorkflowEvidence } from "@/lib/production-readiness/parcel-engineering-evidence";
+
+import requiredChecks from "../../docs/production-closure/phase2-required-checks.json";
+import { capability } from "@/lib/production-readiness/contracts";
 
 const sha = "a".repeat(40);
 const passed = (name: string) => ({ name, status: "completed", conclusion: "success", head_sha: sha, run_id: 42, run_attempt: 1 });
@@ -26,5 +29,38 @@ describe("parcel engineering workflow evidence", () => {
     const result = await collectParcelEngineeringEvidence(sha, {}, fetcher);
     expect(result.workflows).toEqual({ ci: null, certification: null });
     expect(result.checks.every(c => c.status === "UNAVAILABLE")).toBe(true);
+  });
+});
+
+
+describe("workflow engineering readiness policy", () => {
+  const complete = {
+    ci: { ...cert(requiredChecks.workflows.ci.requiredJobs.map(passed), "completed"), conclusion: "success" },
+    certification: { ...cert(requiredChecks.workflows.certification.requiredJobs.map(passed), "completed"), conclusion: "success" },
+  };
+  const keys = ["driver_onboarding_acceptance", "driver_gps_acceptance", "pod_otp_acceptance", "settlement_acceptance", "refund_acceptance", "payout_acceptance"];
+  const entries = keys.map(key => capability(key, "BLOCKED_LIVE_ACCEPTANCE", "RELEASE_BOUND_EVIDENCE_REQUIRED", "No live observation", "OPERATIONS"));
+  const report = { releaseSha: sha, certifiedSha: sha, observedAt: "2026-12-04T00:00:00.000Z", workflows: { ci: 42, certification: 43 }, checks: evaluateParcelEngineeringJobs(complete) };
+  it("requires complete successful workflows and every manifest job", () => {
+    expect(hasCompleteEngineeringCertification(complete)).toBe(true);
+    expect(hasCompleteEngineeringCertification({ ...complete, certification: { ...complete.certification, status: "in_progress" } })).toBe(false);
+    expect(hasCompleteEngineeringCertification({ ...complete, ci: { ...complete.ci, jobs: complete.ci.jobs.slice(1) } })).toBe(false);
+    expect(hasCompleteEngineeringCertification({ ...complete, ci: { ...complete.ci, conclusion: "failure" } })).toBe(false);
+  });
+  it("verifies exactly six software gates while retaining unmodified live acceptance and unrelated gates", () => {
+    const other = capability("payment_integration_acceptance", "BLOCKED_LIVE_ACCEPTANCE", "EVIDENCE_RELEASE_SHA_MISMATCH", "Provider proof needed", "FINANCE");
+    const out = projectWorkflowEngineeringReadiness([...entries, other], report, sha);
+    expect(out.capabilities.filter(x => x.status === "READY")).toHaveLength(6);
+    expect(out.capabilities[6]).toEqual(other);
+    expect(out.liveAcceptanceChecks).toEqual(entries);
+    expect(out.capabilities.slice(0, 6).every(x => x.reasonCode === "EXACT_SHA_WORKFLOW_ENGINEERING_VERIFIED" && x.evidence?.liveAcceptanceInferred === false)).toBe(true);
+  });
+  it("fails closed for mismatched SHA, incomplete certification, failed group or revoked live evidence", () => {
+    expect(projectWorkflowEngineeringReadiness(entries, report, "b".repeat(40)).capabilities.every(x => x.status !== "READY")).toBe(true);
+    expect(projectWorkflowEngineeringReadiness(entries, { ...report, certifiedSha: null }, sha).capabilities.every(x => x.status !== "READY")).toBe(true);
+    const revoked = [{ ...entries[0], reasonCode: "EVIDENCE_REVOKED" }, ...entries.slice(1)];
+    expect(projectWorkflowEngineeringReadiness(revoked, report, sha).capabilities[0].status).toBe("BLOCKED_HUMAN_APPROVAL");
+    const failed = { ...report, checks: report.checks.map(check => check.key === "refund" ? { ...check, status: "FAILED" as const } : check) };
+    expect(projectWorkflowEngineeringReadiness(entries, failed, sha).capabilities.find(x => x.key === "refund_workflow_engineering")?.status).not.toBe("READY");
   });
 });

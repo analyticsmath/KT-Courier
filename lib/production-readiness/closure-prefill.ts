@@ -84,7 +84,8 @@ export type ExecutableClosureActionItem = Readonly<{
     | "CONTROLLED_ACCEPTANCE"
     | "STORE_CERTIFICATION"
     | "EXTERNAL_PREREQUISITE"
-    | "GOVERNED_CONTROL";
+    | "GOVERNED_CONTROL"
+    | "AUTOMATED_ENGINEERING";
   canPrefillDraft: boolean;
   targetRoute: string;
   summary: string;
@@ -209,6 +210,10 @@ export function buildExecutableClosurePlan(input: Readonly<{
   );
 
   for (const b of blockers) {
+    if (b.key.endsWith("_workflow_engineering")) {
+      actions.push({ id: `closure-${b.key}`, title: `Verify ${b.key.replace(/_/g, " ")}`, owner: "ENGINEERING", blockerCode: b.reasonCode, actionKind: "AUTOMATED_ENGINEERING", canPrefillDraft: false, targetRoute: "/admin/production-readiness#parcel-engineering-heading", summary: b.safeSummary });
+      continue;
+    }
     const draft = input.acceptanceRecords.find(
       (r) =>
         r.evidence.key === b.key &&

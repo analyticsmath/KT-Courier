@@ -335,3 +335,22 @@ describe("Central Read-Only Capability Matrix (F08 / CR-162 / CR-165)", () => {
     });
   });
 });
+
+
+describe("Automated workflow evidence is not a commercial operating grant", () => {
+  const now = new Date("2026-11-15T10:00:00.000Z");
+  const env = { NODE_ENV: "production", KT_DATABASE_CLASSIFICATION: "production", KT_COMMERCE_ENABLED: "true", PAYSTACK_MODE: "live", PAYSTACK_SECRET_KEY: "sk_live_test_fixture_only", RAILWAY_GIT_COMMIT_SHA: SHA };
+  const caps = ["database", "redis", "courier_services", "operational_coverage", "parcel_profiles", "payment_integration_acceptance", "paystack_webhook_processing", "payment_event_processor", "cod_policy", "cod_remittance", "settlement_workflow_engineering", "refund_workflow_engineering", "payout_workflow_engineering"].map(key => capability(key, "READY", "VERIFIED", "Fixture", "ENGINEERING"));
+  const input = { now, releaseSha: SHA, capabilities: caps, paystack: paystackState({ configured: true, active: true, credentialVersionConfigured: true, environment: "production", errorCategory: "NONE", blockReason: null, productionValidationApproved: true }), acceptanceRecords: [], heartbeat: null, env };
+  it("records only the current server-verified engineering SHA, without approving checkout or payouts", () => {
+    const matrix = buildCapabilityMatrix({ ...input, verifiedEngineeringSha: SHA });
+    expect(matrix.every(row => row.isolatedTestPassSha === SHA)).toBe(true);
+    for (const key of ["PAYSTACK_CARD", "PAYSTACK_REFUNDS_AND_TRANSFERS", "COD_DEPOSIT_AND_CASH"] as const) expect(matrix.find(row => row.key === key)?.eligibleForLiveUse).toBe(false);
+    expect(buildCapabilityMatrix({ ...input, verifiedEngineeringSha: "a".repeat(40) }).every(row => row.isolatedTestPassSha === null)).toBe(true);
+  });
+  it("honors a real governed pause even with an authorized snapshot and green engineering", () => {
+    const matrix = buildCapabilityMatrix({ ...input, verifiedEngineeringSha: SHA, releaseAuthorization: makeAuthorizedSnapshot(env, now), governedControlPaused: true });
+    expect(matrix.find(row => row.key === "PAYSTACK_CARD")).toMatchObject({ eligibleForLiveUse: false, lastBlockerCode: "COMMERCIAL_ACTIVATION_PAUSED" });
+    expect(matrix.find(row => row.key === "COD_DEPOSIT_AND_CASH")?.eligibleForLiveUse).toBe(false);
+  });
+});
