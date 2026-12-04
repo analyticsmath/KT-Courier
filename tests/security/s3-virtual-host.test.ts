@@ -37,10 +37,10 @@ describe("S3 virtual-host addressing", () => {
     const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 200 }));
     try {
       const adapter = new S3PrivateMediaStorageAdapter(config);
-      const key = "private-media/fixture.pdf";
+      const key = "private-media/12345678-1234-1234-1234-123456789abc";
       await adapter.write({ key, bytes: new Uint8Array([1]), mimeType: "application/pdf" });
       const [url, init] = fetcher.mock.calls[0];
-      expect(String(url)).toBe("https://kt-private-example.t3.storageapi.dev/private-media/fixture.pdf");
+      expect(String(url)).toBe("https://kt-private-example.t3.storageapi.dev/private-media/12345678-1234-1234-1234-123456789abc");
       expect(init?.redirect).toBe("error");
     } finally { fetcher.mockRestore(); }
   });
