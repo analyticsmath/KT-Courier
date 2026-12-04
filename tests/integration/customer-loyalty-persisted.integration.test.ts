@@ -35,14 +35,14 @@ describe("verified customer parcel loyalty PostgreSQL evidence and idempotency",
     heldAccountId = held.id;
   });
 
-  async function verifiedParcel(amount: string, vat: string, signatureVerified = true, initialStatus: "PENDING" | "DELIVERED" = "DELIVERED") {
+  async function verifiedParcel(amount: string, vat: string, signatureVerified = true, initialStatus: "PENDING" | "DELIVERED" = "DELIVERED", qa: { order?: boolean; payment?: boolean } = {}) {
     const suffix = randomUUID();
     const order = await prisma.order.create({
       data: {
         orderNumber: "LOY-ORDER-" + suffix,
         source: "CUSTOMER", status: initialStatus, deliveryType: "PARCEL_DOCUMENT",
         customerId: ids.userId, pricingTaxAmount: new Prisma.Decimal(vat),
-        priceEstimate: new Prisma.Decimal(amount),
+        priceEstimate: new Prisma.Decimal(amount), isQaAcceptance: qa.order ?? false,
       },
     });
     ids.orders.push(order.id);
@@ -64,7 +64,7 @@ describe("verified customer parcel loyalty PostgreSQL evidence and idempotency",
         subjectType: "COURIER_ORDER", provider: "PAYSTACK",
         status: "PENDING", purpose: "ORDER", amount: new Prisma.Decimal(amount),
         currency: "ZAR", creationIdempotencyKey: "loyalty-pm-" + suffix,
-        creationRequestHash: "a".repeat(64),
+        creationRequestHash: "a".repeat(64), isQaAcceptance: qa.payment ?? false,
       },
     });
     ids.payments.push(payment.id);
@@ -195,6 +195,19 @@ describe("verified customer parcel loyalty PostgreSQL evidence and idempotency",
       where: { paymentId: fresh.paymentId },
     })).recognizedPoints).toBe(0n);
     expect(await prisma.customerLoyaltyMovement.count({ where: { paymentId: fresh.paymentId } })).toBe(2);
+  });
+
+  it("rejects QA and mixed-namespace payment sources at both commercial loyalty boundaries", async () => {
+    const qaOrder = await verifiedParcel("21.00", "0.00", true, "DELIVERED", { order: true });
+    const qaPayment = await verifiedParcel("22.00", "0.00", true, "DELIVERED", { payment: true });
+    for (const fixture of [qaOrder, qaPayment]) {
+      await expect(reconcileCompletedParcelLoyalty(ids.userId, fixture.paymentId)).rejects.toThrow("QA_ISOLATION_COMMERCIAL_LOYALTY_FORBIDDEN");
+    }
+    await runCustomerParcelLoyaltyBatch({ mode: "APPLY", batchSize: 200 });
+    for (const fixture of [qaOrder, qaPayment]) {
+      expect(await prisma.customerLoyaltyEarning.findUnique({ where: { paymentId: fixture.paymentId } })).toBeNull();
+      expect(await prisma.customerLoyaltyMovement.count({ where: { paymentId: fixture.paymentId } })).toBe(0);
+    }
   });
 
   it("denies awards for unverified provider evidence and wrong account ownership", async () => {

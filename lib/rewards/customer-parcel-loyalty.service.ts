@@ -26,9 +26,10 @@ export async function reconcileCompletedParcelLoyalty(customerUserId: string, pa
     const userRows = await tx.$queryRaw<Array<{id:string}>>(Prisma.sql`SELECT "id" FROM "User" WHERE "id" = ${customerUserId} FOR UPDATE`);
     if (userRows.length !== 1) throw new Error("Customer loyalty owner is not valid.");
     const customer = await tx.user.findUniqueOrThrow({
-      where: { id: customerUserId }, select: { role: true, status: true },
+      where: { id: customerUserId }, select: { role: true, status: true, isQaAcceptance: true },
     });
     if (customer.role !== "CUSTOMER" || customer.status !== "ACTIVE") throw new Error("Customer loyalty owner is not eligible.");
+    if (customer.isQaAcceptance) throw new Error("QA_ISOLATION_COMMERCIAL_LOYALTY_FORBIDDEN");
 
     const paymentRows = await tx.$queryRaw<Array<{id:string}>>(Prisma.sql`SELECT "id" FROM "Payment" WHERE "id" = ${paymentId} FOR UPDATE`);
     if (paymentRows.length !== 1) throw new Error("Payment evidence is unavailable.");
@@ -45,6 +46,14 @@ export async function reconcileCompletedParcelLoyalty(customerUserId: string, pa
         successfulAttempt: true,
       },
     });
+
+    // QA sources must never create or modify real customer loyalty accounts.
+    // Check every associated entity independently, not just the payment flag:
+    // mixed or partially migrated namespaces also fail closed.
+    const sources = [payment, payment.order, payment.marketplaceOrder, payment.marketplaceCheckout];
+    if (sources.some(source => source && (source.isQaAcceptance || source.qaAcceptanceRunId != null))) {
+      throw new Error("QA_ISOLATION_COMMERCIAL_LOYALTY_FORBIDDEN");
+    }
 
     let vatAmount: Prisma.Decimal;
     let completed = false;

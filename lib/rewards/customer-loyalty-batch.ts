@@ -3,8 +3,9 @@ import { prisma } from "@/lib/db/prisma";
 import { reconcileCompletedParcelLoyalty } from "@/lib/rewards/customer-parcel-loyalty.service";
 
 /**
- * Manually initiated loyalty reconciliation; deliberately not in the
- * production loop until financial flows and legal policy receive acceptance.
+ * Bounded commercial loyalty reconciliation, including the production worker.
+ * QA-isolated sources are not commercial loyalty liabilities. The transaction
+ * service independently enforces the same isolation boundary for direct calls.
  * No client may supply an eligible paid amount or trigger a wallet credit.
  */
 export async function runCustomerParcelLoyaltyBatch(input: {
@@ -28,6 +29,9 @@ export async function runCustomerParcelLoyaltyBatch(input: {
       JOIN "User" u ON u."id" = o."customerId"
       LEFT JOIN "CustomerLoyaltyEarning" earning ON earning."paymentId" = p."id"
       WHERE p."subjectType" = 'COURIER_ORDER'
+        AND NOT p."isQaAcceptance" AND p."qaAcceptanceRunId" IS NULL
+        AND NOT o."isQaAcceptance" AND o."qaAcceptanceRunId" IS NULL
+        AND NOT u."isQaAcceptance"
         AND p."status" = 'SUCCEEDED'
         AND p."providerConfirmedAt" IS NOT NULL
         AND p."successLedgerJournalId" IS NOT NULL
@@ -47,6 +51,14 @@ export async function runCustomerParcelLoyaltyBatch(input: {
       JOIN "User" u ON u."id" = mo."customerUserId"
       LEFT JOIN "CustomerLoyaltyEarning" earning ON earning."paymentId" = p."id"
       WHERE p."subjectType" = 'MARKETPLACE_CHECKOUT'
+        AND NOT p."isQaAcceptance" AND p."qaAcceptanceRunId" IS NULL
+        AND NOT mo."isQaAcceptance" AND mo."qaAcceptanceRunId" IS NULL
+        AND NOT u."isQaAcceptance"
+        AND NOT EXISTS (
+          SELECT 1 FROM "MarketplaceCheckout" mc
+          WHERE mc."id" = p."marketplaceCheckoutId"
+            AND (mc."isQaAcceptance" OR mc."qaAcceptanceRunId" IS NOT NULL)
+        )
         AND p."status" = 'SUCCEEDED'
         AND p."providerConfirmedAt" IS NOT NULL
         AND p."successLedgerJournalId" IS NOT NULL

@@ -38,6 +38,13 @@ describe("manual customer loyalty reconciliation processor", () => {
     expect(result.safeSummary).toContain("no changes made");
     const [query] = mocks.scan.mock.calls[0];
     expect(query.values).toContain(10);
+    // Both UNION branches must exclude QA principals and payments. The
+    // marketplace branch also excludes a mismatched QA checkout.
+    expect(query.sql.match(/NOT p\."isQaAcceptance"/g)).toHaveLength(2);
+    expect(query.sql.match(/NOT u\."isQaAcceptance"/g)).toHaveLength(2);
+    expect(query.sql).toContain('NOT o."isQaAcceptance"');
+    expect(query.sql).toContain('NOT mo."isQaAcceptance"');
+    expect(query.sql).toContain('mc."isQaAcceptance" OR mc."qaAcceptanceRunId" IS NOT NULL');
   });
 
   it("only reports aggregate adjustments; one invalid source never blocks other customers", async () => {
