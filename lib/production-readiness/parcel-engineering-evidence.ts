@@ -19,6 +19,7 @@ const groups = [
   { key: "settlement", label: "Settlement and earnings", certification: ["quality", "postgres (test:integration:ledger)", "postgres (test:integration:driver-earnings)", "postgres (test:integration:store-earnings)", "postgres (test:integration:closure)", "postgres (docker:gate4)", "browser", "qa-operational"], ci: ["ledger-integration", "driver-earning-integration", "driver-earning-e2e", "store-earning-integration", "store-earning-e2e", "cross-module-integration", "qa-operational-e2e"] },
   { key: "refund", label: "Refund workflow", certification: ["quality", "postgres (test:integration:refunds)", "postgres (test:integration:ledger)", "browser", "qa-operational"], ci: ["refund-integration", "refund-e2e", "ledger-integration", "qa-operational-e2e"] },
   { key: "payout", label: "Driver and vendor payout workflow", certification: ["quality", "postgres (test:integration:withdrawals)", "postgres (test:integration:driver-earnings)", "postgres (test:integration:store-earnings)", "postgres (test:integration:ledger)", "browser"], ci: ["withdrawal-integration", "withdrawal-e2e", "driver-earning-integration", "store-earning-integration", "ledger-integration"] },
+  { key: "vendor_onboarding", label: "Vendor onboarding and store checkout certification", certification: ["quality", "postgres (test:integration:auth)", "postgres (test:integration:permissions)", "postgres (test:integration:marketplace-checkout)", "postgres (test:integration:store-orders)", "postgres (test:integration:storefront)", "postgres (test:integration:closure)", "browser", "qa-operational"], ci: ["storefront-integration", "storefront-e2e", "storefront-accessibility", "qa-operational-e2e"] },
 ] as const;
 
 /** A workflow group may pass early; launch-register engineering gates require both
@@ -104,6 +105,7 @@ const workflowGates = {
   settlement_acceptance: "settlement",
   refund_acceptance: "refund",
   payout_acceptance: "payout",
+  vendor_onboarding_acceptance: "vendor_onboarding",
 } as const;
 type WorkflowAcceptanceKey = keyof typeof workflowGates;
 function isWorkflowAcceptanceKey(key: string): key is WorkflowAcceptanceKey {
@@ -119,6 +121,16 @@ export function projectWorkflowEngineeringReadiness(
   const exact = !!servingSha && /^[a-f0-9]{40}$/.test(servingSha) &&
     report.releaseSha === servingSha && report.certifiedSha === servingSha;
   const capabilities = commercialEntries.map(entry => {
+    if (entry.key === "current_ci_certification") {
+      const objection = ["EVIDENCE_REVOKED", "ACCEPTANCE_PROVENANCE_INVALID", "ACCEPTANCE_PROVENANCE_MISSING", "ACCEPTANCE_SERVER_VERIFICATION_REQUIRED", "READINESS_PROBE_FAILED"].includes(entry.reasonCode);
+      const verified = exact && !objection;
+      return capability("current_ci_certification",
+        verified ? "READY" : objection ? entry.status : "BLOCKED_CONFIGURATION",
+        verified ? "EXACT_SHA_AUTOMATED_CI_CERTIFIED" : objection ? entry.reasonCode : "EXACT_SHA_WORKFLOW_CERTIFICATION_REQUIRED",
+        verified ? "Both complete exact-serving-SHA GitHub workflows passed every mandatory job. Engineering certification is automatic; protected production release authorization and its independent evidence remain separate."
+          : objection ? entry.safeSummary : "The current serving SHA must pass both complete GitHub workflows. No manual test assertion can substitute for this evidence.",
+        "ENGINEERING", { releaseSha: servingSha, certifiedSha: report.certifiedSha, ciRunId: report.workflows.ci, certificationRunId: report.workflows.certification, observedAt: report.observedAt, independentApprovalStatus: entry.status, independentApprovalReason: entry.reasonCode, releaseAuthorizationInferred: false });
+    }
     if (!isWorkflowAcceptanceKey(entry.key)) return entry;
     const groupKey = workflowGates[entry.key];
     const check = report.checks.find(item => item.key === groupKey);

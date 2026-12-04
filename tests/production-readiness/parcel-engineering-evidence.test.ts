@@ -64,3 +64,23 @@ describe("workflow engineering readiness policy", () => {
     expect(projectWorkflowEngineeringReadiness(entries, failed, sha).capabilities.find(x => x.key === "refund_workflow_engineering")?.status).not.toBe("READY");
   });
 });
+
+describe("automatic CI and vendor workflow readiness", () => {
+  const workflows = {
+    ci: { ...cert(requiredChecks.workflows.ci.requiredJobs.map(passed), "completed"), conclusion: "success" },
+    certification: { ...cert(requiredChecks.workflows.certification.requiredJobs.map(passed), "completed"), conclusion: "success" },
+  };
+  const report = { releaseSha: sha, certifiedSha: sha, observedAt: "2026-12-04T00:00:00.000Z", workflows: { ci: 42, certification: 43 }, checks: evaluateParcelEngineeringJobs(workflows) };
+  const ciEntry = capability("current_ci_certification", "BLOCKED_CONFIGURATION", "EVIDENCE_RELEASE_SHA_MISMATCH", "Old manual record", "ENGINEERING");
+  const vendor = capability("vendor_onboarding_acceptance", "BLOCKED_LIVE_ACCEPTANCE", "RELEASE_BOUND_EVIDENCE_REQUIRED", "No demonstration vendor", "OPERATIONS");
+  it("uses genuine exact-SHA job evidence without manufacturing a manual or vendor approval", () => {
+    const out = projectWorkflowEngineeringReadiness([ciEntry, vendor], report, sha);
+    expect(out.capabilities).toMatchObject([{ key: "current_ci_certification", status: "READY", reasonCode: "EXACT_SHA_AUTOMATED_CI_CERTIFIED" }, { key: "vendor_onboarding_workflow_engineering", status: "READY" }]);
+    expect(out.liveAcceptanceChecks).toEqual([vendor]);
+    expect(out.capabilities[0].evidence?.releaseAuthorizationInferred).toBe(false);
+  });
+  it("does not override revocation or missing exact release evidence", () => {
+    expect(projectWorkflowEngineeringReadiness([ciEntry, vendor], { ...report, certifiedSha: null }, sha).capabilities.every(row => row.status !== "READY")).toBe(true);
+    expect(projectWorkflowEngineeringReadiness([{ ...ciEntry, reasonCode: "EVIDENCE_REVOKED" }], report, sha).capabilities[0].status).not.toBe("READY");
+  });
+});

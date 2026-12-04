@@ -39,6 +39,7 @@ import { listDeliveryMatrices } from "@/lib/marketplace-checkout/delivery-policy
 import { acceptanceKeys, listAcceptanceEvidence, evidenceIsCurrent } from "./evidence";
 import { listQaFunctionalAcceptanceEvidence } from "./qa-functional-evidence";
 import { readParcelEngineeringEvidence, projectWorkflowEngineeringReadiness } from "./parcel-engineering-evidence";
+import { readLivePaystackConnectivity } from "./paystack-connectivity";
 import { requiredDomainNotificationDefinitions } from "@/lib/notifications/required-domain-definitions";
 import { evaluateProcessorEvidence } from "./processor-evidence";
 import { buildCapabilityMatrix } from "./capability-matrix.service";
@@ -67,6 +68,7 @@ export async function getProductionReadiness() {
     controlledAcceptance,
     storefrontEligibility,
     parcelEngineering,
+    paystackConnectivity,
   ] = await Promise.all([
     checkReadiness(),
     resolveVerifiedCommercialReleaseAuthorization({ bypassCache: true }).catch(() => null),
@@ -78,6 +80,7 @@ export async function getProductionReadiness() {
     getControlledAcceptanceStatus({ db: prisma, now }).catch(() => null),
     diagnoseStorefrontProjectionEligibility(prisma, now).catch(() => null),
     readParcelEngineeringEvidence(),
+    readLivePaystackConnectivity(),
   ]);
   const optionalActivationByCapability = {
     SUBSCRIPTIONS: subscriptionsActivation,
@@ -89,7 +92,8 @@ export async function getProductionReadiness() {
     configurationCapability("redis", health.redis.configured && health.redis.connected, "Distributed controls connectivity probe.", "ENGINEERING"),
   ];
   const paystack = resolvePaystackConfiguration(process.env, { releaseAuthorization, now }).state;
-  entries.push(paymentProviderConfigurationCapability(paystack));
+  const paymentConfig = paymentProviderConfigurationCapability(paystack);
+  entries.push({ ...paymentConfig, evidence: { ...paymentConfig.evidence, credentialConnectivity: paystackConnectivity.status, connectivityObservedAt: paystackConnectivity.observedAt, transactionAcceptanceInferred: false } });
   const providers = getIntegrationRegistry({ releaseAuthorization });
   for (const [key, id] of [["email_provider", "resend-email"], ["google_maps_browser", "google-maps-browser"], ["google_maps_server", "google-maps-server"], ["private_media_storage", "object-storage"]]) {
     const provider = providers.find((p) => p.id === id);
@@ -360,7 +364,7 @@ export async function getProductionReadiness() {
         "notification_domain_engineering",
         "BLOCKED_LIVE_ACCEPTANCE",
         "NOTIFICATION_PRODUCTION_VALIDATION_REQUIRED",
-        "Payment, refund, and marketplace notification adapters and route governance are complete; live delivery remains fail-closed until live provider credential validation.",
+        "Payment, refund, and marketplace notification adapters and route governance are complete. An authorized administrator can test their own verified email from the email diagnostics page while business-event delivery stays locked. Enable delivery only after genuine provider acceptance and authorization.",
         "ENGINEERING",
         { emailProviderReady: true, missingCoreDomainsCount: 0 }
       );
@@ -418,7 +422,7 @@ export async function getProductionReadiness() {
             : record?.status === "APPROVED" && record.evidence.releaseSha !== releaseSha
               ? "The approved evidence is tied to a different release. Record and independently review evidence for the deployed SHA."
               : "Record genuine evidence for this release, then obtain independent review. Expired or different-release evidence cannot unblock launch.";
-      entries.push(capability(key, status, reasonCode, summary, engineering ? "ENGINEERING" : key.includes("driver") || key === "pod_otp_acceptance" ? "OPERATIONS" : "FINANCE", { version: record?.version ?? 0, evidenceStatus: record?.status ?? "MISSING", currentRelease: !!releaseSha && record?.evidence.releaseSha === releaseSha }));
+      entries.push(capability(key, status, reasonCode, summary, engineering ? "ENGINEERING" : key.includes("driver") || key === "pod_otp_acceptance" ? "OPERATIONS" : "FINANCE", { version: record?.version ?? 0, evidenceStatus: record?.status ?? "MISSING", currentRelease: !!releaseSha && record?.evidence.releaseSha === releaseSha, ...(key === "payment_integration_acceptance" ? { credentialConnectivity: paystackConnectivity.status, connectivityObservedAt: paystackConnectivity.observedAt, transactionAcceptanceInferred: false } : {}) }));
     }
     return capability("acceptance_evidence", "READY", "EVIDENCE_STORE_READABLE", "Evidence register is readable; each release acceptance gate is evaluated separately.", "ADMIN_REVIEW");
   });
@@ -482,6 +486,7 @@ export async function getProductionReadiness() {
     acceptanceRecords: effectiveAcceptanceRecords,
     verifiedEngineeringSha: parcelEngineering.certifiedSha,
     governedControlPaused: commerceControl.paused,
+    storefrontCertificationReady: storefrontEligibility !== null && storefrontEligibility.nonQaActiveStores > 0 && storefrontEligibility.nonQaActiveStores === storefrontEligibility.publiclyCertifiedActiveStores,
     heartbeat: (heartbeatRow?.value as Parameters<typeof buildCapabilityMatrix>[0]["heartbeat"]) ?? null,
     storeOrderPolicyActive: Boolean(storeOrderPolicyRow),
     activePrivacyPolicyCount: typeof activePrivacyPolicyCount === "number" ? activePrivacyPolicyCount : 0,

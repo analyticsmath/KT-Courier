@@ -61,6 +61,8 @@ export interface CapabilityMatrixInputs {
   /** Server-collected full workflow certification, not a commercial approval. */
   readonly verifiedEngineeringSha?: string | null;
   readonly governedControlPaused?: boolean;
+  /** Actual active non-QA store census and current certification/projection. */
+  readonly storefrontCertificationReady?: boolean;
   readonly heartbeat?: {
     observedAt?: string;
     healthy?: boolean;
@@ -154,7 +156,8 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
   const settlementEngineeringReady = isReadyCapability(caps, "settlement_workflow_engineering");
   const refundEngineeringReady = isReadyCapability(caps, "refund_workflow_engineering");
   const payoutEngineeringReady = isReadyCapability(caps, "payout_workflow_engineering");
-  const vendorAccepted = isReadyCapability(caps, "vendor_onboarding_acceptance");
+  const vendorEngineeringReady = isReadyCapability(caps, "vendor_onboarding_workflow_engineering");
+  const storefrontCertified = inputs.storefrontCertificationReady === true;
 
   const webhookHealthy = isReadyCapability(caps, "paystack_webhook_processing");
   const eventProcessorHealthy = isReadyCapability(caps, "payment_event_processor");
@@ -258,9 +261,11 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
         ? "PARCEL_OPERATIONAL_APPROVAL_REQUIRED"
         : !isReadyCapability(caps, "google_maps_server")
           ? "GOOGLE_MAPS_SERVER_UNCONFIGURED"
-          : !vendorAccepted
-            ? "VENDOR_ONBOARDING_ACCEPTANCE_REQUIRED"
-            : null;
+          : !vendorEngineeringReady
+            ? "VENDOR_ONBOARDING_ENGINEERING_CERTIFICATION_REQUIRED"
+            : !storefrontCertified
+              ? "STOREFRONT_CERTIFICATION_REQUIRED"
+              : null;
 
   const loyaltyBlocker = !(env.KT_ORDINARY_REFERRAL_WORKER_AUTHORIZED === "true")
     ? "ORDINARY_REFERRAL_WORKER_UNAUTHORIZED"
@@ -352,7 +357,7 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
       sourceImplemented: true,
       isolatedTestPassSha: isolatedSha,
       runtimeConfigured: databaseReady && isReadyCapability(caps, "google_maps_server"),
-      externalEntitlementApproved: vendorAccepted,
+      externalEntitlementApproved: vendorEngineeringReady && storefrontCertified,
       adminPolicyEffective: courierServicesReady && coverageReady && parcelProfilesReady,
       schedulerRegisteredAndHealthy: null,
       lastBlockerCode: storeLiveBlocker,

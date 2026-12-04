@@ -210,7 +210,7 @@ export function buildExecutableClosurePlan(input: Readonly<{
   );
 
   for (const b of blockers) {
-    if (b.key.endsWith("_workflow_engineering")) {
+    if (b.key.endsWith("_workflow_engineering") || (b.key === "current_ci_certification" && b.reasonCode === "EXACT_SHA_WORKFLOW_CERTIFICATION_REQUIRED")) {
       actions.push({ id: `closure-${b.key}`, title: `Verify ${b.key.replace(/_/g, " ")}`, owner: "ENGINEERING", blockerCode: b.reasonCode, actionKind: "AUTOMATED_ENGINEERING", canPrefillDraft: false, targetRoute: "/admin/production-readiness#parcel-engineering-heading", summary: b.safeSummary });
       continue;
     }

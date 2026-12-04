@@ -354,3 +354,11 @@ describe("Automated workflow evidence is not a commercial operating grant", () =
     expect(matrix.find(row => row.key === "COD_DEPOSIT_AND_CASH")?.eligibleForLiveUse).toBe(false);
   });
 });
+
+it("does not mistake a tested onboarding workflow for certification of actual stores", () => {
+  const now = new Date("2026-11-15T10:00:00.000Z");
+  const capabilities = ["database", "courier_services", "operational_coverage", "parcel_profiles", "google_maps_server", "vendor_onboarding_workflow_engineering"].map(key => capability(key, "READY", "VERIFIED", "Fixture", "ENGINEERING"));
+  const input = { now, releaseSha: SHA, verifiedEngineeringSha: SHA, capabilities, paystack: paystackState(), acceptanceRecords: [], env: { NODE_ENV: "production" } };
+  expect(buildCapabilityMatrix({ ...input, storefrontCertificationReady: false }).find(row => row.key === "STORE_GO_LIVE_CERTIFICATION")).toMatchObject({ eligibleForLiveUse: false, lastBlockerCode: "STOREFRONT_CERTIFICATION_REQUIRED" });
+  expect(buildCapabilityMatrix({ ...input, storefrontCertificationReady: true }).find(row => row.key === "STORE_GO_LIVE_CERTIFICATION")?.eligibleForLiveUse).toBe(true);
+});

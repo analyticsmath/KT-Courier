@@ -56,7 +56,7 @@ export default async function ProductionReadinessPage() {
       <div className="mt-10 border-t border-[var(--kt-border)] pt-8">
         <section aria-label="Separate live acceptance observations" className="mb-6 space-y-2 rounded-xl border border-[var(--kt-border)] p-4">
           <h2 className="font-semibold">Commercial acceptance observations (not software certification)</h2>
-          <p className="text-sm">These six historical live acceptance checks are retained separately. Engineering evidence does not establish that a live delivery, refund, settlement or payout occurred, and does not authorize any individual operation or public checkout.</p>
+          <p className="text-sm">Historical live acceptance checks are retained separately. Engineering evidence does not establish that a live delivery, refund, settlement or payout occurred, and does not authorize any individual operation or public checkout.</p>
           <ul className="space-y-1 text-sm">{matrix.liveAcceptanceChecks.map(check => <li key={check.key}>{check.key.replace(/_/g, " ")}: {check.status === "READY" ? "Current approved live evidence" : check.reasonCode}</li>)}</ul>
         </section>
         <ProductionAcceptanceEvidence records={records} qaRecords={qaRecords} canManage={canManage} />

@@ -18,6 +18,8 @@ export const PRODUCTION_READINESS_CAPABILITY_ROUTES: Readonly<Record<string, { h
   operational_coverage: { href: "/admin/regions", label: "Delivery coverage" },
   courier_services: { href: "/admin/pricing", label: "Courier pricing" },
   notification_routes: { href: "/admin/notifications", label: "Notification settings" },
+  notification_domain_engineering: { href: "/admin/emails", label: "Email provider diagnostic" },
+  vendor_onboarding_workflow_engineering: { href: "/admin/stores", label: "Store certification cockpit" },
   notification_templates: { href: "/admin/notifications", label: "Notification settings" },
   notification_recipient_policy: { href: "/admin/notifications", label: "Notification settings" },
   vendor_onboarding_acceptance: { href: "/admin/production-readiness#acceptance-evidence", label: "Record acceptance" },
