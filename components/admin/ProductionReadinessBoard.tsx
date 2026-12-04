@@ -23,6 +23,7 @@ type EntityConfigurationStatus = Readonly<{
   storefrontStoresActive: number | null;
   approvedDriversActive: number | null;
   paymentProviderConfigured: boolean;
+  paymentProviderActive?: boolean;
   paymentProviderEnvironment: string;
   repairLinks: readonly { label: string; href: string }[];
 }>;
@@ -292,7 +293,7 @@ export function ProductionReadinessBoard({
               <div>
                 <dt className="text-[var(--kt-text-muted)]">Payment gateway</dt>
                 <dd className="font-semibold text-[var(--kt-brand-navy)]">
-                  {entityConfigurationStatus.paymentProviderConfigured ? `Configured (${entityConfigurationStatus.paymentProviderEnvironment})` : "Not configured"}
+                  {entityConfigurationStatus.paymentProviderConfigured ? `Configured (${entityConfigurationStatus.paymentProviderEnvironment}) · ${entityConfigurationStatus.paymentProviderActive ? "Active" : "Activation locked"}` : "Not configured"}
                 </dd>
               </div>
             </dl>

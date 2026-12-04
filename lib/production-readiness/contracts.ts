@@ -1,3 +1,5 @@
+import type { SafeProviderConfigurationState } from "@/lib/payments/providers/provider-config";
+
 export type CapabilityStatus = "READY" | "BLOCKED_CONFIGURATION" | "BLOCKED_EXTERNAL_INPUT" | "BLOCKED_HUMAN_APPROVAL" | "BLOCKED_LIVE_ACCEPTANCE" | "DISABLED_BY_POLICY";
 export type Capability = {
   key: string;
@@ -46,4 +48,21 @@ export function capability(key: string, status: CapabilityStatus, reasonCode: st
 
 export function configurationCapability(key: string, configured: boolean, summary: string, owner: Capability["owner"] = "OPERATIONS"): Capability {
   return capability(key, configured ? "READY" : "BLOCKED_CONFIGURATION", configured ? "CONFIGURED" : "CONFIGURATION_MISSING", summary, owner);
+}
+
+/** Configuration and commercial activation are separate gates. The latter is
+ * still evaluated by the activation authority, capability matrix and evidence
+ * register; this check must not require a public release to be active. */
+export function paymentProviderConfigurationCapability(provider: SafeProviderConfigurationState): Capability {
+  const configured = provider.configured && provider.environment === "production";
+  return capability(
+    "payment_provider",
+    configured ? "READY" : "BLOCKED_CONFIGURATION",
+    configured ? "CONFIGURED" : (provider.blockReason ?? "CONFIGURATION_MISSING"),
+    configured
+      ? "Live Paystack configuration is present. Public activation and release-bound payment acceptance are verified separately."
+      : "A valid live Paystack configuration is required. Public activation is a separate release decision.",
+    "FINANCE",
+    { configured, active: provider.active, environment: provider.environment, activationBlockReason: provider.blockReason },
+  );
 }

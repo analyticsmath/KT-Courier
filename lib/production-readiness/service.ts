@@ -31,6 +31,7 @@ import {
   PRODUCTION_READINESS_REPAIR_LINKS,
   capability,
   configurationCapability,
+  paymentProviderConfigurationCapability,
   type Capability,
 } from "./contracts";
 import { marketplaceCourierTariffPolicy } from "@/lib/marketplace-checkout/courier-tariff-policy";
@@ -85,7 +86,7 @@ export async function getProductionReadiness() {
     configurationCapability("redis", health.redis.configured && health.redis.connected, "Distributed controls connectivity probe.", "ENGINEERING"),
   ];
   const paystack = resolvePaystackConfiguration(process.env, { releaseAuthorization, now }).state;
-  entries.push(configurationCapability("payment_provider", paystack.configured && paystack.active && paystack.environment === "production", "Active live Paystack configuration; configuration does not certify a live charge.", "FINANCE"));
+  entries.push(paymentProviderConfigurationCapability(paystack));
   const providers = getIntegrationRegistry({ releaseAuthorization });
   for (const [key, id] of [["email_provider", "resend-email"], ["google_maps_browser", "google-maps-browser"], ["google_maps_server", "google-maps-server"], ["private_media_storage", "object-storage"]]) {
     const provider = providers.find((p) => p.id === id);
@@ -521,7 +522,8 @@ export async function getProductionReadiness() {
     storefrontStoresTotal: typeof totalStoresCount === "number" ? totalStoresCount : null,
     storefrontStoresActive: typeof activeStoresCount === "number" ? activeStoresCount : null,
     approvedDriversActive: typeof approvedDriversCount === "number" ? approvedDriversCount : null,
-    paymentProviderConfigured: paystack.configured && paystack.active,
+    paymentProviderConfigured: paystack.configured && paystack.environment === "production",
+    paymentProviderActive: paystack.active && paystack.environment === "production",
     paymentProviderEnvironment: paystack.environment,
     repairLinks: PRODUCTION_READINESS_REPAIR_LINKS,
   };
