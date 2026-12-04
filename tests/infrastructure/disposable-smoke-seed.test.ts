@@ -319,13 +319,47 @@ describe("Disposable smoke seed authorization & identity", () => {
       );
     });
 
-    it("scripts/e2e-test.mjs treats app container build as a fatal assertSuccess gate", () => {
+    it("scripts/e2e-test.mjs treats app container build as a fatal assertSuccess gate after bounded provisioning retries", () => {
       expect(e2eScript).toMatch(
-        /assertSuccess\(runCompose\(\["build",\s*"app"\]/,
+        /assertSuccess\(\s*await runProvisioningCommand\(\["build",\s*"app"\],\s*\{ projectName, env \},\s*"E2E application build"\),\s*"E2E application build"\s*\)/,
+      );
+      expect(e2eScript).toMatch(
+        /async function runProvisioningCommand\(args, options, label, maxAttempts = 3\)/,
+      );
+      expect(e2eScript).toMatch(
+        /if \(attempt === maxAttempts \|\| !isTransientE2EProvisioningFailure\(output\)\) return result;/,
+      );
+      expect(e2eScript).toMatch(
+        /assertSuccess\(runCompose\(\["run",\s*"--rm",\s*"migrate"\]/,
+      );
+      expect(e2eScript).toMatch(
+        /assertSuccess\(runCompose\(\["run",\s*"--rm",\s*"seed"\]/,
       );
       expect(e2eScript).not.toMatch(
         /Build note:[\s\S]*?proceeding with image startup/,
       );
+    });
+
+    it("retries transport provisioning errors only and never masks deterministic failures", async () => {
+      const { isTransientE2EProvisioningFailure } = await import(
+        "../../scripts/e2e-runner-policy.mjs"
+      );
+      expect(isTransientE2EProvisioningFailure("npm error code ECONNRESET")).toBe(true);
+      expect(isTransientE2EProvisioningFailure("npm error network read ECONNRESET")).toBe(true);
+      expect(isTransientE2EProvisioningFailure("npm ERR! code ETIMEDOUT")).toBe(true);
+      for (const error of [
+        "npm error code EINTEGRITY",
+        "npm error code ERESOLVE",
+        "npm error code EUSAGE",
+        "error TS2322: type mismatch",
+        "failed to compile",
+        "authentication required",
+        "no space left on device",
+        "AssertionError: ledger invariant violated",
+        "npm error code ECONNRESET; error TS2322: type mismatch",
+      ]) {
+        expect(isTransientE2EProvisioningFailure(error)).toBe(false);
+      }
     });
 
     it("scripts/run-strict-bola-integration.mjs creates and manages its own disposable database", () => {
