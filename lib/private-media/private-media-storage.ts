@@ -1,4 +1,5 @@
 import { createHash, createHmac } from "node:crypto";
+import { buildS3ObjectUrl, parseS3ConfigFromEnv, type S3CompatibleConfig } from "../storage/s3-sigv4";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { disposableBrowserPrivateMediaAllowed } from "./disposable-private-media-policy";
@@ -75,20 +76,10 @@ export class LocalPrivateMediaStorageAdapter implements PrivateMediaStorageAdapt
   }
 }
 
-type S3Config = Readonly<{ endpoint: URL; bucket: string; region: string; accessKeyId: string; secretAccessKey: string }>;
+type S3Config = S3CompatibleConfig;
 
 function configuredS3(): S3Config | null {
-  const endpoint = process.env.PRIVATE_MEDIA_S3_ENDPOINT;
-  const bucket = process.env.PRIVATE_MEDIA_S3_BUCKET;
-  const region = process.env.PRIVATE_MEDIA_S3_REGION;
-  const accessKeyId = process.env.PRIVATE_MEDIA_S3_ACCESS_KEY_ID;
-  const secretAccessKey = process.env.PRIVATE_MEDIA_S3_SECRET_ACCESS_KEY;
-  if (!endpoint || !bucket || !region || !accessKeyId || !secretAccessKey) return null;
-  try {
-    return { endpoint: new URL(endpoint), bucket, region, accessKeyId, secretAccessKey };
-  } catch {
-    return null;
-  }
+  return parseS3ConfigFromEnv("PRIVATE_MEDIA_S3");
 }
 
 function hmac(key: string | Buffer, value: string): Buffer { return createHmac("sha256", key).update(value, "utf8").digest(); }
@@ -105,11 +96,8 @@ export class S3PrivateMediaStorageAdapter implements PrivateMediaStorageAdapter 
 
   private async request(method: "GET" | "PUT" | "DELETE", key: string, body?: Uint8Array): Promise<Response> {
     if (!validKey(key)) throw new PrivateMediaStorageError("PRIVATE_MEDIA_STORAGE_FAILURE", "Invalid private storage key.");
-    const encodedKey = key.split("/").map(encodeURIComponent).join("/");
-    const base = this.config.endpoint.pathname.replace(/\/$/, "");
-    const canonicalUri = `${base}/${encodeURIComponent(this.config.bucket)}/${encodedKey}`.replace(/\/+/g, "/");
-    const url = new URL(this.config.endpoint.toString());
-    url.pathname = canonicalUri;
+    const url = buildS3ObjectUrl(this.config, key);
+    const canonicalUri = url.pathname;
     const payloadHash = sha256(body ?? new Uint8Array());
     const { stamp, timestamp } = awsDate(new Date());
     const canonicalHeaders = `host:${url.host}\nx-amz-content-sha256:${payloadHash}\nx-amz-date:${timestamp}\n`;
@@ -126,7 +114,7 @@ export class S3PrivateMediaStorageAdapter implements PrivateMediaStorageAdapter 
     };
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
-        const response = await fetch(url, { method, headers, body: body ? Buffer.from(body) : undefined, signal: AbortSignal.timeout(10_000) });
+        const response = await fetch(url, { method, headers, body: body ? Buffer.from(body) : undefined, redirect: "error", signal: AbortSignal.timeout(10_000) });
         if (response.status < 500 || attempt === 2) return response;
       } catch {
         if (attempt === 2) throw new PrivateMediaStorageError("PRIVATE_MEDIA_STORAGE_FAILURE", "Private object storage is unavailable.");
