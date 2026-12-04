@@ -14,7 +14,8 @@ export type Capability = {
 export const PRODUCTION_READINESS_CAPABILITY_ROUTES: Readonly<Record<string, { href: string; label: string }>> = {
   cod_policy: { href: "/admin/payment-policies", label: "Payment policies" },
   cod_remittance: { href: "/admin/cash-deposits", label: "Cash & banking" },
-  approved_commission_plan: { href: "/admin/commission-plans", label: "Commission plans" },
+  approved_commission_plan: { href: "/admin/commission-plans", label: "Courier commission plan" },
+  marketplace_commission_plan_coverage: { href: "/admin/commission-plans", label: "Marketplace store commission plans" },
   operational_coverage: { href: "/admin/regions", label: "Delivery coverage" },
   courier_services: { href: "/admin/pricing", label: "Courier pricing" },
   notification_routes: { href: "/admin/notifications", label: "Notification settings" },

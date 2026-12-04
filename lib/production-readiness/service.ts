@@ -44,7 +44,8 @@ import { requiredDomainNotificationDefinitions } from "@/lib/notifications/requi
 import { evaluateProcessorEvidence } from "./processor-evidence";
 import { buildCapabilityMatrix } from "./capability-matrix.service";
 import {
-  evaluateCommissionPlanCoverage,
+  evaluateCourierCommissionPlanCoverage,
+  evaluateMarketplaceStoreCommissionPlanCoverage,
   loadCommerciallyEligibleMarketplaceStoreIds,
 } from "./commission-plan-coverage";
 import { evaluateRequiredNotificationGovernance } from "./notification-governance";
@@ -133,60 +134,85 @@ export async function getProductionReadiness() {
     const missing = ["SMALL", "MEDIUM", "LARGE"].filter((size) => !profiles.some((p) => p.stableKey === size));
     return capability("parcel_profiles", missing.length ? "BLOCKED_HUMAN_APPROVAL" : "READY", missing.length ? "PARCEL_OPERATIONAL_APPROVAL_REQUIRED" : "ACTIVE_PARCEL_PROFILES", "Draft examples are not production acceptance limits.", "OPERATIONS", { missingSizes: missing });
   });
+  const commissionPlanReadSelect = {
+    subjectType: true,
+    scopeKey: true,
+    currency: true,
+    status: true,
+    basisType: true,
+    effectiveFrom: true,
+    effectiveUntil: true,
+    calculationVersion: true,
+    createdByUserId: true,
+    approvedByUserId: true,
+    approvedAt: true,
+    rules: {
+      select: {
+        id: true,
+        ruleCode: true,
+        allocationType: true,
+        beneficiaryType: true,
+        calculationMethod: true,
+        rateBasisPoints: true,
+        fixedAmount: true,
+        minimumAmount: true,
+        maximumAmount: true,
+        priority: true,
+        isRequired: true,
+      },
+    },
+  } as const;
+
   await probe("approved_commission_plan", async () => {
-    const { commerciallyEligibleStoreIds: activeStoreIds, activeBusinessAccountCount } =
-      await loadCommerciallyEligibleMarketplaceStoreIds(prisma);
     const plans = await prisma.commissionPlan.findMany({
       where: {
         currency: "ZAR",
         status: "ACTIVE",
         effectiveFrom: { lte: now },
         OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: now } }],
-        AND: [{ OR: [
-          { subjectType: "COURIER_ORDER", scopeKey: "GLOBAL:COURIER_ORDER" },
-          ...(activeStoreIds.length ? [{ subjectType: "MARKETPLACE_STORE_ORDER" as const, scopeKey: { in: activeStoreIds.map((id) => `STORE:${id}`) } }] : []),
-        ] }],
+        subjectType: "COURIER_ORDER",
+        scopeKey: "GLOBAL:COURIER_ORDER",
       },
-      select: {
-        subjectType: true,
-        scopeKey: true,
-        currency: true,
-        status: true,
-        basisType: true,
-        effectiveFrom: true,
-        effectiveUntil: true,
-        calculationVersion: true,
-        createdByUserId: true,
-        approvedByUserId: true,
-        approvedAt: true,
-        rules: {
-          select: {
-            id: true,
-            ruleCode: true,
-            allocationType: true,
-            beneficiaryType: true,
-            calculationMethod: true,
-            rateBasisPoints: true,
-            fixedAmount: true,
-            minimumAmount: true,
-            maximumAmount: true,
-            priority: true,
-            isRequired: true,
-          },
-        },
-      },
+      select: commissionPlanReadSelect,
     });
-    const coverage = evaluateCommissionPlanCoverage({ now, activeStoreIds, plans });
+    const coverage = evaluateCourierCommissionPlanCoverage({ now, plans });
     return capability(
       "approved_commission_plan",
       coverage.ready ? "READY" : "BLOCKED_EXTERNAL_INPUT",
       coverage.reasonCode,
       coverage.summary,
       "FINANCE",
-      {
-        ...coverage.evidence,
-        ...(activeBusinessAccountCount !== null ? { activeBusinessAccountCount } : {}),
-      },
+      coverage.evidence,
+    );
+  });
+
+  await probe("marketplace_commission_plan_coverage", async () => {
+    const { commerciallyEligibleStoreIds } = await loadCommerciallyEligibleMarketplaceStoreIds(prisma);
+    const plans = commerciallyEligibleStoreIds.length > 0
+      ? await prisma.commissionPlan.findMany({
+          where: {
+            currency: "ZAR",
+            status: "ACTIVE",
+            effectiveFrom: { lte: now },
+            OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: now } }],
+            subjectType: "MARKETPLACE_STORE_ORDER",
+            scopeKey: { in: commerciallyEligibleStoreIds.map((id) => `STORE:${id}`) },
+          },
+          select: commissionPlanReadSelect,
+        })
+      : [];
+    const coverage = evaluateMarketplaceStoreCommissionPlanCoverage({
+      now,
+      activeStoreIds: commerciallyEligibleStoreIds,
+      plans,
+    });
+    return capability(
+      "marketplace_commission_plan_coverage",
+      coverage.ready ? "READY" : "BLOCKED_HUMAN_APPROVAL",
+      coverage.reasonCode,
+      coverage.summary,
+      "FINANCE",
+      coverage.evidence,
     );
   });
 
@@ -486,7 +512,7 @@ export async function getProductionReadiness() {
     acceptanceRecords: effectiveAcceptanceRecords,
     verifiedEngineeringSha: parcelEngineering.certifiedSha,
     governedControlPaused: commerceControl.paused,
-    storefrontCertificationReady: storefrontEligibility !== null && storefrontEligibility.nonQaActiveStores > 0 && storefrontEligibility.nonQaActiveStores === storefrontEligibility.publiclyCertifiedActiveStores,
+    storefrontCertificationReady: storefrontEligibility !== null && storefrontEligibility.publiclyCertifiedActiveStores > 0,
     heartbeat: (heartbeatRow?.value as Parameters<typeof buildCapabilityMatrix>[0]["heartbeat"]) ?? null,
     storeOrderPolicyActive: Boolean(storeOrderPolicyRow),
     activePrivacyPolicyCount: typeof activePrivacyPolicyCount === "number" ? activePrivacyPolicyCount : 0,

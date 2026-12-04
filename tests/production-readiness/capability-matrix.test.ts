@@ -308,7 +308,8 @@ describe("Central Read-Only Capability Matrix (F08 / CR-162 / CR-165)", () => {
         capability("courier_services", "READY", "ACTIVE_SERVICES", "Services ok", "OPERATIONS"),
         capability("operational_coverage", "READY", "BOUNDARIES_CONFIGURED", "Coverage ok", "OPERATIONS"),
         capability("parcel_profiles", "READY", "ACTIVE_PARCEL_PROFILES", "Profiles ok", "OPERATIONS"),
-        capability("approved_commission_plan", "READY", "ACTIVE_COMMISSION_PLAN", "Commission ok", "FINANCE"),
+        capability("approved_commission_plan", "READY", "ACTIVE_COMMISSION_PLAN", "Courier commission ok", "FINANCE"),
+        capability("marketplace_commission_plan_coverage", "READY", "MARKETPLACE_COMMISSION_SCOPE_COVERAGE_CURRENT", "Store commission plans ok", "FINANCE"),
         capability("marketplace_delivery_fee_matrix", "READY", "APPROVED_MARKETPLACE_COURIER_TARIFFS", "Tariffs ok", "OPERATIONS"),
         capability("paystack_webhook_processing", "READY", "PROCESSOR_HEALTHY", "Webhook ok", "ENGINEERING"),
         capability("payment_event_processor", "READY", "PROCESSOR_HEALTHY", "Event proc ok", "ENGINEERING"),
@@ -318,6 +319,7 @@ describe("Central Read-Only Capability Matrix (F08 / CR-162 / CR-165)", () => {
       acceptanceRecords: [makeAcceptance("current_ci_certification"), makeAcceptance("payment_integration_acceptance")],
       heartbeat: degradedLoyaltyHeartbeat,
       storeOrderPolicyActive: true,
+      storefrontCertificationReady: true,
       releaseAuthorization: makeAuthorizedSnapshot(validMatrixEnv, now),
       env: validMatrixEnv,
     });
@@ -352,6 +354,54 @@ describe("Automated workflow evidence is not a commercial operating grant", () =
     const matrix = buildCapabilityMatrix({ ...input, verifiedEngineeringSha: SHA, releaseAuthorization: makeAuthorizedSnapshot(env, now), governedControlPaused: true });
     expect(matrix.find(row => row.key === "PAYSTACK_CARD")).toMatchObject({ eligibleForLiveUse: false, lastBlockerCode: "COMMERCIAL_ACTIVATION_PAUSED" });
     expect(matrix.find(row => row.key === "COD_DEPOSIT_AND_CASH")?.eligibleForLiveUse).toBe(false);
+  });
+});
+
+it("keeps personal parcel card readiness independent of pending marketplace stores", () => {
+  const now = new Date("2026-11-15T10:00:00.000Z");
+  const healthyHeartbeat = {
+    observedAt: "2026-11-15T09:59:00.000Z",
+    healthy: true,
+    readinessBlockers: [],
+    processors: productionProcessors.map((name) => ({ name, status: "IDLE", itemsRetried: 0 })),
+  };
+  const validMatrixEnv = {
+    NODE_ENV: "production",
+    KT_DATABASE_CLASSIFICATION: "production",
+    KT_COMMERCE_ENABLED: "true",
+    PAYSTACK_MODE: "live",
+    PAYSTACK_SECRET_KEY: "sk_live_test_fixture_only",
+    RAILWAY_GIT_COMMIT_SHA: SHA,
+  };
+  const matrix = buildCapabilityMatrix({
+    now,
+    releaseSha: SHA,
+    verifiedEngineeringSha: SHA,
+    capabilities: [
+      capability("database", "READY", "CONFIGURED", "DB ok", "ENGINEERING"),
+      capability("redis", "READY", "CONFIGURED", "Redis ok", "ENGINEERING"),
+      capability("courier_services", "READY", "ACTIVE_SERVICES", "Services ok", "OPERATIONS"),
+      capability("operational_coverage", "READY", "BOUNDARIES_CONFIGURED", "Coverage ok", "OPERATIONS"),
+      capability("approved_commission_plan", "READY", "APPROVED_COURIER_COMMISSION_PLAN_CURRENT", "Courier plan ok", "FINANCE"),
+      capability("marketplace_commission_plan_coverage", "BLOCKED_HUMAN_APPROVAL", "STORE_COMMISSION_PLAN_COVERAGE_INCOMPLETE", "A marketplace store requires an approved plan.", "FINANCE"),
+      capability("marketplace_delivery_fee_matrix", "READY", "APPROVED_MARKETPLACE_COURIER_TARIFFS", "Tariffs ok", "OPERATIONS"),
+      capability("paystack_webhook_processing", "READY", "PROCESSOR_HEALTHY", "Webhook ok", "ENGINEERING"),
+      capability("payment_event_processor", "READY", "PROCESSOR_HEALTHY", "Event processor ok", "ENGINEERING"),
+      capability("payment_integration_acceptance", "READY", "CURRENT_APPROVED_EVIDENCE", "Accepted", "FINANCE"),
+    ],
+    paystack: paystackState({ configured: true, active: true, credentialVersionConfigured: true, environment: "production", errorCategory: "NONE", blockReason: null, productionValidationApproved: true }),
+    acceptanceRecords: [makeAcceptance("current_ci_certification"), makeAcceptance("payment_integration_acceptance")],
+    heartbeat: healthyHeartbeat,
+    storeOrderPolicyActive: true,
+    storefrontCertificationReady: false,
+    releaseAuthorization: makeAuthorizedSnapshot(validMatrixEnv, now),
+    env: validMatrixEnv,
+  });
+
+  expect(matrix.find((row) => row.key === "PAYSTACK_CARD")?.eligibleForLiveUse).toBe(true);
+  expect(matrix.find((row) => row.key === "STORE_CHECKOUT")).toMatchObject({
+    eligibleForLiveUse: false,
+    lastBlockerCode: "NO_PUBLICLY_CERTIFIED_STORE",
   });
 });
 

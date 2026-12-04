@@ -137,10 +137,33 @@ function isCurrentIndependentlyApprovedPlan(plan: CommissionPlanCandidate, now: 
   );
 }
 
-export function evaluateCommissionPlanCoverage(input: CommissionCoverageInput) {
+function currentIndependentlyApprovedPlans(now: Date, plans: readonly CommissionPlanCandidate[]): CommissionPlanCandidate[] {
+  return plans.filter((plan) => isCurrentIndependentlyApprovedPlan(plan, now));
+}
+
+export function evaluateCourierCommissionPlanCoverage(input: Pick<CommissionCoverageInput, "now" | "plans">) {
+  const courierPlans = currentIndependentlyApprovedPlans(input.now, input.plans)
+    .filter((plan) => plan.subjectType === "COURIER_ORDER" && plan.scopeKey === "GLOBAL:COURIER_ORDER");
+  const ready = courierPlans.length === 1;
+  const reasonCode = ready
+    ? "APPROVED_COURIER_COMMISSION_PLAN_CURRENT"
+    : courierPlans.length > 1
+      ? "COURIER_COMMISSION_SCOPE_AMBIGUOUS"
+      : "COURIER_COMMISSION_PLAN_MISSING";
+
+  return {
+    ready,
+    reasonCode,
+    summary: ready
+      ? "A current independently approved global courier commission plan covers personal parcel settlement."
+      : "Require one current independently approved global courier commission plan; marketplace store plans are evaluated for their own eligible scopes.",
+    evidence: { courierPlanCount: courierPlans.length },
+  } as const;
+}
+
+export function evaluateMarketplaceStoreCommissionPlanCoverage(input: CommissionCoverageInput) {
   const activeStoreIds = [...new Set(input.activeStoreIds)];
-  const candidates = input.plans.filter((plan) => isCurrentIndependentlyApprovedPlan(plan, input.now));
-  const courierPlans = candidates.filter((plan) => plan.subjectType === "COURIER_ORDER" && plan.scopeKey === "GLOBAL:COURIER_ORDER");
+  const candidates = currentIndependentlyApprovedPlans(input.now, input.plans);
   const storePlanCounts = new Map<string, number>();
   for (const plan of candidates) {
     if (plan.subjectType !== "MARKETPLACE_STORE_ORDER" || plan.basisType !== "ORDER_SUBTOTAL") continue;
@@ -151,30 +174,48 @@ export function evaluateCommissionPlanCoverage(input: CommissionCoverageInput) {
 
   const missingStorePlanCount = activeStoreIds.filter((id) => !storePlanCounts.has(id)).length;
   const ambiguousStorePlanCount = activeStoreIds.filter((id) => (storePlanCounts.get(id) ?? 0) > 1).length;
-  const courierPlanReady = courierPlans.length === 1;
-  const ready = courierPlanReady && missingStorePlanCount === 0 && ambiguousStorePlanCount === 0;
+  const ready = missingStorePlanCount === 0 && ambiguousStorePlanCount === 0;
   const reasonCode = ready
-    ? "APPROVED_COMMISSION_SCOPE_COVERAGE_CURRENT"
-    : !courierPlanReady
-      ? courierPlans.length > 1
-        ? "COURIER_COMMISSION_SCOPE_AMBIGUOUS"
-        : "COURIER_COMMISSION_PLAN_MISSING"
-      : ambiguousStorePlanCount > 0
-        ? "STORE_COMMISSION_SCOPE_AMBIGUOUS"
-        : "STORE_COMMISSION_PLAN_COVERAGE_INCOMPLETE";
+    ? "MARKETPLACE_COMMISSION_SCOPE_COVERAGE_CURRENT"
+    : ambiguousStorePlanCount > 0
+      ? "STORE_COMMISSION_SCOPE_AMBIGUOUS"
+      : "STORE_COMMISSION_PLAN_COVERAGE_INCOMPLETE";
 
   return {
     ready,
     reasonCode,
     summary: ready
-      ? "Current independently approved courier and active-store commission plans cover launch settlement scopes."
-      : "Require one current independently approved global courier plan and one current marketplace subtotal plan for every active store; drafts and unrelated scopes do not count.",
+      ? activeStoreIds.length > 0
+        ? "Current independently approved marketplace subtotal plans cover every commercially eligible store settlement scope."
+        : "No commercially eligible marketplace store settlement scope currently requires a store commission plan."
+      : "Require one current independently approved marketplace subtotal plan for every commercially eligible store settlement scope; drafts and unrelated scopes do not count.",
     evidence: {
       activeStoreCount: activeStoreIds.length,
-      courierPlanCount: courierPlans.length,
       activeStorePlanCount: activeStoreIds.filter((id) => storePlanCounts.get(id) === 1).length,
       missingStorePlanCount,
       ambiguousStorePlanCount,
+    },
+  } as const;
+}
+
+export function evaluateCommissionPlanCoverage(input: CommissionCoverageInput) {
+  const courier = evaluateCourierCommissionPlanCoverage(input);
+  const marketplace = evaluateMarketplaceStoreCommissionPlanCoverage(input);
+  const ready = courier.ready && marketplace.ready;
+
+  return {
+    ready,
+    reasonCode: ready
+      ? "APPROVED_COMMISSION_SCOPE_COVERAGE_CURRENT"
+      : !courier.ready
+        ? courier.reasonCode
+        : marketplace.reasonCode,
+    summary: ready
+      ? "Current independently approved courier and active-store commission plans cover launch settlement scopes."
+      : "Require one current independently approved global courier plan and one current marketplace subtotal plan for every active store; drafts and unrelated scopes do not count.",
+    evidence: {
+      ...marketplace.evidence,
+      courierPlanCount: courier.evidence.courierPlanCount,
     },
   } as const;
 }

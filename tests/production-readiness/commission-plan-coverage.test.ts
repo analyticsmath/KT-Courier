@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { evaluateCommissionPlanCoverage } from "@/lib/production-readiness/commission-plan-coverage";
+import {
+  evaluateCommissionPlanCoverage,
+  evaluateCourierCommissionPlanCoverage,
+  evaluateMarketplaceStoreCommissionPlanCoverage,
+} from "@/lib/production-readiness/commission-plan-coverage";
 
 const now = new Date("2026-11-23T18:00:00.000Z");
 
@@ -44,6 +48,27 @@ describe("production commission-plan coverage", () => {
       ],
     });
     expect(result).toMatchObject({ ready: true, reasonCode: "APPROVED_COMMISSION_SCOPE_COVERAGE_CURRENT", evidence: { activeStoreCount: 2, activeStorePlanCount: 2, missingStorePlanCount: 0 } });
+  });
+
+  it("keeps global courier commission ready when unrelated marketplace store scopes are incomplete", () => {
+    const plans = [plan()];
+    const courier = evaluateCourierCommissionPlanCoverage({ now, plans });
+    const marketplace = evaluateMarketplaceStoreCommissionPlanCoverage({
+      now,
+      activeStoreIds: ["store-a"],
+      plans,
+    });
+
+    expect(courier).toMatchObject({
+      ready: true,
+      reasonCode: "APPROVED_COURIER_COMMISSION_PLAN_CURRENT",
+      evidence: { courierPlanCount: 1 },
+    });
+    expect(marketplace).toMatchObject({
+      ready: false,
+      reasonCode: "STORE_COMMISSION_PLAN_COVERAGE_INCOMPLETE",
+      evidence: { activeStoreCount: 1, missingStorePlanCount: 1 },
+    });
   });
 
   it("does not let one unrelated active plan make all store settlement scopes ready", () => {

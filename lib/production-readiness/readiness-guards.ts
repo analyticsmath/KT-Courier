@@ -5,7 +5,8 @@ import {
   resolveCurrentServerReleaseSha,
 } from "@/lib/payments/sandbox-acceptance.service";
 import {
-  evaluateCommissionPlanCoverage,
+  evaluateCourierCommissionPlanCoverage,
+  evaluateMarketplaceStoreCommissionPlanCoverage,
   loadCommerciallyEligibleMarketplaceStoreIds,
 } from "@/lib/production-readiness/commission-plan-coverage";
 import type { Capability } from "@/lib/production-readiness/contracts";
@@ -145,48 +146,85 @@ export async function applyReleaseAndParityGuardsToEntries(
     }
   }
 
-  // 3. Re-verify commission plan ambiguity & maker!=approver & rule rate bounds parity
-  const commissionEntry = updated.find((e) => e.key === "approved_commission_plan");
+  // 3. Re-verify courier commission and marketplace store coverage independently.
+  const courierCommissionEntry = updated.find((e) => e.key === "approved_commission_plan");
+  const marketplaceCommissionEntry = updated.find((e) => e.key === "marketplace_commission_plan_coverage");
+  const verifyCourierCommission = courierCommissionEntry?.status === "READY";
+  const verifyMarketplaceCommission = marketplaceCommissionEntry?.status === "READY";
   if (
-    commissionEntry &&
-    commissionEntry.status === "READY" &&
-    typeof prisma.commissionPlan?.findMany === "function" &&
-    typeof prisma.store?.findMany === "function"
+    (verifyCourierCommission || verifyMarketplaceCommission) &&
+    typeof prisma.commissionPlan?.findMany === "function"
   ) {
-    const [activePlans, storeCoverageScope] = await Promise.all([
-      prisma.commissionPlan.findMany({
-        where: {
-          status: "ACTIVE",
-          effectiveFrom: { lte: options.now },
-          OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: options.now } }],
-        },
-        include: {
-          rules: {
-            select: {
-              id: true,
-              ruleCode: true,
-              allocationType: true,
-              beneficiaryType: true,
-              calculationMethod: true,
-              rateBasisPoints: true,
-              fixedAmount: true,
-              minimumAmount: true,
-              maximumAmount: true,
-              priority: true,
-              isRequired: true,
-            },
+    const activePlans = await prisma.commissionPlan.findMany({
+      where: {
+        status: "ACTIVE",
+        effectiveFrom: { lte: options.now },
+        OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: options.now } }],
+      },
+      select: {
+        subjectType: true,
+        scopeKey: true,
+        currency: true,
+        status: true,
+        basisType: true,
+        effectiveFrom: true,
+        effectiveUntil: true,
+        calculationVersion: true,
+        createdByUserId: true,
+        approvedByUserId: true,
+        approvedAt: true,
+        rules: {
+          select: {
+            id: true,
+            ruleCode: true,
+            allocationType: true,
+            beneficiaryType: true,
+            calculationMethod: true,
+            rateBasisPoints: true,
+            fixedAmount: true,
+            minimumAmount: true,
+            maximumAmount: true,
+            priority: true,
+            isRequired: true,
           },
         },
-      }),
-      loadCommerciallyEligibleMarketplaceStoreIds(prisma),
-    ]);
-    const cov = evaluateCommissionPlanCoverage({
-      now: options.now,
-      activeStoreIds: storeCoverageScope.commerciallyEligibleStoreIds,
-      plans: activePlans,
+      },
     });
-    if (!cov.ready) {
-      replaceStatus("approved_commission_plan", "BLOCKED_HUMAN_APPROVAL", cov.reasonCode, cov.summary);
+
+    if (verifyCourierCommission) {
+      const courierCoverage = evaluateCourierCommissionPlanCoverage({
+        now: options.now,
+        plans: activePlans,
+      });
+      if (!courierCoverage.ready) {
+        replaceStatus("approved_commission_plan", "BLOCKED_HUMAN_APPROVAL", courierCoverage.reasonCode, courierCoverage.summary);
+      }
+    }
+
+    if (verifyMarketplaceCommission) {
+      if (typeof prisma.store?.findMany !== "function") {
+        replaceStatus(
+          "marketplace_commission_plan_coverage",
+          "BLOCKED_CONFIGURATION",
+          "MARKETPLACE_STORE_SCOPE_UNAVAILABLE",
+          "Marketplace store scopes could not be re-read for commission verification.",
+        );
+      } else {
+        const storeCoverageScope = await loadCommerciallyEligibleMarketplaceStoreIds(prisma);
+        const marketplaceCoverage = evaluateMarketplaceStoreCommissionPlanCoverage({
+          now: options.now,
+          activeStoreIds: storeCoverageScope.commerciallyEligibleStoreIds,
+          plans: activePlans,
+        });
+        if (!marketplaceCoverage.ready) {
+          replaceStatus(
+            "marketplace_commission_plan_coverage",
+            "BLOCKED_HUMAN_APPROVAL",
+            marketplaceCoverage.reasonCode,
+            marketplaceCoverage.summary,
+          );
+        }
+      }
     }
   }
 

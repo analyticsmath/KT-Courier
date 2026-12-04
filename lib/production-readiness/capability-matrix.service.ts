@@ -61,7 +61,7 @@ export interface CapabilityMatrixInputs {
   /** Server-collected full workflow certification, not a commercial approval. */
   readonly verifiedEngineeringSha?: string | null;
   readonly governedControlPaused?: boolean;
-  /** Actual active non-QA store census and current certification/projection. */
+  /** At least one active non-QA store is currently certified and publicly projected. */
   readonly storefrontCertificationReady?: boolean;
   readonly heartbeat?: {
     observedAt?: string;
@@ -166,7 +166,7 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
   const courierServicesReady = isReadyCapability(caps, "courier_services");
   const coverageReady = isReadyCapability(caps, "operational_coverage");
   const parcelProfilesReady = isReadyCapability(caps, "parcel_profiles");
-  const commissionReady = isReadyCapability(caps, "approved_commission_plan");
+  const marketplaceCommissionReady = isReadyCapability(caps, "marketplace_commission_plan_coverage");
   const marketplaceDeliveryReady = isReadyCapability(caps, "marketplace_delivery_fee_matrix");
   const codPolicyReady = isReadyCapability(caps, "cod_policy");
   const codRemittanceReady = isReadyCapability(caps, "cod_remittance");
@@ -241,17 +241,19 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
         ? (checkoutGate.blockReason ?? "CHECKOUT_PUBLIC_DISABLED")
         : !marketplaceDeliveryReady
           ? (findCapability(caps, "marketplace_delivery_fee_matrix")?.reasonCode ?? "MARKETPLACE_DELIVERY_UNREADY")
-          : !commissionReady
-            ? "NO_APPROVED_COMMERCIAL_CONFIGURATION"
-            : !inputs.storeOrderPolicyActive
-              ? "STORE_ORDER_OPERATIONAL_POLICY_REQUIRED"
-              : !paystackLiveProd
-                ? "PAYSTACK_NOT_IN_PRODUCTION_MODE"
-                : !paymentAccepted
-                  ? "PAYMENT_INTEGRATION_ACCEPTANCE_REQUIRED"
-                  : !coreLoopHealthy
-                    ? "PROCESSOR_LOOP_NOT_HEALTHY"
-                    : null;
+          : !storefrontCertified
+            ? "NO_PUBLICLY_CERTIFIED_STORE"
+            : !marketplaceCommissionReady
+              ? (findCapability(caps, "marketplace_commission_plan_coverage")?.reasonCode ?? "MARKETPLACE_COMMISSION_PLAN_COVERAGE_INCOMPLETE")
+              : !inputs.storeOrderPolicyActive
+                ? "STORE_ORDER_OPERATIONAL_POLICY_REQUIRED"
+                : !paystackLiveProd
+                  ? "PAYSTACK_NOT_IN_PRODUCTION_MODE"
+                  : !paymentAccepted
+                    ? "PAYMENT_INTEGRATION_ACCEPTANCE_REQUIRED"
+                    : !coreLoopHealthy
+                      ? "PROCESSOR_LOOP_NOT_HEALTHY"
+                      : null;
 
   const storeLiveBlocker = !courierServicesReady
     ? "NO_ACTIVE_SERVICE"
@@ -347,7 +349,7 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
       isolatedTestPassSha: isolatedSha,
       runtimeConfigured: databaseReady && redisReady && paystackLiveConfigured && checkoutGate.enabled,
       externalEntitlementApproved: paystackLiveProd && paymentAccepted,
-      adminPolicyEffective: marketplaceDeliveryReady && commissionReady && Boolean(inputs.storeOrderPolicyActive),
+      adminPolicyEffective: storefrontCertified && marketplaceDeliveryReady && marketplaceCommissionReady && Boolean(inputs.storeOrderPolicyActive),
       schedulerRegisteredAndHealthy: coreLoopHealthy,
       lastBlockerCode: storeCheckoutBlocker,
     }),
