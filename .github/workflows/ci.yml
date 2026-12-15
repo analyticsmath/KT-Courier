@@ -334,17 +334,17 @@ jobs:
         env:
           POSTGRES_USER: kt_courier_test
           POSTGRES_PASSWORD: test_password
-          POSTGRES_DB: kt_courier_test
+          POSTGRES_DB: kt_launch_test
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U kt_courier_test -d kt_courier_test"
+          --health-cmd "pg_isready -U kt_courier_test -d kt_launch_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
     env:
-      DATABASE_URL: postgresql://kt_courier_test:test_password@localhost:5432/kt_courier_test?schema=public
-      DIRECT_URL: postgresql://kt_courier_test:test_password@localhost:5432/kt_courier_test?schema=public
+      DATABASE_URL: postgresql://kt_courier_test:test_password@localhost:5432/kt_launch_test?schema=public
+      DIRECT_URL: postgresql://kt_courier_test:test_password@localhost:5432/kt_launch_test?schema=public
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -375,8 +375,9 @@ jobs:
         run: npm run test:refunds
       - name: Delivery OTP atomicity and Phase 3 PG lifecycle concurrency on isolated PostgreSQL
         env:
+          KT_RUNTIME_ENV: e2e
           KT_ALLOW_ISOLATED_POSTGRES_TESTS: '1'
-        run: npx vitest run --config vitest.integration.config.ts tests/integration/delivery-otp-atomicity.integration.test.ts tests/integration/marketplace-reservation-expiry.integration.test.ts tests/integration/controlled-acceptance-lifecycle.integration.test.ts tests/integration/processor-telemetry-retention-postgres.integration.test.ts tests/integration/commercial-scope-snapshot.integration.test.ts
+        run: npx vitest run --config vitest.integration.config.ts tests/integration/delivery-otp-atomicity.integration.test.ts tests/integration/marketplace-reservation-expiry.integration.test.ts tests/integration/controlled-acceptance-lifecycle.integration.test.ts tests/integration/processor-telemetry-retention-postgres.integration.test.ts tests/integration/commercial-scope-snapshot.integration.test.ts tests/integration/p0-shipment-documents-and-tracking-postgres.integration.test.ts tests/integration/parcel-wallet-split-retry-postgres.integration.test.ts
 
   phase-1-financial-concurrency-integration:
     name: Phase 1 PostgreSQL Webhook Concurrency Integration

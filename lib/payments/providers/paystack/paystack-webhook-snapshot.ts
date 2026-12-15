@@ -11,7 +11,7 @@ function record(value: unknown): Record<string, unknown> | null {
 
 function identifier(value: unknown): string | number | undefined {
   if (typeof value === "number") return Number.isSafeInteger(value) && value >= 0 ? value : undefined;
-  if (typeof value !== "string" || !/^[A-Za-z0-9][A-Za-z0-9:._-]{0,199}$/.test(value) ||
+  if (typeof value !== "string" || !/^[A-Za-z0-9][A-Za-z0-9:=._-]{0,199}$/.test(value) ||
       /(?:sk|pk)_(?:live|test)_|whsec_|AUTH_/i.test(value)) return undefined;
   return value;
 }

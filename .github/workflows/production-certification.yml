@@ -104,9 +104,9 @@ jobs:
       - run: npm ci
       - run: npx prisma generate
       - run: npx prisma migrate deploy
-      - name: Parcel scope PostgreSQL snapshot regression
+      - name: Parcel fulfilment and scope PostgreSQL regressions
         if: matrix.command == 'test:integration:payment-foundation'
-        run: npx vitest run --config vitest.integration.config.ts tests/integration/commercial-scope-snapshot.integration.test.ts
+        run: npx vitest run --config vitest.integration.config.ts tests/integration/commercial-scope-snapshot.integration.test.ts tests/integration/p0-shipment-documents-and-tracking-postgres.integration.test.ts
       - run: node scripts/certification-command.mjs ${{ matrix.command }}
         env:
           KT_VITEST_JSON_REPORT_PATH: output/production-closure/critical-postgres-${{ strategy.job-index }}.json

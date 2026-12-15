@@ -110,16 +110,18 @@ function createStubPaystackRegistry(merchantReferenceCapture: { value?: string }
       };
     },
   } as unknown as PaystackClient;
+  // Commercial-order evidence is simulated in the disposable database. Every
+  // provider call is replaced by mockClient; this is not a live payment test.
   const adapter = new PaystackAdapter(
     {
-      mode: "test",
-      environment: "sandbox",
-      secretKey: "sk_test_disposable_mock_key_0000",
+      mode: "live",
+      environment: "production",
+      secretKey: "sk_live_disposable_mock_key_0000",
       appOrigin: "http://127.0.0.1:3000",
       apiBaseUrl: "https://api.paystack.co",
-      credentialVersion: "test-v1",
+      credentialVersion: "disposable-fixture-v1",
       checkoutAuditVersion: "paystack-redirect-v1",
-      configurationFingerprint: "paystack-v1:sandbox",
+      configurationFingerprint: "paystack-v1:production:disposable-fixture",
       eftChannelEnabled: false,
     },
     mockClient,
@@ -481,9 +483,11 @@ describe("P0 Shipment Documents, CompanyProfile SAVEPOINT, POD & Scoped Tracking
       );
 
       const verifyClient = {
+        credentialEnvironment: "PRODUCTION" as const,
         verifyTransaction: vi.fn().mockResolvedValue({
           id: Math.floor(Math.random() * 900_000) + 100_000,
           status: "success",
+          domain: "live",
           reference: session.attempt.merchantReference,
           amount: Math.round(Number(prepared.amount) * 100),
           currency: "ZAR",

@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { projectPaystackWebhookSnapshot } from "@/lib/payments/providers/paystack/paystack-webhook-snapshot";
 import { ingestPaystackWebhook } from "@/lib/services/paystack-webhook-application.service";
+import { createMerchantReference } from "@/lib/payments/merchant-reference";
 
 const db = vi.hoisted(() => ({
   paymentWebhookEvent: { findUnique: vi.fn(), upsert: vi.fn() },
@@ -26,9 +27,11 @@ describe("Paystack durable webhook evidence", () => {
     }));
   });
 
-  it("verifies the original signed body but persists only charge fields needed by the worker", async () => {
+  it("verifies the original signed body and retains the canonical merchant reference for deferred processing", async () => {
+    const merchantReference = createMerchantReference("pay_snapshot_fixture", 1);
+    expect(merchantReference).toContain("=u");
     const data = {
-      id: 73001, reference: "merchant_snapshot_fixture", amount: 17900,
+      id: 73001, reference: merchantReference, amount: 17900,
       currency: "ZAR", status: "success", domain: "live", ...sensitive,
     };
     const rawBody = JSON.stringify({ event: "charge.success", data, debug: sensitive });
@@ -39,7 +42,7 @@ describe("Paystack durable webhook evidence", () => {
     const saved = db.paymentWebhookEvent.upsert.mock.calls[0][0].create.safePayloadSnapshot;
     expect(saved).toEqual({
       event: "charge.success",
-      data: { id: 73001, reference: "merchant_snapshot_fixture", amount: 17900,
+      data: { id: 73001, reference: merchantReference, amount: 17900,
         currency: "ZAR", status: "success", domain: "live" },
     });
     expect(JSON.stringify(saved)).not.toMatch(/customer|authorization|metadata|PRIVATE|signature|rawBody/);

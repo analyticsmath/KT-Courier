@@ -2,6 +2,7 @@ import { createHmac, randomInt, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { beforeAll, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/db/prisma";
+import { isSafeLocalTestDatabaseUrl } from "@/lib/testing/safe-postgres-validator";
 import { LedgerMoney } from "@/lib/ledger/money";
 import { prepareOrderPayment } from "@/lib/services/payment-preparation.service";
 import { createProviderCheckoutSession } from "@/lib/services/payment-provider-session.service";
@@ -39,10 +40,11 @@ function stubPaystackAdapter(
     capabilities: PAYSTACK_CAPABILITIES,
     customerActionHosts: PAYSTACK_ALLOWED_CUSTOMER_ACTION_HOSTS,
     checkoutAudit: Object.freeze({
-      environment: "SANDBOX",
+      // Commercial ledger fixture: provider calls are stubbed and never use real credentials.
+      environment: "PRODUCTION",
       protocolVersion: "paystack-v1",
       configurationFingerprint: "cfg_stub_paystack_split_test",
-      credentialVersion: "test-v1",
+      credentialVersion: "live-fixture-v1",
     }),
     async createCheckoutSession(input) {
       calls.count += 1;
@@ -54,14 +56,14 @@ function stubPaystackAdapter(
       if (behavior === "DECLINE") {
         return Object.freeze({
           status: "FAILED" as const,
-          providerReference: `ps_declined_${input.merchantReference}`,
+          providerReference: input.merchantReference,
           providerStatusCode: "declined",
           definitive: true,
         });
       }
       return Object.freeze({
         status: "REQUIRES_ACTION" as const,
-        providerReference: `ps_ref_${input.merchantReference}`,
+        providerReference: input.merchantReference,
         providerStatusCode: "pending",
         definitive: false,
         customerAction: Object.freeze({
@@ -147,6 +149,11 @@ async function ensurePlatformAccountsAndFundCustomerWallet(userId: string, amoun
 
 describeReal("§5.1 Parcel partial-wallet retry, concurrency, webhook, and reserve recovery (PostgreSQL)", { timeout: 60_000 }, () => {
   beforeAll(async () => {
+    if (process.env.NODE_ENV === "production" || process.env.KT_RUNTIME_ENV !== "e2e" ||
+        process.env.KT_ALLOW_ISOLATED_POSTGRES_TESTS !== "1" || process.env.KT_NETWORK_DISABLED !== "true" ||
+        !isSafeLocalTestDatabaseUrl(process.env.DATABASE_URL)) {
+      throw new Error("Wallet split verification requires an explicitly isolated offline PostgreSQL test database.");
+    }
     process.env.PAYMENT_APP_ORIGIN ??= "https://app.kt-courier.test";
     await prisma.$queryRaw`SELECT 1`;
   });
@@ -411,13 +418,15 @@ describeReal("§5.1 Parcel partial-wallet retry, concurrency, webhook, and reser
       where: { id: session.attempt.id },
     });
 
-    const secretKey = "sk_test_split_webhook_disposable_only";
+    // Fake key exercises commercial environment binding without network/provider access.
+    const secretKey = "sk_live_split_webhook_disposable_fixture_only";
     const providerId = randomInt(100_000_000, 999_999_999);
     const rawBody = JSON.stringify({
       event: "charge.success",
       data: {
         id: providerId,
         reference: attemptRow.merchantReference,
+        domain: "live",
         status: "success",
         amount: 7500, // R75.00 remainder externally charged
         currency: "ZAR",
@@ -430,12 +439,14 @@ describeReal("§5.1 Parcel partial-wallet retry, concurrency, webhook, and reser
     expect(ingest1.duplicate).toBe(false);
 
     const mockClient = {
+      credentialEnvironment: "PRODUCTION",
       verifyTransaction: async (ref: string) => ({
         status: true,
         message: "Verification successful",
         data: {
           id: providerId,
           reference: ref,
+          domain: "live",
           status: "success",
           amount: 7500,
           currency: "ZAR",
