@@ -7,7 +7,6 @@ import { assertRefundProductionActivation } from "@/lib/refunds/refund-productio
 import type { ProviderRefundQueryResult, RefundProviderAdapter, RefundProviderResultStatus } from "@/lib/refunds/providers/refund-provider-adapter";
 import { validateRefundProviderResult, unknownRefundProviderResult } from "@/lib/refunds/providers/refund-provider-result";
 import { createProductionRefundProviderRegistry, RefundProviderRegistry } from "@/lib/refunds/providers/refund-provider-registry";
-import type { PaymentProviderCode } from "@/lib/payments/types";
 import * as refundExecution from "./refund-provider-execution.service";
 
 async function callProviderQuery(adapter: RefundProviderAdapter, providerRefundId: string, refundReference: string, timeoutMs: number, providerPaymentId?: string | null): Promise<ProviderRefundQueryResult> {
@@ -37,12 +36,12 @@ export async function queryRefundProviderStatus(input: Readonly<{
   const refund = await prisma.paymentRefund.findUnique({ where: { id: input.refundId }, include: { currentAttempt: true } });
   if (!refund || !refund.currentAttempt || refund.status !== "RECONCILIATION_REQUIRED" || !["UNKNOWN", "NEEDS_ATTENTION"].includes(refund.currentAttempt.status)) throw new RefundError("REFUND_INVALID_STATE", "Refund does not have an unresolved provider outcome to query.");
   const provider = refund.currentAttempt.provider;
-  if (!provider || !["PAYFAST", "PAYSTACK"].includes(provider) || !refund.currentAttempt.providerRefundId) {
+  if (provider !== "PAYSTACK" || !refund.currentAttempt.providerRefundId) {
     await prisma.$transaction((tx) => refundExecution.openRefundReconciliationCase(tx, { refundId: refund.id, refundReference: refund.publicReference, attemptId: refund.currentAttempt!.id, attemptReference: refund.currentAttempt!.publicReference, reason: "PROVIDER_QUERY_UNAVAILABLE", safeSummary: "Provider query cannot run without a reviewed provider refund reference." }));
     return refund;
   }
   const registry = dependencies.registry ?? createProductionRefundProviderRegistry();
-  const adapter = registry.getAdapter(provider as PaymentProviderCode);
+  const adapter = registry.getAdapter(provider);
   if (!adapter.queryRefund || !adapter.capabilities.supportsStatusQuery) {
     await prisma.$transaction((tx) => refundExecution.openRefundReconciliationCase(tx, { refundId: refund.id, refundReference: refund.publicReference, attemptId: refund.currentAttempt!.id, attemptReference: refund.currentAttempt!.publicReference, reason: "PROVIDER_QUERY_UNAVAILABLE", safeSummary: "Provider refund query semantics are unavailable or not reviewed." }));
     return refund;
@@ -86,12 +85,12 @@ export async function pollAndApplyRefundProviderStatus(
 
   const refund = attempt.refund;
   const provider = attempt.provider;
-  if (!provider || !["PAYFAST", "PAYSTACK"].includes(provider) || !attempt.providerRefundId) {
+  if (provider !== "PAYSTACK" || !attempt.providerRefundId) {
     return { polled: false, status: null, applied: false, message: "Provider or providerRefundId not eligible for polling" };
   }
 
   const registry = dependencies.registry ?? createProductionRefundProviderRegistry();
-  const adapter = registry.getAdapter(provider as PaymentProviderCode);
+  const adapter = registry.getAdapter(provider);
   if (!adapter.queryRefund || !adapter.capabilities.supportsStatusQuery) {
     return { polled: false, status: null, applied: false, message: "Adapter does not support status query" };
   }

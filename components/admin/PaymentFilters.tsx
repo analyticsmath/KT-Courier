@@ -28,7 +28,7 @@ export function PaymentFilters({ values }: { values: Record<string, string | und
         <label htmlFor="payment-provider" className="text-xs font-bold text-[var(--kt-text-muted)]">Payment provider</label>
         <select id="payment-provider" name="provider" className={inputClass} defaultValue={values.provider ?? ""}>
           <option value="">All providers</option>
-          <option value="PAYFAST">PAYFAST</option>
+          <option value="PAYFAST">PayFast (historical)</option>
           <option value="PAYSTACK">PAYSTACK</option>
         </select>
       </div>

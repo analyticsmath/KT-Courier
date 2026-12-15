@@ -79,7 +79,7 @@ beforeEach(() => {
   installTransactionMock();
 });
 
-const callbackUrls = () => ({ returnUrl: "https://app.test/payments/payfast/return?payment=pay_abcdefghijklmnop", cancelUrl: "https://app.test/payments/payfast/cancel?payment=pay_abcdefghijklmnop", notificationUrl: "https://app.test/api/payments/payfast/itn", returnRouteId: "payfast-return" as const, cancelRouteId: "payfast-cancel" as const, notificationRouteId: "payfast-itn-reserved" as const });
+const callbackUrls = () => ({ returnUrl: "https://app.test/payments/paystack/return?payment=pay_abcdefghijklmnop", cancelUrl: "https://app.test/payments/paystack/return?payment=pay_abcdefghijklmnop", notificationUrl: "https://app.test/api/payments/paystack/webhook", returnRouteId: "paystack-return" as const, cancelRouteId: "paystack-cancel" as const, notificationRouteId: "paystack-webhook" as const });
 
 describe("payment provider session service", () => {
   it("strictly accepts PAYSTACK and rejects PAYFAST in CreateProviderSessionSchema", () => {

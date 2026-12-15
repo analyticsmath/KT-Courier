@@ -4,7 +4,7 @@ import type { RefundProviderAdapter } from "./refund-provider-adapter";
 
 import { PaystackRefundAdapter } from "./paystack/paystack-refund-adapter";
 
-export const KNOWN_REFUND_PROVIDER_CODES = Object.freeze(["PAYFAST", "PAYSTACK"] as const);
+export const KNOWN_REFUND_PROVIDER_CODES = Object.freeze(["PAYSTACK"] as const);
 
 export class RefundProviderRegistry {
   readonly #adapters = new Map<PaymentProviderCode, RefundProviderAdapter>();
@@ -19,6 +19,9 @@ export class RefundProviderRegistry {
   }
 
   getAdapter(code: PaymentProviderCode): RefundProviderAdapter {
+    if (code !== "PAYSTACK") {
+      throw new RefundError("REFUND_PROVIDER_UNSUPPORTED", "PayFast is permanently retired. External refunds are Paystack-only.");
+    }
     const adapter = this.#adapters.get(code);
     if (!adapter) throw new RefundError("REFUND_PROVIDER_NOT_READY", "Refund provider is unavailable.");
     return adapter;

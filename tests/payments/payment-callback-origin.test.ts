@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildPayfastCallbackUrls } from "@/lib/payments/providers/payfast/payfast-callback-urls";
 import {
   buildMarketplacePaystackCallbackUrls,
   buildPaystackCallbackUrls,
@@ -18,7 +17,6 @@ describe("payment callback origin policy", () => {
     vi.stubEnv("KT_RUNTIME_ENV", "e2e");
     vi.stubEnv("PAYMENT_APP_ORIGIN", "http://payments.example.test");
 
-    expect(() => buildPayfastCallbackUrls("http://payments.example.test", paymentReference)).toThrow();
     expect(() => buildPaystackCallbackUrls("http://payments.example.test", paymentReference)).toThrow();
     expect(() => buildMarketplacePaystackCallbackUrls("http://payments.example.test", paymentReference)).toThrow();
     expect(() => buildServerPaymentCallbackUrls(paymentReference)).toThrow();
@@ -30,8 +28,6 @@ describe("payment callback origin policy", () => {
     vi.stubEnv("KT_RUNTIME_ENV", "e2e");
     vi.stubEnv("PAYMENT_APP_ORIGIN", "http://localhost:3200");
 
-    expect(buildPayfastCallbackUrls("http://localhost:3200", paymentReference).returnUrl)
-      .toBe("http://localhost:3200/payments/payfast/return?payment=pay_abcdefghijklmnop");
     expect(buildPaystackCallbackUrls("http://localhost:3200", paymentReference).returnUrl)
       .toBe("http://localhost:3200/payments/paystack/return?payment=pay_abcdefghijklmnop");
     expect(buildMarketplacePaystackCallbackUrls("http://localhost:3200", paymentReference).returnUrl)

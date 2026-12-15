@@ -6,10 +6,14 @@ const root = process.cwd();
 const read = (file: string) => readFileSync(path.join(root, file), "utf8").replace(/\r\n/g, "\n");
 
 describe("phase 22 correction source audit", () => {
-  it("keeps recurring REST separate from custom checkout and preserves compatibility renames", () => {
-    const recurring = read("lib/subscriptions/providers/payfast-recurring-adapter.ts");
-    expect(recurring).toContain("https://api.payfast.co.za");
-    expect(recurring).not.toContain("PayfastAdapter");
+  it("keeps future recurring billing Paystack-only and preserves compatibility renames", () => {
+    const contract = read("lib/subscriptions/providers/recurring-payment-provider.ts");
+    expect(contract).toContain('code: "PAYSTACK"');
+    expect(contract).not.toContain('code: "PAYFAST"');
+    const composition = read("lib/subscriptions/composition-root.ts");
+    expect(composition).toContain("assertSubscriptionsProductionReady");
+    expect(composition).toContain("throw new SubscriptionError");
+    expect(composition).toContain("unavailable until the Paystack implementation and validation are complete");
     expect(read("prisma/migrations/20260717140000_phase22_subscriptions/migration.sql")).toMatch(/RENAME TO "LegacySubscriptionPlan"[\s\S]*RENAME TO "LegacyStoreSubscription"[\s\S]*RENAME TO "LegacySubscriptionInvoice"/);
   });
 

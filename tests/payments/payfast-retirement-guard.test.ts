@@ -41,6 +41,17 @@ describe("PayFast runtime retirement guards (P1-01)", () => {
     expect(payfastCancelPage).not.toContain("getCustomerPaymentStatus");
 
     expect(existsSync(path.resolve(process.cwd(), "components/payments/PayfastAutoSubmitForm.tsx"))).toBe(false);
+    for (const retiredPath of [
+      "lib/payments/providers/payfast",
+      "lib/refunds/providers/payfast",
+      "lib/subscriptions/providers/payfast-recurring-adapter.ts",
+      "lib/subscriptions/providers/payfast-recurring-api.ts",
+      "lib/services/payfast-itn-verification.service.ts",
+      "lib/services/payfast-checkout.service.ts",
+    ]) expect(existsSync(path.resolve(process.cwd(), retiredPath))).toBe(false);
+    for (const example of [".env.example", ".env.docker.example", ".env.staging.example"]) {
+      expect(readRepoFile(example)).not.toMatch(/^PAYFAST_/m);
+    }
 
     const compose = readRepoFile("compose.yml");
     expect(compose).not.toContain("PAYFAST_MERCHANT_ID");

@@ -6,14 +6,7 @@ import {
   type PaystackCallbackUrls,
 } from "./providers/paystack/paystack-callback-urls";
 
-export type PaymentCallbackUrls = Readonly<{
-  returnUrl: string;
-  cancelUrl: string;
-  notificationUrl: string;
-  returnRouteId: "paystack-return" | "payfast-return";
-  cancelRouteId: "paystack-cancel" | "payfast-cancel";
-  notificationRouteId: "paystack-webhook" | "payfast-itn-reserved";
-}>;
+export type PaymentCallbackUrls = PaystackCallbackUrls;
 
 export function buildServerPaymentCallbackUrls(
   publicReference: string,

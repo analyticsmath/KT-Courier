@@ -10,7 +10,7 @@ export type RecurringProviderAuthority = Readonly<{
 }>;
 
 export type RecurringPaymentProvider = Readonly<{
-  code: "PAYFAST";
+  code: "PAYSTACK";
   createAuthorization(input: Readonly<{ contractReference: string; paymentReference: string; amount: string; currency: "ZAR"; payerReference: string; payerEmail: string; returnUrl: string; cancelUrl: string; notificationUrl: string; operationId: string }>): Promise<Readonly<{ providerCustomerReference?: string; providerSubscriptionReference?: string; action: ProviderCustomerAction; safeEvidence: Record<string, string> }>>;
   createOrUpdateSubscription(input: Readonly<{ authorityReference: string; contractReference: string; amount: string; currency: "ZAR"; operationId: string }>): Promise<Readonly<{ status: SubscriptionProviderStatus; providerSubscriptionReference?: string; safeEvidence: Record<string, string> }>>;
   chargeBillingCycle(input: Readonly<{ authorityReference: string; invoiceReference: string; paymentReference: string; amount: string; currency: "ZAR"; operationId: string }>): Promise<Readonly<{ status: "PENDING" | "FAILED" | "UNKNOWN"; safeEvidence: Record<string, string> }>>;

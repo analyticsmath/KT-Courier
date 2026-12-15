@@ -339,11 +339,11 @@ export async function startProviderRefund(input: Readonly<{ actorUserId: string;
   (dependencies.assertProductionReady ?? (() => assertRefundProductionActivation(dependencies.registry ? "REQUEST" : "EXTERNAL_PROVIDER")))();
   const operationId = assertRefundOperationId(input.operationId);
   const preflight = await prisma.paymentRefund.findUnique({ where: { publicReference: input.publicReference }, include: { payment: true } });
-  if (!preflight || !preflight.payment.provider || !["PAYSTACK", "PAYFAST"].includes(preflight.payment.provider)) {
+  if (!preflight || preflight.payment.provider !== "PAYSTACK") {
     throw new RefundError("REFUND_PROVIDER_UNSUPPORTED", "Refund provider is unavailable.");
   }
   const registry = dependencies.registry ?? createProductionRefundProviderRegistry();
-  const adapter = registry.getAdapter(preflight.payment.provider as "PAYSTACK" | "PAYFAST");
+  const adapter = registry.getAdapter(preflight.payment.provider);
   const reservation = await reserveProviderAttempt({ ...input, operationId }, adapter);
   if (reservation.blocked) throw new RefundError("REFUND_PROVIDER_UNSUPPORTED", "Provider cannot safely execute this refund method; reconciliation was opened.");
   if (reservation.replayed) return reservation.refund;

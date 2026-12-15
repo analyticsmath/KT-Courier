@@ -22,4 +22,4 @@ export async function createPayableOrder(tag = randomUUID()) {
   return { tag, user, quote, order };
 }
 
-export const testCallbackUrls = () => ({ returnUrl: "https://app.test/payments/payfast/return?payment=pay_fixture_reference", cancelUrl: "https://app.test/payments/payfast/cancel?payment=pay_fixture_reference", notificationUrl: "https://app.test/api/payments/payfast/itn", returnRouteId: "payfast-return" as const, cancelRouteId: "payfast-cancel" as const, notificationRouteId: "payfast-itn-reserved" as const });
+export const testCallbackUrls = () => ({ returnUrl: "https://app.test/payments/paystack/return?payment=pay_fixture_reference", cancelUrl: "https://app.test/payments/paystack/return?payment=pay_fixture_reference", notificationUrl: "https://app.test/api/payments/paystack/webhook", returnRouteId: "paystack-return" as const, cancelRouteId: "paystack-cancel" as const, notificationRouteId: "paystack-webhook" as const });

@@ -104,12 +104,6 @@ export function getIntegrationRegistry(options?: IntegrationRegistryOptions): In
   else if (!paystack.active) paystackReadiness = "ACTIVATION_PENDING";
   else paystackReadiness = paystack.environment === "production" ? "LIVE_READY" : "SANDBOX_READY";
 
-  // 1b. PayFast (Retired & Tombstoned)
-  const payfastMode: IntegrationMode = "disabled";
-  const payfastReadiness: IntegrationReadiness = "DISABLED";
-  const payfastMissing: string[] = [];
-
-
   // 2. Google Maps Browser
   const mapsBrowserKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY;
   const mapsBrowserHasKey = Boolean(mapsBrowserKey && !mapsBrowserKey.includes("replace-with"));
@@ -191,19 +185,6 @@ export function getIntegrationRegistry(options?: IntegrationRegistryOptions): In
       webhookStatus: "VERIFIED_ROUTE_READY",
       safeStatusText: `Mode: ${paystackMode}, Readiness: ${paystackReadiness}`,
       productionEligible: paystackReadiness === "LIVE_READY" || paystackReadiness === "SANDBOX_READY",
-    },
-    {
-      id: "payfast",
-      name: "PayFast Custom Checkout (Retired)",
-      category: "PAYMENT_GATEWAY",
-      configuredMode: payfastMode,
-      enabled: false,
-      readiness: payfastReadiness,
-      missingEnvVars: payfastMissing,
-      adapterStatus: "NOT_IMPLEMENTED",
-      webhookStatus: "TOMBSTONED_ROUTE_GONE",
-      safeStatusText: "Retired and tombstoned (HTTP 410 Gone); Paystack is active",
-      productionEligible: false,
     },
     {
       id: "google-maps-browser",

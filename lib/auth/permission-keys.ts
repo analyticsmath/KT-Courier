@@ -876,7 +876,7 @@ export const SYSTEM_PERMISSION_DEFINITIONS: SystemPermissionDefinition[] = [
     key: PERMISSIONS.PAYMENT_WEBHOOKS_READ,
     name: "Read payment webhooks",
     category: "Finance",
-    description: "Inspect safe Payfast notification verification and application evidence.",
+    description: "Inspect safe payment notification verification and application evidence.",
   },
   {
     key: PERMISSIONS.PAYMENT_RECONCILIATION_READ,

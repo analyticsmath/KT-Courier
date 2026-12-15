@@ -17,7 +17,6 @@ export const APPROVED_SECURITY_HELPERS = [
   "checkIpRateLimit",
   "checkAuthRateLimit",
   "verifyDeveloperApiRequest",
-  "verifyPayfastItn",
   "verifyWebhookSignature",
 ] as const;
 

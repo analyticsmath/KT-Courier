@@ -48,7 +48,7 @@ describe("Phase 20 settlement and recovery composition", () => {
   });
 
   it("wires Phase 12 successful payment handling to the durable marketplace finalizer", () => {
-    expect(source("lib/services/payfast-itn-application.service.ts")).toContain("PAYMENT_SUCCEEDED_VERIFIED");
+    expect(source("lib/services/paystack-webhook-application.service.ts")).toContain("PAYMENT_SUCCEEDED_VERIFIED");
     const hook = source("lib/marketplace-checkout/marketplace-payment-success-hook.service.ts");
     for (const token of ["createOrResolveFinalizationReceipt", "finalizePaidMarketplaceCheckout", "markCheckoutReconciliationRequired"]) expect(hook).toContain(token);
     const processor = source("lib/payments/verified-payment-event-processor.service.ts");

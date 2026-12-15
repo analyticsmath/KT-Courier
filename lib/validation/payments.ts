@@ -4,7 +4,6 @@ import { PAYMENT_ATTEMPT_STATES, PAYMENT_STATES } from "@/lib/payments/types";
 const boundedKey = z.string().trim().min(8).max(128).regex(/^[a-zA-Z0-9_.:-]+$/);
 const boundedId = z.string().trim().min(1).max(160);
 const paymentPublicReference = z.string().regex(/^pay_[a-zA-Z0-9_-]{12,80}$/);
-const attemptPublicReference = z.string().regex(/^pat_[a-zA-Z0-9_-]{16,96}$/);
 const operationId = z.string().uuid();
 const positiveInteger = (maximum: number) => z.preprocess(
   (value) => typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value,
@@ -43,7 +42,6 @@ export const PaymentOperationSchema = z.object({
 }).strict();
 export const OrderPaymentParamsSchema = z.object({ orderId: boundedId }).strict();
 export const CustomerPaymentParamsSchema = z.object({ publicReference: paymentPublicReference }).strict();
-export const PayfastCheckoutParamsSchema = z.object({ attemptReference: attemptPublicReference }).strict();
 export const CustomerPaymentPageParamsSchema = z.object({ orderReference: z.string().trim().min(1).max(80) }).strict();
 
 export const PaymentListQuerySchema = z.object({

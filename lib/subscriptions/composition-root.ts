@@ -23,7 +23,7 @@ export function resolveSubscriptionProductionComposition(): SubscriptionProducti
   assertSubscriptionsProductionReady("PROVIDER_AUTHORIZATION");
   throw new SubscriptionError(
     "CONSOLIDATED_VALIDATION_NOT_APPROVED",
-    "Recurring subscription billing is permanently retired from PayFast and unavailable until consolidated Paystack validation is approved.",
+    "Recurring subscription billing is unavailable until the Paystack implementation and validation are complete.",
   );
 }
 

@@ -27,9 +27,9 @@ const callbackUrls = () => ({
   returnUrl: "https://ktcouriers.example/payments/paystack/return?payment=pay_abcdefghijklmnop",
   cancelUrl: "https://ktcouriers.example/payments/paystack/cancel?payment=pay_abcdefghijklmnop",
   notificationUrl: "https://ktcouriers.example/api/payments/paystack/webhook",
-  returnRouteId: "payfast-return" as const,
-  cancelRouteId: "payfast-cancel" as const,
-  notificationRouteId: "payfast-itn-reserved" as const,
+  returnRouteId: "paystack-return" as const,
+  cancelRouteId: "paystack-cancel" as const,
+  notificationRouteId: "paystack-webhook" as const,
 });
 
 const SECRET_PII_VALUES = [

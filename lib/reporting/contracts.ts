@@ -342,7 +342,7 @@ export const REPORT_DEFINITIONS: Record<string, ReportDefinitionContract> = {
   "admin-payfast-reconciliation": {
     key: "admin-payfast-reconciliation",
     version: 1,
-    name: "Admin PayFast ITN & Payment Reconciliation Audit",
+    name: "Historical PayFast ITN & Payment Reconciliation Audit",
     description: "Provider-neutral payment verification and ITN reconciliation ledger report.",
     audience: "ADMINISTRATOR",
     requiredPermission: PERMISSIONS.REPORT_JOB_READ,

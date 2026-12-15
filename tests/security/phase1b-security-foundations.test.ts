@@ -114,7 +114,7 @@ describe("Phase 1B — Security & Governance Foundations", () => {
       expect(registry.length).toBe(16);
       const ids = registry.map((r) => r.id);
       expect(ids).toContain("paystack");
-      expect(ids).toContain("payfast");
+      expect(ids).not.toContain("payfast");
       expect(ids).toContain("google-maps-browser");
       expect(ids).toContain("google-maps-server");
       expect(ids).toContain("resend-email");

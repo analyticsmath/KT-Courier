@@ -178,7 +178,7 @@ export async function createMarketplaceRefundRequest(input: Readonly<{
     const reserved = payment.refunds.filter((refund) => ["REQUESTED", "UNDER_REVIEW", "APPROVED", "PROCESSING", "RECONCILIATION_REQUIRED"].includes(refund.status)).reduce((sum, refund) => sum.add(refund.amount), new Prisma.Decimal(0));
     if (!succeeded.equals(payment.totalRefundedAmount) || !reserved.equals(payment.totalRefundReservedAmount)) throw new RefundError("REFUND_LEDGER_INCOHERENT", "Guest refund projections do not match immutable refund evidence.");
     if (payment.refunds.some(refund => refund.status === "PROCESSING" || refund.status === "RECONCILIATION_REQUIRED")) throw new RefundError("REFUND_PAYMENT_INELIGIBLE", "An unresolved guest refund requires reconciliation before another reservation.");
-    const provider = payment.provider === "PAYSTACK" || payment.provider === "PAYFAST" ? payment.provider : null;
+    const provider = payment.provider === "PAYSTACK" ? payment.provider : null;
     const adapter = provider ? dependencies.providerRegistry?.getAdapter(provider) : null;
     if (!adapter || !adapter.capabilities.supportsFullRefund || (!amount.toDecimal().equals(payment.amount) && !adapter.capabilities.supportsPartialRefund) || adapter.capabilities.requiresCustomerBankData) throw new RefundError("REFUND_PAYMENT_INELIGIBLE", "The original provider cannot safely execute this guest refund.");
     if (amount.toDecimal().greaterThan(payment.amount.sub(succeeded).sub(reserved))) throw new RefundError("REFUND_AMOUNT_EXCEEDS_REMAINING", "Guest refund exceeds the remaining original payment amount.");
@@ -311,7 +311,7 @@ export async function createRefundRequestInTransaction(tx: Prisma.TransactionCli
       : await resolveCustomerRefundAccounts(tx, beneficiaryCustomerUserId!);
 
   const incompatible = payment.refunds.some((refund) => refund.status === "PROCESSING" || refund.status === "RECONCILIATION_REQUIRED");
-  const provider = payment.provider === "PAYSTACK" || payment.provider === "PAYFAST" ? payment.provider : null;
+  const provider = payment.provider === "PAYSTACK" ? payment.provider : null;
   const adapter = input.method === "ORIGINAL_PAYMENT_METHOD" && provider && dependencies.providerRegistry ? dependencies.providerRegistry.getAdapter(provider) : null;
   const providerSupportsMethod = Boolean(adapter && adapter.capabilities.supportsFullRefund && (amount.toDecimal().equals(payment.amount) || adapter.capabilities.supportsPartialRefund) && !adapter.capabilities.requiresCustomerBankData);
   const effectiveEligibilityActor = input.allowCancellationAuthority ? (payment.userId ?? input.actorUserId) : input.actorUserId;

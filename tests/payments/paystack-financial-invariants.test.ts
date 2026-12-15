@@ -173,9 +173,9 @@ describe("Paystack Financial Invariants", () => {
   });
 
   describe("Dual-Provider Refund Architecture", () => {
-    it("registers PAYFAST and PAYSTACK in KNOWN_REFUND_PROVIDER_CODES", () => {
+    it("registers PAYSTACK as the only active external refund provider", () => {
       expect(KNOWN_REFUND_PROVIDER_CODES).toContain("PAYSTACK");
-      expect(KNOWN_REFUND_PROVIDER_CODES).toContain("PAYFAST");
+      expect(KNOWN_REFUND_PROVIDER_CODES).not.toContain("PAYFAST");
     });
 
     it("creates production refund registry with Paystack adapter", () => {

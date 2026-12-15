@@ -292,8 +292,6 @@ describe("Disposable smoke seed authorization & identity", () => {
       "scripts/refund-integration-test.mjs",
       "scripts/store-earning-integration-test.mjs",
       "scripts/driver-earning-integration-test.mjs",
-      "scripts/payfast-integration-test.mjs",
-      "scripts/payfast-confirmation-integration-test.mjs",
       "scripts/e2e-test.mjs",
       "scripts/run-strict-bola-integration.mjs",
       "scripts/run-strict-redis-integration.mjs",

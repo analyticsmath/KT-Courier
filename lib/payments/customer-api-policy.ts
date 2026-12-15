@@ -112,20 +112,18 @@ export function paymentApiError(error: unknown): NextResponse {
         409,
       );
     case "PAYFAST_PRODUCTION_NOT_READY":
-      return noStoreJson({ error: "Payfast production checkout is unavailable until secure confirmation is enabled." }, 503);
     case "PAYFAST_NOT_CONFIGURED":
     case "PAYFAST_CONFIGURATION_INVALID":
     case "PAYFAST_CHECKOUT_NOT_AVAILABLE":
-      return noStoreJson({ error: "Payfast checkout is currently unavailable." }, 503);
+    case "PAYFAST_ATTEMPT_NOT_ACTIONABLE":
+    case "PAYFAST_PAYER_EMAIL_REQUIRED":
+      return noStoreJson({ error: "PayFast is permanently retired. Start a new payment with Paystack." }, 410);
     case "PAYMENT_ORDER_NOT_FOUND":
     case "PAYMENT_ORDER_NOT_PAYABLE":
     case "PAYMENT_ORDER_ALREADY_PAID":
     case "PAYMENT_STATE_TRANSITION_INVALID":
     case "PAYMENT_ATTEMPT_ALREADY_FINAL":
-    case "PAYFAST_ATTEMPT_NOT_ACTIONABLE":
       return noStoreJson({ error: "Payment cannot be started in its current state." }, 409);
-    case "PAYFAST_PAYER_EMAIL_REQUIRED":
-      return noStoreJson({ error: "A valid account email is required for Payfast checkout." }, 422);
     case "PAYSTACK_PAYER_EMAIL_REQUIRED":
     case "PAYMENT_PAYER_EMAIL_REQUIRED":
       return noStoreJson({ error: "A valid account email is required for card checkout." }, 422);

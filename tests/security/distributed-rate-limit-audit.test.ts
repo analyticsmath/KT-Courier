@@ -111,44 +111,10 @@ describe("P1R-001: Static Source Audit — Distributed Rate Limiting Coverage & 
     expect(unawaitedCalls, `Found unawaited rate limit calls:\n${unawaitedCalls.join("\n")}`).toEqual([]);
   });
 
-  it("proves PayFast ITN intake enforces distributed rate limiting and process concurrency", () => {
-    const itnRateLimitFile = path.join(root, "lib", "payments", "providers", "payfast", "payfast-itn-rate-limit.ts");
-    const content = fs.readFileSync(itnRateLimitFile, "utf8");
-
-    expect(content).toContain("await checkRateLimit(\"payfast-itn:global\", GLOBAL_POLICY)");
-    expect(content).toContain("await checkRateLimit(`payfast-itn:source:${sourceAddress}`, SOURCE_POLICY)");
-    expect(content).toContain("MAX_CONCURRENT_REQUESTS");
-  });
-
-  it("proves every beginPayfastItnRequest and assertPayfastSourceRateLimit call-site is strictly awaited", () => {
-    const allSourceFiles = [
-      ...getSourceFiles(path.join(root, "app")),
-      ...getSourceFiles(path.join(root, "lib")),
-    ];
-
-    const unawaitedPayfastCalls: string[] = [];
-
-    for (const file of allSourceFiles) {
-      if (file.endsWith("payfast-itn-rate-limit.ts")) continue;
-      const content = fs.readFileSync(file, "utf8");
-      const lines = content.split("\n");
-      lines.forEach((line, idx) => {
-        const trimmed = line.trim();
-        if (trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) return;
-        if (trimmed.startsWith("import ")) return;
-
-        if (trimmed.includes("beginPayfastItnRequest(") && !trimmed.includes("await beginPayfastItnRequest(")) {
-          unawaitedPayfastCalls.push(`${path.relative(root, file)}:${idx + 1}: ${trimmed}`);
-        }
-        if (trimmed.includes("assertPayfastSourceRateLimit(") && !trimmed.includes("await assertPayfastSourceRateLimit(")) {
-          unawaitedPayfastCalls.push(`${path.relative(root, file)}:${idx + 1}: ${trimmed}`);
-        }
-      });
-    }
-
-    expect(
-      unawaitedPayfastCalls,
-      `Found unawaited PayFast rate limiter calls:\n${unawaitedPayfastCalls.join("\n")}`
-    ).toEqual([]);
+  it("keeps the retired PayFast ITN route outside all provider processing", () => {
+    const route = fs.readFileSync(path.join(root, "app/api/payments/payfast/itn/route.ts"), "utf8");
+    expect(route).toContain("410");
+    expect(route).not.toMatch(/verifyPayfast|beginPayfast|ingestPaystack|applyPaystack|fetch\s*\(/);
+    expect(fs.existsSync(path.join(root, "lib/payments/providers/payfast"))).toBe(false);
   });
 });

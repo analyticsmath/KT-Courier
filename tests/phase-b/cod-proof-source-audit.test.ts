@@ -7,7 +7,7 @@ const read = (file: string) => readFileSync(path.join(process.cwd(), file), "utf
 describe("Phase B COD runtime-proof source contract", () => {
   it("retains production transaction authorities for commitment, verified activation, collection and reconciliation", () => {
     const service = read("lib/services/cash-on-delivery.service.ts");
-    const payment = read("lib/services/payfast-itn-application.service.ts");
+    const payment = read("lib/services/paystack-webhook-application.service.ts");
     expect(service).toMatch(/createCashOnDeliveryObligationWithinTransaction/);
     expect(service).toMatch(/activateDepositCashOnDeliveryWithinTransaction/);
     expect(service).toMatch(/recordCashCollection/);
