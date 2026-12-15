@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   requireAdminResult: null as { user: { id: string; role: string; email: string }; response?: never } | null,
   qaCtx: null as { activeRunId: string } | null,
   createOrder: vi.fn(),
+  systemSettingFindUnique: vi.fn(async () => null as { value: unknown; updatedAt: Date } | null),
   quote: { id: "quote_ctrl_1", total: 15, storeId: null as string | null },
   statusResult: null as unknown,
   requestResult: null as unknown,
@@ -117,6 +118,7 @@ vi.mock("@/lib/services/orders.service", () => ({
 
 vi.mock("@/lib/db/prisma", () => ({
   prisma: {
+    systemSetting: { findUnique: mocks.systemSettingFindUnique },
     pricingQuote: {
       findFirst: vi.fn(async () => mocks.quote),
     },
@@ -218,11 +220,15 @@ describe("Decision 3 Controlled Acceptance HTTP Routes & Marketplace Bridge", ()
     vi.stubEnv("NODE_ENV", "production");
     vi.stubEnv("KT_DATABASE_CLASSIFICATION", "production");
     vi.stubEnv("KT_COMMERCE_ENABLED", "false");
+    vi.stubEnv("KT_COMMERCIAL_LAUNCH_PROFILE", "CORE_PLATFORM");
     vi.stubEnv("PAYSTACK_MODE", "live");
     vi.stubEnv("PAYSTACK_SECRET_KEY", "sk_live_controlled_route_test");
     vi.stubEnv("PAYSTACK_PUBLIC_KEY", "pk_live_controlled_route_test");
     vi.stubEnv("PAYMENT_APP_ORIGIN", "https://ktcouriers.com");
 
+    // A successful read with no control row means no emergency pause exists.
+    // Omitting the delegate would correctly fail closed in the real registry.
+    mocks.systemSettingFindUnique.mockReset().mockResolvedValue(null);
     mocks.currentUser = null;
     mocks.qaCtx = null;
     mocks.consumeSlotError = null;
@@ -340,10 +346,47 @@ describe("Decision 3 Controlled Acceptance HTTP Routes & Marketplace Bridge", ()
       params: Promise.resolve({ publicReference: "pay_controlled_1234567890" }),
     });
     expect(okSession.status).toBe(200);
+    expect(mocks.systemSettingFindUnique).toHaveBeenCalled();
+    expect(mocks.createCheckoutSession).toHaveBeenCalledTimes(1);
     expect(await okSession.json()).toEqual({
       checkoutUrl: "https://checkout.paystack.com/ctrl_session_1",
     });
   });
+
+  it.each(["paused", "unreadable"] as const)(
+    "refuses controlled checkout when the emergency commerce control is %s",
+    async (controlState) => {
+      mocks.currentUser = { id: "cust-enrolled", role: "CUSTOMER", email: "enrolled@ktcouriers.com", status: "ACTIVE" };
+      mocks.paymentAuthorized = true;
+      if (controlState === "paused") {
+        const now = new Date("2026-12-03T12:00:00.000Z");
+        mocks.systemSettingFindUnique.mockResolvedValue({
+          value: {
+            state: "PAUSED",
+            paused: true,
+            reason: "Operations paused new commerce for review.",
+            updatedByUserId: "admin-control-1",
+            updatedAt: now.toISOString(),
+            version: 1,
+          },
+          updatedAt: now,
+        });
+      } else {
+        mocks.systemSettingFindUnique.mockRejectedValue(new Error("Settings read unavailable"));
+      }
+      const response = await postCheckoutSession(
+        new NextRequest("https://ktcouriers.com/api/payments/pay_controlled_1234567890/checkout-session", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ operationId: "00000000-0000-4000-8000-000000000002" }),
+        }),
+        { params: Promise.resolve({ publicReference: "pay_controlled_1234567890" }) },
+      );
+      expect(response.status).toBe(503);
+      expect(mocks.systemSettingFindUnique).toHaveBeenCalled();
+      expect(mocks.createCheckoutSession).not.toHaveBeenCalled();
+    },
+  );
 
   it("permits bounded marketplace checkout operations for enrolled controlled acceptance store and refuses others", async () => {
     mocks.checkoutRow = {

@@ -22,6 +22,7 @@ import {
 } from "../../services/release-authority/src/audit-receipt.mjs";
 import { createPostgresStore } from "../../services/release-authority/src/store.mjs";
 import { canonicalBytes } from "../../services/release-authority/src/security.mjs";
+import { CORE_REQUIRED_LAUNCH_SCOPE, CORE_OPTIONAL_CAPABILITIES } from "../../services/release-authority/src/launch-profiles.mjs";
 import { computeLiveCommerceConfigDigest } from "../../lib/runtime/commercial-release-authority.ts";
 import { resolveVerifiedCommercialReleaseAuthorization } from "../../lib/runtime/commercial-release-authority.server.ts";
 import { evaluateCommerceActivation } from "../../lib/runtime/commerce-activation.ts";
@@ -222,8 +223,8 @@ test("cross-service PGlite Release Authority + Runtime 3-clock lifecycle, renewa
         railwayEnvironment: "2226be2a-86f7-4590-a7b4-72aa54dccf52",
       },
       health: { postgresOnline: true, redisOnline: true, healthy: true },
-      scope: { mandatoryChecks: ["CI", "CERTIFICATION"], excludedCapabilities: ["ADVERTISING", "PROMOTERS", "SUBSCRIPTIONS"] },
-      policies: { pricing: "v1" },
+      scope: { mandatoryChecks: [...CORE_REQUIRED_LAUNCH_SCOPE], excludedCapabilities: [...CORE_OPTIONAL_CAPABILITIES] },
+      policies: { pricing: "v1", cod: "v1", commission: "v1", retention: "v1" },
       evidence,
       auditReceipt: {
         reference: auditReceipt.receiptReference,
@@ -311,14 +312,14 @@ test("cross-service PGlite Release Authority + Runtime 3-clock lifecycle, renewa
       headers: { authorization: `Bearer ${CLAIM_TOKEN}`, "content-type": "application/json" },
       body: JSON.stringify(buildClaimBody(activeEnvelope)),
     });
-    assert.equal(claimRes.status, 201);
+    assert.equal(claimRes.status, 201, JSON.stringify(await claimRes.json()));
 
     const replayClaim = await fetch(`${baseUrl}/v1/release-authority/issuances/claim`, {
       method: "POST",
       headers: { authorization: `Bearer ${CLAIM_TOKEN}`, "content-type": "application/json" },
       body: JSON.stringify(buildClaimBody(activeEnvelope)),
     });
-    assert.equal(replayClaim.status, 201);
+    assert.equal(replayClaim.status, 201, JSON.stringify(await replayClaim.json()));
 
     const mismatchClaim = await fetch(`${baseUrl}/v1/release-authority/issuances/claim`, {
       method: "POST",
@@ -397,7 +398,7 @@ test("cross-service PGlite Release Authority + Runtime 3-clock lifecycle, renewa
       headers: { authorization: `Bearer ${CLAIM_TOKEN}`, "content-type": "application/json" },
       body: JSON.stringify(buildClaimBody(renewalEnvelope)),
     });
-    assert.equal(renewClaimRes.status, 201);
+    assert.equal(renewClaimRes.status, 201, JSON.stringify(await renewClaimRes.json()));
     const renewedVerify = await verifyAtCurrentClock();
     assert.equal(renewedVerify.authorized, true);
     assert.equal(renewedVerify.issuanceId, "rel_life_renew_2");
