@@ -93,11 +93,21 @@ test("cross-service PGlite Release Authority + Runtime 3-clock lifecycle, renewa
   // scope lookup is a separate database boundary: this core-profile fixture has
   // no governed scope row and does not require a deployed application database.
   let applicationScopeReadable = true;
-  t.mock.method(prisma.systemSetting, "findUnique", async ({ where }) => {
+  // Prisma 5 delegates expose methods through a proxy with value-less property
+  // descriptors, so node:test's descriptor-based mock.method cannot replace them.
+  // Its explicit-property setter supports an override on the cached delegate.
+  const scopeDelegate = prisma.systemSetting;
+  const originalFindUnique = scopeDelegate.findUnique;
+  const findScopeSetting = async ({ where }) => {
     assert.equal(where.key, "platform.commercial_launch_scope");
     if (!applicationScopeReadable) throw new Error("Application scope store unavailable");
     return null;
+  };
+  t.after(() => {
+    scopeDelegate.findUnique = originalFindUnique;
   });
+  scopeDelegate.findUnique = findScopeSetting;
+  assert.equal(prisma.systemSetting.findUnique, findScopeSetting);
 
   const t0 = Date.parse("2026-12-03T12:00:00.000Z");
   let currentNowMs = t0;
