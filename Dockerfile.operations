@@ -9,7 +9,8 @@ RUN node node_modules/prisma/build/index.js generate
 COPY --chown=node:node lib ./lib
 COPY --chown=node:node types ./types
 COPY --chown=node:node scripts ./scripts
-COPY --chown=node:node services/release-authority/src/audit-receipt.mjs services/release-authority/src/security.mjs ./services/release-authority/src/
+COPY --chown=node:node services/release-authority/src/audit-receipt.mjs services/release-authority/src/security.mjs services/release-authority/src/launch-profiles.mjs ./services/release-authority/src/
+RUN node --input-type=module -e "import { resolveLaunchProfile } from './services/release-authority/src/launch-profiles.mjs'; if (typeof resolveLaunchProfile !== 'function') process.exit(1)"
 COPY --chown=node:node tests ./tests
 COPY --chown=node:node docs/client-authority/2026-10 ./docs/client-authority/2026-10
 COPY --chown=node:node tsconfig.json vitest*.ts ./

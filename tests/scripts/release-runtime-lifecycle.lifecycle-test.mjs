@@ -25,6 +25,7 @@ import { canonicalBytes } from "../../services/release-authority/src/security.mj
 import { computeLiveCommerceConfigDigest } from "../../lib/runtime/commercial-release-authority.ts";
 import { resolveVerifiedCommercialReleaseAuthorization } from "../../lib/runtime/commercial-release-authority.server.ts";
 import { evaluateCommerceActivation } from "../../lib/runtime/commerce-activation.ts";
+import { prisma } from "../../lib/db/prisma.ts";
 
 const SHA = "d083785b26f128cec029133e442e5313553c495c";
 const TREE_SHA = "4f1ded06b9950752bdeaa7de02465021189268b4";
@@ -87,7 +88,17 @@ function buildTestAuditReceipt({ releaseSha, receiptReference, observedAt, expir
   return { ...body, receiptDigest: computeAuditReceiptDigest(body) };
 }
 
-test("cross-service PGlite Release Authority + Runtime 3-clock lifecycle, renewal, pause/resume, and fail-closed revocation", async () => {
+test("cross-service PGlite Release Authority + Runtime 3-clock lifecycle, renewal, pause/resume, and fail-closed revocation", async (t) => {
+  // The signed authority uses the real PGlite store below. Its application-side
+  // scope lookup is a separate database boundary: this core-profile fixture has
+  // no governed scope row and does not require a deployed application database.
+  let applicationScopeReadable = true;
+  t.mock.method(prisma.systemSetting, "findUnique", async ({ where }) => {
+    assert.equal(where.key, "platform.commercial_launch_scope");
+    if (!applicationScopeReadable) throw new Error("Application scope store unavailable");
+    return null;
+  });
+
   const t0 = Date.parse("2026-12-03T12:00:00.000Z");
   let currentNowMs = t0;
   const nowFn = () => new Date(currentNowMs);
@@ -352,6 +363,13 @@ test("cross-service PGlite Release Authority + Runtime 3-clock lifecycle, renewa
       assert.equal(wrongDeployActivation.publicCheckoutExposed, false);
       assert.equal(wrongDeployActivation.primaryBlockReason, "RELEASE_AUTHORIZATION_DEPLOYMENT_MISMATCH");
     }
+
+    // A valid signed grant cannot hide an unavailable application scope store.
+    applicationScopeReadable = false;
+    const scopeUnavailable = await verifyAtCurrentClock();
+    assert.equal(scopeUnavailable.authorized, false);
+    assert.equal(scopeUnavailable.reason, "RELEASE_AUTHORIZATION_SCOPE_UNAVAILABLE");
+    applicationScopeReadable = true;
 
     // Advance past 90-day operating expiration -> MUST fail closed!
     currentNowMs = t0 + 90 * 86_400_000 + 1000;
