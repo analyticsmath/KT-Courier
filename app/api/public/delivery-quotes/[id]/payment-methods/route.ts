@@ -178,6 +178,15 @@ export async function GET(
         message: "Public checkout is currently unavailable.",
       };
     }
+    if (!qaCtx && !activation.codOffered) {
+      while (methods.length > 1) methods.pop();
+      cod = {
+        eligible: false,
+        amountDueAtDelivery: q.total.toFixed(2),
+        reasonCode: activation.reasonCodes.includes("COD_OUTSIDE_RELEASE_SCOPE") ? "COD_OUTSIDE_RELEASE_SCOPE" : (cod.reasonCode ?? "NOT_ENABLED"),
+        message: "Cash on delivery is unavailable in the currently approved delivery scope.",
+      };
+    }
     const card = {
       eligible: cardConfigured,
       reasonCode: cardConfigured
@@ -189,12 +198,16 @@ export async function GET(
       eligible: eftConfigured,
       reasonCode: eftConfigured
         ? "READY"
-        : (!activation.publicCheckoutExposed
-            ? (activation.primaryBlockReason ?? eftReadiness.reasonCode)
-            : eftReadiness.reasonCode),
+        : (activation.reasonCodes.includes("EFT_OUTSIDE_RELEASE_SCOPE")
+            ? "EFT_OUTSIDE_RELEASE_SCOPE"
+            : !activation.publicCheckoutExposed
+              ? (activation.primaryBlockReason ?? eftReadiness.reasonCode)
+              : eftReadiness.reasonCode),
       message: eftConfigured
         ? undefined
-        : "Instant EFT is unavailable until the Paystack EFT channel is enabled on this merchant account.",
+        : activation.reasonCodes.includes("EFT_OUTSIDE_RELEASE_SCOPE")
+          ? "Instant EFT is not currently available for this delivery. Choose card or wallet."
+          : "Instant EFT is unavailable until the Paystack EFT channel is enabled on this merchant account.",
     };
     return json({
       methods,
@@ -203,6 +216,8 @@ export async function GET(
       eft,
       commerceActivation: {
         publicCheckoutExposed: activation.publicCheckoutExposed,
+        controlledCheckoutEligible: activation.controlledCheckoutEligible ?? false,
+        customerCheckoutAllowed: activation.customerCheckoutAllowed ?? activation.publicCheckoutExposed,
         parcelCardAllowed: activation.parcelCardAllowed,
         eftChannelAllowed: activation.eftChannelAllowed,
         codOffered: activation.codOffered,

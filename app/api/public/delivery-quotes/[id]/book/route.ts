@@ -1,3 +1,4 @@
+import { newCommerceAdmissionBlockReason, type NewCommerceAdmissionContext } from "@/lib/runtime/new-commerce-admission.server";
 import { storeAccess } from "@/lib/client-platform/store-access";
 import { resolveExplicitStoreContextId } from "@/lib/payments/customer-api-policy";
 import { type NextRequest } from "next/server";
@@ -137,8 +138,21 @@ export async function POST(
     // Strict order schema excludes sender helper fields rather than accepting extra client facts.
     let order;
     try {
+      const admission: NewCommerceAdmissionContext = commerceBlocked ? {
+              controlledSubject: {
+                userId: user.id, kind: "COURIER_ORDER", subjectId: `quote:${id}`,
+                amountCents: toControlledAcceptanceCents(quote.total),
+                storeIds: store ? [store.id] : quote.storeId ? [quote.storeId] : undefined,
+              },
+            } : { launchScopeVersion: activation.launchScopeVersion };
       const bookOrder = () =>
         prisma.$transaction(async tx => {
+          // Match the direct booking path lock order before claiming the quote.
+          const admissionBlock = await newCommerceAdmissionBlockReason(
+            input.paymentMethod && input.paymentMethod !== "DIGITAL_ONLY" ? "COD" : "PARCEL_CARD_CHECKOUT",
+            { db: tx, isQaAcceptance: Boolean(qaCtx), admission },
+          );
+          if (admissionBlock) throw new PlatformError(admissionBlock, "This booking method is currently unavailable.", 503);
           const claimed = await tx.pricingQuote.updateMany({
             where: { id, ownerId: quote.ownerId, storeId: quote.storeId, status: "ACTIVE", expiresAt: { gt: new Date() }, calculationVersion: "client-delivery-v1" },
             data: { ownerId: user.id, ownerType: business ? "STORE" : "CUSTOMER", storeId: store?.id ?? null },
@@ -153,6 +167,7 @@ export async function POST(
             tx,
             explicitStoreId,
             qaCtx ? { isQaAcceptance: true, qaAcceptanceRunId: qaCtx.activeRunId } : undefined,
+            admission,
           );
         });
       order = commerceBlocked

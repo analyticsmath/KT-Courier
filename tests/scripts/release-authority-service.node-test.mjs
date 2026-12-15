@@ -1,3 +1,9 @@
+import {
+  PARCEL_DIGITAL_PROFILE,
+  PARCEL_DIGITAL_MANDATORY_CHECKS,
+  PARCEL_DIGITAL_EXCLUDED_CAPABILITIES,
+  PARCEL_DIGITAL_ALLOWED_OPERATIONS,
+} from "../../services/release-authority/src/launch-profiles.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync } from "node:crypto";
@@ -361,7 +367,8 @@ function buildDomainInputs(nowMs, commitSha, receiptReference = `audit-${commitS
   };
 }
 
-async function exerciseFullServiceLifecycle(store, { name }) {
+async function exerciseFullServiceLifecycle(store, { name, parcel = false }) {
+  const expectedLaunchProfile = parcel ? PARCEL_DIGITAL_PROFILE : "CORE_PLATFORM";
   const now = new Date("2026-11-24T12:00:00.000Z");
   let currentNow = now;
   const commitSha = "07a5f71a482f32e93d6f211fe99961e024fc9551";
@@ -425,6 +432,14 @@ async function exerciseFullServiceLifecycle(store, { name }) {
     assert.equal(putTrustRes.status, 200);
 
     const { evidence, policies, auditReceipt } = buildDomainInputs(now.getTime(), commitSha, `audit-${name}-001`);
+    const scope = parcel ? {
+      mandatoryChecks: [...PARCEL_DIGITAL_MANDATORY_CHECKS],
+      excludedCapabilities: [...PARCEL_DIGITAL_EXCLUDED_CAPABILITIES],
+    } : undefined;
+    if (parcel) {
+      delete policies.cod;
+      policies.launch_scope = "commercial_launch_scope:7";
+    }
 
     // Unpersisted boolean audit claims in /admin/collect must fail closed
     const collectWithoutAuditRes = await fetch(`${origin}/v1/release-authority/admin/collect`, {
@@ -440,6 +455,7 @@ async function exerciseFullServiceLifecycle(store, { name }) {
         operationsDeploymentId: "98beae70-56e2-426f-87e2-955c56fda0e5",
         queryDeploymentId: "266e4ccf-ac8e-4bff-8362-a925597debe0",
         policies,
+        scope,
         evidence,
         auditReceipt: { releaseSha: commitSha, protectedDataUnchanged: true, leastPrivilege: true },
       }),
@@ -479,6 +495,7 @@ async function exerciseFullServiceLifecycle(store, { name }) {
         operationsDeploymentId: "98beae70-56e2-426f-87e2-955c56fda0e5",
         queryDeploymentId: "266e4ccf-ac8e-4bff-8362-a925597debe0",
         policies,
+        scope,
         evidence,
         auditReference: auditReceipt.receiptReference,
       }),
@@ -486,6 +503,8 @@ async function exerciseFullServiceLifecycle(store, { name }) {
     assert.equal(collectRes.status, 201, `${name}: admin collect failed`);
     const { context } = await collectRes.json();
     assert.equal(context.treeSha, treeSha);
+    assert.equal(context.launchProfile, expectedLaunchProfile);
+    assert.equal(context.launchScopeVersion, parcel ? 7 : null);
 
     // 3. Offline 4-role human signing ceremony (never stored on server) — v3 binds runtimeConfigDigest + authorizationNotAfter
     const testConfigDigest = "c".repeat(64);
@@ -534,7 +553,7 @@ async function exerciseFullServiceLifecycle(store, { name }) {
     const missingConfigVerify = await fetch(`${origin}/v1/release-authority/authorizations/verify`, {
       method: "POST",
       headers: { authorization: `Bearer ${readToken}`, "content-type": "application/json" },
-      body: JSON.stringify({ releaseSha: commitSha }),
+      body: JSON.stringify({ expectedLaunchProfile, releaseSha: commitSha }),
     });
     assert.equal(missingConfigVerify.status, 400);
     assert.equal((await missingConfigVerify.json()).code, "RELEASE_AUTHORIZATION_CONFIG_MISMATCH");
@@ -542,10 +561,32 @@ async function exerciseFullServiceLifecycle(store, { name }) {
     const beforeClaimRes = await fetch(`${origin}/v1/release-authority/authorizations/verify`, {
       method: "POST",
       headers: { authorization: `Bearer ${readToken}`, "content-type": "application/json" },
-      body: JSON.stringify({ releaseSha: commitSha, runtimeConfigDigest: testConfigDigest }),
+      body: JSON.stringify({ expectedLaunchProfile, releaseSha: commitSha, runtimeConfigDigest: testConfigDigest }),
     });
     assert.equal(beforeClaimRes.status, 409, `${name}: unclaimed release must refuse`);
     assert.equal((await beforeClaimRes.json()).code, "RELEASE_AUTHORIZATION_NOT_FOUND");
+
+    // A claim must bind the caller's intended profile before consuming the
+    // single-use issuance. Omitting it retains legacy full-core semantics.
+    const refusedClaimProfiles = [
+      parcel ? "CORE_PLATFORM" : PARCEL_DIGITAL_PROFILE,
+      ...(parcel ? [undefined] : []),
+    ];
+    for (const refusedProfile of refusedClaimProfiles) {
+      const mismatchedClaimRes = await fetch(`${origin}/v1/release-authority/issuances/claim`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${claimToken}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          issuanceId: unsignedPayload.issuanceId,
+          commitSha,
+          treeSha,
+          runtimeConfigDigest: testConfigDigest,
+          ...(refusedProfile === undefined ? {} : { expectedLaunchProfile: refusedProfile }),
+        }),
+      });
+      assert.equal(mismatchedClaimRes.status, 409, `${name}: claim profile must match the signed scope`);
+      assert.equal((await mismatchedClaimRes.json()).code, "RELEASE_AUTHORIZATION_CONFIG_MISMATCH");
+    }
 
     const authResult = await authorizeProductionRelease({
       releaseSha: commitSha,
@@ -576,7 +617,7 @@ async function exerciseFullServiceLifecycle(store, { name }) {
       const verifyAtOffset = await fetch(`${origin}/v1/release-authority/authorizations/verify`, {
         method: "POST",
         headers: { authorization: `Bearer ${readToken}`, "content-type": "application/json" },
-        body: JSON.stringify({
+        body: JSON.stringify({ expectedLaunchProfile,
           releaseSha: commitSha,
           runtimeConfigDigest: testConfigDigest,
           expectedDeployments: authResult.deployments,
@@ -588,7 +629,7 @@ async function exerciseFullServiceLifecycle(store, { name }) {
     const verifyValidRes = await fetch(`${origin}/v1/release-authority/authorizations/verify`, {
       method: "POST",
       headers: { authorization: `Bearer ${readToken}`, "content-type": "application/json" },
-      body: JSON.stringify({
+      body: JSON.stringify({ expectedLaunchProfile,
         releaseSha: commitSha,
         runtimeConfigDigest: testConfigDigest,
         expectedDeployments: authResult.deployments,
@@ -601,12 +642,33 @@ async function exerciseFullServiceLifecycle(store, { name }) {
     assert.equal(verifyValidBody.issuanceId, authResult.issuanceId);
     assert.equal(verifyValidBody.receiptId, authResult.receiptId);
     assert.equal(verifyValidBody.runtimeConfigDigest, testConfigDigest);
+    assert.equal(verifyValidBody.launchProfile, expectedLaunchProfile);
+    assert.equal(verifyValidBody.launchScopeVersion, parcel ? 7 : null);
+    assert.deepEqual(verifyValidBody.allowedOperations, parcel ? PARCEL_DIGITAL_ALLOWED_OPERATIONS : null);
+    const wrongProfileRes = await fetch(`${origin}/v1/release-authority/authorizations/verify`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${readToken}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        releaseSha: commitSha, runtimeConfigDigest: testConfigDigest,
+        expectedLaunchProfile: parcel ? "CORE_PLATFORM" : PARCEL_DIGITAL_PROFILE,
+      }),
+    });
+    assert.equal(wrongProfileRes.status, 409);
+    assert.equal((await wrongProfileRes.json()).code, "RELEASE_AUTHORIZATION_CONFIG_MISMATCH");
+    if (parcel) {
+      const implicitCoreRes = await fetch(`${origin}/v1/release-authority/authorizations/verify`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${readToken}`, "content-type": "application/json" },
+        body: JSON.stringify({ releaseSha: commitSha, runtimeConfigDigest: testConfigDigest }),
+      });
+      assert.equal(implicitCoreRes.status, 409, "Absent profile must not accept parcel authority as full core");
+    }
     assert.ok(Date.parse(verifyValidBody.authorizationExpiresAt) > currentNow.getTime() + 20 * 24 * 60 * 60_000);
 
     const wrongConfigRes = await fetch(`${origin}/v1/release-authority/authorizations/verify`, {
       method: "POST",
       headers: { authorization: `Bearer ${readToken}`, "content-type": "application/json" },
-      body: JSON.stringify({
+      body: JSON.stringify({ expectedLaunchProfile,
         releaseSha: commitSha,
         runtimeConfigDigest: "d".repeat(64),
       }),
@@ -617,7 +679,7 @@ async function exerciseFullServiceLifecycle(store, { name }) {
     const wrongShaRes = await fetch(`${origin}/v1/release-authority/authorizations/verify`, {
       method: "POST",
       headers: { authorization: `Bearer ${readToken}`, "content-type": "application/json" },
-      body: JSON.stringify({ releaseSha: "f".repeat(40), issuanceId: authResult.issuanceId, runtimeConfigDigest: testConfigDigest }),
+      body: JSON.stringify({ expectedLaunchProfile, releaseSha: "f".repeat(40), issuanceId: authResult.issuanceId, runtimeConfigDigest: testConfigDigest }),
     });
     assert.equal(wrongShaRes.status, 409);
     assert.equal((await wrongShaRes.json()).code, "RELEASE_AUTHORIZATION_SHA_MISMATCH");
@@ -625,7 +687,7 @@ async function exerciseFullServiceLifecycle(store, { name }) {
     const wrongDeployRes = await fetch(`${origin}/v1/release-authority/authorizations/verify`, {
       method: "POST",
       headers: { authorization: `Bearer ${readToken}`, "content-type": "application/json" },
-      body: JSON.stringify({
+      body: JSON.stringify({ expectedLaunchProfile,
         releaseSha: commitSha,
         runtimeConfigDigest: testConfigDigest,
         expectedDeployments: { ...authResult.deployments, railwayReleaseAuthority: "different-ra-id" },
@@ -637,7 +699,7 @@ async function exerciseFullServiceLifecycle(store, { name }) {
     const wrongReceiptRes = await fetch(`${origin}/v1/release-authority/authorizations/verify`, {
       method: "POST",
       headers: { authorization: `Bearer ${readToken}`, "content-type": "application/json" },
-      body: JSON.stringify({
+      body: JSON.stringify({ expectedLaunchProfile,
         releaseSha: commitSha,
         runtimeConfigDigest: testConfigDigest,
         receiptId: "rcpt_forged_or_replayed_000",
@@ -650,7 +712,7 @@ async function exerciseFullServiceLifecycle(store, { name }) {
     const expiredAuthRes = await fetch(`${origin}/v1/release-authority/authorizations/verify`, {
       method: "POST",
       headers: { authorization: `Bearer ${readToken}`, "content-type": "application/json" },
-      body: JSON.stringify({ releaseSha: commitSha, runtimeConfigDigest: testConfigDigest }),
+      body: JSON.stringify({ expectedLaunchProfile, releaseSha: commitSha, runtimeConfigDigest: testConfigDigest }),
     });
     assert.equal(expiredAuthRes.status, 409);
     assert.equal((await expiredAuthRes.json()).code, "RELEASE_AUTHORIZATION_EXPIRED");
@@ -660,7 +722,7 @@ async function exerciseFullServiceLifecycle(store, { name }) {
     const idempotentRetry = await fetch(`${origin}/v1/release-authority/issuances/claim`, {
       method: "POST",
       headers: { authorization: `Bearer ${claimToken}`, "content-type": "application/json" },
-      body: JSON.stringify({ issuanceId: unsignedPayload.issuanceId, commitSha, treeSha, runtimeConfigDigest: testConfigDigest }),
+      body: JSON.stringify({ expectedLaunchProfile, issuanceId: unsignedPayload.issuanceId, commitSha, treeSha, runtimeConfigDigest: testConfigDigest }),
     });
     assert.equal(idempotentRetry.status, 201);
     const idempotentBody = await idempotentRetry.json();
@@ -670,7 +732,7 @@ async function exerciseFullServiceLifecycle(store, { name }) {
     const conflictingClaimRes = await fetch(`${origin}/v1/release-authority/issuances/claim`, {
       method: "POST",
       headers: { authorization: `Bearer ${claimToken}`, "content-type": "application/json" },
-      body: JSON.stringify({ issuanceId: unsignedPayload.issuanceId, commitSha, treeSha, runtimeConfigDigest: "e".repeat(64) }),
+      body: JSON.stringify({ expectedLaunchProfile, issuanceId: unsignedPayload.issuanceId, commitSha, treeSha, runtimeConfigDigest: "e".repeat(64) }),
     });
     assert.equal(conflictingClaimRes.status, 409);
 
@@ -707,7 +769,7 @@ async function exerciseFullServiceLifecycle(store, { name }) {
     const verifyAfterRevRes = await fetch(`${origin}/v1/release-authority/authorizations/verify`, {
       method: "POST",
       headers: { authorization: `Bearer ${readToken}`, "content-type": "application/json" },
-      body: JSON.stringify({ releaseSha: commitSha, runtimeConfigDigest: testConfigDigest }),
+      body: JSON.stringify({ expectedLaunchProfile, releaseSha: commitSha, runtimeConfigDigest: testConfigDigest }),
     });
     assert.equal(verifyAfterRevRes.status, 410);
     assert.equal((await verifyAfterRevRes.json()).code, "RELEASE_AUTHORIZATION_REVOKED");
@@ -1145,4 +1207,13 @@ test("audit comparison rejects undocumented or unverified NotificationEventInten
   });
   assert.equal(approved.eligibleForParity, true);
   assert.deepEqual(approved.unexpectedChangedTables, []);
+});
+
+test("parcel-only signed operating authority preserves audit, signature, expiry, revocation and scope boundaries", async () => {
+  const dataDir = mkdtempSync(path.join(os.tmpdir(), "kt-ra-parcel-"));
+  try {
+    await exerciseFullServiceLifecycle(createDurableFileStore(dataDir), { name: "parcel", parcel: true });
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
 });

@@ -45,6 +45,8 @@ import {
   type CommercialReleaseAuthorizationSnapshot,
 } from "@/lib/runtime/commercial-release-authority";
 
+import { isCommercialOperationIncluded, resolveCommercialLaunchProfile } from "@/lib/runtime/commercial-launch-profile";
+
 export { resolveCommerceSwitch, type CommerceSwitchResolution, type CommerceSwitchSource } from "./commerce-switch";
 
 export type CommerceActivationPolicyContext = Readonly<{
@@ -73,6 +75,11 @@ export type CommerceActivation = Readonly<{
   runtime: KtRuntimeEnvironment;
   runtimeValid: boolean;
   publicCheckoutExposed: boolean;
+  /** Scoped account eligibility; does not expose anonymous/public checkout. */
+  controlledCheckoutEligible?: boolean;
+  customerCheckoutAllowed?: boolean;
+  /** Server-verified signed scope version passed into fresh transaction admission. */
+  launchScopeVersion?: number | null;
   parcelCardAllowed: boolean;
   storeCardAllowed: boolean;
   eftChannelAllowed: boolean;
@@ -130,6 +137,9 @@ export function evaluateCommerceActivation(
   if (localValidationBypassActive) {
     publicCheckoutExposed = true;
     warnings.push("LOCAL_VALIDATION_OVERRIDE_ACTIVE");
+  } else if (resolveCommercialLaunchProfile(source) === "INVALID") {
+    primaryBlockReason = "RELEASE_AUTHORIZATION_SCOPE_MISMATCH";
+    reasonCodes.push(primaryBlockReason);
   } else if (!classification.isValid) {
     primaryBlockReason = classification.conflictReason ?? "RUNTIME_CLASSIFICATION_INVALID";
     reasonCodes.push(primaryBlockReason);
@@ -201,14 +211,39 @@ export function evaluateCommerceActivation(
     }
   }
 
+  // The public switch stays OFF during bounded acceptance. A server-verified
+  // enrolled account can still discover its permitted payment method; booking
+  // handlers must continue to consume the independently approved window quota.
+  const controlledCheckoutEligible =
+    context.controlledAcceptanceApproved === true &&
+    context.governedControlPaused !== true &&
+    classification.isValid &&
+    classification.runtime === "production" &&
+    paystackMode === "live" &&
+    !temporarySandboxActive &&
+    resolveCommercialLaunchProfile(source) !== "INVALID" &&
+    evaluatePaystackCheckoutReadiness(paystackState, {
+      adapterPresent: context.paystackStateOverride ? paystackState.configured : Boolean(paystack.runtime),
+      requireAdapterPresent: !context.paystackStateOverride,
+      requiredChannel: "card",
+    }).ready;
+  const customerCheckoutAllowed = publicCheckoutExposed || controlledCheckoutEligible;
+  if (controlledCheckoutEligible && !publicCheckoutExposed) {
+    reasonCodes.push("CONTROLLED_ACCEPTANCE_ACCOUNT_ONLY");
+  }
+
   const parcelPolicyEligible = context.parcelPolicyEligible ?? true;
   const storePolicyEligible = context.storePolicyEligible ?? true;
   const codPolicyEligible = context.codPolicyEligible ?? false;
 
-  const parcelCardAllowed = publicCheckoutExposed && parcelPolicyEligible;
-  const storeCardAllowed = publicCheckoutExposed && storePolicyEligible;
-  const eftChannelAllowed = publicCheckoutExposed && eftApproved;
-  const codOffered = publicCheckoutExposed && codPolicyEligible;
+  const parcelCardAllowed = customerCheckoutAllowed && parcelPolicyEligible && isCommercialOperationIncluded("PARCEL_CARD_CHECKOUT", source);
+  const storeCardAllowed = customerCheckoutAllowed && storePolicyEligible && isCommercialOperationIncluded("MARKETPLACE_CHECKOUT", source);
+  const eftChannelAllowed = customerCheckoutAllowed && eftApproved && isCommercialOperationIncluded("PARCEL_EFT_CHECKOUT", source);
+  const codOffered = customerCheckoutAllowed && codPolicyEligible && isCommercialOperationIncluded("COD", source);
+
+  if (resolveCommercialLaunchProfile(source) === "PARCEL_DIGITAL_V1") {
+    reasonCodes.push("MARKETPLACE_OUTSIDE_RELEASE_SCOPE", "COD_OUTSIDE_RELEASE_SCOPE", "EFT_OUTSIDE_RELEASE_SCOPE");
+  }
 
   if (publicCheckoutExposed && !parcelPolicyEligible) {
     reasonCodes.push("PARCEL_CARD_POLICY_INELIGIBLE");
@@ -227,6 +262,9 @@ export function evaluateCommerceActivation(
     runtime: classification.runtime,
     runtimeValid: classification.isValid,
     publicCheckoutExposed,
+    controlledCheckoutEligible,
+    customerCheckoutAllowed,
+    launchScopeVersion: publicCheckoutExposed ? context.releaseAuthorization?.launchScopeVersion ?? null : null,
     parcelCardAllowed,
     storeCardAllowed,
     eftChannelAllowed,

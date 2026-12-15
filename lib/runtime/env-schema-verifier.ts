@@ -1,3 +1,4 @@
+import { resolveCommercialLaunchProfile } from "@/lib/runtime/commercial-launch-profile";
 /**
  * KT Couriers — Redacted Environment Schema Verifier
  *
@@ -120,6 +121,18 @@ export function verifyEnvironmentSchema(
 
   const isProduction = classification.runtime === "production";
   const isProductionCommerceRequested = isProduction && switchState.globalRequested;
+
+  const launchProfile = resolveCommercialLaunchProfile(source);
+  checks.push(checkEntry(
+    "KT_COMMERCIAL_LAUNCH_PROFILE",
+    launchProfile === "INVALID" ? "FORBIDDEN" : "OK",
+    launchProfile === "INVALID" ? "ERROR" : "INFO",
+    launchProfile === "INVALID" ? "COMMERCIAL_LAUNCH_PROFILE_INVALID" : "COMMERCIAL_LAUNCH_PROFILE_CONFIGURED",
+    launchProfile === "PARCEL_DIGITAL_V1"
+      ? "Parcel card and wallet only; matching independently approved scope and signed operating grant are required."
+      : launchProfile === "INVALID" ? "The launch profile is not recognized; new commerce remains closed."
+        : "Core platform launch scope applies; its complete release checks remain required.",
+  ));
 
   // 1. Runtime classification coherence
   if (!classification.isValid) {

@@ -359,6 +359,8 @@ jobs:
         run: npx prisma generate
       - name: Deploy Prisma migrations
         run: npx prisma migrate deploy
+      - name: Verify payment confirmation invariant SQL on migrated PostgreSQL
+        run: node scripts/verify-payment-confirmation-invariants.mjs
       - name: Paystack contract tests
         run: npm run test:paystack:contract
       - name: Paystack financial invariants tests
@@ -374,7 +376,7 @@ jobs:
       - name: Delivery OTP atomicity and Phase 3 PG lifecycle concurrency on isolated PostgreSQL
         env:
           KT_ALLOW_ISOLATED_POSTGRES_TESTS: '1'
-        run: npx vitest run --config vitest.integration.config.ts tests/integration/delivery-otp-atomicity.integration.test.ts tests/integration/marketplace-reservation-expiry.integration.test.ts tests/integration/controlled-acceptance-lifecycle.integration.test.ts tests/integration/processor-telemetry-retention-postgres.integration.test.ts
+        run: npx vitest run --config vitest.integration.config.ts tests/integration/delivery-otp-atomicity.integration.test.ts tests/integration/marketplace-reservation-expiry.integration.test.ts tests/integration/controlled-acceptance-lifecycle.integration.test.ts tests/integration/processor-telemetry-retention-postgres.integration.test.ts tests/integration/commercial-scope-snapshot.integration.test.ts
 
   phase-1-financial-concurrency-integration:
     name: Phase 1 PostgreSQL Webhook Concurrency Integration

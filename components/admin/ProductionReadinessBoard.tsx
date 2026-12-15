@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { commercialLaunchScopeLabel } from "@/lib/runtime/commercial-launch-profile";
 import Link from "next/link";
 import {
   PRODUCTION_READINESS_CAPABILITY_ROUTES as routes,
@@ -99,12 +100,13 @@ export function ProductionReadinessBoard({
       <div className="rounded-xl border border-[var(--kt-border)] bg-white p-4 text-xs text-[var(--kt-text-soft)]">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="font-semibold text-[var(--kt-brand-navy)]">
-            Scope reconciliation: {matrixReconciliation.overallStatus} (register blockers: {blocked}, matrix blockers: {matrixReconciliation.inScopeMatrixBlockers.length})
+            Scope reconciliation: {matrixReconciliation.overallStatus} (in-scope register blockers: {matrixReconciliation.inScopeRegisterBlockers?.length ?? blocked}, matrix blockers: {matrixReconciliation.inScopeMatrixBlockers.length})
           </span>
           <span className="font-mono">
             Register ready: {ready} · Excluded by policy: {matrixReconciliation.excludedCapabilities.join(", ") || "None"}
           </span>
         </div>
+        {matrixReconciliation.fullPlatformStatus && <p className="mt-2">Full platform: <strong>{matrixReconciliation.fullPlatformStatus}</strong>. All {matrixReconciliation.fullPlatformRegisterBlockers?.length ?? blocked} register blockers remain visible below. {matrixReconciliation.deferredRegisterChecks?.length ?? 0} checks are deferred from the approved parcel scope; their underlying evidence has not been marked ready.</p>}
         {matrixReconciliation.inScopeMatrixBlockers.length > 0 && (
           <p className="mt-1 font-mono text-[11px] text-[#875224]">
             Matrix blockers preventing unrestricted ready: {matrixReconciliation.inScopeMatrixBlockers.join(", ")}
@@ -120,7 +122,7 @@ export function ProductionReadinessBoard({
           </h3>
           {convergence && (
             <span className="rounded bg-[var(--kt-surface-muted)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--kt-brand-navy)]">
-              {convergence.commercialScope.scopeLabel}
+              {commercialLaunchScopeLabel(convergence.commercialScope.mode)}
             </span>
           )}
         </div>

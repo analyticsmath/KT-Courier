@@ -1,3 +1,4 @@
+import type { NewCommerceAdmissionContext } from "@/lib/runtime/new-commerce-admission.server";
 import { type NextRequest } from "next/server";
 import { getCurrentUser } from "@/lib/auth/current-user";
 import { prisma } from "@/lib/db/prisma";
@@ -48,9 +49,11 @@ export async function POST(
         },
       }).catch(() => null),
     ]);
+    let admission: NewCommerceAdmissionContext | undefined;
     const hasExistingPayment = Boolean(orderMeta?.payments?.length);
     if (!qaCtx && !orderMeta?.isQaAcceptance && !hasExistingPayment) {
       const activation = await evaluateLiveCommerceActivation(process.env);
+      admission = { launchScopeVersion: activation.launchScopeVersion };
       const commerceBlocked =
         !activation.localValidationBypassActive &&
         ((activation.runtime === "production" && !activation.publicCheckoutExposed) ||
@@ -62,7 +65,7 @@ export async function POST(
           amountCents: orderMeta?.priceEstimate ? toControlledAcceptanceCents(orderMeta.priceEstimate) : undefined,
           subject: orderMeta?.id ? { kind: "COURIER_ORDER", subjectId: orderMeta.id } : undefined,
         }).catch(() => null);
-        if (!controlled?.eligible) {
+        if (!controlled?.eligible || !controlled.alreadyConsumedSubject) {
           return noStoreJson(
             {
               error: "Public parcel payment preparation is currently unavailable.",
@@ -71,6 +74,13 @@ export async function POST(
             503,
           );
         }
+        if (orderMeta) admission = {
+          controlledSubject: {
+            userId: user.id, kind: "COURIER_ORDER", subjectId: orderMeta.id,
+            storeIds: orderMeta.storeId ? [orderMeta.storeId] : undefined,
+            amountCents: toControlledAcceptanceCents(orderMeta.priceEstimate),
+          },
+        };
       }
     }
     const payment = await prepareOrderPayment(
@@ -81,6 +91,7 @@ export async function POST(
         walletAmount: parsed.data.walletAmount,
         ...(storeContextId ? { storeContextId } : {}),
       },
+      admission,
     );
     return noStoreJson({
       payment: {

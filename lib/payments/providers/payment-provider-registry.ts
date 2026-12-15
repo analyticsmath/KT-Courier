@@ -1,4 +1,6 @@
 import { PaymentError } from "../errors";
+import { readGovernedCommerceControlState } from "@/lib/governance/commercial-scope";
+import { resolveCommercialLaunchProfile, isCommercialOperationIncluded } from "@/lib/runtime/commercial-launch-profile";
 import type { PaymentProviderCode } from "../types";
 import type { PaymentProviderAdapter, PaymentProviderCapabilities } from "./payment-provider-adapter";
 import { PaystackAdapter, PAYSTACK_CAPABILITIES } from "./paystack/paystack-adapter";
@@ -37,13 +39,22 @@ export type PaymentProviderReadinessDto = Readonly<{
 }>;
 
 export class PaymentProviderRegistry {
+  readonly launchScopeVersion: number | null;
+  readonly controlledAcceptanceApproved: boolean;
+  readonly #eftChannelApproved: boolean;
   readonly #adapters = new Map<PaymentProviderCode, PaymentProviderAdapter>();
   readonly #configuration = new Map<PaymentProviderCode, SafeProviderConfigurationState>();
 
   constructor(options?: {
     adapters?: readonly PaymentProviderAdapter[];
     configuration?: readonly SafeProviderConfigurationState[];
+    launchScopeVersion?: number | null;
+    controlledAcceptanceApproved?: boolean;
+    eftChannelApproved?: boolean;
   }) {
+    this.launchScopeVersion = options?.launchScopeVersion ?? null;
+    this.controlledAcceptanceApproved = options?.controlledAcceptanceApproved === true;
+    this.#eftChannelApproved = options?.eftChannelApproved ?? (isPaystackEftChannelApproved() && isCommercialOperationIncluded("PARCEL_EFT_CHECKOUT"));
     for (const state of options?.configuration ?? []) this.#configuration.set(state.code, state);
     for (const adapter of options?.adapters ?? []) {
       if (!KNOWN_PAYMENT_PROVIDER_CODES.includes(adapter.code as "PAYSTACK")) {
@@ -92,7 +103,7 @@ export class PaymentProviderRegistry {
       const eftReadiness = evaluatePaystackCheckoutReadiness(configuration, {
         adapterPresent: Boolean(adapter),
         requiredChannel: "eft",
-        eftChannelApproved: isPaystackEftChannelApproved(),
+        eftChannelApproved: this.#eftChannelApproved,
       });
       return Object.freeze({
         code,
@@ -127,6 +138,9 @@ export function createProductionPaymentProviderRegistry(
   return new PaymentProviderRegistry({
     adapters,
     configuration: [paystackResolution.state],
+    launchScopeVersion: options?.releaseAuthorization?.launchScopeVersion,
+    controlledAcceptanceApproved: options?.controlledAcceptanceApproved,
+    eftChannelApproved: isPaystackEftChannelApproved(source) && isCommercialOperationIncluded("PARCEL_EFT_CHECKOUT", source),
   });
 }
 
@@ -138,6 +152,22 @@ export async function createAuthorizedProductionPaymentProviderRegistry(
   const switchState = resolveCommerceSwitch(source);
   const rawMode = source.PAYSTACK_MODE?.trim().toLowerCase() ?? "disabled";
   const tempSandbox = source.PAYSTACK_TEMPORARY_SANDBOX_ENABLED === "true";
+
+  const invalidScope = resolveCommercialLaunchProfile(source) === "INVALID";
+  const paused = classification.isValid && classification.runtime === "production" && !tempSandbox
+    ? (await readGovernedCommerceControlState()).paused
+    : false;
+  if (paused || invalidScope) {
+    const paystack = resolvePaystackConfiguration(source, options);
+    return new PaymentProviderRegistry({
+      configuration: [{
+        ...paystack.state,
+        active: false,
+        errorCategory: "CONFIGURATION",
+        blockReason: paused ? "COMMERCIAL_ACTIVATION_PAUSED" : "RELEASE_AUTHORIZATION_SCOPE_MISMATCH",
+      }],
+    });
+  }
 
   let releaseAuthorization = options?.releaseAuthorization;
   if (

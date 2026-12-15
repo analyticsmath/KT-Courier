@@ -1,9 +1,11 @@
 import { prisma } from "@/lib/db/prisma";
+import { resolveCommercialLaunchProfile } from "@/lib/runtime/commercial-launch-profile";
 import { evaluateCodPolicyReadiness } from "@/lib/production-readiness/cod-readiness";
 import { applyReleaseAndParityGuardsToEntries } from "@/lib/production-readiness/readiness-guards";
 import {
   reconcileBoardWithCapabilityMatrix,
   resolveExcludedCapabilityMatrixKeys,
+  PARCEL_DIGITAL_DEFERRED_REGISTER_KEYS,
 } from "@/lib/production-readiness/reconciliation";
 import {
   readGovernedCommerceControlState,
@@ -92,6 +94,21 @@ export async function getProductionReadiness() {
     configurationCapability("database", health.database === "reachable", "Database reachability probe.", "ENGINEERING"),
     configurationCapability("redis", health.redis.configured && health.redis.connected, "Distributed controls connectivity probe.", "ENGINEERING"),
   ];
+  const runtimeProfile = resolveCommercialLaunchProfile();
+  const parcelScopeApproved = commercialLaunchScope.mode === "PARCEL_DIGITAL_V1" && commercialLaunchScope.approved;
+  if (runtimeProfile === "PARCEL_DIGITAL_V1" || commercialLaunchScope.mode === "PARCEL_DIGITAL_V1" || runtimeProfile === "INVALID") {
+    const matched = runtimeProfile === "PARCEL_DIGITAL_V1" && parcelScopeApproved && commercialLaunchScope.readAvailable !== false;
+    entries.push(capability(
+      "commercial_launch_profile",
+      matched ? "READY" : parcelScopeApproved ? "BLOCKED_CONFIGURATION" : "BLOCKED_HUMAN_APPROVAL",
+      matched ? "PARCEL_DIGITAL_SCOPE_APPROVED" : parcelScopeApproved ? "RELEASE_AUTHORIZATION_SCOPE_MISMATCH" : "PARCEL_SCOPE_INDEPENDENT_APPROVAL_REQUIRED",
+      matched
+        ? "Parcel card and wallet scope is independently approved. A matching signed operating grant and all in-scope evidence remain required."
+        : "The configured launch profile and independently approved commercial scope must agree. No scope approval or operating grant is created automatically.",
+      "ADMIN_REVIEW",
+      { runtimeProfile, scopeVersion: commercialLaunchScope.version, approved: commercialLaunchScope.approved },
+    ));
+  }
   const paystack = resolvePaystackConfiguration(process.env, { releaseAuthorization, now }).state;
   const paymentConfig = paymentProviderConfigurationCapability(paystack);
   entries.push({ ...paymentConfig, evidence: { ...paymentConfig.evidence, credentialConnectivity: paystackConnectivity.status, connectivityObservedAt: paystackConnectivity.observedAt, transactionAcceptanceInferred: false } });
@@ -573,6 +590,7 @@ export async function getProductionReadiness() {
     guardedEntries,
     capabilityMatrix,
     excludedMatrixKeys,
+    parcelScopeApproved ? PARCEL_DIGITAL_DEFERRED_REGISTER_KEYS : new Set(),
   );
   const qaFunctionalAcceptance =
     typeof safePrisma.systemSetting?.findMany === "function"
@@ -621,6 +639,11 @@ export async function getProductionReadiness() {
     parcelEngineering,
     capabilityMatrix,
     matrixReconciliation,
+    fullPlatformReadiness: {
+      status: matrixReconciliation.fullPlatformStatus,
+      registerBlockers: matrixReconciliation.fullPlatformRegisterBlockers,
+      matrixBlockers: matrixReconciliation.fullPlatformMatrixBlockers,
+    },
     commercialLaunchScope,
     commerceControl,
     storefrontEligibility,
@@ -644,6 +667,9 @@ export async function getProductionReadiness() {
           issuanceId: releaseAuthorization.issuanceId,
           receiptId: releaseAuthorization.receiptId,
           runtimeConfigDigest: releaseAuthorization.runtimeConfigDigest,
+          launchProfile: releaseAuthorization.launchProfile ?? "CORE_PLATFORM",
+          launchScopeVersion: releaseAuthorization.launchScopeVersion ?? null,
+          allowedOperations: releaseAuthorization.allowedOperations ?? null,
           authorizedAt: releaseAuthorization.authorizedAt,
           authorizationExpiresAt: releaseAuthorization.authorizationExpiresAt,
           verifiedAt: releaseAuthorization.verifiedAt,

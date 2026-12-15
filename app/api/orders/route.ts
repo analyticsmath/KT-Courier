@@ -65,9 +65,11 @@ export async function POST(req: NextRequest) {
   try {
     const qaCtx = await resolveQaAcceptanceSessionContext(user.id).catch(() => null);
     const business = user.role === "STORE" || req.headers.get("X-KT-Workspace") === "STORE";
+    let launchScopeVersion: number | null = null;
     let useControlledSlot: { amountCents: number; storeIds?: string[]; slotKey: string; reference: string } | null = null;
     if (!qaCtx) {
       const activation = await evaluateLiveCommerceActivation(process.env);
+      launchScopeVersion = activation.launchScopeVersion ?? null;
       const commerceBlocked =
         !activation.localValidationBypassActive &&
         ((activation.runtime === "production" && !activation.publicCheckoutExposed) ||
@@ -110,6 +112,12 @@ export async function POST(req: NextRequest) {
         undefined,
         undefined,
         qaCtx ? { isQaAcceptance: true, qaAcceptanceRunId: qaCtx.activeRunId } : undefined,
+        useControlledSlot ? {
+          controlledSubject: {
+            userId: user.id, kind: "COURIER_ORDER", subjectId: useControlledSlot.slotKey,
+            amountCents: useControlledSlot.amountCents, storeIds: useControlledSlot.storeIds,
+          },
+        } : { launchScopeVersion },
       );
     const order = useControlledSlot
       ? await executeWithControlledAcceptanceCourierSlot(

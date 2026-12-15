@@ -1,3 +1,4 @@
+import { isParcelDigitalScope, resolveLaunchProfile } from "./launch-profiles.mjs";
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import {
   AUDIENCE,
@@ -166,12 +167,14 @@ export function buildUnsignedPayloadV3({
   ) {
     throw new Error("Signed v3 authorizationNotAfter window must follow envelope expiresAt and not exceed 90 days.");
   }
-  return {
+  const payload = {
     ...base,
     version: 3,
     runtimeConfigDigest: digest,
     authorizationNotAfter: new Date(notAfterMs).toISOString(),
   };
+  if (isParcelDigitalScope(payload.scope)) resolveLaunchProfile(payload);
+  return payload;
 }
 
 export function signRoleApproval({ payload, role, principal, keyId, privateKeyPem }) {

@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { PARCEL_DIGITAL_EXCLUDED_CAPABILITIES } from "@/services/release-authority/src/launch-profiles.mjs";
 import { z } from "zod";
 import { prisma } from "@/lib/db/prisma";
 import {
@@ -43,7 +44,15 @@ export const GOVERNED_COMMERCIAL_LAUNCH_SCOPE_KEY =
 export const GOVERNED_COMMERCE_CONTROL_KEY =
   "kt_commercial_activation_control" as const;
 
+export const COMMERCIAL_SCOPE_EXCLUSION_KEYS = [
+  ...OPTIONAL_COMMERCIAL_CAPABILITIES,
+  ...PARCEL_DIGITAL_EXCLUDED_CAPABILITIES,
+] as const;
+
+export type CommercialScopeExclusionKey = (typeof COMMERCIAL_SCOPE_EXCLUSION_KEYS)[number];
+
 export type CommercialLaunchScopeMode =
+  | "PARCEL_DIGITAL_V1"
   | "CORE_LAUNCH_V1"
   | "CUSTOM"
   | "FULL_COMMERCIAL_SCOPE";
@@ -51,8 +60,8 @@ export type CommercialLaunchScopeMode =
 export const CommercialLaunchScopeRecordSchema = z
   .object({
     status: z.enum(["DRAFT_REQUESTED", "APPROVED", "REVOKED"]),
-    mode: z.enum(["CORE_LAUNCH_V1", "CUSTOM", "FULL_COMMERCIAL_SCOPE"]),
-    excludedCapabilities: z.array(z.enum(OPTIONAL_COMMERCIAL_CAPABILITIES)),
+    mode: z.enum(["PARCEL_DIGITAL_V1", "CORE_LAUNCH_V1", "CUSTOM", "FULL_COMMERCIAL_SCOPE"]),
+    excludedCapabilities: z.array(z.enum(COMMERCIAL_SCOPE_EXCLUSION_KEYS)),
     requestedByUserId: z.string().min(1),
     requestedAt: z.string().datetime(),
     reason: z.string().min(10).max(500),
@@ -63,7 +72,21 @@ export const CommercialLaunchScopeRecordSchema = z
     revokedAt: z.string().datetime().nullable(),
     version: z.number().int().min(1),
   })
-  .strict();
+  .strict()
+  .superRefine((record, context) => {
+    const unique = [...new Set(record.excludedCapabilities)].sort();
+    const parcelExpected = [...PARCEL_DIGITAL_EXCLUDED_CAPABILITIES].sort();
+    const valid = record.mode === "PARCEL_DIGITAL_V1"
+      ? unique.length === record.excludedCapabilities.length &&
+        unique.length === parcelExpected.length &&
+        unique.every((key, index) => key === parcelExpected[index])
+      : unique.every(key => (OPTIONAL_COMMERCIAL_CAPABILITIES as readonly string[]).includes(key));
+    if (!valid) context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["excludedCapabilities"],
+      message: "The exclusions must match the explicitly selected launch profile.",
+    });
+  });
 
 export type CommercialLaunchScopeRecord = z.infer<
   typeof CommercialLaunchScopeRecordSchema
@@ -73,10 +96,13 @@ export type GovernedCommercialLaunchScopeState = Readonly<{
   settingKey: typeof GOVERNED_COMMERCIAL_LAUNCH_SCOPE_KEY;
   mode: CommercialLaunchScopeMode;
   scopeLabel:
+    | "PARCEL_DIGITAL_ONLY"
     | "APPROVED_CORE_SCOPE_ONLY"
     | "CUSTOM_GOVERNED_SCOPE"
     | "FULL_COMMERCIAL_SCOPE";
-  excludedCapabilities: readonly OptionalCommercialCapabilityKey[];
+  excludedCapabilities: readonly CommercialScopeExclusionKey[];
+  /** False when persisted scope cannot be read or validated. */
+  readAvailable?: boolean;
   status:
     | "DEFAULT_CORE_LAUNCH_V1"
     | "DRAFT_REQUESTED"
@@ -518,9 +544,12 @@ export function evaluateGovernedCommercialLaunchScope(
   ): GovernedCommercialLaunchScopeState =>
     Object.freeze({
       settingKey: GOVERNED_COMMERCIAL_LAUNCH_SCOPE_KEY,
-      mode: "CORE_LAUNCH_V1",
-      scopeLabel: "APPROVED_CORE_SCOPE_ONLY",
-      excludedCapabilities: [...OPTIONAL_COMMERCIAL_CAPABILITIES].sort(),
+      mode: fields?.mode === "PARCEL_DIGITAL_V1" ? "PARCEL_DIGITAL_V1" : "CORE_LAUNCH_V1",
+      scopeLabel: fields?.mode === "PARCEL_DIGITAL_V1" ? "PARCEL_DIGITAL_ONLY" : "APPROVED_CORE_SCOPE_ONLY",
+      excludedCapabilities: fields?.mode === "PARCEL_DIGITAL_V1"
+        ? [...PARCEL_DIGITAL_EXCLUDED_CAPABILITIES].sort()
+        : [...OPTIONAL_COMMERCIAL_CAPABILITIES].sort(),
+      readAvailable: true,
       status,
       governed: status !== "DEFAULT_CORE_LAUNCH_V1",
       approved: false,
@@ -537,7 +566,7 @@ export function evaluateGovernedCommercialLaunchScope(
   }
   const parsed = CommercialLaunchScopeRecordSchema.safeParse(rawValue);
   if (!parsed.success) {
-    return defaultState();
+    return Object.freeze({ ...defaultState(), readAvailable: false });
   }
   const record = parsed.data;
   if (record.status === "DRAFT_REQUESTED") {
@@ -559,19 +588,22 @@ export function evaluateGovernedCommercialLaunchScope(
     record.revokedAt === null &&
     record.revokedByUserId === null;
   if (!validApproval) {
-    return defaultState();
+    return Object.freeze({ ...defaultState(record.status, record.version, record), readAvailable: false });
   }
-  const excluded = normalizeExcludedOptionalCapabilities(
-    record.excludedCapabilities,
-  );
-  const mode: CommercialLaunchScopeMode =
-    excluded.length === 0
+  const excluded: CommercialScopeExclusionKey[] = record.mode === "PARCEL_DIGITAL_V1"
+    ? [...PARCEL_DIGITAL_EXCLUDED_CAPABILITIES].sort()
+    : normalizeExcludedOptionalCapabilities(record.excludedCapabilities as OptionalCommercialCapabilityKey[]);
+  const mode: CommercialLaunchScopeMode = record.mode === "PARCEL_DIGITAL_V1"
+    ? "PARCEL_DIGITAL_V1"
+    : excluded.length === 0
       ? "FULL_COMMERCIAL_SCOPE"
       : excluded.length === OPTIONAL_COMMERCIAL_CAPABILITIES.length
         ? "CORE_LAUNCH_V1"
         : "CUSTOM";
   const scopeLabel =
-    mode === "FULL_COMMERCIAL_SCOPE"
+    mode === "PARCEL_DIGITAL_V1"
+      ? "PARCEL_DIGITAL_ONLY"
+      : mode === "FULL_COMMERCIAL_SCOPE"
       ? "FULL_COMMERCIAL_SCOPE"
       : mode === "CORE_LAUNCH_V1"
         ? "APPROVED_CORE_SCOPE_ONLY"
@@ -581,6 +613,7 @@ export function evaluateGovernedCommercialLaunchScope(
     mode,
     scopeLabel,
     excludedCapabilities: excluded,
+    readAvailable: true,
     status: "APPROVED",
     governed: true,
     approved: true,
@@ -598,23 +631,27 @@ export async function readGovernedCommercialLaunchScope(
 ): Promise<GovernedCommercialLaunchScopeState> {
   const db = options.db ?? prisma;
   const now = options.now ?? new Date();
-  if (typeof db?.systemSetting?.findUnique !== "function") {
-    return evaluateGovernedCommercialLaunchScope(null, now);
-  }
-  const row = await db.systemSetting
-    .findUnique({
+  const unavailable = () => Object.freeze({
+    ...evaluateGovernedCommercialLaunchScope(null, now),
+    readAvailable: false,
+  });
+  if (typeof db?.systemSetting?.findUnique !== "function") return unavailable();
+  try {
+    const row = await db.systemSetting.findUnique({
       where: { key: GOVERNED_COMMERCIAL_LAUNCH_SCOPE_KEY },
       select: { value: true, updatedAt: true },
-    })
-    .catch(() => null);
-  return evaluateGovernedCommercialLaunchScope(row?.value ?? null, now);
+    });
+    return evaluateGovernedCommercialLaunchScope(row?.value ?? null, now);
+  } catch {
+    return unavailable();
+  }
 }
 
 export async function requestCommercialLaunchScope(
   actorUserId: string,
   input: Readonly<{
     mode: CommercialLaunchScopeMode;
-    excludedCapabilities?: readonly OptionalCommercialCapabilityKey[];
+    excludedCapabilities?: readonly CommercialScopeExclusionKey[];
     expectedVersion: number;
     reason: string;
   }>,
@@ -627,13 +664,24 @@ export async function requestCommercialLaunchScope(
       "Provide a scope change reason of at least 10 characters.",
     );
   }
-  const excluded =
-    input.mode === "FULL_COMMERCIAL_SCOPE"
+  if (input.excludedCapabilities) {
+    const requested = [...input.excludedCapabilities].sort();
+    const allowed = input.mode === "PARCEL_DIGITAL_V1" ? [...PARCEL_DIGITAL_EXCLUDED_CAPABILITIES].sort() : null;
+    if (allowed
+      ? requested.length !== allowed.length || requested.some((key, index) => key !== allowed[index])
+      : requested.some(key => !(OPTIONAL_COMMERCIAL_CAPABILITIES as readonly string[]).includes(key))) {
+      throw new ModuleActivationError("COMMERCIAL_SCOPE_REQUEST_INVALID", 422, "Exclusions do not match the selected launch profile.");
+    }
+  }
+  const excluded: CommercialScopeExclusionKey[] =
+    input.mode === "PARCEL_DIGITAL_V1"
+      ? [...PARCEL_DIGITAL_EXCLUDED_CAPABILITIES].sort()
+      : input.mode === "FULL_COMMERCIAL_SCOPE"
       ? []
       : input.mode === "CORE_LAUNCH_V1"
         ? [...OPTIONAL_COMMERCIAL_CAPABILITIES].sort()
         : normalizeExcludedOptionalCapabilities(
-            input.excludedCapabilities ?? OPTIONAL_COMMERCIAL_CAPABILITIES,
+            (input.excludedCapabilities ?? OPTIONAL_COMMERCIAL_CAPABILITIES) as readonly OptionalCommercialCapabilityKey[],
           );
   const now = options.now ?? new Date();
   return prisma.$transaction(
@@ -656,7 +704,9 @@ export async function requestCommercialLaunchScope(
       const next: CommercialLaunchScopeRecord = {
         status: "DRAFT_REQUESTED",
         mode:
-          excluded.length === 0
+          input.mode === "PARCEL_DIGITAL_V1"
+            ? "PARCEL_DIGITAL_V1"
+            : excluded.length === 0
             ? "FULL_COMMERCIAL_SCOPE"
             : excluded.length === OPTIONAL_COMMERCIAL_CAPABILITIES.length
               ? "CORE_LAUNCH_V1"

@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { Prisma } from "@prisma/client";
+import { newCommerceAdmissionBlockReason, type NewCommerceAdmissionContext } from "@/lib/runtime/new-commerce-admission.server";
 import { prisma } from "@/lib/db/prisma";
 import { LedgerError } from "@/lib/ledger/errors";
 import { LedgerMoney } from "@/lib/ledger/money";
@@ -936,6 +937,7 @@ export async function spendWalletForParcelOrderWithinTransaction(
     walletAmount?: string | null;
     explicitStoreId?: string | null;
     preparationIntent?: CanonicalOrderPaymentPreparationIntent;
+    admission?: NewCommerceAdmissionContext;
     onAdminAlert?: (alert: AdminAlertEventInput) => void;
   },
 ): Promise<PaymentSummaryDto | null> {
@@ -1007,6 +1009,12 @@ export async function spendWalletForParcelOrderWithinTransaction(
   if (breakdown.mode === "PROVIDER_ONLY") {
     return null;
   }
+
+  const admissionBlock = await newCommerceAdmissionBlockReason(
+    order.cashOnDelivery?.cashObligation?.gt(0) ? "COD" : "PARCEL_WALLET_CHECKOUT",
+    { db: tx, isQaAcceptance: order.isQaAcceptance, admission: input.admission },
+  );
+  if (admissionBlock) throw new PaymentError("PAYMENT_PROVIDER_PRODUCTION_NOT_READY", admissionBlock);
 
   const requestHash = intent.requestHash;
 

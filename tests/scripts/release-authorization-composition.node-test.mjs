@@ -1,4 +1,10 @@
-﻿import test from "node:test";
+import {
+  PARCEL_DIGITAL_PROFILE,
+  PARCEL_DIGITAL_MANDATORY_CHECKS,
+  PARCEL_DIGITAL_EXCLUDED_CAPABILITIES,
+  PARCEL_DIGITAL_ALLOWED_OPERATIONS,
+} from "../../services/release-authority/src/launch-profiles.mjs";
+import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { createServer } from "node:http";
@@ -931,5 +937,75 @@ test("supports remote trust fetch when pinned via SHA-256 and refuses unauthoriz
   } finally {
     await authority.close();
     rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test("authorizes only the explicit independently signed parcel profile and reports its bounded operations", async () => {
+  const fixture = buildFixture({
+    scope: {
+      mandatoryChecks: [...PARCEL_DIGITAL_MANDATORY_CHECKS],
+      excludedCapabilities: [...PARCEL_DIGITAL_EXCLUDED_CAPABILITIES],
+    },
+    policies: { commission: "driver_commission:3", retention: "retention:2", launch_scope: "commercial_launch_scope:7" },
+  });
+  const authority = await startDisposableAuthority(fixture);
+  try {
+    const result = await authorizeProductionRelease({
+      releaseSha: fixture.commitSha, workflowSha: fixture.commitSha, sourceSha: fixture.commitSha,
+      treeSha: fixture.treeSha, evidenceReference: fixture.evidenceReference, now: fixture.now,
+      allowLoopbackForTest: true,
+      env: {
+        RELEASE_AUTHORITY_ORIGIN: authority.origin,
+        RELEASE_AUTHORITY_ALLOWED_ORIGIN: authority.origin,
+        RELEASE_AUTHORITY_TOKEN: authority.token,
+        RELEASE_AUTHORITY_CLAIM_TOKEN: authority.claimToken,
+        RELEASE_AUTHORITY_TRUST_ANCHORS: JSON.stringify(fixture.trust),
+      },
+    });
+    assert.equal(result.releaseAuthorized, true);
+    assert.equal(result.launchProfile, PARCEL_DIGITAL_PROFILE);
+    assert.equal(result.launchScopeVersion, 7);
+    assert.deepEqual(result.allowedOperations, PARCEL_DIGITAL_ALLOWED_OPERATIONS);
+    assert.equal(authority.claimed.size, 1);
+  } finally {
+    await authority.close();
+  }
+});
+
+test("signed parcel exclusions cannot silently waive core checks or omit store/COD closure", async () => {
+  for (const mutate of [
+    scope => { scope.mandatoryChecks = scope.mandatoryChecks.filter(key => key !== "parcel_digital_v1"); },
+    scope => { scope.excludedCapabilities = scope.excludedCapabilities.filter(key => key !== "STORE_CHECKOUT"); },
+    scope => { scope.excludedCapabilities = scope.excludedCapabilities.filter(key => key !== "COD_DEPOSIT_AND_CASH"); },
+  ]) {
+    const scope = {
+      mandatoryChecks: [...PARCEL_DIGITAL_MANDATORY_CHECKS],
+      excludedCapabilities: [...PARCEL_DIGITAL_EXCLUDED_CAPABILITIES],
+    };
+    mutate(scope);
+    const fixture = buildFixture({
+      scope,
+      policies: { commission: "driver_commission:3", retention: "retention:2", launch_scope: "commercial_launch_scope:7" },
+    });
+    const authority = await startDisposableAuthority(fixture);
+    try {
+      const result = await authorizeProductionRelease({
+        releaseSha: fixture.commitSha, workflowSha: fixture.commitSha, sourceSha: fixture.commitSha,
+        treeSha: fixture.treeSha, evidenceReference: fixture.evidenceReference, now: fixture.now,
+        allowLoopbackForTest: true,
+        env: {
+          RELEASE_AUTHORITY_ORIGIN: authority.origin,
+          RELEASE_AUTHORITY_ALLOWED_ORIGIN: authority.origin,
+          RELEASE_AUTHORITY_TOKEN: authority.token,
+          RELEASE_AUTHORITY_CLAIM_TOKEN: authority.claimToken,
+          RELEASE_AUTHORITY_TRUST_ANCHORS: JSON.stringify(fixture.trust),
+        },
+      });
+      assert.equal(result.releaseAuthorized, false);
+      assert.equal(result.reason, "SCOPE_OR_POLICY_MISMATCH");
+      assert.equal(authority.claimed.size, 0);
+    } finally {
+      await authority.close();
+    }
   }
 });

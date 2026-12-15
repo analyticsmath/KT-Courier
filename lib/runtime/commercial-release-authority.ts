@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { PARCEL_DIGITAL_ALLOWED_OPERATIONS, PARCEL_DIGITAL_EXCLUDED_CAPABILITIES } from "@/services/release-authority/src/launch-profiles.mjs";
+import { resolveCommercialLaunchProfile, type CommercialLaunchProfile } from "@/lib/runtime/commercial-launch-profile";
 import { classifyRuntimeEnvironment } from "@/lib/runtime/deployment-classification";
 import type { EnvironmentRecord } from "@/lib/runtime/commerce-switch";
 
@@ -12,15 +14,23 @@ export const ALL_OPTIONAL_PROGRAM_KEYS = ["ADVERTISING", "PROMOTERS", "SUBSCRIPT
 export type OptionalProgramKey = (typeof ALL_OPTIONAL_PROGRAM_KEYS)[number];
 
 export type LaunchScopeConfig = Readonly<{
-  mode: "CORE_LAUNCH_V1" | "GOVERNED_EXPANDED_SCOPE_V1";
+  mode: "CORE_LAUNCH_V1" | "GOVERNED_EXPANDED_SCOPE_V1" | "PARCEL_DIGITAL_V1" | "INVALID";
   includedOptionalPrograms: readonly OptionalProgramKey[];
-  excludedCapabilities: readonly OptionalProgramKey[];
+  excludedCapabilities: readonly string[];
 }>;
 
 export function resolveGovernedLaunchScope(
   source: EnvironmentRecord = process.env,
   explicitIncluded?: readonly OptionalProgramKey[],
 ): LaunchScopeConfig {
+  const profile = resolveCommercialLaunchProfile(source);
+  if (profile === "PARCEL_DIGITAL_V1" || profile === "INVALID") {
+    return Object.freeze({
+      mode: profile,
+      includedOptionalPrograms: Object.freeze([]),
+      excludedCapabilities: Object.freeze([...PARCEL_DIGITAL_EXCLUDED_CAPABILITIES]),
+    });
+  }
   const rawIncluded = explicitIncluded ??
     (source.KT_COMMERCIAL_INCLUDED_OPTIONAL_PROGRAMS ?? "")
       .split(",")
@@ -63,6 +73,10 @@ export type CommercialReleaseAuthorizationSnapshot = Readonly<{
   remainingMs?: number | null;
   renewalRecommended?: boolean;
   revoked?: boolean;
+  launchProfile?: "CORE_PLATFORM" | "PARCEL_DIGITAL_V1" | null;
+  launchScopeVersion?: number | null;
+  allowedOperations?: readonly string[] | null;
+  scopeDigest?: string | null;
 }>;
 
 export function resolveExpectedServerReleaseSha(
@@ -216,6 +230,24 @@ export function validateCommercialReleaseAuthorizationSnapshot(
     source.PAYSTACK_TEMPORARY_SANDBOX_ENABLED === "true"
   ) {
     return { ok: false, reason: "RELEASE_AUTHORIZATION_CONFIG_MISMATCH" };
+  }
+
+  const expectedProfile: CommercialLaunchProfile = resolveCommercialLaunchProfile(source);
+  if (expectedProfile === "INVALID") {
+    return { ok: false, reason: "RELEASE_AUTHORIZATION_SCOPE_MISMATCH" };
+  }
+  if (expectedProfile === "PARCEL_DIGITAL_V1") {
+    const operations = snapshot.allowedOperations;
+    const expectedOperations = [...PARCEL_DIGITAL_ALLOWED_OPERATIONS].sort();
+    if (snapshot.launchProfile !== "PARCEL_DIGITAL_V1" ||
+      !Number.isSafeInteger(snapshot.launchScopeVersion) || (snapshot.launchScopeVersion ?? 0) < 1 ||
+      !Array.isArray(operations) || operations.length !== expectedOperations.length ||
+      [...operations].sort().some((operation, index) => operation !== expectedOperations[index]) ||
+      !DIGEST_HEX.test(snapshot.scopeDigest ?? "")) {
+      return { ok: false, reason: "RELEASE_AUTHORIZATION_SCOPE_MISMATCH" };
+    }
+  } else if (snapshot.launchProfile && snapshot.launchProfile !== "CORE_PLATFORM") {
+    return { ok: false, reason: "RELEASE_AUTHORIZATION_SCOPE_MISMATCH" };
   }
 
   const expectedDigest = computeLiveCommerceConfigDigest(source);

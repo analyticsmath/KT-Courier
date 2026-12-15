@@ -18,6 +18,8 @@ import {
   type CommercialReleaseAuthorizationSnapshot,
 } from "@/lib/runtime/commercial-release-authority";
 
+import { resolveCommercialLaunchProfile } from "@/lib/runtime/commercial-launch-profile";
+
 const DEFAULT_CACHE_TTL_MS = 30_000;
 const REQUEST_TIMEOUT_MS = 4_000;
 
@@ -129,9 +131,31 @@ export async function resolveVerifiedCommercialReleaseAuthorization(
     return unAuthorizedSnapshot("RELEASE_AUTHORITY_UNREACHABLE", releaseSha);
   }
 
+  const expectedLaunchProfile = resolveCommercialLaunchProfile(env);
+  if (expectedLaunchProfile === "INVALID") {
+    return unAuthorizedSnapshot("RELEASE_AUTHORIZATION_SCOPE_MISMATCH", releaseSha);
+  }
+  // Read the approval before consulting a cached operating lease. A scope
+  // revocation/version change must close admission immediately, without waiting
+  // for the remote lease cache to expire.
+  const { readGovernedCommercialLaunchScope } = await import("@/lib/governance/commercial-scope");
+  const governedScope = await readGovernedCommercialLaunchScope({ now: nowDate });
+  if (governedScope.readAvailable === false) {
+    return unAuthorizedSnapshot("RELEASE_AUTHORIZATION_SCOPE_UNAVAILABLE", releaseSha);
+  }
+  if (expectedLaunchProfile === "PARCEL_DIGITAL_V1" &&
+      (!governedScope.approved || governedScope.mode !== "PARCEL_DIGITAL_V1")) {
+    return unAuthorizedSnapshot("RELEASE_AUTHORIZATION_SCOPE_APPROVAL_REQUIRED", releaseSha);
+  }
+  if (expectedLaunchProfile === "CORE_PLATFORM" && governedScope.mode === "PARCEL_DIGITAL_V1") {
+    return unAuthorizedSnapshot("RELEASE_AUTHORIZATION_SCOPE_MISMATCH", releaseSha);
+  }
+  const scopeVersionMatches = (snapshot: CommercialReleaseAuthorizationSnapshot) =>
+    expectedLaunchProfile !== "PARCEL_DIGITAL_V1" || snapshot.launchScopeVersion === governedScope.version;
+
   const runtimeConfigDigest = computeLiveCommerceConfigDigest(env);
   const expectedDeployments = buildExpectedDeploymentBinding(env);
-  const cacheKey = `${safeUrl.toString()}|${releaseSha}|${runtimeConfigDigest}|${JSON.stringify(expectedDeployments ?? {})}`;
+  const cacheKey = `${safeUrl.toString()}|${releaseSha}|${runtimeConfigDigest}|${JSON.stringify(expectedDeployments ?? {})}|${governedScope.version}`;
 
   if (!options.bypassCache) {
     const cached = authorityCache.get(cacheKey);
@@ -140,7 +164,7 @@ export async function resolveVerifiedCommercialReleaseAuthorization(
         source: env,
         now: nowDate,
       });
-      if (check.ok) {
+      if (check.ok && scopeVersionMatches(cached.snapshot)) {
         return cached.snapshot;
       }
       authorityCache.delete(cacheKey);
@@ -162,6 +186,7 @@ export async function resolveVerifiedCommercialReleaseAuthorization(
       body: JSON.stringify({
         releaseSha,
         runtimeConfigDigest,
+        expectedLaunchProfile,
         ...(expectedDeployments ? { expectedDeployments } : {}),
       }),
     });
@@ -219,15 +244,22 @@ export async function resolveVerifiedCommercialReleaseAuthorization(
     remainingMs: typeof body?.remainingMs === "number" ? body.remainingMs : null,
     renewalRecommended: body?.renewalRecommended === true,
     revoked: body?.revoked === true,
+    launchProfile: body?.launchProfile === "PARCEL_DIGITAL_V1"
+      ? "PARCEL_DIGITAL_V1"
+      : body?.launchProfile === "CORE_PLATFORM" ? "CORE_PLATFORM" : null,
+    launchScopeVersion: typeof body?.launchScopeVersion === "number" ? body.launchScopeVersion : null,
+    allowedOperations: Array.isArray(body?.allowedOperations) && body.allowedOperations.every(item => typeof item === "string")
+      ? body.allowedOperations as string[] : null,
+    scopeDigest: typeof body?.scopeDigest === "string" ? body.scopeDigest : null,
   });
 
   const validation = validateCommercialReleaseAuthorizationSnapshot(candidate, {
     source: env,
     now: nowDate,
   });
-  if (!validation.ok) {
+  if (!validation.ok || !scopeVersionMatches(candidate)) {
     authorityCache.delete(cacheKey);
-    return unAuthorizedSnapshot(validation.reason ?? "RELEASE_AUTHORIZATION_REQUIRED", releaseSha, {
+    return unAuthorizedSnapshot(validation.reason ?? "RELEASE_AUTHORIZATION_SCOPE_MISMATCH", releaseSha, {
       issuanceId: candidate.issuanceId,
       receiptId: candidate.receiptId,
       revoked: validation.reason === "RELEASE_AUTHORIZATION_REVOKED",
@@ -262,7 +294,7 @@ export async function evaluateLiveCommerceActivation(
   // Emergency shutoff (KT_COMMERCE_ENABLED=false) and non-production runtimes
   // never wait on external network calls to block public checkout.
   if (
-    !switchState.globalRequested ||
+    (!switchState.globalRequested && context.controlledAcceptanceApproved !== true) ||
     !classification.isValid ||
     classification.runtime !== "production" ||
     localBypass ||

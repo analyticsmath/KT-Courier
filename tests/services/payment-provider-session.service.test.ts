@@ -195,3 +195,44 @@ describe("payment provider session service", () => {
   });
 });
 
+
+describe("parcel digital profile provider admission", () => {
+  it.each(["EFT", "COD", "MARKETPLACE"] as const)("blocks a fresh %s attempt before any provider call or payment mutation", async choice => {
+    vi.stubEnv("KT_COMMERCIAL_LAUNCH_PROFILE", "PARCEL_DIGITAL_V1");
+    payment.subjectType = choice === "MARKETPLACE" ? "MARKETPLACE_CHECKOUT" : "COURIER_ORDER";
+    if (choice === "COD") payment.order = { orderNumber: "KT-1", cashOnDelivery: { cashObligation: new Prisma.Decimal("12.50") } };
+    const fake = new FakePaymentProvider("requires-action", "PAYSTACK");
+    await expect(createProviderCheckoutSession(
+      { id: "payer-1" },
+      { paymentId: "payment-1", provider: "PAYSTACK", idempotencyKey: "attempt:outside:scope", channel: choice === "EFT" ? "EFT" : "CARD" },
+      { registry: new PaymentProviderRegistry({ adapters: [fake] }), callbackUrls },
+    )).rejects.toMatchObject({ code: "PAYMENT_PROVIDER_PRODUCTION_NOT_READY" });
+    expect(fake.calls).toBe(0);
+    expect(payment.status).toBe("CREATED");
+    expect(attempt).toBeNull();
+  });
+
+  it("still permits a fresh parcel card session in the scoped isolated harness", async () => {
+    vi.stubEnv("KT_COMMERCIAL_LAUNCH_PROFILE", "PARCEL_DIGITAL_V1");
+    payment.subjectType = "COURIER_ORDER";
+    const fake = new FakePaymentProvider("requires-action", "PAYSTACK");
+    const result = await createProviderCheckoutSession(
+      { id: "payer-1" },
+      { paymentId: "payment-1", provider: "PAYSTACK", idempotencyKey: "attempt:parcel:scope" },
+      { registry: new PaymentProviderRegistry({ adapters: [fake] }), callbackUrls },
+    );
+    expect(result.paymentStatus).toBe("REQUIRES_ACTION");
+    expect(fake.calls).toBe(1);
+  });
+
+  it("returns an already-started provider attempt without issuing a second charge after scope narrows", async () => {
+    const fake = new FakePaymentProvider("processing", "PAYSTACK");
+    const registry = new PaymentProviderRegistry({ adapters: [fake] });
+    const input = { paymentId: "payment-1", provider: "PAYSTACK" as const, idempotencyKey: "attempt:existing:scope" };
+    await createProviderCheckoutSession({ id: "payer-1" }, input, { registry, callbackUrls });
+    vi.stubEnv("KT_COMMERCIAL_LAUNCH_PROFILE", "PARCEL_DIGITAL_V1");
+    const replay = await createProviderCheckoutSession({ id: "payer-1" }, input, { registry, callbackUrls });
+    expect(replay.replayed).toBe(true);
+    expect(fake.calls).toBe(1);
+  });
+});

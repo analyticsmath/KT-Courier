@@ -3,6 +3,7 @@ import {
   isLocalFullFlowAllowed,
 } from "@/lib/testing/safe-postgres-validator";
 import { evaluateCommerceActivation } from "@/lib/runtime/commerce-activation";
+import { isCommercialOperationIncluded } from "@/lib/runtime/commercial-launch-profile";
 import { isActualProductionInstance } from "@/lib/promotions/production-lock";
 import { resolveQaAcceptanceLaneConfig } from "@/lib/qa-acceptance/config";
 import type { CommercialReleaseAuthorizationSnapshot } from "@/lib/runtime/commercial-release-authority";
@@ -44,10 +45,11 @@ export function evaluateMarketplaceCheckoutPublicGate(
     now: options.now,
   });
   return Object.freeze({
-    enabled: activation.publicCheckoutExposed,
-    blockReason: activation.publicCheckoutExposed
+    enabled: activation.storeCardAllowed,
+    blockReason: activation.storeCardAllowed
       ? null
-      : (activation.primaryBlockReason ?? MARKETPLACE_CHECKOUT_PUBLIC_BLOCK_REASON),
+      : (activation.primaryBlockReason ?? (!isCommercialOperationIncluded("MARKETPLACE_CHECKOUT", source)
+          ? "MARKETPLACE_OUTSIDE_RELEASE_SCOPE" : MARKETPLACE_CHECKOUT_PUBLIC_BLOCK_REASON)),
   });
 }
 
@@ -77,15 +79,18 @@ export function assertMarketplaceCheckoutProductionReady(
       return;
     }
   }
-  if (testApproval?.controlledAcceptanceApproved === true) {
-    return;
-  }
   if (
     testApproval?.existingPaidLiabilityApproved === true &&
-    (operation === "ORDER_FINALIZATION" || operation === "SETTLEMENT" || operation === "RESERVATION")
+    (operation === "ORDER_FINALIZATION" || operation === "SETTLEMENT" || operation === "RESERVATION" || operation === "CANCELLATION")
   ) {
     return;
   }
+  // Only already-funded settlement/finalization above is exempt. An old
+  // controlled window does not widen a newer parcel-only commercial profile.
+  if (!isCommercialOperationIncluded("MARKETPLACE_CHECKOUT", source)) {
+    throw new MarketplaceCheckoutProductionLockedError(operation, "MARKETPLACE_OUTSIDE_RELEASE_SCOPE");
+  }
+  if (testApproval?.controlledAcceptanceApproved === true) return;
   if (
     isLocalFullFlowAllowed(source as NodeJS.ProcessEnv) ||
     isDisposableBrowserValidationAllowed(source as NodeJS.ProcessEnv)

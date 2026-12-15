@@ -1,4 +1,5 @@
 import { storeAccess } from "@/lib/client-platform/store-access";
+import { newCommerceAdmissionBlockReason, type NewCommerceAdmissionContext } from "@/lib/runtime/new-commerce-admission.server";
 import { resolveStorePickupSuburb } from "@/lib/marketplace-checkout/store-pickup-selection";
 import { prisma } from "@/lib/db/prisma";
 import { Prisma } from "@prisma/client";
@@ -89,6 +90,7 @@ export async function createOrder(
   transaction?: Prisma.TransactionClient,
   explicitStoreId?: string | null,
   qaAcceptance?: { isQaAcceptance: true; qaAcceptanceRunId?: string | null },
+  admission?: NewCommerceAdmissionContext,
 ): Promise<OrderDetailDto> {
   let storeId: string | null = null;
   let customerId: string | null = null;
@@ -114,6 +116,11 @@ export async function createOrder(
   const quoteInputHash = hashPricingInput(pricingInputSnapshot(input));
 
   const persist = async (tx: Prisma.TransactionClient) => {
+    const admissionBlock = await newCommerceAdmissionBlockReason(
+      input.paymentMethod && input.paymentMethod !== "DIGITAL_ONLY" ? "COD" : "PARCEL_CARD_CHECKOUT",
+      { db: tx, isQaAcceptance: qaAcceptance?.isQaAcceptance, admission },
+    );
+    if (admissionBlock) throw new PricingError(admissionBlock, "This booking method is unavailable in the currently approved launch scope.", 503);
     if (typeof (tx as { user?: { findUnique?: unknown } }).user?.findUnique === "function") {
       const accountFlags = await tx.user.findUnique({ where: { id: user.id }, select: { isQaAcceptance: true } });
       if (accountFlags?.isQaAcceptance && !qaAcceptance?.isQaAcceptance) {

@@ -1,3 +1,4 @@
+import { isCommercialOperationIncluded } from "@/lib/runtime/commercial-launch-profile";
 import { evidenceIsCurrent, type AcceptanceRecord } from "./evidence";
 import type { Capability } from "./contracts";
 import type { SafeProviderConfigurationState } from "@/lib/payments/providers/provider-config";
@@ -133,17 +134,20 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
     paystackStateOverride: inputs.paystack,
     releaseAuthorization: inputs.releaseAuthorization,
     governedControlPaused: inputs.governedControlPaused,
+    codPolicyEligible: isReadyCapability(caps, "cod_policy") && isReadyCapability(caps, "cod_remittance"),
     now: inputs.now,
   });
-  const eftChannelFlagged = isPaystackEftChannelApproved(env);
+  const eftChannelFlagged = isPaystackEftChannelApproved(env) && isCommercialOperationIncluded("PARCEL_EFT_CHECKOUT", env);
   const paystackLiveConfigured = inputs.paystack.configured && inputs.paystack.active;
   const paystackLiveProd = paystackLiveConfigured && inputs.paystack.environment === "production";
-  const checkoutGate = activation.publicCheckoutExposed
+  const checkoutGate = activation.parcelCardAllowed
     ? { enabled: true, blockReason: null as string | null }
     : {
         enabled: false,
         blockReason: activation.primaryBlockReason ?? "CHECKOUT_PUBLIC_DISABLED",
       };
+  const storeCheckoutGate = { enabled: activation.storeCardAllowed, blockReason: activation.primaryBlockReason ?? (!isCommercialOperationIncluded("MARKETPLACE_CHECKOUT", env) ? "MARKETPLACE_OUTSIDE_RELEASE_SCOPE" : "CHECKOUT_PUBLIC_DISABLED") };
+  const codCheckoutGate = { enabled: activation.codOffered, blockReason: activation.primaryBlockReason ?? (!isCommercialOperationIncluded("COD", env) ? "COD_OUTSIDE_RELEASE_SCOPE" : "COD_POLICY_INELIGIBLE") };
   const refundExternalReadiness = evaluateRefundProductionReadiness(env, "EXTERNAL_PROVIDER");
   const payoutTransferReadiness = withdrawalProductionReadiness(env, "AUTOMATED_TRANSFER");
   const promotionsGate = evaluatePromotionsReleaseGate(env);
@@ -229,16 +233,16 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
       ? (findCapability(caps, "cod_remittance")?.reasonCode ?? "COD_REMITTANCE_APPROVAL_REQUIRED")
       : !settlementEngineeringReady
         ? "SETTLEMENT_ENGINEERING_CERTIFICATION_REQUIRED"
-        : !checkoutGate.enabled
-          ? (checkoutGate.blockReason ?? "CHECKOUT_PUBLIC_DISABLED")
+        : !codCheckoutGate.enabled
+          ? codCheckoutGate.blockReason
           : null;
 
   const storeCheckoutBlocker = !databaseReady || !redisReady
     ? "INFRASTRUCTURE_UNREADY"
     : !paystackLiveConfigured
       ? (inputs.paystack.blockReason ?? "PAYSTACK_DISABLED")
-      : !checkoutGate.enabled
-        ? (checkoutGate.blockReason ?? "CHECKOUT_PUBLIC_DISABLED")
+      : !storeCheckoutGate.enabled
+        ? storeCheckoutGate.blockReason
         : !marketplaceDeliveryReady
           ? (findCapability(caps, "marketplace_delivery_fee_matrix")?.reasonCode ?? "MARKETPLACE_DELIVERY_UNREADY")
           : !storefrontCertified
@@ -337,7 +341,7 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
       sourceImplemented: true,
       isolatedTestPassSha: isolatedSha,
       runtimeConfigured: databaseReady && codRemittanceReady,
-      externalEntitlementApproved: codPolicyReady && codRemittanceReady && settlementEngineeringReady && checkoutGate.enabled,
+      externalEntitlementApproved: codPolicyReady && codRemittanceReady && settlementEngineeringReady && codCheckoutGate.enabled,
       adminPolicyEffective: codPolicyReady,
       schedulerRegisteredAndHealthy: isHeartbeatHealthy(inputs.heartbeat, inputs.now, ["process-earning-lifecycle"]),
       lastBlockerCode: codBlocker,
@@ -347,7 +351,7 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
       label: "Marketplace Store Checkout",
       sourceImplemented: true,
       isolatedTestPassSha: isolatedSha,
-      runtimeConfigured: databaseReady && redisReady && paystackLiveConfigured && checkoutGate.enabled,
+      runtimeConfigured: databaseReady && redisReady && paystackLiveConfigured && storeCheckoutGate.enabled,
       externalEntitlementApproved: paystackLiveProd && paymentAccepted,
       adminPolicyEffective: storefrontCertified && marketplaceDeliveryReady && marketplaceCommissionReady && Boolean(inputs.storeOrderPolicyActive),
       schedulerRegisteredAndHealthy: coreLoopHealthy,

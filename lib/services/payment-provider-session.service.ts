@@ -2,6 +2,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
+import { newCommerceAdmissionBlockReason } from "@/lib/runtime/new-commerce-admission.server";
 import type { ProviderSessionDto } from "@/lib/dto/payment.dto";
 import { PaymentError } from "@/lib/payments/errors";
 import { canonicalPaymentHash } from "@/lib/payments/hash";
@@ -14,7 +15,7 @@ import {
   PaymentProviderRegistry,
   createAuthorizedProductionPaymentProviderRegistry,
 } from "@/lib/payments/providers/payment-provider-registry";
-import { isControlledAcceptancePaymentAuthorized } from "@/lib/payments/controlled-acceptance.service";
+import { isControlledAcceptancePaymentAuthorized, toControlledAcceptanceCents } from "@/lib/payments/controlled-acceptance.service";
 import { isPaystackEftChannelApproved } from "@/lib/payments/providers/paystack/paystack-config";
 import type {
   PaymentChannel,
@@ -189,12 +190,14 @@ async function reserveAttempt(
   input: CreateProviderSessionInput,
   callbackUrlFactory: (publicReference: string) => PaymentCallbackUrls,
   adapter: PaymentProviderAdapter,
+  expectedScopeVersion?: number | null,
+  controlledAcceptanceApproved = false,
 ) {
   return withPaymentDatabaseRetry(() => prisma.$transaction(async (tx) => {
     const paymentBeforeLock = await tx.payment.findUnique({
       where: { id: input.paymentId },
       include: {
-        order: { select: { id: true, orderNumber: true, storeId: true, status: true } },
+        order: { select: { id: true, orderNumber: true, storeId: true, status: true, priceEstimate: true, cashOnDelivery: { select: { cashObligation: true } } } },
         user: { select: { email: true, name: true } },
       },
     });
@@ -276,7 +279,7 @@ async function reserveAttempt(
     const payment = await tx.payment.findUnique({
       where: { id: input.paymentId },
       include: {
-        order: { select: { id: true, orderNumber: true, storeId: true, status: true } },
+        order: { select: { id: true, orderNumber: true, storeId: true, status: true, priceEstimate: true, cashOnDelivery: { select: { cashObligation: true } } } },
         user: { select: { email: true, name: true } },
       },
     });
@@ -300,6 +303,22 @@ async function reserveAttempt(
     if (payment.amount.toFixed(2) !== paymentBeforeLock.amount.toFixed(2) || payment.currency !== "ZAR") {
       throw new PaymentError("PAYMENT_CONCURRENCY_CONFLICT", "Payment financial identity changed during reservation.");
     }
+    const admissionBlock = await newCommerceAdmissionBlockReason(
+      payment.order?.cashOnDelivery?.cashObligation?.gt(0) ? "COD"
+        : payment.subjectType !== "COURIER_ORDER" || !payment.orderId ? "MARKETPLACE_CHECKOUT"
+          : paymentChannel === "EFT" ? "PARCEL_EFT_CHECKOUT" : "PARCEL_CARD_CHECKOUT",
+      {
+        db: tx, isQaAcceptance: payment.isQaAcceptance, expectedScopeVersion,
+        admission: controlledAcceptanceApproved && payment.orderId ? {
+          controlledSubject: {
+            userId: payerId, kind: "COURIER_ORDER", subjectId: payment.orderId,
+            amountCents: Math.max(toControlledAcceptanceCents(payment.amount), toControlledAcceptanceCents(payment.order?.priceEstimate)),
+            storeIds: payment.order?.storeId ? [payment.order.storeId] : undefined,
+          },
+        } : undefined,
+      },
+    );
+    if (admissionBlock) throw new PaymentError("PAYMENT_PROVIDER_PRODUCTION_NOT_READY", admissionBlock);
     if (!(["CREATED", "FAILED", "EXPIRED"] as const).includes(payment.status as "CREATED" | "FAILED" | "EXPIRED")) {
       throw new PaymentError("PAYMENT_STATE_TRANSITION_INVALID", "Payment does not permit a new provider attempt.");
     }
@@ -381,6 +400,8 @@ async function reserveMarketplaceAttempt(
   input: Readonly<{ paymentId: string; idempotencyKey: string; payerEmail: string; guestCheckoutEvidence: boolean; channel?: PaymentChannel }>,
   callbackUrlFactory: (publicReference: string) => PaymentCallbackUrls,
   adapter: PaymentProviderAdapter,
+  expectedScopeVersion?: number | null,
+  controlledAcceptanceApproved = false,
 ): Promise<ReservedSession> {
   const db = prisma as any;
   return withPaymentDatabaseRetry(() => db.$transaction(async (tx: any) => {
@@ -400,6 +421,16 @@ async function reserveMarketplaceAttempt(
       if (existing.paymentId !== payment.id || existing.requestHash !== requestHash) throw new PaymentError("PAYMENT_ATTEMPT_IDEMPOTENCY_CONFLICT", "Provider-session key was reused for different marketplace evidence.");
       return { paymentId: payment.id, paymentStatus: payment.status as PaymentState, paymentPublicReference: payment.publicReference, payerUserId, payerEmail: input.payerEmail.trim().toLowerCase(), payerName: null, orderReference: payment.marketplaceCheckout.publicReference, amount: payment.amount.toFixed(2), currency: "ZAR", description, attempt: existing, requestHash, callbackUrls, paymentChannel, replayed: true } as ReservedSession;
     }
+    const admissionBlock = await newCommerceAdmissionBlockReason("MARKETPLACE_CHECKOUT", {
+      db: tx, isQaAcceptance: payment.isQaAcceptance, expectedScopeVersion,
+      admission: controlledAcceptanceApproved && payment.userId ? {
+        controlledSubject: {
+          userId: payment.userId, kind: "MARKETPLACE_CHECKOUT", subjectId: payment.marketplaceCheckoutId,
+          amountCents: toControlledAcceptanceCents(payment.marketplaceCheckout.grandTotal),
+        },
+      } : undefined,
+    });
+    if (admissionBlock) throw new PaymentError("PAYMENT_PROVIDER_PRODUCTION_NOT_READY", admissionBlock);
     if (!( ["CREATED", "FAILED", "EXPIRED"] as string[]).includes(payment.status)) throw new PaymentError("PAYMENT_STATE_TRANSITION_INVALID", "Marketplace payment does not permit a new provider attempt.");
     const unresolved = await tx.paymentAttempt.findFirst({ where: { paymentId: payment.id, status: { in: [...UNRESOLVED_ATTEMPTS] } }, select: { id: true } });
     if (unresolved) throw new PaymentError("PAYMENT_PROVIDER_OUTCOME_UNKNOWN", "Marketplace payment already has an unresolved provider attempt.");
@@ -669,10 +700,10 @@ export async function createProviderCheckoutSession(
 
   let reservation: Awaited<ReturnType<typeof reserveAttempt>>;
   try {
-    reservation = await reserveAttempt(payer.id, parsed.data, callbackUrlFactory, adapter);
+    reservation = await reserveAttempt(payer.id, parsed.data, callbackUrlFactory, adapter, registry.launchScopeVersion, registry.controlledAcceptanceApproved);
   } catch (error) {
     if ((error as { code?: string })?.code !== "P2002") throw error;
-    reservation = await reserveAttempt(payer.id, parsed.data, callbackUrlFactory, adapter);
+    reservation = await reserveAttempt(payer.id, parsed.data, callbackUrlFactory, adapter, registry.launchScopeVersion, registry.controlledAcceptanceApproved);
   }
   if (reservation.replayed) {
     return sessionDto({
@@ -713,7 +744,7 @@ export async function createMarketplaceProviderCheckoutSession(
   if ((input.channel ?? "CARD") === "EFT" && !dependencies.registry && !isPaystackEftChannelApproved()) {
     throw new PaymentError("EFT_UNAVAILABLE", "Paystack EFT channel is not enabled on this merchant account.");
   }
-  const reservation = await reserveMarketplaceAttempt(input, callbackUrlFactory, adapter);
+  const reservation = await reserveMarketplaceAttempt(input, callbackUrlFactory, adapter, registry.launchScopeVersion, registry.controlledAcceptanceApproved);
   if (reservation.replayed) return sessionDto({ paymentId: reservation.paymentId, paymentStatus: reservation.paymentStatus, attempt: reservation.attempt, replayed: true });
   const request = providerRequestInput(reservation);
   await markAttemptRequesting(reservation.attempt.id);

@@ -1,3 +1,4 @@
+import { PARCEL_DIGITAL_EXCLUDED_CAPABILITIES, isParcelDigitalScope, resolveLaunchProfile } from "../services/release-authority/src/launch-profiles.mjs";
 import { createPublicKey, verify } from "node:crypto";
 
 const ROLES = ["operator", "finance", "database", "security"];
@@ -119,6 +120,11 @@ export function verifyReleaseAttestation(envelope, trust, context) {
   fields(p.deployments, REQUIRED_DEPLOYMENTS);
   fields(p.evidence, EVIDENCE);
 
+  const parcel = isParcelDigitalScope(p.scope);
+  if (parcel) {
+    try { resolveLaunchProfile(p); } catch { fail(); }
+  }
+  const allowedExcluded = parcel ? PARCEL_DIGITAL_EXCLUDED_CAPABILITIES : OPTIONAL_PROGRAM_CAPABILITIES;
   const expectedExcluded = Array.isArray(context?.excludedCapabilities)
     ? [...context.excludedCapabilities].sort()
     : EXPECTED_EXCLUDED_CAPABILITIES;
@@ -147,7 +153,7 @@ export function verifyReleaseAttestation(envelope, trust, context) {
     !p.scope.every((x) => typeof x === "string" && ID.test(x)) ||
     !Array.isArray(p.excludedCapabilities) ||
     new Set(p.excludedCapabilities).size !== p.excludedCapabilities.length ||
-    !p.excludedCapabilities.every((item) => OPTIONAL_PROGRAM_CAPABILITIES.includes(item)) ||
+    !p.excludedCapabilities.every((item) => allowedExcluded.includes(item)) ||
     (version === 2 && canonical([...p.excludedCapabilities].sort()) !== canonical(EXPECTED_EXCLUDED_CAPABILITIES)) ||
     canonical([...p.excludedCapabilities].sort()) !== canonical(expectedExcluded) ||
     !isPlainObject(p.policies) ||

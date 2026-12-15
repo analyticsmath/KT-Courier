@@ -1,3 +1,4 @@
+import { resolveLaunchProfile } from "./launch-profiles.mjs";
 import { createSign } from "node:crypto";
 import { inflateRawSync } from "node:zlib";
 import { verifyAuditReceipt } from "./audit-receipt.mjs";
@@ -886,11 +887,21 @@ export async function collectVerifiedReleaseContext(params, options = {}) {
     },
   };
 
+  const requestedScope = {
+    mandatoryChecks: params.scope?.mandatoryChecks ?? REQUIRED_LAUNCH_SCOPE,
+    excludedCapabilities: params.scope?.excludedCapabilities ?? EXPECTED_EXCLUDED_CAPABILITIES,
+  };
+  const launchProfile = resolveLaunchProfile({
+    version: 3,
+    scope: requestedScope.mandatoryChecks,
+    excludedCapabilities: requestedScope.excludedCapabilities,
+    policies: params.policies,
+  });
   const scope = {
-    mandatoryChecks: [...(params.scope?.mandatoryChecks ?? REQUIRED_LAUNCH_SCOPE)],
-    excludedCapabilities: normalizeExcludedCapabilities(
-      params.scope?.excludedCapabilities ?? EXPECTED_EXCLUDED_CAPABILITIES,
-    ),
+    mandatoryChecks: [...requestedScope.mandatoryChecks],
+    excludedCapabilities: normalizeExcludedCapabilities(requestedScope.excludedCapabilities, {
+      launchProfile: launchProfile.launchProfile,
+    }),
   };
 
   return {
@@ -917,6 +928,7 @@ export async function collectVerifiedReleaseContext(params, options = {}) {
     deployments,
     health,
     scope,
+    ...launchProfile,
     policies: params.policies,
     evidence: boundEvidence,
     auditReceipt: {

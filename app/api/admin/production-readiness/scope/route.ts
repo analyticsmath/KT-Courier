@@ -6,6 +6,7 @@ import { json, mutation } from "@/lib/client-platform/api";
 import { ModuleActivationError } from "@/lib/governance/module-activation";
 import {
   OPTIONAL_COMMERCIAL_CAPABILITIES,
+  COMMERCIAL_SCOPE_EXCLUSION_KEYS,
   readGovernedCommercialLaunchScope,
   readOptionalModuleActivation,
   requestCommercialLaunchScope,
@@ -18,8 +19,8 @@ const ActionSchema = z.discriminatedUnion("action", [
   z
     .object({
       action: z.literal("REQUEST_SCOPE"),
-      mode: z.enum(["CORE_LAUNCH_V1", "CUSTOM", "FULL_COMMERCIAL_SCOPE"]),
-      excludedCapabilities: z.array(z.enum(OPTIONAL_COMMERCIAL_CAPABILITIES)).optional(),
+      mode: z.enum(["PARCEL_DIGITAL_V1", "CORE_LAUNCH_V1", "CUSTOM", "FULL_COMMERCIAL_SCOPE"]),
+      excludedCapabilities: z.array(z.enum(COMMERCIAL_SCOPE_EXCLUSION_KEYS)).optional(),
       expectedVersion: z.number().int().min(0),
       reason: z.string().trim().min(10).max(500),
     })

@@ -1,0 +1,81 @@
+import { GOVERNED_COMMERCE_CONTROL_KEY, GOVERNED_COMMERCIAL_LAUNCH_SCOPE_KEY, readGovernedCommerceControlState, readGovernedCommercialLaunchScope } from "@/lib/governance/commercial-scope";
+import type { ActivationDbClient } from "@/lib/governance/module-activation";
+import type { Prisma } from "@prisma/client";
+import { classifyRuntimeEnvironment } from "@/lib/runtime/deployment-classification";
+import { isCommercialOperationIncluded, resolveCommercialLaunchProfile, type CommercialOperation } from "@/lib/runtime/commercial-launch-profile";
+import type { EnvironmentRecord } from "@/lib/runtime/commerce-switch";
+
+import { CONTROLLED_ACCEPTANCE_SETTING_KEY, evaluateControlledAcceptanceAccess } from "@/lib/payments/controlled-acceptance.service";
+
+export type NewCommerceAdmissionContext = Readonly<{
+  launchScopeVersion?: number | null;
+  controlledSubject?: Readonly<{
+    userId: string;
+    kind: "COURIER_ORDER" | "MARKETPLACE_CHECKOUT";
+    subjectId: string;
+    amountCents: number;
+    storeIds?: readonly string[];
+  }>;
+}>;
+
+type AdmissionDb = ActivationDbClient & Partial<Pick<Prisma.TransactionClient, "$executeRaw">>;
+
+/** Checks fresh admission only. Receipts, refunds and funded recovery never use this gate. */
+export async function newCommerceAdmissionBlockReason(
+  operation: CommercialOperation,
+  options: Readonly<{
+    db: AdmissionDb;
+    env?: EnvironmentRecord;
+    isQaAcceptance?: boolean;
+    expectedScopeVersion?: number | null;
+    admission?: NewCommerceAdmissionContext;
+  }>,
+): Promise<string | null> {
+  if (operation === "FUNDED_LIABILITY_RECOVERY" || options.isQaAcceptance === true) return null;
+  const env = options.env ?? process.env;
+  if (!isCommercialOperationIncluded(operation, env)) return "COMMERCIAL_OPERATION_OUTSIDE_RELEASE_SCOPE";
+  const classification = classifyRuntimeEnvironment(env);
+  if (!classification.isValid) return "RUNTIME_CLASSIFICATION_INVALID";
+  if (classification.runtime !== "production") return null;
+  // Controlled reservations take the window lock before the emergency-control
+  // lock. Keep the same order when funding an already reserved bounded subject.
+  const controlled = options.admission?.controlledSubject;
+  let controlledApproved = false;
+  if (controlled) {
+    if (typeof options.db.$executeRaw === "function") {
+      await options.db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${CONTROLLED_ACCEPTANCE_SETTING_KEY}))`;
+      await options.db.$executeRaw`SELECT "key" FROM "SystemSetting" WHERE "key" = ${CONTROLLED_ACCEPTANCE_SETTING_KEY} FOR UPDATE`;
+    }
+    const access = await evaluateControlledAcceptanceAccess({
+      userId: controlled.userId,
+      subject: { kind: controlled.kind, subjectId: controlled.subjectId },
+      amountCents: controlled.amountCents,
+      storeIds: controlled.storeIds,
+    }, { db: options.db as never, env });
+    if (!access.eligible || !access.alreadyConsumedSubject) return access.reason;
+    controlledApproved = true;
+  }
+  if (typeof options.db.$executeRaw === "function") {
+    await options.db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${GOVERNED_COMMERCE_CONTROL_KEY}))`;
+    await options.db.$executeRaw`SELECT "key" FROM "SystemSetting" WHERE "key" = ${GOVERNED_COMMERCE_CONTROL_KEY} FOR UPDATE`;
+  }
+  if ((await readGovernedCommerceControlState({ db: options.db })).paused) return "COMMERCIAL_ACTIVATION_PAUSED";
+  if (resolveCommercialLaunchProfile(env) === "PARCEL_DIGITAL_V1") {
+    if (typeof options.db.$executeRaw === "function") {
+      await options.db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${GOVERNED_COMMERCIAL_LAUNCH_SCOPE_KEY}))`;
+      // A Serializable transaction may already have read payment/order rows.
+      // Locking the existing approval row forces an obsolete snapshot to abort
+      // and retry; an advisory lock alone would not refresh that snapshot.
+      await options.db.$executeRaw`SELECT "key" FROM "SystemSetting" WHERE "key" = ${GOVERNED_COMMERCIAL_LAUNCH_SCOPE_KEY} FOR UPDATE`;
+    }
+    const scope = await readGovernedCommercialLaunchScope({ db: options.db });
+    if (!scope.approved || scope.mode !== "PARCEL_DIGITAL_V1" || scope.readAvailable === false) {
+      return "RELEASE_AUTHORIZATION_SCOPE_APPROVAL_REQUIRED";
+    }
+    const expectedVersion = options.admission?.launchScopeVersion ?? options.expectedScopeVersion;
+    if (!controlledApproved && (!Number.isSafeInteger(expectedVersion) || (expectedVersion ?? 0) < 1 || expectedVersion !== scope.version)) {
+      return "RELEASE_AUTHORIZATION_SCOPE_MISMATCH";
+    }
+  }
+  return null;
+}

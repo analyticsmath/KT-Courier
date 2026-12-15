@@ -1,3 +1,4 @@
+import type { NewCommerceAdmissionContext } from "@/lib/runtime/new-commerce-admission.server";
 import { randomBytes } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
@@ -56,6 +57,7 @@ async function replayAfterUniqueRace(
 export async function prepareOrderPayment(
   payer: Readonly<{ id: string; email?: string }>,
   rawInput: PrepareOrderPaymentInput,
+  admission?: NewCommerceAdmissionContext,
 ): Promise<PaymentSummaryDto> {
   const parsed = PrepareOrderPaymentSchema.safeParse(rawInput);
   if (!parsed.success) throw new PaymentError("PAYMENT_METADATA_INVALID", "Payment preparation request is invalid.");
@@ -132,6 +134,7 @@ export async function prepareOrderPayment(
           walletAmount: parsed.data.walletAmount,
           explicitStoreId,
           preparationIntent,
+          admission,
           onAdminAlert: (alert) => {
             postCommitAlerts.push(alert);
           },

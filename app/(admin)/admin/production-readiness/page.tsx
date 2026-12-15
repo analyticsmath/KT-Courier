@@ -6,6 +6,8 @@ import { ProtectedPageHeader } from "@/components/protected-v2/surfaces/Protecte
 import { OperationalPanel } from "@/components/protected-v2/surfaces/OperationalPanel";
 import { ProductionAcceptanceEvidence } from "@/components/admin/ProductionAcceptanceEvidence";
 import { ProductionReadinessBoard } from "@/components/admin/ProductionReadinessBoard";
+import { CommercialLaunchScopeControls } from "@/components/admin/CommercialLaunchScopeControls";
+import { commercialLaunchScopeLabel } from "@/lib/runtime/commercial-launch-profile";
 import { listAcceptanceEvidence } from "@/lib/production-readiness/evidence";
 import { listQaFunctionalAcceptanceEvidence } from "@/lib/production-readiness/qa-functional-evidence";
 import { hasPermission } from "@/lib/auth/permissions";
@@ -22,7 +24,7 @@ export default async function ProductionReadinessPage() {
   const { parcelEngineering } = matrix;
   return <ProtectedPageFrame>
     <ProtectedPageHeader title="Production readiness" description="Live operational checks, required approvals and exact-release acceptance evidence." />
-    <OperationalPanel title={`Release status: ${matrix.status}`} description={`Evidence inspected ${new Date(matrix.generatedAt).toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg", dateStyle: "medium", timeStyle: "short" })} SAST. Infrastructure health: /api/ready.`}>
+    <OperationalPanel title={`Release status: ${matrix.status} (${commercialLaunchScopeLabel(matrix.commercialLaunchScope.mode)})`} description={`Evidence inspected ${new Date(matrix.generatedAt).toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg", dateStyle: "medium", timeStyle: "short" })} SAST. Infrastructure health: /api/ready.`}>
       <section aria-labelledby="parcel-engineering-heading" className="mb-8 space-y-4 rounded-xl border border-[var(--kt-border)] bg-white p-5">
         <div>
           <h2 id="parcel-engineering-heading" className="font-semibold text-[var(--kt-brand-navy)]">Parcel delivery — automated engineering verification</h2>
@@ -42,6 +44,7 @@ export default async function ProductionReadinessPage() {
           <span>Full exact-SHA certification: {parcelEngineering.certifiedSha ? "passed" : "not yet verified"}. Commercial release gates remain separate below.</span>
         </div>
       </section>
+      <CommercialLaunchScopeControls scope={matrix.commercialLaunchScope} canManage={canManage} actorUserId={user.id} />
       <ProductionReadinessBoard
         capabilities={matrix.capabilities}
         capabilityMatrix={matrix.capabilityMatrix}

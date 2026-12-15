@@ -1,3 +1,4 @@
+import { resolveLaunchProfile } from "../services/release-authority/src/launch-profiles.mjs";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -20,17 +21,6 @@ import {
 } from "./release-authority-client.mjs";
 
 const REPO = "analyticsmath/KT-Courier";
-const EXPECTED_EXCLUDED_CAPABILITIES = ["ADVERTISING", "PROMOTERS", "SUBSCRIPTIONS"];
-const REQUIRED_LAUNCH_SCOPE = [
-  "audit",
-  "checkout",
-  "cod",
-  "commissions",
-  "notifications",
-  "retention",
-  "store_operational_policy",
-];
-const REQUIRED_POLICIES = ["cod", "commission", "retention"];
 const REQUIRED_EVIDENCE_KEYS = [
   "provider",
   "packing",
@@ -191,25 +181,20 @@ function verifyIndependentContext(context, { sourceSha, treeSha, evidenceReferen
     return { ok: false, reason: "HEALTH_CHECK_FAILED", detail: "Production PostgreSQL/Redis runtime health check is not healthy." };
   }
 
-  const excluded = Array.isArray(context.scope?.excludedCapabilities) ? [...context.scope.excludedCapabilities].sort() : [];
-  const mandatory = Array.isArray(context.scope?.mandatoryChecks) ? context.scope.mandatoryChecks : [];
-  const mandatorySet = new Set(mandatory);
-  if (
-    mandatory.length === 0 ||
-    !REQUIRED_LAUNCH_SCOPE.every((reqKey) => mandatorySet.has(reqKey)) ||
-    new Set(excluded).size !== excluded.length ||
-    !excluded.every((item) => EXPECTED_EXCLUDED_CAPABILITIES.includes(item))
-  ) {
-    return { ok: false, reason: "SCOPE_OR_POLICY_MISMATCH", detail: "Scope must preserve canonical launch checks and only governed optional exclusions." };
+  let launchProfile;
+  try {
+    launchProfile = resolveLaunchProfile({
+      version: 3,
+      scope: context.scope?.mandatoryChecks,
+      excludedCapabilities: context.scope?.excludedCapabilities,
+      policies: context.policies,
+    });
+  } catch {
+    return { ok: false, reason: "SCOPE_OR_POLICY_MISMATCH", detail: "Verified scope must preserve its canonical launch checks, policy references and exclusions." };
   }
-
-  if (
-    !context.policies ||
-    typeof context.policies !== "object" ||
-    Array.isArray(context.policies) ||
-    !REQUIRED_POLICIES.every((k) => typeof context.policies[k] === "string" && SAFE_ID.test(context.policies[k]))
-  ) {
-    return { ok: false, reason: "SCOPE_OR_POLICY_MISMATCH", detail: "Verified policy digests missing canonical cod/commission/retention entries." };
+  if ((context.launchProfile !== undefined && context.launchProfile !== launchProfile.launchProfile) ||
+      (context.launchScopeVersion !== undefined && context.launchScopeVersion !== launchProfile.launchScopeVersion)) {
+    return { ok: false, reason: "SCOPE_OR_POLICY_MISMATCH", detail: "Derived launch profile does not match the verified context." };
   }
 
   for (const key of REQUIRED_EVIDENCE_KEYS) {
@@ -306,7 +291,7 @@ function verifyIndependentContext(context, { sourceSha, treeSha, evidenceReferen
     };
   }
 
-  return { ok: true };
+  return { ok: true, launchProfile };
 }
 
 export async function authorizeProductionRelease({
@@ -594,6 +579,7 @@ export async function authorizeProductionRelease({
       policyDigest: sha256Hex(canonicalBytes(verifiedContext.policies)),
       runtimeConfigDigest: signedDigest,
       authorizationExpiresAt: envelope.payload.authorizationNotAfter,
+      expectedLaunchProfile: contextCheck.launchProfile.launchProfile,
     });
 
     const redactedSigners = envelope.approvals.map((approval) => ({
@@ -607,6 +593,7 @@ export async function authorizeProductionRelease({
       releaseAuthorized: true,
       status: "RELEASE_AUTHORIZED",
       reason: "AUTHORIZED",
+      ...contextCheck.launchProfile,
       repository: REPO,
       environment: "production",
       audience: "kt-couriers-release",

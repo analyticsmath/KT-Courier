@@ -409,14 +409,6 @@
     },
     {
       "files": [
-        "tests/e2e/payfast-checkout.spec.ts"
-      ],
-      "classification": "LEGACY_COMPATIBILITY",
-      "disposition": "NOT_APPLICABLE_APPROVED_SCOPE",
-      "authority": "User release instruction dated 2026-11-30, section 1: PayFast is retired; no positive-path CI dependency."
-    },
-    {
-      "files": [
         "tests/phase26/e2e/admin-applications.e2e.spec.ts",
         "tests/phase26/e2e/admin-checks.e2e.spec.ts",
         "tests/phase26/e2e/admin-handoffs.e2e.spec.ts",

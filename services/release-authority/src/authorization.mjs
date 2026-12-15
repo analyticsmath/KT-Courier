@@ -1,3 +1,4 @@
+import { resolveLaunchProfile } from "./launch-profiles.mjs";
 import {
   AUDIENCE,
   DIGEST_PATTERN,
@@ -126,6 +127,13 @@ export async function claimAuthorizedRelease({
     nowMs,
     requireV3: true,
   });
+  const launchProfile = resolveLaunchProfile(payload);
+  const expectedLaunchProfile = input?.expectedLaunchProfile ?? "CORE_PLATFORM";
+  if (expectedLaunchProfile !== launchProfile.launchProfile) {
+    throw Object.assign(new Error("Claim launch profile disagrees with the signed scope."), {
+      status: 409, code: "RELEASE_AUTHORIZATION_CONFIG_MISMATCH",
+    });
+  }
 
   if (!context || typeof context !== "object") {
     throw Object.assign(new Error("Verified release context missing on authority server."), {
@@ -424,6 +432,13 @@ export async function verifyClaimedReleaseAuthorization({
     nowMs: claimedMs,
     requireV3: true,
   });
+  const launchProfile = resolveLaunchProfile(payload);
+  const expectedLaunchProfile = input?.expectedLaunchProfile ?? "CORE_PLATFORM";
+  if (expectedLaunchProfile !== launchProfile.launchProfile) {
+    throw Object.assign(new Error("Runtime launch profile does not match the signed operating scope."), {
+      status: 409, code: "RELEASE_AUTHORIZATION_CONFIG_MISMATCH",
+    });
+  }
 
   const nowDate = now();
   const nowMs = nowDate.getTime();
@@ -502,6 +517,7 @@ export async function verifyClaimedReleaseAuthorization({
     receiptId: claim.receiptId,
     deployments: actualDeployments,
     scopeDigest: claim.scopeDigest,
+    ...launchProfile,
     policyDigest: claim.policyDigest,
     runtimeConfigDigest: claim.runtimeConfigDigest,
     authorizedAt: claim.claimedAt,

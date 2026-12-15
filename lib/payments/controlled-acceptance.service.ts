@@ -5,6 +5,7 @@ import { GOVERNED_COMMERCE_CONTROL_KEY, readGovernedCommerceControlState } from 
 import { resolveExpectedServerReleaseSha } from "@/lib/runtime/commercial-release-authority";
 import type { EnvironmentRecord } from "@/lib/runtime/commerce-switch";
 import { classifyRuntimeEnvironment } from "@/lib/runtime/deployment-classification";
+import { isCommercialOperationIncluded } from "@/lib/runtime/commercial-launch-profile";
 
 export const CONTROLLED_ACCEPTANCE_SETTING_KEY = "kt_controlled_production_acceptance_window" as const;
 export const CONTROLLED_ACCEPTANCE_MAX_AMOUNT_CENTS = 25_000 as const; // R250.00 hard ceiling
@@ -667,6 +668,7 @@ export async function evaluateControlledAcceptanceAccess(
     storeIds?: readonly string[];
     amountCents?: number;
     subject?: Readonly<{ kind: ControlledAcceptanceSubjectKind; subjectId: string }>;
+    kind?: ControlledAcceptanceSubjectKind;
   }>,
   options: Readonly<{ db?: DbLike; now?: Date; env?: EnvironmentRecord }> = {},
 ): Promise<
@@ -700,6 +702,10 @@ export async function evaluateControlledAcceptanceAccess(
   const classification = classifyRuntimeEnvironment(env);
   if (!classification.isValid) {
     return deny("CONTROLLED_ACCEPTANCE_RUNTIME_INVALID");
+  }
+  if ((input.kind === "MARKETPLACE_CHECKOUT" || input.subject?.kind === "MARKETPLACE_CHECKOUT") &&
+      !isCommercialOperationIncluded("MARKETPLACE_CHECKOUT", env)) {
+    return deny("CONTROLLED_ACCEPTANCE_OUTSIDE_RELEASE_SCOPE");
   }
   // A bounded acceptance grant may operate while public checkout is disabled,
   // but it never overrides an explicit emergency pause or an unreadable control.
@@ -810,6 +816,9 @@ export async function consumeControlledAcceptanceSlot(
   const env = options.env ?? process.env;
   const requestedStores = normalizeIds(input.storeIds);
   const currency = (input.currency ?? "ZAR").trim().toUpperCase();
+  if (input.kind === "MARKETPLACE_CHECKOUT" && !isCommercialOperationIncluded("MARKETPLACE_CHECKOUT", env)) {
+    throw new ControlledAcceptanceError("CONTROLLED_ACCEPTANCE_OUTSIDE_RELEASE_SCOPE", "Marketplace checkout is outside the active launch profile.", 503);
+  }
 
   return runLockedWindowMutation(db, async (tx, current) => {
     // Serialize fresh admission against the operator pause writer. A pause

@@ -8,6 +8,7 @@ import { verifyPaystackSignature, verifyPaystackWebhookSecretSignature } from "@
 import { PaystackClient, zarToSubunitCents } from "@/lib/payments/providers/paystack/paystack-client";
 import { isPaystackReceiptEnvironmentBound, paystackCredentialEnvironment } from "@/lib/payments/providers/paystack/paystack-environment-policy";
 import { classifyRuntimeEnvironment } from "@/lib/runtime/deployment-classification";
+import { projectPaystackWebhookSnapshot } from "@/lib/payments/providers/paystack/paystack-webhook-snapshot";
 import { resolvePaystackStoredEventSecretKey, resolvePaystackWebhookSecretKey } from "@/lib/payments/providers/paystack/paystack-config";
 import { buildPaystackReceiptPosting } from "@/lib/payments/providers/paystack/paystack-ledger-posting-policy";
 import { postLedgerJournalWithinTransaction } from "@/lib/services/ledger-posting.service";
@@ -373,9 +374,9 @@ export async function ingestPaystackWebhook(
   }
 
   const isCharge = payload.event === "charge.success";
-  const sanitizedSnapshot = sanitizeEvidenceSnapshot(payload as unknown as Record<string, unknown>);
+  const sanitizedSnapshot = projectPaystackWebhookSnapshot(payload);
 
-  // Fast HTTP ingestion upsert: stores raw event with sourceAddressVerified: false, signatureVerified: true
+  // Fast ingestion persists only the bounded projection after authenticating the raw request.
   let eventRecord: PaymentWebhookEvent;
   try {
     eventRecord = await prisma.paymentWebhookEvent.upsert({
@@ -399,7 +400,7 @@ export async function ingestPaystackWebhook(
       merchantVerified: false,
       amountVerified: false,
       providerDataVerified: false,
-      safePayloadSnapshot: (sanitizedSnapshot ?? payload) as unknown as Prisma.InputJsonValue,
+      safePayloadSnapshot: sanitizedSnapshot as unknown as Prisma.InputJsonValue,
       unknownFieldCount: 0,
     },
     });
@@ -505,7 +506,7 @@ export async function applyPaystackWebhookEvent(
         merchantVerified: false,
         amountVerified: false,
         providerDataVerified: false,
-        safePayloadSnapshot: payload as unknown as Prisma.InputJsonValue,
+        safePayloadSnapshot: projectPaystackWebhookSnapshot(payload) as unknown as Prisma.InputJsonValue,
         unknownFieldCount: 0,
         reconciliationReason: "PROVIDER_REFERENCE_CONFLICT",
       },
@@ -579,7 +580,7 @@ export async function applyPaystackWebhookEvent(
         merchantVerified: false,
         amountVerified: false,
         providerDataVerified: false,
-        safePayloadSnapshot: payload as unknown as Prisma.InputJsonValue,
+        safePayloadSnapshot: projectPaystackWebhookSnapshot(payload) as unknown as Prisma.InputJsonValue,
         reconciliationReason: "MERCHANT_MISMATCH",
         rejectionCode: "PAYSTACK_ENVIRONMENT_MISMATCH",
       },
@@ -640,7 +641,7 @@ export async function applyPaystackWebhookEvent(
           merchantVerified: isMerchantMatching,
           amountVerified: isAmountMatching,
           providerDataVerified: isVerifiedSuccess && isMerchantMatching,
-          safePayloadSnapshot: payload as unknown as Prisma.InputJsonValue,
+          safePayloadSnapshot: projectPaystackWebhookSnapshot(payload) as unknown as Prisma.InputJsonValue,
           unknownFieldCount: 0,
           reconciliationReason: reason,
         },
@@ -700,7 +701,7 @@ export async function applyPaystackWebhookEvent(
           merchantVerified: true,
           amountVerified: true,
           providerDataVerified: true,
-          safePayloadSnapshot: payload as unknown as Prisma.InputJsonValue,
+          safePayloadSnapshot: projectPaystackWebhookSnapshot(payload) as unknown as Prisma.InputJsonValue,
           unknownFieldCount: 0,
           reconciliationReason: "OUT_OF_ORDER_EVENT",
           verifiedAt: now,
@@ -748,7 +749,7 @@ export async function applyPaystackWebhookEvent(
           merchantVerified: true,
           amountVerified: true,
           providerDataVerified: true,
-          safePayloadSnapshot: payload as unknown as Prisma.InputJsonValue,
+          safePayloadSnapshot: projectPaystackWebhookSnapshot(payload) as unknown as Prisma.InputJsonValue,
           unknownFieldCount: 0,
         },
       });
