@@ -447,7 +447,7 @@ test.describe("Phase A P0 browser closure workflows (F01..F04)", () => {
     });
   }
 
-  test("F02: quote booking UI disables Paystack card selection cleanly when gateway is configured but inactive", async ({ page }) => {
+  test("F02: quote booking gates contact collection when Paystack is inactive and recovers only after rechecking availability", async ({ page }) => {
     test.setTimeout(60_000);
     const suffix = randomUUID().slice(0, 8);
     const passwordHash = await bcrypt.hash("ChangeMe123!", 10);
@@ -508,17 +508,27 @@ test.describe("Phase A P0 browser closure workflows (F01..F04)", () => {
     });
     createdQuoteIds.push(quote.id);
 
-    await page.route(`**/api/public/delivery-quotes/${quote.id}/payment-methods`, async (route) => {
+    let cardEligible = false;
+    let availabilityReads = 0;
+    let bookingRequests = 0;
+    const methodsPath = `/api/public/delivery-quotes/${quote.id}/payment-methods`;
+    page.on("request", (request) => {
+      if (request.method() === "POST" && request.url().endsWith(`/api/public/delivery-quotes/${quote.id}/book`)) {
+        bookingRequests += 1;
+      }
+    });
+    await page.route(`**${methodsPath}`, async (route) => {
+      availabilityReads += 1;
       await route.fulfill({
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({
           quoteId: quote.id,
-          methods: [],
+          methods: cardEligible ? [{ mode: "DIGITAL_ONLY", digitalRequired: "129.00", cashRequired: "0.00" }] : [],
           cod: { eligible: false, amountDueAtDelivery: "129.00", message: "Cash on delivery is not currently enabled." },
           card: {
-            eligible: false,
-            message: "Paystack card checkout is configured but inactive until activation is enabled.",
+            eligible: cardEligible,
+            message: cardEligible ? undefined : "Paystack card checkout is configured but inactive until activation is enabled.",
           },
         }),
       });
@@ -528,10 +538,42 @@ test.describe("Phase A P0 browser closure workflows (F01..F04)", () => {
     await login(page, customer.email);
     await page.goto(`/quote/book?reference=${quote.id}`);
     await expect(page.getByRole("heading", { name: "Complete your delivery" })).toBeVisible();
-    await expect(page.getByText(/Paystack card checkout is configured but inactive/)).toBeVisible();
-    await expect(page.getByRole("radio", { name: /^Card \/ online payment/i })).toBeDisabled();
-    await expect(page.getByRole("button", { name: "Book and continue to card payment", exact: true })).toBeDisabled();
+    const unavailable = page.getByText("Online payment is temporarily unavailable. Both card payment and a cash deposit require online checkout. No payment has been started.", { exact: true });
+    await expect(unavailable).toBeVisible();
+    await expect(page.getByRole("heading", { name: "R129.00 · Standard", exact: true })).toBeVisible();
+    await expect(page.getByLabel("Sender name", { exact: true })).toHaveCount(0);
+    await expect(page.getByLabel("Recipient name", { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("radio", { name: /^Card \/ online payment/i })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Book and continue to card payment", exact: true })).toHaveCount(0);
+    expect(bookingRequests).toBe(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+
+    // A retry must make a fresh availability request and retain the early gate
+    // while the provider is still unavailable; it must never consume the quote.
+    const firstReads = availabilityReads;
+    const retryResponse = page.waitForResponse((response) => response.url().endsWith(methodsPath));
+    await page.getByRole("button", { name: "Check again", exact: true }).click();
+    await retryResponse;
+    await expect(unavailable).toBeVisible();
+    expect(availabilityReads).toBeGreaterThan(firstReads);
+    await expect(page.getByLabel("Sender name", { exact: true })).toHaveCount(0);
+    expect(bookingRequests).toBe(0);
+
+    // Only a new eligible server response may expose the booking form.
+    cardEligible = true;
+    const recoveryResponse = page.waitForResponse((response) => response.url().endsWith(methodsPath));
+    await page.getByRole("button", { name: "Check again", exact: true }).click();
+    await recoveryResponse;
+    await expect(unavailable).toHaveCount(0);
+    await expect(page.getByLabel("Sender name", { exact: true })).toBeVisible();
+    await expect(page.getByLabel("Recipient name", { exact: true })).toBeVisible();
+    await expect(page.getByRole("radio", { name: /^Card \/ online payment/i })).toBeEnabled();
+    await expect(page.getByRole("radio", { name: /^50% online deposit/i })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Book and continue to card payment", exact: true })).toBeEnabled();
+    expect(bookingRequests).toBe(0);
+    expect(await prisma.order.count({ where: { pricingQuoteId: quote.id } })).toBe(0);
+    expect(await prisma.payment.count({ where: { userId: customer.id } })).toBe(0);
+    expect(await prisma.pricingQuote.findUniqueOrThrow({ where: { id: quote.id } })).toMatchObject({ status: "ACTIVE", usedAt: null });
   });
 
   test("F03: Admin readiness and dossier reject fabricated receipt, execute SAVEPOINT engine proof, block self-approval, and accept independent approval", async ({ page }) => {
