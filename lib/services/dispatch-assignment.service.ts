@@ -1,3 +1,4 @@
+import { recordAdminAlertIntentInTx } from "@/lib/notifications/admin-alert-dispatch.service";
 import { AdminActionType, DriverAvailability, DriverStatus, OrderAssignmentEventType, OrderAssignmentStatus, OrderOperationalEventType, OrderStatus, type Prisma, UserRole, UserStatus } from "@/types/db";
 import { randomUUID } from "node:crypto";
 import { Prisma as PrismaClient } from "@prisma/client";
@@ -459,6 +460,14 @@ export async function acceptDispatchAssignment(driverProfileId: string, assignme
     const changed = await tx.orderAssignment.updateMany({ where: { id: assignmentId, status: OrderAssignmentStatus.ASSIGNED, version: input.expectedVersion }, data: { status: OrderAssignmentStatus.ACCEPTED, acceptedAt: new Date(), respondedAt: new Date(), version: { increment: 1 } } });
     if (!changed.count) throw dispatchError.stale();
     await tx.order.update({ where: { id: assignment.orderId }, data: { currentDriverProfileId: driverProfileId } });
+    await recordAdminAlertIntentInTx(tx, {
+      eventType: "PARCEL_DRIVER_ASSIGNED",
+      aggregateReference: `driver-accepted:${assignmentId}`,
+      title: "Driver accepted parcel assignment",
+      summary: "The assigned driver has accepted the delivery.",
+      relatedOrderId: assignment.orderId,
+      adminPath: `/admin/orders/${assignment.orderId}`,
+    });
     if (assignment.order.status === OrderStatus.CONFIRMED) await transitionOrderStatusInTx(tx, { orderId: assignment.orderId, fromStatus: OrderStatus.CONFIRMED, toStatus: OrderStatus.PICKUP_SCHEDULED, actorUserId: assignment.driverProfile.userId, actorRole: UserRole.DRIVER, source: "dispatch_accept", context: { actorIsAssignedDriver: true, hasAcceptedAssignment: true } });
     await writeEvents(tx, { assignmentId, orderId: assignment.orderId, driverProfileId, actorUserId: assignment.driverProfile.userId, actorRole: "DRIVER", eventType: OrderAssignmentEventType.ASSIGNMENT_ACCEPTED, operationalType: OrderOperationalEventType.ASSIGNMENT_ACCEPTED, previousStatus: OrderAssignmentStatus.ASSIGNED, nextStatus: OrderAssignmentStatus.ACCEPTED });
     await projectMarketplaceCourierExecutionInTx(tx, {

@@ -504,12 +504,28 @@ export function PublicDeliveryQuoteForm({
             Quote valid until {new Date(quote.expiresAt).toLocaleString()}.
             Choose online payment or a cash-on-delivery option only when your store, service and area are independently approved.
           </p>
-          {bookingOnly && signedIn ? (
+          {signedIn && !bookedNextStep && (methods?.quoteId !== quote.id || !methods.card.eligible) ? (
+            <div role={methodError ? "alert" : "status"} className="space-y-3 rounded-xl bg-[var(--kt-surface-muted)] p-4 text-sm">
+              <p>{methodError ? "We could not check payment availability. Please try again."
+                : methods?.quoteId !== quote.id ? "Checking payment availability…"
+                : methods.cod.reasonCode === "COMMERCE_DISABLED"
+                  ? "Online booking is paused. Your quote is still visible until it expires. No delivery or payment has been started."
+                  : "Online payment is temporarily unavailable. Both card payment and a cash deposit require online checkout. No payment has been started."}</p>
+              {(methodError || methods?.quoteId === quote.id) && (
+                <Button type="button" variant="secondary" onClick={() => {
+                  setMethods(null);
+                  setMethodError("");
+                  setSelectedPaymentMethod("DIGITAL_ONLY");
+                  setMethodRevision((n) => n + 1);
+                }}>Check again</Button>
+              )}
+            </div>
+          ) : bookingOnly && signedIn ? (
             <form
               className="grid gap-4 sm:grid-cols-2"
               onSubmit={async (e) => {
                 e.preventDefault();
-                if (bookingInFlight.current || bookedNextStep) return;
+                if (bookingInFlight.current || bookedNextStep || methods?.quoteId !== quote.id || !methods.card.eligible) return;
                 const f = new FormData(e.currentTarget);
                 // Server revalidates the COD policy at booking; guard against stale client options too.
                 if (selectedPaymentMethod !== "DIGITAL_ONLY" &&

@@ -146,7 +146,7 @@ describe("owner-approved 50/50 personal parcel COD production readiness", () => 
     bankName: "Verified test bank", accountName: "KT Couriers Pty", accountNumber: "123456789",
     branchCode: "123456", referenceHint: "Use delivery reference", expectedVersion: 1, handoverEnabled: false,
   };
-  const approval = { approvedByUserId: "finance-reviewer", approvedAt: "2026-10-26T12:00:00.000Z", remittanceApproved: true, remittanceUpdatedAt: date.toISOString(), settlementTiming: "Daily" };
+  const approval = { approvedByUserId: "finance-reviewer", approvedAt: "2026-10-26T12:00:00.000Z", remittanceApproved: true, remittanceUpdatedAt: date.toISOString(), settlementTiming: "Before midnight SAST on the day of collection" };
   const valid = { id: "personal-cod", mode: "DEPOSIT_PLUS_COD", storeId: null, deliveryServiceId: "CLIENT_STANDARD",
     orderType: "PARCEL_DOCUMENT", provinceScope: ["Gauteng"], regionId: null,
     maximumCodAmount: { toString: () => "1000.00" }, depositPercent: { toString: () => "0.5" }, depositAmount: null,

@@ -1,3 +1,4 @@
+import { recordAdminAlertIntentInTx } from "@/lib/notifications/admin-alert-dispatch.service";
 import { prisma } from "@/lib/db/prisma";
 import {
   OrderAssignmentStatus,
@@ -261,6 +262,14 @@ export async function startPickup(
         actorRole: "DRIVER",
         eventType: OrderAssignmentEventType.PICKUP_STARTED,
         note: input.driverNote ?? null,
+      });
+      await recordAdminAlertIntentInTx(tx, {
+        eventType: "PARCEL_PICKUP_STARTED",
+        aggregateReference: `pickup-started:${assignmentId}`,
+        title: "Driver started pickup",
+        summary: "The driver is on the way to collect the parcel.",
+        relatedOrderId: order.id,
+        adminPath: `/admin/orders/${order.id}`,
       });
 
       await completeOperationReceiptInTx(tx, input.operationId, {

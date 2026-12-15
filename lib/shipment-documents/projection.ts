@@ -139,6 +139,10 @@ export function formatOrderStatusLabel(status: string): string {
       return "Awaiting Confirmation";
     case "CONFIRMED":
       return "Confirmed · Ready for Dispatch";
+    case "PICKUP_SCHEDULED":
+      return "Pickup Scheduled";
+    case "IN_PROGRESS":
+      return "In Progress";
     case "DISPATCHED":
     case "DRIVER_ASSIGNED":
       return "Driver Assigned";
@@ -152,6 +156,7 @@ export function formatOrderStatusLabel(status: string): string {
       return "Delivered";
     case "COMPLETED":
       return "Completed";
+    case "FAILED":
     case "DELIVERY_FAILED":
       return "Delivery Exception";
     case "CANCELLED":

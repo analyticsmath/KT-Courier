@@ -7,6 +7,8 @@ import { OrderAssignmentStatus, OrderStatus, UserRole, UserStatus } from "@/type
 import { ADMIN_ALERT_EVENT_TYPES } from "@/lib/settings/admin-alert-recipient-policy";
 import {
   dispatchAdminAlertsForEvent,
+  recordAdminAlertIntentInTx,
+  hasPendingAdminAlertWork,
   retryPendingAdminAlertDeliveries,
 } from "@/lib/notifications/admin-alert-dispatch.service";
 import type { NotificationProvider } from "@/lib/notifications/providers";
@@ -690,6 +692,31 @@ describe("KT Couriers Targeted Audit Remediation Closure (PostgreSQL + Providers
     }
     return { prep, paymentRow: await prisma.payment.findUniqueOrThrow({ where: { id: paymentRow.id } }), attemptId: sess.attempt.id };
   }
+
+  it("recovers a committed alert behind more than 200 completed events", async () => {
+    const prefix = `backlog-${randomUUID()}`;
+    await setRecipients([{ email: "ops@example.test", label: "Operations", active: true, roleScope: "ADMIN", events: ["PARCEL_ORDER_PAID"] }]);
+    const old = await recordAdminAlertIntentInTx(prisma, {
+      eventType: "PARCEL_PICKUP_SCHEDULED", aggregateReference: prefix,
+      title: "Pickup scheduled", summary: "Pickup scheduled for a test parcel.",
+    });
+    expect(old).not.toBeNull();
+    await prisma.notificationEventIntent.update({
+      where: { id: old!.id }, data: { createdAt: new Date("2020-01-01T00:00:00Z") },
+    });
+    await prisma.notificationEventIntent.createMany({
+      data: Array.from({ length: 205 }, (_, index) => ({
+        sourceAuthority: "ADMIN_ALERT", eventType: "PARCEL_PICKUP_SCHEDULED",
+        aggregateReference: prefix, operationId: `admin-alert:${prefix}:${index}`,
+        safePayload: { kind: "DOMAIN_EVENT", dispatchedAt: new Date().toISOString() },
+      })),
+    });
+    expect(await hasPendingAdminAlertWork()).toBe(true);
+    await retryPendingAdminAlertDeliveries({ providerOverride: null, limit: 1 });
+    const updated = await prisma.notificationEventIntent.findUniqueOrThrow({ where: { id: old!.id } });
+    expect((updated.safePayload as Record<string, unknown>).dispatchedAt).toEqual(expect.any(String));
+    await prisma.notificationEventIntent.deleteMany({ where: { aggregateReference: prefix } });
+  });
 
   it("DEFECT-1 (Sec 2 & 3C): enforces retry authority, DB user revocation, settings BOLA, and Svix HMAC Resend webhook receipt lifecycle", async () => {
     const t = randomUUID().slice(0, 8);
@@ -1474,7 +1501,7 @@ describe("KT Couriers Targeted Audit Remediation Closure (PostgreSQL + Providers
       policyId: draft.id,
       expectedVersion: draft.version,
       remittanceVerified: true,
-      settlementTiming: "Daily bank remittance by end of operating day",
+      settlementTiming: "Before midnight SAST on the day of collection",
       reason: "Approve 50/50 split notification test policy",
     });
     createdPolicyIds.push(draft.id, approved.id);

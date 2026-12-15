@@ -34,14 +34,13 @@ type DocumentDb = Prisma.TransactionClient | typeof prisma;
 
 const WAYBILL_ALLOWED_STATUSES = new Set([
   "CONFIRMED",
-  "DISPATCHED",
-  "DRIVER_ASSIGNED",
+  "PICKUP_SCHEDULED",
+  "IN_PROGRESS",
   "PICKED_UP",
   "IN_TRANSIT",
   "DELIVERY_ATTEMPTED",
   "DELIVERED",
   "COMPLETED",
-  "DELIVERY_FAILED",
 ]);
 
 const POD_ALLOWED_STATUSES = new Set(["DELIVERED", "COMPLETED"]);

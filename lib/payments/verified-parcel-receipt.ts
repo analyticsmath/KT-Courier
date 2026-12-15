@@ -1,0 +1,58 @@
+import type { Prisma } from "@prisma/client";
+import { isCanonicalExternalPaymentReceipt } from "./canonical-external-receipt";
+
+const evidence = {
+  successfulAttempt: true,
+  statusHistory: {
+    where: { reasonCode: "PAYSTACK_VERIFY_API_CONFIRMED", actorType: "PROVIDER", toStatus: "SUCCEEDED" },
+    take: 2,
+  },
+  successLedgerJournal: {
+    include: { entries: { include: { account: { select: { code: true, purpose: true, category: true } } } } },
+  },
+} satisfies Prisma.PaymentInclude;
+
+type Receipt = Prisma.PaymentGetPayload<{ include: typeof evidence }>;
+
+function fields(value: Prisma.JsonValue) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+}
+
+/** The caller holds the payment lock. Never substitute a recovery marker for
+ * an invalid webhook or treat a sandbox receipt as customer funds. */
+export async function hasRecoveredParcelReceipt(tx: Prisma.TransactionClient, paymentId: string) {
+  const payment = await tx.payment.findUnique({ where: { id: paymentId }, include: evidence });
+  return payment !== null && matchesRecoveredParcelReceipt(payment);
+}
+
+export function matchesRecoveredParcelReceipt(p: Receipt): boolean {
+  const a = p.successfulAttempt;
+  const j = p.successLedgerJournal;
+  const h = p.statusHistory[0];
+  if (p.subjectType !== "COURIER_ORDER" || !p.orderId || p.isQaAcceptance || p.qaAcceptanceRunId ||
+      p.provider !== "PAYSTACK" || p.status !== "SUCCEEDED" || p.currency !== "ZAR" ||
+      !p.providerConfirmedAt || !p.succeededAt || p.reconciliationStatus !== "RESOLVED" ||
+      p.successWebhookEventId || fields(p.metadata)?.verifiedVia !== "PAYSTACK_VERIFY_API" ||
+      !a || a.id !== p.successfulAttemptId || a.paymentId !== p.id || a.provider !== p.provider ||
+      a.providerEnvironment !== "PRODUCTION" || a.status !== "SUCCEEDED" || a.providerStatusCode !== "success" ||
+      !a.providerConfirmedAt || !a.completedAt || !a.merchantReference || !a.providerReference ||
+      !a.amount.equals(p.amount) || a.currency !== p.currency ||
+      !j || j.id !== p.successLedgerJournalId || j.type !== "EXTERNAL_PAYMENT_RECEIPT" ||
+      j.correlationId !== p.publicReference || j.currency !== p.currency ||
+      j.sourceReference !== `paystack:payment:${p.publicReference}:complete`.toUpperCase() ||
+      !j.totalCredits.equals(p.amount) || !j.totalDebits.equals(p.amount) ||
+      p.statusHistory.length !== 1 || !h || h.paymentId !== p.id || h.attemptId !== a.id ||
+      h.reasonCode !== "PAYSTACK_VERIFY_API_CONFIRMED" || h.actorType !== "PROVIDER" || h.toStatus !== "SUCCEEDED") return false;
+
+  const receipt = fields(j.metadata);
+  const history = fields(h.metadata);
+  const providerId = history?.providerPaymentId;
+  return typeof providerId === "string" && /^[1-9]\d*$/.test(providerId) &&
+    (a.providerReference === providerId || a.providerReference === a.merchantReference) &&
+    history?.ledgerJournalReference === j.reference &&
+    receipt?.providerPaymentId === providerId && receipt.provider === p.provider &&
+    receipt.paymentReference === p.publicReference &&
+    receipt.attemptReference === (a.publicReference ?? `attempt-${a.attemptNumber}`) &&
+    receipt.webhookEventReference === `verify:${a.merchantReference}` &&
+    isCanonicalExternalPaymentReceipt({ amount: p.amount, entries: j.entries });
+}

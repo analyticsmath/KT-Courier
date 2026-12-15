@@ -448,7 +448,14 @@ export async function recoverPaystackAttemptViaVerify(input: {
     expectedEnv === "PRODUCTION" ? "live" : expectedEnv === "SANDBOX" ? "test" : null;
 
   const isMerchantMatching = Boolean(verifyRef) && verifyRef === attempt.merchantReference;
-  const isDomainMatching = !expectedDomain || !verifyDomain || verifyDomain === expectedDomain;
+  const isDomainMatching = expectedDomain === "live"
+    ? verifyDomain === "live"
+    : !expectedDomain || !verifyDomain || verifyDomain === expectedDomain;
+  const hasMatchingReceiptId = expectedDomain !== "live" || verifyStatus !== "success" ||
+    ((typeof data?.id === "string" || (typeof data?.id === "number" && Number.isSafeInteger(data.id))) &&
+      /^[1-9]\d*$/.test(String(data.id)) &&
+      (!attempt.providerReference || attempt.providerReference === attempt.merchantReference ||
+        attempt.providerReference === providerIdStr));
   const isCurrencyMatching =
     verifyCurrency === "ZAR" && attemptCurrency === "ZAR" && paymentCurrency === "ZAR";
   const isAmountMatching =
@@ -506,8 +513,8 @@ export async function recoverPaystackAttemptViaVerify(input: {
 
   // Verify strict reference, domain/environment, currency, and exact integer subunit amount
   // BEFORE accepting either terminal failure or settlement.
-  if (!isMerchantMatching || !isDomainMatching || !isCurrencyMatching || !isAmountMatching) {
-    const reason: PaymentReconciliationReasonCode = !isMerchantMatching
+  if (!isMerchantMatching || !hasMatchingReceiptId || !isDomainMatching || !isCurrencyMatching || !isAmountMatching) {
+    const reason: PaymentReconciliationReasonCode = !isMerchantMatching || !hasMatchingReceiptId
       ? "PROVIDER_REFERENCE_CONFLICT"
       : !isDomainMatching
         ? "MERCHANT_MISMATCH"

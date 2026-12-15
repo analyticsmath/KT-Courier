@@ -1,3 +1,4 @@
+import { DRIVER_CASH_SETTLEMENT_TIMING } from "@/lib/services/driver-cash-overdue-policy";
 import { Prisma, type PaymentMethodPolicy } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { BankInstructionsSchema } from "@/lib/client-platform/driver-cash.service";
@@ -218,7 +219,7 @@ export async function resolvePaymentBreakdown(
         throw new PaymentPolicyError("COD_PRODUCTION_APPROVAL_REQUIRED", "Cash requires an independently approved full parcel COD or approved deposit policy with specific service, area and remittance controls.");
       }
       const bank = await db.systemSetting?.findUnique({ where: { key: "client_cash_deposit_bank" }, select: { value: true, updatedAt: true } });
-      if (!bank || !BankInstructionsSchema.safeParse(bank.value).success || bank.updatedAt.toISOString() !== evidence.remittanceUpdatedAt || !evidence.settlementTiming) throw new PaymentPolicyError("COD_REMITTANCE_NOT_CONFIGURED", "Approved secure remittance instructions are required before cash checkout. Changed instructions require renewed policy approval.");
+      if (!bank || !BankInstructionsSchema.safeParse(bank.value).success || bank.updatedAt.toISOString() !== evidence.remittanceUpdatedAt || evidence.settlementTiming !== DRIVER_CASH_SETTLEMENT_TIMING) throw new PaymentPolicyError("COD_REMITTANCE_NOT_CONFIGURED", "Approved secure remittance instructions are required before cash checkout. Changed instructions or a different settlement deadline require renewed policy approval.");
     }
     if (!personalParcelCod) {
       if (!input.storeId || p.storeId !== input.storeId)

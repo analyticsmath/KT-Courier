@@ -10,10 +10,37 @@ import { PaymentCheckoutClient } from "@/components/payments/PaymentCheckoutClie
 import { requireAuth } from "@/lib/auth/guards";
 import { resolveQaAcceptanceSessionContext } from "@/lib/qa-acceptance/access";
 import { buildQaSandboxProviderReadiness } from "@/lib/qa-acceptance/config";
+import { createAuthorizedProductionPaymentProviderRegistry } from "@/lib/payments/providers/payment-provider-registry";
 import { listPaymentProviders } from "@/lib/services/payment-query.service";
 import { getCustomerPaymentPage } from "@/lib/services/payment-customer-query.service";
 import { CustomerPaymentPageParamsSchema } from "@/lib/validation/payments";
 import { getCustomerPaymentStatusPresentation } from "@/lib/payment-presentation/payment-status";
+
+import {
+  evaluateControlledAcceptanceAccess,
+  isControlledAcceptancePaymentAuthorized,
+  toControlledAcceptanceCents,
+} from "@/lib/payments/controlled-acceptance.service";
+import type { CustomerPaymentPageDto } from "@/lib/dto/payment.dto";
+
+async function parcelProvider(page: CustomerPaymentPageDto, userId: string) {
+  let registry = await createAuthorizedProductionPaymentProviderRegistry();
+  const readiness = () => listPaymentProviders(registry).data.find((entry) => entry.code === "PAYSTACK");
+  const standard = readiness();
+  if (standard?.checkoutReadiness.ready || page.canCheckout === false) return standard;
+
+  const approved = page.preparedPaymentId
+    ? await isControlledAcceptancePaymentAuthorized(page.preparedPaymentId, userId).catch(() => false)
+    : await evaluateControlledAcceptanceAccess({
+        userId,
+        subject: { kind: "COURIER_ORDER", subjectId: page.orderId },
+        storeIds: page.storeId ? [page.storeId] : undefined,
+        amountCents: toControlledAcceptanceCents(page.orderTotal ?? page.amount),
+      }).then((access) => access.eligible && access.alreadyConsumedSubject).catch(() => false);
+  if (!approved) return standard;
+  registry = await createAuthorizedProductionPaymentProviderRegistry({ controlledAcceptanceApproved: true });
+  return readiness();
+}
 
 export const metadata: Metadata = {
   title: "Order payment",
@@ -43,7 +70,7 @@ export default async function OrderPaymentPage({
             checkoutReadiness: { ready: false },
             eftReadiness: { ready: false },
           })
-    : listPaymentProviders().data.find((entry) => entry.code === "PAYSTACK");
+    : await parcelProvider(page, user.id);
   if (!providerConfig) notFound();
 
   const effectiveCanCheckout = page.isQaAcceptance && !qaCtx ? false : page.canCheckout;
@@ -101,6 +128,8 @@ export default async function OrderPaymentPage({
             orderId={page.orderId}
             orderReference={page.orderReference}
             initialPayment={page.payment}
+            payableAmount={page.amount}
+            walletAvailable={page.walletAvailable}
             provider={{
               active: providerConfig.checkoutReadiness.ready,
               eftActive: providerConfig.eftReadiness.ready,

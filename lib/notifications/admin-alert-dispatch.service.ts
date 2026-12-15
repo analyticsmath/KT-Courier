@@ -936,39 +936,42 @@ export async function dispatchAdminAlertsForEvent(
   };
 }
 
+// Apply eligibility before LIMIT. Completed events can otherwise bury an
+// older committed intent when an operations worker restarts.
+const pendingDomainWhere: Prisma.NotificationEventIntentWhereInput = {
+  sourceAuthority: "ADMIN_ALERT",
+  operationId: { startsWith: "admin-alert:" },
+  AND: [
+    { safePayload: { path: ["kind"], equals: "DOMAIN_EVENT" } },
+    { safePayload: { path: ["dispatchedAt"], equals: Prisma.AnyNull } },
+  ],
+};
+
+function pendingDeliveryWhere(now: Date): Prisma.NotificationEventIntentWhereInput {
+  return {
+    sourceAuthority: "ADMIN_ALERT",
+    operationId: { startsWith: "admin-alert-delivery:" },
+    AND: [
+      { safePayload: { path: ["kind"], equals: "RECIPIENT_DELIVERY" } },
+      { OR: [
+        { safePayload: { path: ["deliveryStatus"], equals: "PENDING" } },
+        { safePayload: { path: ["deliveryStatus"], equals: "FAILED" } },
+      ] },
+      { OR: [
+        { safePayload: { path: ["nextAttemptAt"], equals: Prisma.AnyNull } },
+        { safePayload: { path: ["nextAttemptAt"], lte: now.toISOString() } },
+      ] },
+    ],
+  };
+}
+
 export async function hasPendingAdminAlertWork(
   db: typeof prisma = prisma,
 ): Promise<boolean> {
-  const deliveryRetry = await db.notificationEventIntent.findFirst({
-    where: {
-      sourceAuthority: "ADMIN_ALERT",
-      operationId: { startsWith: "admin-alert-delivery:" },
-      OR: [
-        { safePayload: { path: ["deliveryStatus"], equals: "PENDING" } },
-        { safePayload: { path: ["deliveryStatus"], equals: "FAILED" } },
-      ],
-    },
+  return Boolean(await db.notificationEventIntent.findFirst({
+    where: { OR: [pendingDomainWhere, pendingDeliveryWhere(new Date())] },
     select: { id: true },
-  });
-  if (deliveryRetry) return true;
-  const recentDomain = await db.notificationEventIntent.findMany({
-    where: {
-      sourceAuthority: "ADMIN_ALERT",
-      operationId: { startsWith: "admin-alert:" },
-    },
-    orderBy: { createdAt: "desc" },
-    take: 25,
-    select: { safePayload: true },
-  });
-  return recentDomain.some((row) => {
-    const p =
-      row.safePayload &&
-      typeof row.safePayload === "object" &&
-      !Array.isArray(row.safePayload)
-        ? (row.safePayload as { kind?: unknown; dispatchedAt?: unknown })
-        : null;
-    return p?.kind === "DOMAIN_EVENT" && p.dispatchedAt == null;
-  });
+  }));
 }
 
 export async function retryPendingAdminAlertDeliveries(options?: {
@@ -998,11 +1001,8 @@ export async function retryPendingAdminAlertDeliveries(options?: {
   // Sweep any committed DOMAIN_EVENT intents that did not complete post-commit
   // recipient fan-out (e.g., nested transactions or process crash after commit).
   const candidateDomainEvents = await db.notificationEventIntent.findMany({
-    where: {
-      sourceAuthority: "ADMIN_ALERT",
-      operationId: { startsWith: "admin-alert:" },
-    },
-    orderBy: { createdAt: "desc" },
+    where: pendingDomainWhere,
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     take: Math.min(limit * 4, 200),
   });
   for (const domainIntent of candidateDomainEvents) {
@@ -1061,25 +1061,8 @@ export async function retryPendingAdminAlertDeliveries(options?: {
   }
 
   const intents = await db.notificationEventIntent.findMany({
-    where: {
-      sourceAuthority: "ADMIN_ALERT",
-      operationId: { startsWith: "admin-alert-delivery:" },
-      OR: [
-        {
-          safePayload: {
-            path: ["deliveryStatus"],
-            equals: "FAILED",
-          },
-        },
-        {
-          safePayload: {
-            path: ["deliveryStatus"],
-            equals: "PENDING",
-          },
-        },
-      ],
-    },
-    orderBy: { createdAt: "desc" },
+    where: pendingDeliveryWhere(now),
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     take: limit * 4,
   });
 

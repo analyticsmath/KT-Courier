@@ -456,6 +456,20 @@ describe("Paystack Verify API authoritative recovery (PAY-04..06)", () => {
     expect(res.paymentId).toBe("pay-1");
   });
 
+  it.each([{ id: 999801 }, { domain: "live" }, { domain: "live", id: "not-a-transaction" }])(
+    "does not confirm an incomplete live receipt %j", async (receipt) => {
+      mocks.attemptFindUnique.mockResolvedValue({ ...baseAttempt, providerEnvironment: "PRODUCTION" });
+      const result = await recoverPaystackAttemptViaVerify({
+        attemptId: "att-1", trigger: "scan_payment_reconciliation",
+        clientOverride: { verifyTransaction: async () => ({
+          ...receipt, status: "success", reference: "kt_ref_1", amount: 15000, currency: "ZAR",
+        }) } as never,
+      });
+      expect(result.outcome).toBe("RECONCILIATION_REQUIRED");
+      expect(mocks.postLedger).not.toHaveBeenCalled();
+    },
+  );
+
   it("opens reconciliation case and refuses settlement on provider domain mismatch", async () => {
     mocks.attemptFindUnique.mockResolvedValue({
       ...baseAttempt,

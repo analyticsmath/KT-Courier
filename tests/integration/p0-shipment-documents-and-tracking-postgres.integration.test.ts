@@ -782,6 +782,15 @@ describe("P0 Shipment Documents, CompanyProfile SAVEPOINT, POD & Scoped Tracking
         actorRole: "SYSTEM",
         source: "p0_test_custody",
       });
+    });
+    const scheduled = await getOrderDocumentAvailability(order.id);
+    expect(scheduled.waybill).toMatchObject({ issued: true, eligible: true });
+    expect(scheduled.pod.eligible).toBe(false);
+    for (const user of [custOwner, driverUser, adminUser]) {
+      const pdf = await downloadAuthorizedShipmentDocumentPdf({ user, orderId: order.id, type: "WAYBILL" });
+      expect(Buffer.from(pdf.bytes.subarray(0, 5)).toString("ascii")).toBe("%PDF-");
+    }
+    await prisma.$transaction(async (tx) => {
       await transitionOrderStatusInTx(tx, {
         orderId: order.id,
         fromStatus: OrderStatus.PICKUP_SCHEDULED,

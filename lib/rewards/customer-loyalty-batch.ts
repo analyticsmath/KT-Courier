@@ -35,7 +35,12 @@ export async function runCustomerParcelLoyaltyBatch(input: {
         AND p."status" = 'SUCCEEDED'
         AND p."providerConfirmedAt" IS NOT NULL
         AND p."successLedgerJournalId" IS NOT NULL
-        AND p."successWebhookEventId" IS NOT NULL
+        AND (p."successWebhookEventId" IS NOT NULL OR
+          (p."provider" = 'PAYSTACK' AND p."reconciliationStatus" = 'RESOLVED'
+           AND p."metadata"->>'verifiedVia' = 'PAYSTACK_VERIFY_API'
+           AND EXISTS (SELECT 1 FROM "PaymentStatusHistory" h
+             WHERE h."paymentId" = p."id" AND h."attemptId" = p."successfulAttemptId"
+               AND h."reasonCode" = 'PAYSTACK_VERIFY_API_CONFIRMED' AND h."toStatus" = 'SUCCEEDED')))
         AND p."successfulAttemptId" IS NOT NULL
         AND u."role" = 'CUSTOMER' AND u."status" = 'ACTIVE'
         AND (

@@ -1,3 +1,4 @@
+import { DRIVER_CASH_SETTLEMENT_TIMING } from "@/lib/services/driver-cash-overdue-policy";
 import type { Prisma } from "@prisma/client";
 import { PROVINCES } from "@/lib/client-platform/contracts";
 import { regionBoundaryIssues, type RegionBoundary } from "@/lib/maps/region-boundaries";
@@ -161,8 +162,7 @@ export function evaluateCodPolicyReadiness<T extends CodPolicyRowCandidate>(
       !Number.isFinite(remittanceAtMs) ||
       remittanceAtMs > approvedAtMs ||
       evidence.remittanceApproved !== true ||
-      typeof evidence.settlementTiming !== "string" ||
-      evidence.settlementTiming.trim().length === 0 ||
+      evidence.settlementTiming !== DRIVER_CASH_SETTLEMENT_TIMING ||
       !context.bank.updatedAtIso ||
       context.bank.updatedAtIso !== evidence.remittanceUpdatedAt
     ) {

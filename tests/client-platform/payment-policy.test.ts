@@ -406,7 +406,7 @@ describe("scoped cash payment policies", () => {
         deliveryServiceId: "CLIENT_STANDARD", provinceScope: ["Gauteng"],
         depositPercent: new Prisma.Decimal("0.5"), maximumCodAmount: new Prisma.Decimal("300.00"),
         policyEvidence: { approvedByUserId: "reviewer", approvedAt: date.toISOString(),
-          remittanceApproved: true, remittanceUpdatedAt: date.toISOString(), settlementTiming: "Bank receipt within 24 hours" },
+          remittanceApproved: true, remittanceUpdatedAt: date.toISOString(), settlementTiming: "Before midnight SAST on the day of collection" },
       }]);
       const args = { orderType: "PARCEL_DOCUMENT", deliveryServiceKey: "CLIENT_STANDARD",
         provinces: ["Gauteng"], authoritativeTotal: "179.00", ...safeLocalities };
@@ -432,7 +432,7 @@ describe("scoped cash payment policies", () => {
     db.paymentMethodPolicy.findUnique.mockResolvedValueOnce(legacyDraft);
     await expect(approvePaymentConfiguration(actor, {
       policyId: legacyDraft.id, expectedVersion: 1, remittanceVerified: true,
-      settlementTiming: "Bank receipt within 24 hours", reason: "Attempt to approve legacy FULL_COD",
+      settlementTiming: "Before midnight SAST on the day of collection", reason: "Attempt to approve legacy FULL_COD",
     })).rejects.toMatchObject({ code: "PAYMENT_POLICY_DISCONTINUED", status: 422 });
 
     const draft = { ...base, id: "cm00000000000000000000001", status: "INACTIVE",
@@ -449,9 +449,14 @@ describe("scoped cash payment policies", () => {
       } : null,
     );
     db.adminActivityLog.findFirst.mockResolvedValue({ actorUserId: "bank-author" });
+    await expect(approvePaymentConfiguration(actor, {
+      policyId: draft.id, expectedVersion: 1, remittanceVerified: true,
+      settlementTiming: "Within 24 hours", reason: "Review conflicting remittance deadline",
+    })).rejects.toMatchObject({ code: "COD_SETTLEMENT_TIMING_MISMATCH" });
+    expect(db.paymentMethodPolicy.create).not.toHaveBeenCalled();
     await approvePaymentConfiguration(actor, {
       policyId: draft.id, expectedVersion: 1, remittanceVerified: true,
-      settlementTiming: "Bank receipt within 24 hours", reason: "Verified 50/50 deposit + cash operations",
+      settlementTiming: "Before midnight SAST on the day of collection", reason: "Verified 50/50 deposit + cash operations",
     });
     expect(db.paymentMethodPolicy.create.mock.calls[0][0].data).toMatchObject({
       mode: "DEPOSIT_PLUS_COD", orderType: "PARCEL_DOCUMENT", status: "ACTIVE",
@@ -479,7 +484,7 @@ describe("scoped cash payment policies", () => {
         deliveryServiceId: "CLIENT_STANDARD", provinceScope: ["Gauteng"],
         depositPercent: new Prisma.Decimal("0.5"), maximumCodAmount: new Prisma.Decimal("1000.00"),
         policyEvidence: { approvedByUserId: "reviewer", approvedAt: date.toISOString(),
-          remittanceApproved: true, remittanceUpdatedAt: date.toISOString(), settlementTiming: "Bank receipt within 24 hours" },
+          remittanceApproved: true, remittanceUpdatedAt: date.toISOString(), settlementTiming: "Before midnight SAST on the day of collection" },
       }]);
       db.systemSetting.findUnique.mockImplementation(async (args: { where: { key: string } }) =>
         args.where.key === "client_cash_deposit_bank" ? {

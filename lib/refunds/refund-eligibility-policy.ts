@@ -13,6 +13,7 @@ export function assertRefundEligibility(input: Readonly<{
   requestedAmount: string;
   hasVerifiedSuccessfulAttempt: boolean;
   hasVerifiedWebhook: boolean;
+  hasVerifiedRecovery?: boolean;
   hasSuccessLedgerJournal: boolean;
   hasIncompatibleActiveRefund: boolean;
   hasChargebackOrDisputeEvidence: boolean;
@@ -27,7 +28,8 @@ export function assertRefundEligibility(input: Readonly<{
     input.paymentProvider === "MANUAL" && input.method === "CUSTOMER_WALLET";
   const providerEvidenceOk = isManualWalletSettlement
     ? input.hasSuccessLedgerJournal
-    : input.hasVerifiedSuccessfulAttempt && input.hasVerifiedWebhook;
+    : input.hasVerifiedSuccessfulAttempt && (input.hasVerifiedWebhook ||
+        (input.paymentProvider === "PAYSTACK" && input.hasVerifiedRecovery === true));
 
   if (
     input.paymentStatus !== "SUCCEEDED"

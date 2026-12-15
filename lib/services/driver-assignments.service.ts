@@ -1,3 +1,4 @@
+import { recordAdminAlertIntentInTx } from "@/lib/notifications/admin-alert-dispatch.service";
 import { prisma } from "@/lib/db/prisma";
 import { OrderAssignmentStatus, OrderAssignmentEventType } from "@/types/db";
 import { toDriverAssignmentDto, type DriverAssignmentDto } from "@/lib/dto/assignment.dto";
@@ -94,6 +95,14 @@ export async function acceptAssignment(
         driverNote: input.driverNote ?? null,
       },
       note: input.driverNote,
+    });
+    await recordAdminAlertIntentInTx(tx, {
+      eventType: "PARCEL_DRIVER_ASSIGNED",
+      aggregateReference: `driver-accepted:${assignmentId}`,
+      title: "Driver accepted parcel assignment",
+      summary: "The assigned driver has accepted the delivery.",
+      relatedOrderId: assignment.orderId,
+      adminPath: `/admin/orders/${assignment.orderId}`,
     });
   });
 

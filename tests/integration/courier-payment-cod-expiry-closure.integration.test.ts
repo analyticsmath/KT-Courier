@@ -1,3 +1,4 @@
+import { matchesRecoveredParcelReceipt } from "@/lib/payments/verified-parcel-receipt";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -541,6 +542,25 @@ describe("KT Couriers Payment -> Ledger -> Auto Acceptance -> 24h Expiry -> 50/5
     });
     expect(settledPayment.status).toBe("SUCCEEDED");
     expect(settledPayment.successLedgerJournal?.type).toBe("EXTERNAL_PAYMENT_RECEIPT");
+    const receipt = await prisma.payment.findUniqueOrThrow({
+      where: { id: paymentRow.id },
+      include: {
+        successfulAttempt: true,
+        statusHistory: { where: { reasonCode: "PAYSTACK_VERIFY_API_CONFIRMED" } },
+        successLedgerJournal: { include: { entries: { include: { account: true } } } },
+      },
+    });
+    expect(receipt.statusHistory).toHaveLength(1);
+    expect(receipt.successWebhookEventId).toBeNull();
+    expect(matchesRecoveredParcelReceipt(receipt)).toBe(false);
+    // Exercise the production predicate on an in-memory copy only.
+    const example = { ...receipt, successfulAttempt: { ...receipt.successfulAttempt!, providerEnvironment: "PRODUCTION" as const } };
+    expect(matchesRecoveredParcelReceipt(example)).toBe(true);
+    expect(matchesRecoveredParcelReceipt({ ...example, statusHistory: [] })).toBe(false);
+    expect(matchesRecoveredParcelReceipt({ ...example, successWebhookEventId: "unverified" })).toBe(false);
+    expect(matchesRecoveredParcelReceipt({ ...example, amount: example.amount.plus(1) })).toBe(false);
+    expect(matchesRecoveredParcelReceipt({ ...example, reconciliationStatus: "REQUIRED" })).toBe(false);
+    expect(matchesRecoveredParcelReceipt({ ...example, successLedgerJournal: null })).toBe(false);
 
     expect(
       await prisma.notificationEventIntent.findUnique({
@@ -581,7 +601,7 @@ describe("KT Couriers Payment -> Ledger -> Auto Acceptance -> 24h Expiry -> 50/5
       policyId: draft.id,
       expectedVersion: draft.version,
       remittanceVerified: true,
-      settlementTiming: "Daily bank remittance within 24h",
+      settlementTiming: "Before midnight SAST on the day of collection",
       reason: "Independent superadmin approval for 50/50 personal parcel COD",
     });
     createdPolicyIds.push(draft.id, approved.id);

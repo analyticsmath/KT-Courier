@@ -1,3 +1,4 @@
+import { DRIVER_CASH_SETTLEMENT_TIMING } from "@/lib/services/driver-cash-overdue-policy";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/db/prisma";
@@ -508,6 +509,9 @@ export async function approvePaymentConfiguration(u: AuthenticatedUser, input: z
     );
   }
   if (draft.createdByUserId === u.id) throw new PlatformError("COD_INDEPENDENT_REVIEW_REQUIRED", "A different authorized administrator must approve this policy.", 403);
+  if (draft.mode === "DEPOSIT_PLUS_COD" && data.settlementTiming !== DRIVER_CASH_SETTLEMENT_TIMING) {
+    throw new PlatformError("COD_SETTLEMENT_TIMING_MISMATCH", "Review the collection-day midnight SAST deadline before approval.", 422);
+  }
   return saveReviewedPaymentConfiguration(u, {
     storeId: draft.storeId, deliveryServiceId: draft.deliveryServiceId, provinces: Array.isArray(draft.provinceScope) ? draft.provinceScope as z.infer<typeof PaymentConfigurationSchema>["provinces"] : null,
     regionId: draft.regionId, orderId: draft.orderId, orderType: draft.orderType === "PARCEL_DOCUMENT" ? "PARCEL_DOCUMENT" : null, mode: draft.mode,

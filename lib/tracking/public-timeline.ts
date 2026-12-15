@@ -38,6 +38,10 @@ export function normalizePublicOrderStatusLabel(status: string): {
       return { label: "Booking received", tone: "neutral" };
     case "CONFIRMED":
       return { label: "Confirmed for collection", tone: "information" };
+    case "PICKUP_SCHEDULED":
+      return { label: "Pickup scheduled", tone: "information" };
+    case "IN_PROGRESS":
+      return { label: "Delivery in progress", tone: "information" };
     case "DISPATCHED":
     case "DRIVER_ASSIGNED":
       return { label: "Driver assigned", tone: "information" };
@@ -50,6 +54,7 @@ export function normalizePublicOrderStatusLabel(status: string): {
     case "DELIVERED":
     case "COMPLETED":
       return { label: "Delivered", tone: "success" };
+    case "FAILED":
     case "DELIVERY_FAILED":
       return { label: "Delivery exception", tone: "danger" };
     case "CANCELLED":
@@ -95,6 +100,24 @@ export function buildPublicTrackingMilestones(args: {
     ];
   }
 
+  // Preserve known progress on failure without inventing a driver or custody.
+  if (args.currentStatus === "FAILED" || args.currentStatus === "DELIVERY_FAILED") {
+    const last = args.history.filter((entry) =>
+      ["CONFIRMED", "PICKUP_SCHEDULED", "IN_PROGRESS", "DISPATCHED", "DRIVER_ASSIGNED",
+        "PICKED_UP", "IN_TRANSIT", "DELIVERY_ATTEMPTED"].includes(entry.status)
+    ).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+    const prior = buildPublicTrackingMilestones({ ...args, currentStatus: last?.status ?? "PENDING", deliveredAt: null });
+    return [
+      ...prior.filter((stage) => stage.state !== "UPCOMING").map((stage) => ({ ...stage, state: "COMPLETED" as const })),
+      {
+        key: "FAILED", label: "Delivery exception",
+        description: "Contact the sender or KT Couriers support for the next step.",
+        state: "EXCEPTION",
+        ...toMilestoneTime(firstAt(["FAILED", "DELIVERY_FAILED"])),
+      },
+    ];
+  }
+
   const stageOrder: Array<{
     key: string;
     label: string;
@@ -136,12 +159,13 @@ export function buildPublicTrackingMilestones(args: {
   const rankByStatus: Record<string, number> = {
     PENDING: 0,
     CONFIRMED: 1,
+    PICKUP_SCHEDULED: 1,
+    IN_PROGRESS: 1,
     DISPATCHED: 2,
     DRIVER_ASSIGNED: 2,
     PICKED_UP: 3,
     IN_TRANSIT: 3,
     DELIVERY_ATTEMPTED: 3,
-    DELIVERY_FAILED: 3,
     DELIVERED: 4,
     COMPLETED: 4,
   };
@@ -150,14 +174,21 @@ export function buildPublicTrackingMilestones(args: {
 
   return stageOrder.map((stage, index) => {
     let time = firstAt(stage.statuses);
-    if (stage.key === "BOOKED" && !time) time = args.createdAt;
+    if (stage.key === "BOOKED") time = args.createdAt;
+    if (stage.key === "CONFIRMED" && ["PICKUP_SCHEDULED", "IN_PROGRESS"].includes(args.currentStatus)) {
+      stage.label = normalizePublicOrderStatusLabel(args.currentStatus).label;
+      stage.description = args.currentStatus === "PICKUP_SCHEDULED"
+        ? "Collection is scheduled. We will update this page when the parcel is collected."
+        : "The courier is processing this delivery.";
+      time = firstAt([args.currentStatus]);
+    }
     if (stage.key === "DELIVERED" && args.deliveredAt) time = args.deliveredAt;
 
     let state: PublicTrackingMilestone["state"] = "UPCOMING";
     if (index < currentRank) {
       state = "COMPLETED";
     } else if (index === currentRank) {
-      if (args.currentStatus === "DELIVERY_FAILED" || args.currentStatus === "DELIVERY_ATTEMPTED") {
+      if (args.currentStatus === "DELIVERY_ATTEMPTED") {
         state = "EXCEPTION";
       } else if (args.currentStatus === "DELIVERED" || args.currentStatus === "COMPLETED") {
         state = "COMPLETED";
@@ -171,15 +202,11 @@ export function buildPublicTrackingMilestones(args: {
       label:
         stage.key === "COLLECTED" && args.currentStatus === "DELIVERY_ATTEMPTED"
           ? "Delivery attempted"
-          : stage.key === "COLLECTED" && args.currentStatus === "DELIVERY_FAILED"
-            ? "Delivery exception"
-            : stage.label,
+          : stage.label,
       description:
         stage.key === "COLLECTED" && args.currentStatus === "DELIVERY_ATTEMPTED"
           ? "A delivery attempt was recorded; re-delivery scheduling applies."
-          : stage.key === "COLLECTED" && args.currentStatus === "DELIVERY_FAILED"
-            ? "A delivery exception occurred. Contact the sender or KT Couriers support."
-            : stage.description,
+          : stage.description,
       state,
       ...toMilestoneTime(time),
     };

@@ -5,6 +5,7 @@ import type {
   CustomerPaymentStatusDto,
 } from "@/lib/dto/payment.dto";
 import { PaymentError } from "@/lib/payments/errors";
+import { getWalletSpendableBalance } from "./wallet-spending.service";
 import { resolveOrderPaymentSubject } from "./payment-subject.service";
 
 async function assertStoreOrderPaymentVisibility(
@@ -264,6 +265,7 @@ export async function getCustomerPaymentPage(
       orderReference: order.orderNumber,
       isQaAcceptance: order.isQaAcceptance,
       amount: payment.amount.toFixed(2),
+      preparedPaymentId: payment.id,
       canCheckout,
       checkoutBlockReason: !canCheckout
         ? "This payment was prepared by another authorized payer. They can continue checkout from their own account."
@@ -319,6 +321,12 @@ export async function getCustomerPaymentPage(
     orderReference: order.orderNumber,
     isQaAcceptance: order.isQaAcceptance,
     amount: subject.amount.toString(),
+    storeId: order.storeId,
+    orderTotal: order.priceEstimate?.toFixed(2) ?? subject.amount.toString(),
+    walletAvailable: order.isQaAcceptance ? undefined : (await getWalletSpendableBalance(prisma, {
+      ownerType: subject.walletOwnerType,
+      ownerId: subject.walletOwnerId,
+    }).catch(() => null))?.availableAmount,
     currency: "ZAR",
     payment: null,
   });

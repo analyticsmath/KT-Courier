@@ -3,9 +3,21 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ParcelPaymentChoice } from "@/components/forms/ParcelPaymentChoice";
 
-const base = { total: "205.85", value: "DIGITAL_ONLY" as const, onChange: () => {} };
+const base = { card: { eligible: true }, total: "205.85", value: "DIGITAL_ONLY" as const, onChange: () => {} };
 
 describe("parcel payment choice UX", () => {
+  it("keeps online payment usable while hiding high-risk cash and requires a verified deposit channel", () => {
+    const html = renderToStaticMarkup(createElement(ParcelPaymentChoice, {
+      ...base, cod: { eligible: false, amountDueAtDelivery: "205.85", reasonCode: "HIGH_RISK_AREA" },
+    }));
+    expect(html).not.toContain('value="DEPOSIT_PLUS_COD"');
+    expect(html).toContain('value="DIGITAL_ONLY"');
+    const paused = renderToStaticMarkup(createElement(ParcelPaymentChoice, {
+      ...base, card: undefined, cod: { eligible: true, amountDueAtDelivery: "102.92" },
+      authorizedMethods: [{ mode: "DEPOSIT_PLUS_COD", digitalRequired: "102.93", cashRequired: "102.92" }],
+    }));
+    expect(paused).toMatch(/<input[^>]*disabled[^>]*value="DEPOSIT_PLUS_COD"/);
+  });
   it("never renders retired 100% FULL_COD and presents online vs 50/50 split cleanly", () => {
     const html = renderToStaticMarkup(createElement(ParcelPaymentChoice, {
       ...base,

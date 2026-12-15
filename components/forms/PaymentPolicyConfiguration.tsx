@@ -1,4 +1,5 @@
 "use client";
+import { DRIVER_CASH_SETTLEMENT_TIMING } from "@/lib/services/driver-cash-overdue-policy";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { PROVINCES } from "@/lib/client-platform/contracts";
@@ -318,7 +319,7 @@ export function PaymentPolicyConfiguration({ data }: { data: Data }) {
                 </Button>
               )}
               {p.editable && p.approvalRequired && p.mode !== "FULL_COD" && <form className="w-full space-y-3" onSubmit={(e) => { e.preventDefault(); void approve(p, e.currentTarget); }}>
-                <Label htmlFor={`settlement-${p.id}`}>Approved settlement timing</Label><Input id={`settlement-${p.id}`} name="settlementTiming" required minLength={5} maxLength={150} />
+                <Label htmlFor={`settlement-${p.id}`}>Approved settlement timing</Label><Input id={`settlement-${p.id}`} name="settlementTiming" readOnly value={DRIVER_CASH_SETTLEMENT_TIMING} />
                 <label className="flex gap-3"><input name="remittanceVerified" type="checkbox" required />I reviewed the secure remittance instructions and operating procedure.</label>
                 <Label htmlFor={`approval-${p.id}`}>Approval reason</Label><Input id={`approval-${p.id}`} name="reason" required minLength={10} maxLength={500} />
                 <Button type="submit" loading={busy}>Approve and activate 50% deposit + COD</Button>

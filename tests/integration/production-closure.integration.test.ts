@@ -115,7 +115,7 @@ describe("production closure configuration transactions on isolated PostgreSQL",
       const effectiveFrom = new Date(Date.now() + 60000).toISOString(); const effectiveTo = new Date(Date.now() + 120000).toISOString();
       const saved = await savePaymentConfiguration(author, { storeId: store.id, deliveryServiceId: "CLIENT_CLOSURE", provinces: ["Gauteng"], regionId: null, orderId: null, mode: "DEPOSIT_PLUS_COD", depositPercent: "0.5", maximumCodAmount: "10.00", active: true, expectedVersion: 0, effectiveFrom, effectiveTo, reason: "Disposable COD operating draft" });
       expect((await prisma.paymentMethodPolicy.findUniqueOrThrow({ where: { id: saved.id } })).status).toBe("INACTIVE");
-      const review = { policyId: saved.id, expectedVersion: saved.version, remittanceVerified: true as const, settlementTiming: "Disposable same-day settlement", reason: "Disposable independent COD approval" };
+      const review = { policyId: saved.id, expectedVersion: saved.version, remittanceVerified: true as const, settlementTiming: "Before midnight SAST on the day of collection", reason: "Disposable independent COD approval" };
       await expect(approvePaymentConfiguration(author, review)).rejects.toMatchObject({ status: 403 });
       await expect(approvePaymentConfiguration(reviewer, review)).rejects.toMatchObject({ code: "COD_REMITTANCE_REVIEW_REQUIRED" });
       await saveBankInstructions(author, { bankName: "Disposable test institution", accountName: "Disposable fixture", accountNumber: "0".repeat(8), branchCode: "0".repeat(6), referenceHint: "Disposable order reference", expectedVersion: 0 });

@@ -96,7 +96,7 @@ describe("board scope reconciliation, COD readiness parity, and commission cover
         approvedAt: "2026-11-24T01:00:00.000Z",
         remittanceApproved: true,
         remittanceUpdatedAt: "2026-11-24T00:30:00.000Z",
-        settlementTiming: "Same business day by 17:00 SAST",
+        settlementTiming: "Before midnight SAST on the day of collection",
       },
     };
     const validServices = new Map([["STANDARD", { stableKey: "STANDARD", status: "ACTIVE", effectiveFrom: new Date("2026-11-01T00:00:00Z"), effectiveTo: null }]]);

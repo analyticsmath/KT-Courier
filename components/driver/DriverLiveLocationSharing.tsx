@@ -21,6 +21,7 @@ export function DriverLiveLocationSharing({
   const watchId = useRef<number | null>(null);
   const inFlight = useRef(false);
   const lastSent = useRef(0);
+  const generation = useRef(0);
   const alive = useRef(true);
   const [sharing, setSharing] = useState(false);
   const [status, setStatus] = useState("Live location is off.");
@@ -30,6 +31,7 @@ export function DriverLiveLocationSharing({
       navigator.geolocation.clearWatch(watchId.current);
       watchId.current = null;
     }
+    generation.current += 1;
     setSharing(false);
     setStatus(message);
   }, []);
@@ -38,12 +40,13 @@ export function DriverLiveLocationSharing({
     alive.current = true;
     const stopOnHidden = () => {
       if (document.visibilityState === "hidden" && watchId.current !== null) {
-        stopSharing("Location sharing paused because this delivery page is no longer visible.");
+        stopSharing("Location sharing paused because this delivery page is no longer visible. Select Start live sharing to resume.");
       }
     };
     document.addEventListener("visibilitychange", stopOnHidden);
     return () => {
       alive.current = false;
+      generation.current += 1;
       document.removeEventListener("visibilitychange", stopOnHidden);
       if (watchId.current !== null && navigator.geolocation) {
         navigator.geolocation.clearWatch(watchId.current);
@@ -54,6 +57,7 @@ export function DriverLiveLocationSharing({
 
   async function submitPosition(position: GeolocationPosition) {
     if (!alive.current || watchId.current === null || document.visibilityState !== "visible" || inFlight.current) return;
+    const session = generation.current;
     const now = Date.now();
     if (now - lastSent.current < MIN_REPORT_INTERVAL_MS) return;
     lastSent.current = now;
@@ -76,7 +80,7 @@ export function DriverLiveLocationSharing({
         }),
       });
       const result = await response.json().catch(() => ({}));
-      if (!alive.current || watchId.current === null) return;
+      if (!alive.current || watchId.current === null || session !== generation.current) return;
       if (!response.ok) {
         if ([401, 403, 409].includes(response.status)) {
           stopSharing("Location sharing stopped: your assignment or session changed. Refresh the delivery before restarting.");
@@ -90,7 +94,7 @@ export function DriverLiveLocationSharing({
         ? `Verified location shared at ${new Date().toLocaleTimeString("en-ZA", { hour: "2-digit", minute: "2-digit" })}.`
         : "The last GPS point needs verification; use Record Location near the destination.");
     } catch {
-      if (alive.current && watchId.current !== null) setStatus("Network unavailable. Sharing will retry on the next GPS update.");
+      if (alive.current && watchId.current !== null && session === generation.current) setStatus("Network unavailable. Sharing will retry on the next GPS update.");
     } finally {
       inFlight.current = false;
     }
@@ -101,12 +105,14 @@ export function DriverLiveLocationSharing({
       setStatus("Live location requires an HTTPS connection and a device with GPS/location permission.");
       return;
     }
-    if (watchId.current !== null) return;
+    if (watchId.current !== null || document.visibilityState !== "visible") return;
     setStatus("Requesting location permission…");
     lastSent.current = 0;
+    const session = ++generation.current;
     const id = navigator.geolocation.watchPosition(
-      position => { void submitPosition(position); },
+      position => { if (session === generation.current) void submitPosition(position); },
       error => {
+        if (session !== generation.current) return;
         stopSharing(error.code === 1
           ? "Location permission was denied. Enable it in your browser settings to share GPS."
           : "Device location is unavailable. Sharing stopped; use Record Location when GPS is available.");

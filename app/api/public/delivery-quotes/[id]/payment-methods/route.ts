@@ -12,7 +12,7 @@ import {
 import { json, failure } from "@/lib/client-platform/api";
 import {
   evaluatePaystackCheckoutReadiness,
-  evaluatePaystackEftReadiness,
+  isPaystackEftChannelApproved,
   resolvePaystackConfiguration,
 } from "@/lib/payments/providers/paystack/paystack-config";
 import {
@@ -155,7 +155,12 @@ export async function GET(
       requireAdapterPresent: true,
       requiredChannel: "card",
     });
-    const eftReadiness = evaluatePaystackEftReadiness();
+    const eftReadiness = evaluatePaystackCheckoutReadiness(paystackResolution.state, {
+      adapterPresent: Boolean(paystackResolution.runtime),
+      requireAdapterPresent: true,
+      requiredChannel: "eft",
+      eftChannelApproved: isPaystackEftChannelApproved(),
+    });
     const cardConfigured = qaCtx ? qaSandboxReady : (activation.parcelCardAllowed && paystackReadiness.ready);
     const eftConfigured = qaCtx ? false : (activation.eftChannelAllowed && eftReadiness.ready);
     if (

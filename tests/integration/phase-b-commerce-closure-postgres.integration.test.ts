@@ -521,7 +521,7 @@ describe("Phase B PG Commerce Closure — F05, CR-062, CR-096..128", () => {
             approvedByUserId: admin2.id,
             approvedAt: new Date().toISOString(),
             remittanceApproved: true,
-            settlementTiming: "DAILY_BANK_DEPOSIT",
+            settlementTiming: "Before midnight SAST on the day of collection",
           },
         },
       });

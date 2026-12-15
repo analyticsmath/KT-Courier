@@ -1,5 +1,6 @@
 "use client";
 
+import { parcelWalletPreview } from "@/lib/payments/parcel-wallet-preview";
 import { useRef, useState } from "react";
 import type { CustomerPaymentStatusDto } from "@/lib/dto/payment.dto";
 import { createPaymentOperationIdStore } from "@/lib/payments/client-operation";
@@ -16,11 +17,15 @@ export function PaymentCheckoutClient({
   orderId,
   orderReference,
   initialPayment,
+  payableAmount,
+  walletAvailable,
   provider,
 }: {
   orderId: string;
   orderReference: string;
   initialPayment: CustomerPaymentStatusDto | null;
+  payableAmount?: string;
+  walletAvailable?: string;
   provider: ProviderState;
 }) {
   const operations = useRef(createPaymentOperationIdStore());
@@ -30,7 +35,15 @@ export function PaymentCheckoutClient({
   const [checkingStatus, setCheckingStatus] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
-  const terminal = payment && ["SUCCEEDED", "PROCESSING", "CANCELLED"].includes(payment.status);
+  const [requested, setRequested] = useState("");
+  const [preparationPending, setPreparationPending] = useState(false);
+  const limits = !payment && payableAmount && walletAvailable
+    ? parcelWalletPreview(payableAmount, walletAvailable, "") : null;
+  const canUseWallet = Boolean(limits && limits.maximum !== "0.00");
+  const preview = canUseWallet ? parcelWalletPreview(payableAmount!, walletAvailable!, requested) : null;
+  const invalid = canUseWallet && !preview;
+  const walletOnly = preview?.external === "0.00";
+  const terminal = payment && ["SUCCEEDED", "PROCESSING", "PROVIDER_PENDING", "CANCELLED"].includes(payment.status);
 
   async function readJson(response: Response): Promise<Record<string, unknown>> {
     return await response.json() as Record<string, unknown>;
@@ -80,25 +93,42 @@ export function PaymentCheckoutClient({
   }
 
   async function startCheckout() {
-    if (busy || checkingStatus || !provider.active || terminal) return;
+    if (busy || checkingStatus || !provider.active || terminal || invalid) return;
     setBusy(true);
     setError(null);
     setStatusNotice(null);
     try {
       let current = payment;
       if (!current) {
-        const operationId = operations.current.get("prepare", `${orderId}:${orderReference}`);
+        const walletAmount = preview && preview.wallet !== "0.00" ? preview.wallet : undefined;
+        const operationId = operations.current.get("prepare", `${orderId}:${orderReference}:${walletAmount ?? "0.00"}`);
+        setPreparationPending(true);
         const response = await fetch(`/api/orders/${encodeURIComponent(orderId)}/payment`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ operationId }),
+          body: JSON.stringify({ operationId, walletAmount }),
         });
         const payload = await readJson(response);
-        if (!response.ok) throw new Error(safeCheckoutError(response.status, "Payment could not be prepared."));
+        if (!response.ok) {
+          if (response.status === 400 || response.status === 422) setPreparationPending(false);
+          throw new Error(safeCheckoutError(response.status, "Payment could not be prepared. Review your balance and payment status."));
+        }
         const prepared = payload.payment as CustomerPaymentStatusDto;
+        if (!prepared?.publicReference || prepared.orderReference !== orderReference || prepared.currency !== "ZAR") {
+          throw new Error("Refresh this delivery to verify the payment before continuing.");
+        }
         current = prepared;
         setPayment(prepared);
+        setPreparationPending(false);
         operations.current.clear("prepare");
+        if (prepared.status === "SUCCEEDED") {
+          setStatusNotice("Your payment was confirmed. You can view this delivery in your account.");
+          setBusy(false);
+          return;
+        }
+        if (walletOnly || (preview && prepared.amount !== preview.external) || prepared.status !== "CREATED") {
+          throw new Error("The prepared payment changed. Check its status and amount before continuing.");
+        }
       }
       const operationId = operations.current.get("checkout", `${current.publicReference}:${channel}`);
       const response = await fetch(`/api/payments/${encodeURIComponent(current.publicReference)}/checkout-session`, {
@@ -153,7 +183,25 @@ export function PaymentCheckoutClient({
           Check the latest status below.
         </p>
       )}
-      {provider.active && !terminal && (
+      {provider.active && canUseWallet && limits && (
+        <div className="space-y-2 rounded-xl border border-[var(--kt-border-strong)] p-4 text-sm">
+          <label htmlFor="parcel-wallet" className="block font-semibold">Use wallet balance (optional)</label>
+          <p id="wallet-limit">Available R {walletAvailable}. Use up to R {limits.maximum} toward the amount due online.</p>
+          <div className="flex flex-wrap items-center gap-3">
+            <input id="parcel-wallet" type="text" inputMode="decimal" placeholder="0.00" maxLength={22}
+              value={requested} onChange={(event) => setRequested(event.target.value)}
+              aria-invalid={invalid} aria-describedby="wallet-limit wallet-result"
+              disabled={busy || preparationPending} className="min-h-11 w-36 rounded-lg border px-3" />
+            <button type="button" disabled={busy || preparationPending} onClick={() => setRequested(limits.maximum)}
+              className="min-h-11 font-semibold underline">Use maximum</button>
+          </div>
+          <p id="wallet-result" role="status">{preview
+            ? `Wallet R ${preview.wallet} · Paystack R ${preview.external}`
+            : `Enter up to R ${limits.maximum} with no more than two decimal places.`}</p>
+          {preparationPending && !busy && <p>Payment could not be confirmed. Retry the same amount or refresh this order to check its status.</p>}
+        </div>
+      )}
+      {provider.active && !terminal && !walletOnly && (
         <fieldset className="space-y-2 rounded-xl border border-[var(--kt-border-strong)] bg-white p-4">
           <legend className="px-1 text-xs font-bold uppercase tracking-wide text-[var(--kt-text-muted)]">
             Paystack payment channel
@@ -194,11 +242,11 @@ export function PaymentCheckoutClient({
       <button
         type="button"
         onClick={startCheckout}
-        disabled={busy || checkingStatus || !provider.active || Boolean(terminal)}
+        disabled={busy || checkingStatus || !provider.active || Boolean(terminal) || invalid}
         aria-busy={busy}
         className="inline-flex h-11 items-center justify-center rounded-xl bg-[var(--kt-brand-blue)] px-5 text-sm font-extrabold text-white disabled:cursor-not-allowed disabled:opacity-50"
       >
-        {busy ? "Preparing payment…" : terminal ? `Payment ${getCustomerPaymentStatusPresentation(payment!.status).label.toLowerCase()}` : "Pay with Paystack"}
+        {busy ? "Preparing payment…" : terminal ? `Payment ${getCustomerPaymentStatusPresentation(payment!.status).label.toLowerCase()}` : walletOnly ? "Pay with wallet" : "Pay with Paystack"}
       </button>
       {payment && (
         <div className="flex flex-wrap items-center gap-4">

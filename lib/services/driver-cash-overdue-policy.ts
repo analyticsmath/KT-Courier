@@ -1,5 +1,7 @@
 import type { Prisma } from "@prisma/client";
 
+/** Exact policy the reviewer sees and the collection deadline implements. */
+export const DRIVER_CASH_SETTLEMENT_TIMING = "Before midnight SAST on the day of collection";
 export const DRIVER_CASH_TIMEZONE = "Africa/Johannesburg";
 const JOHANNESBURG_UTC_OFFSET_MS = 2 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;

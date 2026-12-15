@@ -19,6 +19,7 @@ describe("Admin & SuperAdmin parcel lifecycle notification taxonomy (NTF-01..05)
       "PARCEL_ORDER_UNPAID_EXPIRED",
       "PARCEL_ORDER_CANCELLED",
       "PARCEL_DRIVER_ASSIGNED",
+      "PARCEL_PICKUP_SCHEDULED",
       "PARCEL_PICKUP_STARTED",
       "PARCEL_PICKED_UP",
       "PARCEL_IN_TRANSIT",

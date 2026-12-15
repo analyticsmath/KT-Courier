@@ -117,6 +117,11 @@ export type CustomerPaymentStatusDto = Readonly<{
 }>;
 
 export type CustomerPaymentPageDto = Readonly<{
+  /** Server-side checkout context. Do not forward internal IDs to the browser. */
+  preparedPaymentId?: string;
+  storeId?: string | null;
+  orderTotal?: string;
+  walletAvailable?: string;
   canCheckout?: boolean;
   checkoutBlockReason?: string;
   isQaAcceptance?: boolean;

@@ -23,10 +23,10 @@ export function ParcelPaymentChoice({ total, value, onChange, cod, card, authori
   error?: string;
 }) {
   const legendId = useId();
-  const cardReady = card?.eligible !== false && !loading && !error;
+  const cardReady = card?.eligible === true && !loading && !error;
   const codEnabled = cod?.eligible === true && !loading && !error;
   const depositMethod = authorizedMethods.find(method => method.mode === "DEPOSIT_PLUS_COD");
-  const depositEligible = codEnabled && !!depositMethod;
+  const depositEligible = cardReady && codEnabled && !!depositMethod;
   const methods = [
     {
       id: "DIGITAL_ONLY" as const,
@@ -50,7 +50,7 @@ export function ParcelPaymentChoice({ total, value, onChange, cod, card, authori
     <fieldset className="sm:col-span-2" aria-labelledby={legendId}>
       <legend id={legendId} className="mb-3 text-base font-semibold text-[var(--kt-brand-navy)]">How would you like to pay?</legend>
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-        {methods.map((method) => {
+        {methods.filter((method) => method.id !== "DEPOSIT_PLUS_COD" || cod?.reasonCode !== "HIGH_RISK_AREA").map((method) => {
           const selected = value === method.id && !method.disabled;
           return (
             <label
@@ -96,7 +96,8 @@ export function ParcelPaymentChoice({ total, value, onChange, cod, card, authori
       </div>
       <p className="mt-3 text-sm leading-6 text-[var(--kt-text-soft)]" role="status" aria-live="polite">
         {loading ? "Checking cash availability for this address and service…"
-          : error ? "Cash availability could not be checked. " + error + " You can still pay online."
+          : error ? "Payment availability could not be checked. " + error
+          : !cardReady ? "Online checkout is unavailable. A cash split also requires an online deposit."
           : depositEligible && value === "DEPOSIT_PLUS_COD" ? "Pay R " + depositMethod!.digitalRequired + " securely before dispatch, then R " + depositMethod!.cashRequired + " to your assigned driver on delivery."
           : depositEligible ? "Choose the approved 50/50 deposit + cash option or pay fully online."
           : cod?.message ?? "Cash on delivery is unavailable for this booking. Online payment remains available."}

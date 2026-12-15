@@ -156,7 +156,7 @@ export async function transitionOrderStatusInTx(
   }
 
   const STATUS_ALERT_MAP: Partial<Record<OrderStatus, AdminAlertEventType>> = {
-    [OrderStatus.PICKUP_SCHEDULED]: "PARCEL_DRIVER_ASSIGNED",
+    [OrderStatus.PICKUP_SCHEDULED]: "PARCEL_PICKUP_SCHEDULED",
     [OrderStatus.PICKED_UP]: "PARCEL_PICKED_UP",
     [OrderStatus.IN_TRANSIT]: "PARCEL_IN_TRANSIT",
     [OrderStatus.DELIVERY_ATTEMPTED]: "PARCEL_DELIVERY_ATTEMPTED",

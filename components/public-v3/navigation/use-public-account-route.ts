@@ -20,6 +20,7 @@ export function publicAccountRoute(role: unknown): string {
 
 export function accountLabelForRoute(href: string): string {
   switch (href) {
+    case "/account?from=navigation": return "Account";
     case "/account": return "My account";
     case "/store": return "Store workspace";
     case "/driver": return "Driver portal";
@@ -30,20 +31,25 @@ export function accountLabelForRoute(href: string): string {
 }
 
 export function usePublicAccountRoute(): string {
-  const [href, setHref] = useState("/login");
+  const [href, setHref] = useState("/account?from=navigation");
 
   useEffect(() => {
     let active = true;
+    let request = 0;
     const refresh = async () => {
+      const current = ++request;
       try {
         const response = await fetch("/api/public/account-navigation", {
           credentials: "same-origin",
           cache: "no-store",
         });
-        const session = response.ok ? await response.json() as { role?: unknown } : null;
-        if (active) setHref(publicAccountRoute(session?.role));
+        if (!response.ok) return;
+        const session = await response.json() as { role?: unknown } | null;
+        if (active && current === request && session && "role" in session) {
+          setHref(publicAccountRoute(session.role));
+        }
       } catch {
-        if (active) setHref("/login");
+        // Only a successful anonymous response establishes sign-out.
       }
     };
     void refresh();

@@ -1,3 +1,4 @@
+import { hasRecoveredParcelReceipt } from "@/lib/payments/verified-parcel-receipt";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { withLedgerRetry } from "@/lib/ledger/retry";
@@ -106,18 +107,23 @@ export async function reconcileCompletedParcelLoyalty(customerUserId: string, pa
       ? isCanonicalCustomerPaymentReceipt({ amount: payment.amount, entries: journal.entries })
       : false;
     const attempt = payment.successfulAttempt;
+    const verifiedReceipt = webhook
+      ? webhook.paymentId === paymentId && webhook.processingStatus === "APPLIED" &&
+        webhook.provider === payment.provider && webhook.sourceAddressVerified &&
+        webhook.signatureVerified && webhook.merchantVerified && webhook.amountVerified &&
+        webhook.providerDataVerified && webhook.merchantReference === attempt?.merchantReference
+      : payment.subjectType === "COURIER_ORDER" && payment.provider === "PAYSTACK" &&
+        !payment.successWebhookEventId && await hasRecoveredParcelReceipt(tx, paymentId);
     if (payment.status !== "SUCCEEDED" || !payment.providerConfirmedAt || !payment.succeededAt
       || !journal || journal.type !== "EXTERNAL_PAYMENT_RECEIPT"
       || journal.currency !== payment.currency || journal.correlationId !== payment.publicReference
       || !journal.totalDebits.equals(payment.amount) || !journal.totalCredits.equals(payment.amount)
       || !totalEntryAmount("DEBIT").equals(payment.amount) || !totalEntryAmount("CREDIT").equals(payment.amount)
       || !hasCanonicalFunding
-      || !webhook || webhook.paymentId !== paymentId || webhook.processingStatus !== "APPLIED"
-      || webhook.provider !== payment.provider || !webhook.sourceAddressVerified
-      || !webhook.signatureVerified || !webhook.merchantVerified || !webhook.amountVerified || !webhook.providerDataVerified
+      || !verifiedReceipt || payment.reconciliationStatus === "REQUIRED"
       || !attempt || attempt.paymentId !== paymentId || attempt.status !== "SUCCEEDED"
       || attempt.provider !== payment.provider || !attempt.amount.equals(payment.amount)
-      || attempt.currency !== payment.currency || webhook.merchantReference !== attempt.merchantReference) {
+      || attempt.currency !== payment.currency) {
       throw new Error("Verified payment, immutable ledger receipt or tax evidence is incomplete.");
     }
 
