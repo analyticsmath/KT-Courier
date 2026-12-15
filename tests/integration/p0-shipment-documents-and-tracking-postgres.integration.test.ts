@@ -121,7 +121,7 @@ function createStubPaystackRegistry(merchantReferenceCapture: { value?: string }
       apiBaseUrl: "https://api.paystack.co",
       credentialVersion: "disposable-fixture-v1",
       checkoutAuditVersion: "paystack-redirect-v1",
-      configurationFingerprint: "paystack-v1:production:disposable-fixture",
+      configurationFingerprint: "paystack-v1:production",
       eftChannelEnabled: false,
     },
     mockClient,

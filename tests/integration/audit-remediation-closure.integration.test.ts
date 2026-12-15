@@ -652,7 +652,7 @@ describe("KT Couriers Targeted Audit Remediation Closure (PostgreSQL + Providers
       const providerId = randomInt(100_000_000, 999_999_999);
       const rawBody = JSON.stringify({
         event: "charge.success",
-        data: { id: providerId, reference: sess.attempt.merchantReference, status: "success", amount: minor, currency: "ZAR" },
+        data: { id: providerId, reference: sess.attempt.merchantReference, domain: isProd ? "live" : "test", status: "success", amount: minor, currency: "ZAR" },
       });
       const signature = createHmac("sha512", secretKey).update(rawBody).digest("hex");
       await ingestPaystackWebhook({
@@ -666,10 +666,12 @@ describe("KT Couriers Targeted Audit Remediation Closure (PostgreSQL + Providers
         batchSize: 50,
         secretKey,
         clientOverride: {
+          credentialEnvironment: isProd ? "PRODUCTION" : "SANDBOX",
           verifyTransaction: vi.fn().mockResolvedValue({
             id: providerId,
             status: "success",
             reference: sess.attempt.merchantReference,
+            domain: isProd ? "live" : "test",
             amount: minor,
             currency: "ZAR",
           }),
@@ -680,17 +682,21 @@ describe("KT Couriers Targeted Audit Remediation Closure (PostgreSQL + Providers
         attemptId: sess.attempt.id,
         trigger: "audit_pay_verify",
         clientOverride: {
+          credentialEnvironment: isProd ? "PRODUCTION" : "SANDBOX",
           verifyTransaction: vi.fn().mockResolvedValue({
             id: 990000 + Math.floor(Math.random() * 10000),
             status: "success",
             reference: sess.attempt.merchantReference,
+            domain: isProd ? "live" : "test",
             amount: minor,
             currency: "ZAR",
           }),
         } as never,
       });
     }
-    return { prep, paymentRow: await prisma.payment.findUniqueOrThrow({ where: { id: paymentRow.id } }), attemptId: sess.attempt.id };
+    const settledPayment = await prisma.payment.findUniqueOrThrow({ where: { id: paymentRow.id } });
+    expect(settledPayment.status).toBe("SUCCEEDED");
+    return { prep, paymentRow: settledPayment, attemptId: sess.attempt.id };
   }
 
   it("recovers a committed alert behind more than 200 completed events", async () => {
