@@ -139,7 +139,7 @@ export function evaluateCommerceActivation(
   } else if (!switchState.globalRequested && !temporarySandboxActive && !localCheckoutValidation) {
     primaryBlockReason = "CHECKOUT_PUBLIC_DISABLED";
     reasonCodes.push("COMMERCE_DISABLED_BY_GLOBAL_SWITCH", "CHECKOUT_PUBLIC_DISABLED");
-  } else if (context.governedControlPaused === true && context.controlledAcceptanceApproved !== true) {
+  } else if (context.governedControlPaused === true) {
     primaryBlockReason = "COMMERCIAL_ACTIVATION_PAUSED";
     reasonCodes.push("COMMERCIAL_ACTIVATION_PAUSED");
   } else {

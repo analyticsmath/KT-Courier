@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { GOVERNED_COMMERCE_CONTROL_KEY } from "@/lib/governance/commercial-scope";
 import {
   CONTROLLED_ACCEPTANCE_MAX_AMOUNT_CENTS,
   CONTROLLED_ACCEPTANCE_MAX_ORDERS,
@@ -687,5 +688,108 @@ describe("Decision 3: Dual-Control Bounded Controlled Production Acceptance (KT_
         { db: db as never, now, env: prodEnv },
       ),
     ).rejects.toMatchObject({ code: "CONTROLLED_ACCEPTANCE_ORDER_LIMIT_REACHED" });
+  });
+});
+
+describe("controlled acceptance observes the emergency pause", () => {
+  const now = new Date("2026-12-16T00:00:00.000Z");
+
+  async function approvedWindow() {
+    const db = makeInMemoryDb();
+    const pending = await requestControlledAcceptanceWindow({
+      actorUserId: "admin-1",
+      operationId: "request-pause-regression",
+      requestReason: "Verify bounded parcel acceptance",
+      allowedUserIds: ["cust-1"],
+      allowedStoreIds: ["store-real-1"],
+      maxAmountCents: 2500,
+      maxOrders: 2,
+      durationMinutes: 30,
+    }, { db: db as never, now, env: prodEnv });
+    const window = await approveControlledAcceptanceWindow({
+      actorUserId: "admin-2",
+      operationId: "approve-pause-regression",
+      windowId: pending.windowId,
+    }, { db: db as never, now, env: prodEnv });
+    return { db, window };
+  }
+
+  function pause(db: ReturnType<typeof makeInMemoryDb>, legacy = false) {
+    db.__settings.set(GOVERNED_COMMERCE_CONTROL_KEY, {
+      key: GOVERNED_COMMERCE_CONTROL_KEY,
+      label: "Emergency pause",
+      type: "JSON",
+      value: {
+        ...(legacy ? {} : { state: "PAUSED" }),
+        paused: true,
+        reason: "Operator emergency pause",
+        updatedByUserId: "admin-1",
+        updatedAt: now.toISOString(),
+        version: 1,
+      },
+    });
+  }
+
+  const slot = {
+    userId: "cust-1",
+    amountCents: 1500,
+    kind: "COURIER_ORDER" as const,
+    subjectId: "parcel-pause-fixture",
+    reference: "KT-PAUSE-FIXTURE",
+    operationId: "consume-pause-fixture",
+  };
+
+  it("allows a bounded approved reservation when only public checkout is disabled", async () => {
+    const { db } = await approvedWindow();
+    expect((await evaluateControlledAcceptanceAccess(
+      { userId: "cust-1" }, { db: db as never, now, env: prodEnv },
+    )).eligible).toBe(true);
+    await expect(consumeControlledAcceptanceSlot(
+      slot, { db: db as never, now, env: prodEnv },
+    )).resolves.toMatchObject({ replayed: false });
+  });
+
+  it.each([false, true])("vetoes an approved window after an explicit pause (legacy=%s)", async legacy => {
+    const { db } = await approvedWindow();
+    pause(db, legacy);
+    expect(await evaluateControlledAcceptanceAccess(
+      { userId: "cust-1" }, { db: db as never, now, env: prodEnv },
+    )).toMatchObject({ eligible: false, reason: "CONTROLLED_ACCEPTANCE_PAUSED" });
+    await expect(consumeControlledAcceptanceSlot(
+      slot, { db: db as never, now, env: prodEnv },
+    )).rejects.toMatchObject({ code: "CONTROLLED_ACCEPTANCE_PAUSED" });
+    expect((await getControlledAcceptanceStatus(
+      { db: db as never, now, env: prodEnv },
+    )).window?.ordersUsed).toBe(0);
+  });
+
+  it("fails closed when the emergency-control read fails without consuming quota", async () => {
+    const { db } = await approvedWindow();
+    const originalRead = db.systemSetting.findUnique;
+    db.systemSetting.findUnique = async args => {
+      if (args.where.key === GOVERNED_COMMERCE_CONTROL_KEY) throw new Error("Control read unavailable");
+      return originalRead(args);
+    };
+    expect((await evaluateControlledAcceptanceAccess(
+      { userId: "cust-1" }, { db: db as never, now, env: prodEnv },
+    )).reason).toBe("CONTROLLED_ACCEPTANCE_PAUSED");
+    await expect(consumeControlledAcceptanceSlot(
+      slot, { db: db as never, now, env: prodEnv },
+    )).rejects.toMatchObject({ code: "CONTROLLED_ACCEPTANCE_PAUSED" });
+    expect((await getControlledAcceptanceStatus(
+      { db: db as never, now, env: prodEnv },
+    )).window?.ordersUsed).toBe(0);
+  });
+
+  it("keeps reservation cleanup available after an operator pauses new admission", async () => {
+    const { db, window } = await approvedWindow();
+    await consumeControlledAcceptanceSlot(slot, { db: db as never, now, env: prodEnv });
+    pause(db);
+    await releaseControlledAcceptanceSlot({
+      windowId: window.windowId, subjectId: slot.subjectId,
+    }, { db: db as never, now });
+    expect((await getControlledAcceptanceStatus(
+      { db: db as never, now, env: prodEnv },
+    )).window?.ordersUsed).toBe(0);
   });
 });

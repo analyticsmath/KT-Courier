@@ -43,7 +43,9 @@ export function PaymentCheckoutClient({
   const preview = canUseWallet ? parcelWalletPreview(payableAmount!, walletAvailable!, requested) : null;
   const invalid = canUseWallet && !preview;
   const walletOnly = preview?.external === "0.00";
-  const terminal = payment && ["SUCCEEDED", "PROCESSING", "PROVIDER_PENDING", "CANCELLED"].includes(payment.status);
+  // Match the server: only uncharged or conclusively failed/expired payments
+  // may reserve a new provider attempt. A pending customer action is unresolved.
+  const terminal = payment && !["CREATED", "FAILED", "EXPIRED"].includes(payment.status);
 
   async function readJson(response: Response): Promise<Record<string, unknown>> {
     return await response.json() as Record<string, unknown>;
@@ -177,9 +179,9 @@ export function PaymentCheckoutClient({
       )}
       {error && <p role="alert" className="text-sm font-semibold text-[var(--kt-red)]">{error}</p>}
       {statusNotice && <p role="status" className="rounded-xl bg-[var(--kt-surface-muted)] px-4 py-3 text-sm font-medium text-[var(--kt-brand-navy)]">{statusNotice}</p>}
-      {payment?.status === "PROCESSING" && (
+      {payment && ["REQUIRES_ACTION", "PROCESSING", "PROVIDER_PENDING"].includes(payment.status) && (
         <p role="status" className="rounded-xl border border-[var(--kt-border-strong)] bg-white px-4 py-3 text-sm">
-          Your payment is being verified with Paystack. Do not submit another charge.
+          Your payment is awaiting completion or verification with Paystack. Do not submit another charge.
           Check the latest status below.
         </p>
       )}

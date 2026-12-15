@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
+import { GOVERNED_COMMERCE_CONTROL_KEY, readGovernedCommerceControlState } from "@/lib/governance/commercial-scope";
 import { resolveExpectedServerReleaseSha } from "@/lib/runtime/commercial-release-authority";
 import type { EnvironmentRecord } from "@/lib/runtime/commerce-switch";
 import { classifyRuntimeEnvironment } from "@/lib/runtime/deployment-classification";
@@ -700,6 +701,11 @@ export async function evaluateControlledAcceptanceAccess(
   if (!classification.isValid) {
     return deny("CONTROLLED_ACCEPTANCE_RUNTIME_INVALID");
   }
+  // A bounded acceptance grant may operate while public checkout is disabled,
+  // but it never overrides an explicit emergency pause or an unreadable control.
+  if ((await readGovernedCommerceControlState({ db })).paused) {
+    return deny("CONTROLLED_ACCEPTANCE_PAUSED");
+  }
 
   const row = typeof db.systemSetting?.findUnique === "function"
     ? await db.systemSetting.findUnique({
@@ -806,6 +812,18 @@ export async function consumeControlledAcceptanceSlot(
   const currency = (input.currency ?? "ZAR").trim().toUpperCase();
 
   return runLockedWindowMutation(db, async (tx, current) => {
+    // Serialize fresh admission against the operator pause writer. A pause
+    // committed before this reservation must be observed before consuming quota.
+    if (typeof tx.$executeRaw === "function") {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${GOVERNED_COMMERCE_CONTROL_KEY}))`;
+    }
+    if ((await readGovernedCommerceControlState({ db: tx })).paused) {
+      throw new ControlledAcceptanceError(
+        "CONTROLLED_ACCEPTANCE_PAUSED",
+        "New controlled acceptance transactions are paused by operations.",
+        503,
+      );
+    }
     if (!current) {
       throw new ControlledAcceptanceError("CONTROLLED_ACCEPTANCE_NOT_CONFIGURED", "No controlled acceptance window exists.", 503);
     }

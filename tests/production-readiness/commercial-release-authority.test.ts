@@ -202,6 +202,9 @@ describe("Decision 4: Commercial Release Authority Control-Plane Binding", () =>
 
     try {
       const okAuth = await evaluateLiveCommerceActivation(authEnv, {
+        // This test exercises the remote authority; the pause boundary has its
+        // own persisted-state and read-failure regressions.
+        governedControlPaused: false,
         allowLoopbackForTest: true,
         bypassCache: true,
         now,
@@ -210,6 +213,9 @@ describe("Decision 4: Commercial Release Authority Control-Plane Binding", () =>
 
       mode = "revoked";
       const revAuth = await evaluateLiveCommerceActivation(authEnv, {
+        // This test exercises the remote authority; the pause boundary has its
+        // own persisted-state and read-failure regressions.
+        governedControlPaused: false,
         allowLoopbackForTest: true,
         bypassCache: true,
         now,
@@ -219,6 +225,9 @@ describe("Decision 4: Commercial Release Authority Control-Plane Binding", () =>
 
       mode = "wrong_sha";
       const badShaAuth = await evaluateLiveCommerceActivation(authEnv, {
+        // This test exercises the remote authority; the pause boundary has its
+        // own persisted-state and read-failure regressions.
+        governedControlPaused: false,
         allowLoopbackForTest: true,
         bypassCache: true,
         now,
@@ -228,6 +237,9 @@ describe("Decision 4: Commercial Release Authority Control-Plane Binding", () =>
 
       mode = "error";
       const downAuth = await evaluateLiveCommerceActivation(authEnv, {
+        // This test exercises the remote authority; the pause boundary has its
+        // own persisted-state and read-failure regressions.
+        governedControlPaused: false,
         allowLoopbackForTest: true,
         bypassCache: true,
         now,

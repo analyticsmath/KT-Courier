@@ -11,6 +11,10 @@ import {
 } from "@/lib/services/cash-on-delivery.service";
 import { prisma } from "@/lib/db/prisma";
 
+vi.mock("@/lib/notifications/courier-cash-publication", () => ({
+  recordCourierCashEventInTx: vi.fn().mockResolvedValue(undefined),
+}));
+
 vi.mock("@/lib/db/prisma", () => {
   const mockPrisma: any = {
     $transaction: vi.fn(async (cb: any) => cb(mockPrisma)),

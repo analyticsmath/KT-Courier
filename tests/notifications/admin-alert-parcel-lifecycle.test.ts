@@ -26,6 +26,8 @@ describe("Admin & SuperAdmin parcel lifecycle notification taxonomy (NTF-01..05)
       "PARCEL_DELIVERY_ATTEMPTED",
       "PARCEL_DELIVERED",
       "PARCEL_DELIVERY_FAILED",
+      "COD_CASH_COLLECTED",
+      "COD_COLLECTION_FAILED",
       "DRIVER_CASH_DEPOSIT_SUBMITTED",
       "DRIVER_CASH_REMITTANCE_OVERDUE",
       "COD_REMITTANCE_RECONCILED",

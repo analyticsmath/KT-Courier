@@ -19,6 +19,16 @@ describe("canonical offline 50/50 COD custody and shortage persistence", () => {
       await expect(recordCashCollection({ ...input, actorUserId: f.admin.id }))
         .rejects.toMatchObject({ code: "COD_COLLECTOR_NOT_AUTHORIZED" });
       const collected = await codState(f.order.id); expect(collected.journals).toHaveLength(1); expect(collected.cod.events.filter(row => row.eventType === "COLLECTED")).toHaveLength(1);
+      const collectionNotifications = await prisma.notificationEventIntent.findMany({
+        where: { operationId: { in: [
+          `courier-cash:collection:${input.operationId}`,
+          `admin-alert:COD_CASH_COLLECTED:cod-collection:collection:${input.operationId}`,
+        ] } },
+      });
+      expect(collectionNotifications).toHaveLength(2);
+      expect(collectionNotifications.map(row => row.eventType).sort()).toEqual(["COD_CASH_COLLECTED", "COURIER_CASH_COLLECTED"]);
+      expect(collectionNotifications.find(row => row.sourceAuthority === "COURIER_ORDER")?.safePayload)
+        .toEqual({ sourceEventOperationId: `collection:${input.operationId}` });
       const promotionExpense = await prisma.ledgerAccount.findUniqueOrThrow({ where: { code: "PLATFORM-PROMOTION-EXPENSE-ZAR" } });
       const suspense = await prisma.ledgerAccount.findUniqueOrThrow({ where: { code: "PLATFORM-CASH-SHORT-OVER-SUSPENSE-ZAR" } });
       expect(suspense.purpose).toBe("COD_SHORTAGE_SUSPENSE"); expect(suspense.allowNegative).toBe(false); expect(suspense.id).not.toBe(promotionExpense.id);
@@ -57,6 +67,14 @@ describe("canonical offline 50/50 COD custody and shortage persistence", () => {
       const failure = { orderId: next.order.id, collectorDriverId: next.driver.id, actorUserId: next.driver.userId, reasonCode: "INSUFFICIENT_CASH" as const, operationId: randomUUID() };
       await recordCashCollectionFailure(failure); const failed = await codState(next.order.id); expect(failed.cod.status).toBe("COLLECTION_FAILED"); expect(failed.journals).toEqual([]); expect(failed.cod.cashCollected.isZero()).toBe(true);
       await recordCashCollectionFailure(failure); expect(await codState(next.order.id)).toEqual(failed);
+      const failureNotifications = await prisma.notificationEventIntent.findMany({
+        where: { operationId: { in: [
+          `courier-cash:${failure.operationId}`,
+          `admin-alert:COD_COLLECTION_FAILED:cod-collection:${failure.operationId}`,
+        ] } },
+      });
+      expect(failureNotifications).toHaveLength(2);
+      expect(failureNotifications.map(row => row.eventType).sort()).toEqual(["COD_COLLECTION_FAILED", "COURIER_CASH_COLLECTION_FAILED"]);
       await expect(recordCashCollectionFailure({ ...failure, reasonCode: "CUSTOMER_REFUSED" })).rejects.toMatchObject({ code: "COD_COLLECTION_CONFLICT" }); expect(await codState(next.order.id)).toEqual(failed);
     });
   }, 180_000);

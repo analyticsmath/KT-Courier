@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Prisma } from "@prisma/client";
+import type { PaystackClient } from "@/lib/payments/providers/paystack/paystack-client";
 
 const mocks = vi.hoisted(() => ({
   $queryRaw: vi.fn(),
@@ -697,4 +698,133 @@ describe("Paystack Verify API authoritative recovery (PAY-04..06)", () => {
     expect(hasPaystackCallbackReference({})).toBe(false);
     expect(hasPaystackCallbackReference({ trxref: "   " })).toBe(false);
   });
+
+  it.each([
+    { environment: "SANDBOX", credentials: "SANDBOX", qa: false, run: null },
+    { environment: null, credentials: "PRODUCTION", qa: false, run: null },
+    { environment: "SANDBOX", credentials: "SANDBOX", qa: true, run: null },
+    { environment: "PRODUCTION", credentials: "PRODUCTION", qa: true, run: "qa-run" },
+    { environment: "PRODUCTION", credentials: "SANDBOX", qa: false, run: null },
+    { environment: "PRODUCTION", credentials: null, qa: false, run: null },
+  ] as const)("does not recover production funds from an invalid environment context %j", async scenario => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("KT_RUNTIME_ENV", "production");
+    vi.stubEnv("KT_DATABASE_CLASSIFICATION", "production");
+    mocks.attemptFindUnique.mockResolvedValue({
+      ...baseAttempt, providerEnvironment: scenario.environment,
+      payment: { ...basePayment, isQaAcceptance: scenario.qa, qaAcceptanceRunId: scenario.run },
+    });
+    const verifyTransaction = vi.fn();
+    const result = await recoverPaystackAttemptViaVerify({
+      attemptId: "att-1", trigger: "customer_poll",
+      clientOverride: { credentialEnvironment: scenario.credentials, verifyTransaction } as unknown as PaystackClient,
+    });
+    expect(result.outcome).toBe("RECONCILIATION_REQUIRED");
+    expect(verifyTransaction).not.toHaveBeenCalled();
+    expect(mocks.postLedger).not.toHaveBeenCalled();
+    expect(mocks.consumeWallet).not.toHaveBeenCalled();
+    expect(mocks.confirmCourier).not.toHaveBeenCalled();
+    expect(mocks.attemptUpdate).not.toHaveBeenCalled();
+  });
+
+  it("cannot replace an attempt's canonical environment with a recovery option", async () => {
+    mocks.attemptFindUnique.mockResolvedValue({ ...baseAttempt, providerEnvironment: "PRODUCTION" });
+    const verifyTransaction = vi.fn();
+    const result = await recoverPaystackAttemptViaVerify({
+      attemptId: "att-1", trigger: "scan_payment_reconciliation", expectedEnvironment: "SANDBOX",
+      clientOverride: { credentialEnvironment: "SANDBOX", verifyTransaction } as unknown as PaystackClient,
+    });
+    expect(result.outcome).toBe("RECONCILIATION_REQUIRED");
+    expect(mocks.applyWebhook).not.toHaveBeenCalled();
+    expect(verifyTransaction).not.toHaveBeenCalled();
+    expect(mocks.postLedger).not.toHaveBeenCalled();
+  });
+
+  it("only selects signed webhook evidence from the attempt's canonical environment", async () => {
+    mocks.attemptFindUnique.mockResolvedValue({ ...baseAttempt, providerEnvironment: "PRODUCTION" });
+    mocks.webhookFindFirst.mockResolvedValue({ id: "matching-live-event" });
+    mocks.applyWebhook.mockResolvedValue({ outcome: "APPLIED", ledgerJournalReference: "LIVE-RECEIPT" });
+    const result = await recoverPaystackAttemptViaVerify({ attemptId: "att-1", trigger: "customer_poll" });
+    expect(result.outcome).toBe("APPLIED_WEBHOOK");
+    expect(mocks.webhookFindFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ environment: "PRODUCTION" }),
+    }));
+  });
+
+  it("rechecks the payment environment after acquiring the payment locks", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("KT_RUNTIME_ENV", "production");
+    vi.stubEnv("KT_DATABASE_CLASSIFICATION", "production");
+    const liveAttempt = { ...baseAttempt, providerEnvironment: "PRODUCTION" };
+    mocks.attemptFindUnique.mockResolvedValueOnce(liveAttempt)
+      .mockResolvedValue({ ...liveAttempt, providerEnvironment: "SANDBOX" });
+    await expect(recoverPaystackAttemptViaVerify({
+      attemptId: "att-1", trigger: "customer_poll",
+      clientOverride: {
+        credentialEnvironment: "PRODUCTION",
+        verifyTransaction: vi.fn().mockResolvedValue({
+          id: 999901, reference: "kt_ref_1", amount: 15000,
+          currency: "ZAR", status: "success", domain: "live",
+        }),
+      } as unknown as PaystackClient,
+    })).rejects.toMatchObject({ code: "PAYSTACK_EVENT_CONFLICT" });
+    expect(mocks.postLedger).not.toHaveBeenCalled();
+    expect(mocks.consumeWallet).not.toHaveBeenCalled();
+    expect(mocks.confirmCourier).not.toHaveBeenCalled();
+  });
+
+  it("settles a complete live Verify receipt without creating a webhook signature", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("KT_RUNTIME_ENV", "production");
+    vi.stubEnv("KT_DATABASE_CLASSIFICATION", "production");
+    mocks.attemptFindUnique.mockResolvedValue({ ...baseAttempt, providerEnvironment: "PRODUCTION" });
+    const result = await recoverPaystackAttemptViaVerify({
+      attemptId: "att-1", trigger: "customer_poll",
+      clientOverride: {
+        credentialEnvironment: "PRODUCTION",
+        verifyTransaction: vi.fn().mockResolvedValue({
+          id: 999902, reference: "kt_ref_1", amount: 15000,
+          currency: "ZAR", status: "success", domain: "live",
+        }),
+      } as unknown as PaystackClient,
+    });
+    expect(result.outcome).toBe("SETTLED_VIA_VERIFY");
+    expect(mocks.postLedger).toHaveBeenCalledTimes(1);
+    expect(mocks.confirmCourier).toHaveBeenCalledTimes(1);
+    expect(mocks.paymentUpdate).not.toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ successWebhookEventId: expect.any(String) }),
+    }));
+  });
+
+  it.each(["failed", "not_found"] as const)(
+    "rechecks the locked lane before applying a Verify %s result",
+    async status => {
+      vi.stubEnv("NODE_ENV", "production");
+      vi.stubEnv("KT_RUNTIME_ENV", "production");
+      vi.stubEnv("KT_DATABASE_CLASSIFICATION", "production");
+      const liveAttempt = {
+        ...baseAttempt, providerEnvironment: "PRODUCTION",
+        status: status === "not_found" ? "UNKNOWN" : "REQUIRES_ACTION",
+        updatedAt: new Date("2026-12-15T00:00:00.000Z"),
+      };
+      mocks.attemptFindUnique.mockResolvedValueOnce(liveAttempt)
+        .mockResolvedValue({ ...liveAttempt, providerEnvironment: "SANDBOX" });
+      const { PaymentError } = await import("@/lib/payments/errors");
+      const verifyTransaction = status === "not_found"
+        ? vi.fn().mockRejectedValue(new PaymentError("PAYSTACK_TRANSACTION_NOT_FOUND", "Unknown reference."))
+        : vi.fn().mockResolvedValue({
+            id: 999903, reference: "kt_ref_1", amount: 15000,
+            currency: "ZAR", status: "failed", domain: "live",
+          });
+      await expect(recoverPaystackAttemptViaVerify({
+        attemptId: "att-1", trigger: "scan_payment_reconciliation",
+        allowStaleNotFound: true, staleCutoff: new Date("2026-12-16T00:00:00.000Z"),
+        clientOverride: { credentialEnvironment: "PRODUCTION", verifyTransaction } as unknown as PaystackClient,
+      })).rejects.toMatchObject({ code: "PAYSTACK_EVENT_CONFLICT" });
+      expect(mocks.attemptUpdate).not.toHaveBeenCalled();
+      expect(mocks.paymentUpdate).not.toHaveBeenCalled();
+      expect(mocks.resolveRecon).not.toHaveBeenCalled();
+      expect(mocks.postLedger).not.toHaveBeenCalled();
+    },
+  );
 });

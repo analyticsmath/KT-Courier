@@ -1,6 +1,8 @@
 import { isHighRiskCashPolicyEvidence } from "@/lib/settings/high-risk-region-policy";
 import { assertDriverCashCapacityForCollection } from "@/lib/services/driver-cash-capacity.service";
 import { computeDriverCashRemittanceDueAt } from "@/lib/services/driver-cash-overdue-policy";
+import { getCourierPaymentReadiness } from "@/lib/services/courier-payment-readiness.service";
+import { recordCourierCashEventInTx } from "@/lib/notifications/courier-cash-publication";
 import crypto from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
@@ -236,8 +238,10 @@ export async function recordCashCollection(input: { orderId: string; collectorDr
     if (cod.status !== "READY_FOR_COLLECTION" || cod.order.currentDriverProfileId !== input.collectorDriverId) throw new CashOnDeliveryError("COD_COLLECTOR_NOT_AUTHORIZED", "Collector is not assigned to this COD order.");
     if (!["IN_TRANSIT", "DELIVERY_ATTEMPTED", "DELIVERED", "COMPLETED"].includes(cod.order.status)) throw new CashOnDeliveryError("COD_DELIVERY_NOT_READY", "Cash can only be collected after pickup during delivery.");
     if (cod.policyMode === "DEPOSIT_PLUS_COD") {
-      const deposit = cod.paymentId ? await tx.payment.findUnique({ where: { id: cod.paymentId } }) : null;
-      if (!deposit || deposit.status !== "SUCCEEDED" || !deposit.amount.equals(cod.digitalRequired) || !cod.digitalPaid.equals(cod.digitalRequired)) throw new CashOnDeliveryError("COD_DEPOSIT_NOT_SATISFIED", "Verified digital deposit is required before cash collection.");
+      const funding = await getCourierPaymentReadiness(input.orderId, tx);
+      if (!funding.dispatchEligible || funding.status !== "DEPOSIT_PAID_CASH_DUE") {
+        throw new CashOnDeliveryError("COD_DEPOSIT_NOT_SATISFIED", "Verified digital deposit is required before cash collection.");
+      }
     }
     if (!amount.equals(cod.cashObligation.sub(cod.cashCollected))) throw new CashOnDeliveryError("COD_OVER_COLLECTION", "Collection amount must equal the outstanding cash obligation.");
     // Never allow a legacy/manual assignment to bypass the money custody cap.
@@ -247,7 +251,16 @@ export async function recordCashCollection(input: { orderId: string; collectorDr
     const journal = await postLedgerJournalWithinTransaction(tx, { idempotencyKey: `cod-collect:${input.operationId}`, type: "GENERAL", currency: "ZAR", sourceReference: `cod:${cod.publicReference}:collection`, correlationId: cod.publicReference, memo: "COD cash collection into driver custody", actor: { kind: "USER", userId: input.actorUserId }, metadata: { codReference: cod.publicReference, collectorDriverId: input.collectorDriverId }, entries: [{ accountId: accounts.driverCash.id, direction: "DEBIT", amount: amount.toFixed(2), lineCode: "DRIVER_CASH_CUSTODY" }, { accountId: accounts.held.id, direction: "CREDIT", amount: amount.toFixed(2), lineCode: "CUSTOMER_FUNDS_HELD" }] });
     const collectedAt = new Date();
     const remittanceDueAt = computeDriverCashRemittanceDueAt(collectedAt);
-    return tx.cashOnDelivery.update({ where: { id: cod.id }, data: { cashCollected: { increment: amount }, status: "COLLECTED", collectorDriverId: input.collectorDriverId, collectedAt, remittanceDueAt, collectionOperationId: input.operationId, collectionRequestHash: requestHash, collectionJournalId: journal.id, version: { increment: 1 }, events: { create: { operationId: `collection:${input.operationId}`, requestHash, eventType: "COLLECTED", actorUserId: input.actorUserId } } } });
+    const collected = await tx.cashOnDelivery.update({ where: { id: cod.id }, data: { cashCollected: { increment: amount }, status: "COLLECTED", collectorDriverId: input.collectorDriverId, collectedAt, remittanceDueAt, collectionOperationId: input.operationId, collectionRequestHash: requestHash, collectionJournalId: journal.id, version: { increment: 1 }, events: { create: { operationId: `collection:${input.operationId}`, requestHash, eventType: "COLLECTED", actorUserId: input.actorUserId } } } });
+    await recordCourierCashEventInTx(tx, {
+      orderId: cod.orderId,
+      orderNumber: cod.order.orderNumber,
+      codReference: cod.publicReference,
+      sourceEventOperationId: `collection:${input.operationId}`,
+      eventType: "COLLECTED",
+      amountZar: amount.toFixed(2),
+    });
+    return collected;
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   try {
     return await withLedgerRetry(run);
@@ -555,7 +568,15 @@ export async function recordCashCollectionFailure(input: { orderId: string; coll
     const prior = await tx.cashOnDeliveryEvent.findUnique({ where: { operationId: input.operationId } });
     if (prior) { if (prior.cashOnDeliveryId !== cod.id || prior.eventType !== "COLLECTION_FAILED" || prior.actorUserId !== input.actorUserId || prior.requestHash !== requestHash) throw new CashOnDeliveryError("COD_COLLECTION_CONFLICT", "Failure operation conflicts with existing evidence."); return cod; }
     if (cod.status !== "READY_FOR_COLLECTION" || !["IN_TRANSIT", "DELIVERY_ATTEMPTED"].includes(cod.order.status)) throw new CashOnDeliveryError("COD_NOT_READY", "Cash collection failure requires an active delivery.");
-    return tx.cashOnDelivery.update({ where: { id: cod.id }, data: { status: "COLLECTION_FAILED", failureReasonCode: input.reasonCode, version: { increment: 1 }, events: { create: { operationId: input.operationId, requestHash, eventType: "COLLECTION_FAILED", actorUserId: input.actorUserId, safeReasonCode: input.reasonCode } } } });
+    const failed = await tx.cashOnDelivery.update({ where: { id: cod.id }, data: { status: "COLLECTION_FAILED", failureReasonCode: input.reasonCode, version: { increment: 1 }, events: { create: { operationId: input.operationId, requestHash, eventType: "COLLECTION_FAILED", actorUserId: input.actorUserId, safeReasonCode: input.reasonCode } } } });
+    await recordCourierCashEventInTx(tx, {
+      orderId: cod.orderId,
+      orderNumber: cod.order.orderNumber,
+      codReference: cod.publicReference,
+      sourceEventOperationId: input.operationId,
+      eventType: "COLLECTION_FAILED",
+    });
+    return failed;
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 }
 

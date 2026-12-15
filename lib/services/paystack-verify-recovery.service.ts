@@ -9,6 +9,8 @@ import {
   zarToSubunitCents,
 } from "@/lib/payments/providers/paystack/paystack-client";
 import { resolvePaystackConfiguration } from "@/lib/payments/providers/paystack/paystack-config";
+import { isPaystackPaymentContextBound, isPaystackVerifyEnvironmentBound } from "@/lib/payments/providers/paystack/paystack-environment-policy";
+import { classifyRuntimeEnvironment } from "@/lib/runtime/deployment-classification";
 import { buildPaystackReceiptPosting } from "@/lib/payments/providers/paystack/paystack-ledger-posting-policy";
 import { postLedgerJournalWithinTransaction } from "@/lib/services/ledger-posting.service";
 import { activateDepositCashOnDeliveryWithinTransaction } from "@/lib/services/cash-on-delivery.service";
@@ -147,6 +149,10 @@ async function recordPaystackAttemptFailureViaVerify(input: {
   failureCode: string;
   failureMessage: string;
   historyReasonCode: string;
+  hasMatchingContext: (
+    payment: { isQaAcceptance?: boolean; qaAcceptanceRunId?: string | null },
+    attempt: { providerEnvironment?: "SANDBOX" | "PRODUCTION" | null },
+  ) => boolean;
 }): Promise<PaystackVerifyRecoveryResult> {
   const now = new Date();
   const failResult = await withPaymentDatabaseRetry(() =>
@@ -170,6 +176,9 @@ async function recordPaystackAttemptFailureViaVerify(input: {
           freshAttempt.status === "SUCCEEDED"
         ) {
           return "ALREADY_SETTLED" as const;
+        }
+        if (!input.hasMatchingContext(freshPayment, freshAttempt)) {
+          throw new PaymentError("PAYSTACK_EVENT_CONFLICT", "Payment environment changed before Verify failure application.");
         }
         if (FAILURE_UPDATABLE_ATTEMPT_STATUSES.has(freshAttempt.status)) {
           await tx.paymentAttempt.update({
@@ -302,6 +311,23 @@ export async function recoverPaystackAttemptViaVerify(input: {
   });
   if (!attempt || !attempt.payment) return SKIPPED();
   const payment = attempt.payment;
+  const productionRuntime = classifyRuntimeEnvironment().runtime === "production";
+  const canonicalEnvironment = attempt.providerEnvironment;
+  const contextEnvironment = canonicalEnvironment ?? (productionRuntime ? null : "SANDBOX");
+  const invalidCanonicalContext =
+    (input.expectedEnvironment !== undefined && canonicalEnvironment !== input.expectedEnvironment) ||
+    !isPaystackPaymentContextBound({
+      attemptEnvironment: canonicalEnvironment,
+      credentialEnvironment: contextEnvironment,
+      productionRuntime,
+      isQaAcceptance: payment.isQaAcceptance,
+      qaAcceptanceRunId: payment.qaAcceptanceRunId,
+    });
+  if (invalidCanonicalContext) {
+    return SKIPPED("RECONCILIATION_REQUIRED", {
+      paymentId: payment.id, paymentReference: payment.publicReference, attemptId: attempt.id,
+    });
+  }
 
   if (attempt.provider !== "PAYSTACK" || !attempt.merchantReference) {
     return SKIPPED("SKIPPED", {
@@ -336,6 +362,7 @@ export async function recoverPaystackAttemptViaVerify(input: {
       where: {
         provider: "PAYSTACK",
         merchantReference: attempt.merchantReference,
+        ...(canonicalEnvironment ? { environment: canonicalEnvironment } : {}),
         signatureVerified: true,
         processingStatus: { in: ["RECEIVED", "TEMPORARY_FAILURE"] },
       },
@@ -392,6 +419,29 @@ export async function recoverPaystackAttemptViaVerify(input: {
     });
   }
 
+  // Production requires metadata from the actual client. Disposable test
+  // clients may omit it, but that compatibility never reaches production data.
+  const credentialEnvironment = client.credentialEnvironment ??
+    (!productionRuntime ? contextEnvironment : null);
+  const hasMatchingContext = (
+    candidatePayment: { isQaAcceptance?: boolean; qaAcceptanceRunId?: string | null },
+    candidateAttempt: { providerEnvironment?: "SANDBOX" | "PRODUCTION" | null },
+  ) => candidateAttempt.providerEnvironment === canonicalEnvironment &&
+    Boolean(candidatePayment.isQaAcceptance) === Boolean(payment.isQaAcceptance) &&
+    (candidatePayment.qaAcceptanceRunId ?? null) === (payment.qaAcceptanceRunId ?? null) &&
+    isPaystackPaymentContextBound({
+    attemptEnvironment: candidateAttempt.providerEnvironment,
+    credentialEnvironment,
+    isQaAcceptance: candidatePayment.isQaAcceptance,
+    qaAcceptanceRunId: candidatePayment.qaAcceptanceRunId,
+    productionRuntime,
+  });
+  if (!hasMatchingContext(payment, attempt)) {
+    return SKIPPED("RECONCILIATION_REQUIRED", {
+      paymentId: payment.id, paymentReference: payment.publicReference, attemptId: attempt.id,
+    });
+  }
+
   // 2. Call Paystack Verify API outside any DB lock
   let verifyData: Awaited<ReturnType<PaystackClient["verifyTransaction"]>>;
   try {
@@ -415,6 +465,7 @@ export async function recoverPaystackAttemptViaVerify(input: {
         failureCode: "PAYSTACK_TRANSACTION_NOT_FOUND",
         failureMessage: "Paystack confirmed no transaction exists for this stale uninitialized attempt.",
         historyReasonCode: "PAYSTACK_VERIFY_NOT_FOUND",
+        hasMatchingContext,
       });
     }
     return SKIPPED("PENDING", {
@@ -443,14 +494,19 @@ export async function recoverPaystackAttemptViaVerify(input: {
   const paymentCents = zarToSubunitCents(payment.amount.toString());
   const attemptCurrency = (attempt as { currency?: string | null }).currency ?? "ZAR";
   const paymentCurrency = (payment as { currency?: string | null }).currency ?? "ZAR";
-  const expectedEnv = input.expectedEnvironment ?? (attempt as { providerEnvironment?: string | null }).providerEnvironment;
+  const expectedEnv = canonicalEnvironment;
   const expectedDomain =
     expectedEnv === "PRODUCTION" ? "live" : expectedEnv === "SANDBOX" ? "test" : null;
 
   const isMerchantMatching = Boolean(verifyRef) && verifyRef === attempt.merchantReference;
-  const isDomainMatching = expectedDomain === "live"
-    ? verifyDomain === "live"
-    : !expectedDomain || !verifyDomain || verifyDomain === expectedDomain;
+  const isDomainMatching = isPaystackVerifyEnvironmentBound({
+    attemptEnvironment: canonicalEnvironment,
+    credentialEnvironment,
+    verifiedDomain: verifyDomain,
+    isQaAcceptance: payment.isQaAcceptance,
+    qaAcceptanceRunId: payment.qaAcceptanceRunId,
+    productionRuntime,
+  });
   const hasMatchingReceiptId = expectedDomain !== "live" || verifyStatus !== "success" ||
     ((typeof data?.id === "string" || (typeof data?.id === "number" && Number.isSafeInteger(data.id))) &&
       /^[1-9]\d*$/.test(String(data.id)) &&
@@ -560,6 +616,7 @@ export async function recoverPaystackAttemptViaVerify(input: {
           ? data.gateway_response
           : `Paystack status: ${verifyStatus}`,
       historyReasonCode: "PAYSTACK_VERIFY_FAILED",
+      hasMatchingContext,
     });
   }
 
@@ -580,6 +637,10 @@ export async function recoverPaystackAttemptViaVerify(input: {
         ]);
         if (!freshPayment || !freshAttempt) {
           throw new PaymentError("PAYSTACK_TRANSACTION_NOT_FOUND", "Payment or attempt could not be reloaded.");
+        }
+        if (!hasMatchingContext(freshPayment, freshAttempt) ||
+            freshAttempt.providerEnvironment !== canonicalEnvironment) {
+          throw new PaymentError("PAYSTACK_EVENT_CONFLICT", "Payment environment changed before Verify receipt application.");
         }
         if (freshAttempt.status === "SUCCEEDED" && freshPayment.status === "SUCCEEDED" && freshPayment.successLedgerJournalId) {
           return {

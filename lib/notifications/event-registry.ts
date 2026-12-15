@@ -10,6 +10,8 @@ export const PHASE27_EVENT_REGISTRY = [
   { sourceAuthority: "COURIER_ORDER", eventType: "COURIER_BOOKING_PENDING_PAYMENT", categoryKey: "ORDER_CONFIRMATION", purpose: "TRANSACTIONAL" },
   { sourceAuthority: "COURIER_ORDER", eventType: "COURIER_PAYMENT_CONFIRMED", categoryKey: "ORDER_STATUS", purpose: "TRANSACTIONAL" },
   { sourceAuthority: "COURIER_ORDER", eventType: "COURIER_ACCEPTED", categoryKey: "ORDER_CONFIRMATION", purpose: "TRANSACTIONAL" },
+  { sourceAuthority: "COURIER_ORDER", eventType: "COURIER_CASH_COLLECTED", categoryKey: "ORDER_STATUS", purpose: "TRANSACTIONAL" },
+  { sourceAuthority: "COURIER_ORDER", eventType: "COURIER_CASH_COLLECTION_FAILED", categoryKey: "ORDER_STATUS", purpose: "TRANSACTIONAL" },
   { sourceAuthority: "COURIER_ORDER", eventType: "COURIER_PAYMENT_FAILED", categoryKey: "ORDER_STATUS", purpose: "TRANSACTIONAL" },
   { sourceAuthority: "COURIER_ORDER", eventType: "COURIER_UNPAID_CANCELLED", categoryKey: "ORDER_STATUS", purpose: "TRANSACTIONAL" },
   { sourceAuthority: "LEGACY_ORDER", eventType: "DELIVERY_OTP_ISSUED", categoryKey: "DELIVERY_SECURITY", purpose: "SECURITY" },

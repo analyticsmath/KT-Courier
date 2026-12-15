@@ -827,22 +827,35 @@ export async function readGovernedCommerceControlState(
     updatedAt: null,
     version: 0,
   });
+  // An absent setting preserves the established unpaused default. A failed
+  // read or malformed persisted setting is not evidence that an existing
+  // operational pause was lifted.
+  const unavailable = Object.freeze({
+    ...fallback,
+    state: "PAUSED" as const,
+    paused: true,
+    reason: "Commerce control could not be verified. Retry before accepting new orders.",
+  });
   if (typeof db?.systemSetting?.findUnique !== "function") {
-    return fallback;
+    return unavailable;
   }
-  const row = await db.systemSetting
-    .findUnique({
+  let row;
+  try {
+    row = await db.systemSetting.findUnique({
       where: { key: GOVERNED_COMMERCE_CONTROL_KEY },
       select: { value: true, updatedAt: true },
-    })
-    .catch(() => null);
-  const parsed = CommercialControlSchema.safeParse(row?.value);
-  if (!parsed.success) {
-    return fallback;
+    });
+  } catch {
+    return unavailable;
+  }
+  if (!row) return fallback;
+  const parsed = CommercialControlSchema.safeParse(row.value);
+  if (!parsed.success || (parsed.data.state === undefined && parsed.data.paused === undefined)) {
+    return unavailable;
   }
   const paused =
     parsed.data.state === "PAUSED" ||
-    (parsed.data.state !== "ACTIVE" && parsed.data.paused === true);
+    parsed.data.paused === true;
   return Object.freeze({
     state: paused ? ("PAUSED" as const) : ("ACTIVE" as const),
     paused,

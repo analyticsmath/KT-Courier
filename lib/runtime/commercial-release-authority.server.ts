@@ -266,8 +266,7 @@ export async function evaluateLiveCommerceActivation(
     !classification.isValid ||
     classification.runtime !== "production" ||
     localBypass ||
-    tempSandboxRequested ||
-    context.controlledAcceptanceApproved === true
+    tempSandboxRequested
   ) {
     return evaluateCommerceActivation(source, context);
   }
@@ -275,14 +274,11 @@ export async function evaluateLiveCommerceActivation(
   let governedControlPaused = context.governedControlPaused;
   if (governedControlPaused === undefined) {
     try {
-      const { prisma } = await import("@/lib/db/prisma");
-      const ctrl = typeof prisma?.systemSetting?.findUnique === "function"
-        ? await prisma.systemSetting.findUnique({ where: { key: "kt_commercial_activation_control" }, select: { value: true } }).catch(() => null)
-        : null;
-      const val = ctrl?.value as { state?: unknown } | null;
-      governedControlPaused = val?.state === "PAUSED";
+      const { readGovernedCommerceControlState } = await import("@/lib/governance/commercial-scope");
+      governedControlPaused = (await readGovernedCommerceControlState()).paused;
     } catch {
-      governedControlPaused = false;
+      // Loading the control authority must fail closed just like a failed read.
+      governedControlPaused = true;
     }
   }
 
@@ -290,6 +286,13 @@ export async function evaluateLiveCommerceActivation(
     return evaluateCommerceActivation(source, {
       ...context,
       governedControlPaused: true,
+    });
+  }
+
+  if (context.controlledAcceptanceApproved === true) {
+    return evaluateCommerceActivation(source, {
+      ...context,
+      governedControlPaused: false,
     });
   }
 

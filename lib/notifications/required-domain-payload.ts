@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { NotificationPolicyError } from "./contracts";
 import { resolveOperationalDomainPayload } from "./operational-domain-payload";
+import { resolveCourierCashPayload } from "./courier-cash-payload";
 import { canReceiveConversationUpdate } from "@/lib/client-platform/conversations.service";
 import { describeCourierOrderPaymentSplitFromDb } from "@/lib/services/courier-payment-split-summary";
 
@@ -14,6 +15,10 @@ const object = (value: unknown): Record<string, unknown> => value && typeof valu
 /** Destinations and recipient IDs are always reconstructed from canonical ownership. */
 export async function resolveRequiredDomainPayload(db: Prisma.TransactionClient, intent: Intent): Promise<Record<string, unknown>> {
   const raw = object(intent.safePayload);
+  if (intent.sourceAuthority === "COURIER_ORDER"
+    && ["COURIER_CASH_COLLECTED", "COURIER_CASH_COLLECTION_FAILED"].includes(intent.eventType)) {
+    return resolveCourierCashPayload(db, intent);
+  }
   if (["DISPATCH", "WITHDRAWAL", "STORE_EARNINGS", "DRIVER_EARNINGS"].includes(intent.sourceAuthority)) return resolveOperationalDomainPayload(db, intent);
   if (intent.sourceAuthority === "CONVERSATION") {
     if (intent.eventType !== "CONVERSATION_MESSAGE_RECEIVED" || typeof raw.sourceEventId !== "string" || typeof raw.recipientUserId !== "string") return invalid();

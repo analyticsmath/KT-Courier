@@ -6,6 +6,8 @@ import { PaymentError } from "@/lib/payments/errors";
 import { withPaymentDatabaseRetry } from "@/lib/payments/retry";
 import { verifyPaystackSignature, verifyPaystackWebhookSecretSignature } from "@/lib/payments/providers/paystack/paystack-signature";
 import { PaystackClient, zarToSubunitCents } from "@/lib/payments/providers/paystack/paystack-client";
+import { isPaystackReceiptEnvironmentBound, paystackCredentialEnvironment } from "@/lib/payments/providers/paystack/paystack-environment-policy";
+import { classifyRuntimeEnvironment } from "@/lib/runtime/deployment-classification";
 import { resolvePaystackStoredEventSecretKey, resolvePaystackWebhookSecretKey } from "@/lib/payments/providers/paystack/paystack-config";
 import { buildPaystackReceiptPosting } from "@/lib/payments/providers/paystack/paystack-ledger-posting-policy";
 import { postLedgerJournalWithinTransaction } from "@/lib/services/ledger-posting.service";
@@ -354,7 +356,7 @@ export async function ingestPaystackWebhook(
   const entityId = providerPaymentId !== "unknown"
     ? providerPaymentId
     : (merchantRef !== "unknown" ? merchantRef : createHash("sha256").update(input.rawBody).digest("hex").slice(0, 16));
-  const rawFingerprint = `paystack:${payload.event}:${entityId}:${providerStatus}`;
+  const rawFingerprint = `paystack:${environment}:${payload.event}:${entityId}:${providerStatus}`;
   const eventFingerprint = createHash("sha256").update(rawFingerprint).digest("hex");
 
   const existing = await prisma.paymentWebhookEvent.findUnique({ where: { eventFingerprint } });
@@ -467,7 +469,7 @@ export async function applyPaystackWebhookEvent(
   // Reconstructing a second fingerprint attempts to reuse its unique public
   // reference and rolls back mismatch/reconciliation handling.
   const eventFingerprint = event?.eventFingerprint ?? createHash("sha256")
-    .update(`paystack:${chargePayload.event}:${providerIdStr}:${chargePayload.data.status}`).digest("hex");
+    .update(`paystack:${event?.environment ?? paystackCredentialEnvironment(secretKey)}:${chargePayload.event}:${providerIdStr}:${chargePayload.data.status}`).digest("hex");
 
   // Paystack receives the locked merchant reference at initialization; the
   // attempt's public API reference is a different identity in real sessions.
@@ -529,6 +531,65 @@ export async function applyPaystackWebhookEvent(
   const verifyStatus = typeof verifyData?.status === "string" ? verifyData.status : undefined;
   const verifyCurrency = typeof verifyData?.currency === "string" ? verifyData.currency : undefined;
   const verifyAmount = typeof verifyData?.amount === "number" ? verifyData.amount : undefined;
+
+  const credentialEnvironment = paystackCredentialEnvironment(secretKey);
+  const productionRuntime = classifyRuntimeEnvironment().runtime === "production";
+  const hasMatchingEnvironment = (
+    candidatePayment: { isQaAcceptance?: boolean; qaAcceptanceRunId?: string | null },
+    candidateAttempt: { providerEnvironment?: PaymentProviderEnvironment | null },
+  ) => isPaystackReceiptEnvironmentBound({
+    attemptEnvironment: candidateAttempt.providerEnvironment,
+    eventEnvironment: event?.environment,
+    credentialEnvironment,
+    verifiedDomain: verifyData?.domain,
+    payloadDomain: chargePayload.data.domain,
+    signatureVerified: event?.signatureVerified,
+    isQaAcceptance: candidatePayment.isQaAcceptance,
+    qaAcceptanceRunId: candidatePayment.qaAcceptanceRunId,
+    productionRuntime,
+  });
+
+  if (!hasMatchingEnvironment(payment, attempt)) {
+    // Keep foreign-environment evidence visible without changing the matched
+    // commercial payment, reserving its funds, or blocking a valid live receipt.
+    const quarantined = await prisma.paymentWebhookEvent.upsert({
+      where: { eventFingerprint },
+      update: {
+        processingStatus: "RECONCILIATION_REQUIRED",
+        reconciliationReason: "MERCHANT_MISMATCH",
+        rejectionCode: "PAYSTACK_ENVIRONMENT_MISMATCH",
+        merchantVerified: false,
+        providerDataVerified: false,
+        leaseToken: null,
+        leaseExpiresAt: null,
+      },
+      create: {
+        publicReference: event?.publicReference ?? eventReference(),
+        provider: "PAYSTACK",
+        environment: event?.environment ?? credentialEnvironment ?? "SANDBOX",
+        eventFingerprint,
+        merchantReference: reference,
+        providerPaymentId: providerIdStr,
+        providerStatus: chargePayload.data.status,
+        normalizedStatus: "COMPLETE",
+        processingStatus: "RECONCILIATION_REQUIRED",
+        credentialVersion: event?.credentialVersion ?? attempt.providerCredentialVersion,
+        sourceAddress: input.sourceAddress ?? "webhook",
+        signatureVerified: event?.signatureVerified === true,
+        merchantVerified: false,
+        amountVerified: false,
+        providerDataVerified: false,
+        safePayloadSnapshot: payload as unknown as Prisma.InputJsonValue,
+        reconciliationReason: "MERCHANT_MISMATCH",
+        rejectionCode: "PAYSTACK_ENVIRONMENT_MISMATCH",
+      },
+    });
+    return Object.freeze({
+      outcome: "RECONCILIATION_REQUIRED",
+      eventPublicReference: quarantined.publicReference,
+      ledgerJournalReference: null,
+    });
+  }
 
   const isVerifiedSuccess = verifyStatus === "success";
   const isMerchantMatching = verifyData?.reference === reference && String(verifyData?.id) === providerIdStr;
@@ -740,6 +801,10 @@ export async function applyPaystackWebhookEvent(
 
       if (!freshPayment || !freshAttempt) {
         throw new PaymentError("PAYSTACK_TRANSACTION_NOT_FOUND", "Payment or attempt could not be reloaded.");
+      }
+
+      if (!hasMatchingEnvironment(freshPayment, freshAttempt)) {
+        throw new PaymentError("PAYSTACK_EVENT_CONFLICT", "Payment environment changed before receipt application.");
       }
 
       if (freshAttempt.status === "SUCCEEDED" && freshPayment.status === "SUCCEEDED") {
@@ -1338,6 +1403,25 @@ export async function processClaimedPaystackWebhookEvent(
   const data = (payload && typeof payload.data === "object" && payload.data !== null)
     ? (payload.data as Record<string, unknown>)
     : {};
+
+  if (eventName !== "charge.success" && classifyRuntimeEnvironment().runtime === "production" &&
+      (event.environment !== "PRODUCTION" || event.signatureVerified !== true ||
+        (data.domain !== undefined && data.domain !== "live"))) {
+    // QA signatures never authorize a real payout, refund, or dispute mutation.
+    // Keep the inbox record for independent review instead of routing it into
+    // commercial financial handlers.
+    await prisma.paymentWebhookEvent.updateMany({
+      where: { id: event.id, leaseToken: event.leaseToken },
+      data: {
+        processingStatus: "RECONCILIATION_REQUIRED",
+        reconciliationReason: "MERCHANT_MISMATCH",
+        rejectionCode: "PAYSTACK_ENVIRONMENT_MISMATCH",
+        leaseToken: null,
+        leaseExpiresAt: null,
+      },
+    });
+    return { outcome: "RECONCILIATION_REQUIRED", eventPublicReference: event.publicReference };
+  }
 
   const now = new Date();
   let finalStatus: "APPLIED" | "IGNORED_UNSUPPORTED" | "RECONCILIATION_REQUIRED" = "APPLIED";

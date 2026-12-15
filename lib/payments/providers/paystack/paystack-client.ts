@@ -1,4 +1,5 @@
 import { PaymentError } from "../../errors";
+import { paystackCredentialEnvironment } from "./paystack-environment-policy";
 
 export const MAX_PAYSTACK_TRANSACTION_CENTS = 1_000_000_000; // R10,000,000.00 cap
 const DEFAULT_PAYSTACK_API_TIMEOUT_MS = 20_000;
@@ -311,6 +312,11 @@ export class PaystackClient {
   constructor(options: { secretKey: string; baseUrl?: string }) {
     this.secretKey = options.secretKey;
     this.baseUrl = (options.baseUrl || "https://api.paystack.co").replace(/\/+$/, "");
+  }
+
+  /** Safe credential metadata; never exposes the credential itself. */
+  get credentialEnvironment() {
+    return paystackCredentialEnvironment(this.secretKey);
   }
 
   private async request<T>(
