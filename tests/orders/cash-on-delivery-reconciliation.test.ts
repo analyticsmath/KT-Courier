@@ -33,6 +33,7 @@ vi.mock("@/lib/db/prisma", () => {
       findUnique: vi.fn(async () => ({ id: "drv_001", status: "ACTIVE", cashLimitAmount: new Prisma.Decimal("1000.00") })),
     },
     orderAssignment: { findMany: vi.fn(async () => []) },
+    order: { findMany: vi.fn() },
     cashOnDeliveryReconciliation: { findUnique: vi.fn(async () => null) },
     cashOnDeliveryEvent: { findUnique: vi.fn(async () => null) },
     cashOnDelivery: {
@@ -210,12 +211,14 @@ describe("Phase 1: Cash On Delivery Reconciliation & Suspense Accounting", () =>
         orderId: "ord_001",
         status: "READY_FOR_COLLECTION",
         policyMode: "FULL_COD",
+        digitalRequired: new Prisma.Decimal(0),
         cashObligation: new Prisma.Decimal("500.00"),
         cashCollected: new Prisma.Decimal("0.00"),
         order: { currentDriverProfileId: "drv_001", status: "IN_TRANSIT" },
       };
 
       (prisma.cashOnDelivery.findUnique as any).mockResolvedValue(mockCod);
+      (prisma.order.findMany as any).mockResolvedValue([{ id: "ord_001", cashOnDelivery: mockCod, payments: [], marketplaceStoreOrderBridge: null }]);
 
       await recordCashCollection({
         orderId: "ord_001",
@@ -260,6 +263,38 @@ describe("Phase 1: Cash On Delivery Reconciliation & Suspense Accounting", () =>
         }),
       );
     });
+  });
+
+  it.each([
+    { received: "500.00", partial: false, total: "700.00", discrepancy: "0.00", status: "RECONCILED" },
+    { received: "450.00", partial: false, total: "650.00", discrepancy: "50.00", status: "UNDER_RECONCILIATION" },
+    { received: "500.00", partial: true, total: "700.00", discrepancy: "0.00", status: "RECONCILED" },
+  ])("settles only the remaining R500 after a prior R200 remittance ($received, batch=$partial)", async ({ received, partial, total, discrepancy, status }) => {
+    (prisma.cashOnDelivery.findUnique as any).mockResolvedValue({
+      id: "cod-partial", publicReference: "COD-PARTIAL", orderId: "ord-partial",
+      status: "COLLECTED", collectorDriverId: "drv_001",
+      cashCollected: new Prisma.Decimal("700"), cashReconciled: new Prisma.Decimal("200"),
+      reconciliationJournalId: null, suspenseJournalId: null,
+    });
+    await reconcileCashCollection({
+      orderId: "ord-partial", actorUserId: "usr_admin", receivedAmount: received,
+      operationId: "final-partial-remit", allowPartial: partial,
+    });
+    expect(prisma.ledgerEntry.createMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.arrayContaining([
+        expect.objectContaining({ lineCode: "DRIVER_CUSTODY_RELEASED", amount: new Prisma.Decimal("500") }),
+        expect.objectContaining({ lineCode: "PLATFORM_CASH_RECEIVED", amount: new Prisma.Decimal(received) }),
+      ]),
+    }));
+    expect(prisma.cashOnDelivery.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        cashReconciled: new Prisma.Decimal(total), status,
+        remittanceDiscrepancy: new Prisma.Decimal(discrepancy),
+        reconciliations: { create: expect.objectContaining({
+          expectedAmount: new Prisma.Decimal("500"), receivedAmount: new Prisma.Decimal(received),
+        }) },
+      }),
+    }));
   });
 
   describe("reconcileCashCollection Boundary with Shortage Suspense", () => {

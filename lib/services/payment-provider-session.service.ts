@@ -5,6 +5,7 @@ import { prisma } from "@/lib/db/prisma";
 import { isCommercialOperationIncluded } from "@/lib/runtime/commercial-launch-profile";
 import { newCommerceAdmissionBlockReason } from "@/lib/runtime/new-commerce-admission.server";
 import type { ProviderSessionDto } from "@/lib/dto/payment.dto";
+import { assertParcelPaymentDeadlineOpen } from "@/lib/payments/parcel-payment-deadline";
 import { PaymentError } from "@/lib/payments/errors";
 import { canonicalPaymentHash } from "@/lib/payments/hash";
 import { createMerchantReference } from "@/lib/payments/merchant-reference";
@@ -198,7 +199,7 @@ async function reserveAttempt(
     const paymentBeforeLock = await tx.payment.findUnique({
       where: { id: input.paymentId },
       include: {
-        order: { select: { id: true, orderNumber: true, storeId: true, status: true, priceEstimate: true, cashOnDelivery: { select: { cashObligation: true } } } },
+        order: { select: { id: true, orderNumber: true, storeId: true, status: true, priceEstimate: true, paymentDueAt: true, cashOnDelivery: { select: { cashObligation: true } } } },
         user: { select: { email: true, name: true } },
       },
     });
@@ -280,7 +281,7 @@ async function reserveAttempt(
     const payment = await tx.payment.findUnique({
       where: { id: input.paymentId },
       include: {
-        order: { select: { id: true, orderNumber: true, storeId: true, status: true, priceEstimate: true, cashOnDelivery: { select: { cashObligation: true } } } },
+        order: { select: { id: true, orderNumber: true, storeId: true, status: true, priceEstimate: true, paymentDueAt: true, cashOnDelivery: { select: { cashObligation: true } } } },
         user: { select: { email: true, name: true } },
       },
     });
@@ -288,6 +289,7 @@ async function reserveAttempt(
     if (payment.order?.status && ["CANCELLED", "DELIVERED", "RETURNED", "FAILED"].includes(payment.order.status)) {
       throw new PaymentError("PAYMENT_ORDER_NOT_PAYABLE", "Order is no longer payable.");
     }
+    if (payment.subjectType === "COURIER_ORDER") assertParcelPaymentDeadlineOpen(payment.order?.paymentDueAt);
     if (payment.orderId && typeof tx.parcelCancellationResolution?.findUnique === "function") {
       const cancellationResolution = await tx.parcelCancellationResolution.findUnique({
         where: { orderId: payment.orderId },
@@ -453,7 +455,9 @@ async function markAttemptRequesting(attemptId: string): Promise<void> {
     await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "PaymentAttempt" WHERE "id" = ${attemptId} FOR UPDATE`);
     const attempt = await tx.paymentAttempt.findUnique({ where: { id: attemptId } });
     if (!attempt) throw new PaymentError("PAYMENT_ATTEMPT_NOT_FOUND", "Payment attempt was not found.");
-    if (attempt.status !== "RESERVED") return;
+    if (attempt.status !== "RESERVED") {
+      throw new PaymentError("PAYMENT_CONCURRENCY_CONFLICT", "Provider attempt changed before the request could be sent. Refresh the payment status.", true);
+    }
     assertPaymentAttemptTransition("RESERVED", "REQUESTING");
     const updated = await tx.paymentAttempt.updateMany({
       where: { id: attempt.id, version: attempt.version, status: "RESERVED" },

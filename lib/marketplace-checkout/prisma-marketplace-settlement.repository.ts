@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Prisma generation is intentionally deferred to Phase 26.5. */
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
-import { assertMarketplaceDigitalReceipt, assertMarketplaceCashJournals, marketplaceDigitalReceiptInclude } from "./payment-funding";
+import { assertMarketplaceDigitalFunding, assertMarketplaceCashJournals, marketplaceDigitalReceiptInclude } from "./payment-funding";
 import { assertMarketplacePaymentPlanTotals } from "./payment-plan";
 import { prisma } from "@/lib/db/prisma";
 import { createTransactionContext } from "@/lib/db/transaction-context";
@@ -59,7 +59,7 @@ export function createPrismaMarketplaceSettlementRepository(database: any = pris
       const snapshot = row?.settlementSnapshots[0]; if (!row || !snapshot) return null;
       await client.$queryRaw(Prisma.sql`SELECT "id" FROM "MarketplaceSettlementSnapshot" WHERE "id" = ${snapshot.id} FOR UPDATE`);
       await client.$queryRaw(Prisma.sql`SELECT "id" FROM "Payment" WHERE "id" = ${row.marketplaceOrder.paymentId} FOR UPDATE`);
-      assertMarketplaceDigitalReceipt(row.marketplaceOrder.payment, money(row.marketplaceOrder.digitalRequired));
+      const verifiedDigital = await assertMarketplaceDigitalFunding(client, row.marketplaceOrder.payment, money(row.marketplaceOrder.digitalRequired));
       assertMarketplacePaymentPlanTotals({ grandTotal: money(row.marketplaceOrder.grandTotal), digitalRequired: money(row.marketplaceOrder.digitalRequired), cashRequired: money(row.marketplaceOrder.cashRequired), groups: row.marketplaceOrder.checkout.storeGroups.map((g: any) => ({ ...g, groupTotal: money(g.groupTotal) })) });
       const cod = row.deliveryBridge?.courierOrder?.cashOnDelivery;
       if (cod) await client.$queryRaw(Prisma.sql`SELECT "id" FROM "CashOnDelivery" WHERE "id" = ${cod.id} FOR UPDATE`);
@@ -72,7 +72,7 @@ export function createPrismaMarketplaceSettlementRepository(database: any = pris
         checkoutId: row.marketplaceOrder.checkoutId, checkoutReference: row.marketplaceOrder.checkout.publicReference,
         storeOrderId: row.id, storeOrderReference: row.publicReference, storeOrderStatus: row.status, storeId: row.storeId, storePublicReference: row.store.slug,
         marketplaceOrderId: row.marketplaceOrderId, marketplaceOrderReference: row.marketplaceOrder.publicReference, marketplaceOrderGrandTotal: money(row.marketplaceOrder.grandTotal),
-        payment: { id: row.marketplaceOrder.payment.id, publicReference: row.marketplaceOrder.payment.publicReference, status: row.marketplaceOrder.payment.status, subjectType: row.marketplaceOrder.payment.subjectType, marketplaceOrderId: row.marketplaceOrder.payment.marketplaceOrderId, amount: money(row.marketplaceOrder.payment.amount), currency: row.marketplaceOrder.payment.currency },
+        payment: { id: row.marketplaceOrder.payment.id, publicReference: row.marketplaceOrder.payment.publicReference, status: row.marketplaceOrder.payment.status, subjectType: row.marketplaceOrder.payment.subjectType, marketplaceOrderId: row.marketplaceOrder.payment.marketplaceOrderId, amount: money(verifiedDigital), currency: row.marketplaceOrder.payment.currency },
         snapshot: { id: snapshot.id, publicReference: snapshot.publicReference, settlementVersion: snapshot.settlementVersion, authoritativeAt: snapshot.authoritativeAt.toISOString(), status: snapshot.status, sellerBasis: money(snapshot.sellerBasis), commissionAmount: money(snapshot.commissionAmount), storeEarningAmount: money(snapshot.storeEarningAmount), deliveryFeeResidual: money(snapshot.deliveryFeeResidual), currency: snapshot.currency, commissionPlanReference: snapshot.commissionPlanReference, commissionPlanVersion: snapshot.commissionPlanVersion, sourceEvidenceFingerprint: snapshot.sourceEvidenceFingerprint, commissionBeneficiarySnapshots: frozenCommissionBeneficiaries(snapshot.sourceSettlementEvidence.commissionEvidence), commissionAccrualReference: snapshot.commissionAccrualReference, storeEarningReference: snapshot.storeEarningReference },
         storeWalletId: wallet.id,
         lines: Object.freeze(row.lines.map((line: any) => Object.freeze({ allocations: Object.freeze(line.financialAllocations.map((allocation: any) => Object.freeze({ type: allocation.type, amount: money(allocation.amount) }))) }))),

@@ -120,6 +120,14 @@ describe("COD collection uses the same verified deposit funding as fulfilment", 
     },
   );
 
+  it("rejects high-risk cash collection even with a fully verified deposit", async () => {
+    const { cod } = fixture("PROVIDER");
+    cod.events.push({ safeEvidence: { originRegionId: "restricted", highRiskRegionIdsAtDecision: ["restricted"] } });
+    await expect(recordCashCollection(request)).rejects.toMatchObject({ code: "COD_COLLECTOR_NOT_AUTHORIZED" });
+    expect(mocks.journal).not.toHaveBeenCalled();
+    expect(mocks.capacity).not.toHaveBeenCalled();
+  });
+
   it.each([
     "missing wallet journal", "wrong wallet amount", "wrong provider amount",
     "missing deposit journal", "payment held for reconciliation", "unverified payment",

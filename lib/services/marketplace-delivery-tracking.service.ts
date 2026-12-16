@@ -59,7 +59,9 @@ function coarsenCoordinate(value: Prisma.Decimal): number {
 }
 
 export function projectCustomerTrackingStoreOrder(row: CustomerTrackingRow, now = new Date()): CustomerTrackingStoreOrder {
-  const mayExposeLocation = allowsCustomerLocation(row.courierStatus);
+  const mayExposeLocation = row.assignmentStatus === "ACCEPTED" && row.marketplaceStatus !== "CANCELLED" &&
+    !["REJECTED", "TIMED_OUT"].includes(row.acceptanceStatus ?? "") && row.preparationStatus !== "ABORTED" &&
+    allowsCustomerLocation(row.courierStatus);
   const obligation = row.cashObligation ?? new Prisma.Decimal(0);
   const collected = row.cashCollected ?? new Prisma.Decimal(0);
   // The parent order is authoritative for the customer's remaining debt.
@@ -111,7 +113,7 @@ export async function getMarketplaceDeliveryTracking(input: Readonly<{
       store_order."deliveryBridgeStatus" AS "bridgeStatus", courier_order."orderNumber" AS "courierOrderReference",
       courier_order."status" AS "courierStatus", assignment."status" AS "assignmentStatus",
       latest_location."latitude" AS "locationLatitude", latest_location."longitude" AS "locationLongitude",
-      latest_location."receivedAt" AS "locationObservedAt", latest_location."source"::text AS "locationSource",
+      latest_location."observedAt" AS "locationObservedAt", latest_location."source"::text AS "locationSource",
       COALESCE(cod."cashObligation", marketplace_order."cashRequired") AS "cashObligation",
       cod."cashCollected", cod."status"::text AS "cashStatus",
       pod."method"::text AS "proofMethod", pod."deliveredAt" AS "proofDeliveredAt",
@@ -125,11 +127,11 @@ export async function getMarketplaceDeliveryTracking(input: Readonly<{
     LEFT JOIN "OrderAssignment" assignment ON assignment."orderId" = courier_order."id" AND assignment."activeOrderGuard" = courier_order."id"
     LEFT JOIN "ProofOfDelivery" pod ON pod."orderId" = courier_order."id"
     LEFT JOIN LATERAL (
-      SELECT location."latitude", location."longitude", location."receivedAt", location."source"
+      SELECT location."latitude", location."longitude", location."clientCapturedAt" AS "observedAt", location."source"
       FROM "DriverLocationEvidence" location
       WHERE location."assignmentId" = assignment."id"
         AND location."validationStatus" = 'ACCEPTED'
-      ORDER BY location."receivedAt" DESC
+      ORDER BY location."clientCapturedAt" DESC, location."receivedAt" DESC, location."id" DESC
       LIMIT 1
     ) latest_location ON TRUE
     WHERE marketplace_order."publicReference" = ${input.marketplaceOrderReference}

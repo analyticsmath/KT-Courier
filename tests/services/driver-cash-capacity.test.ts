@@ -50,6 +50,18 @@ describe("strict cash-in-hand driver limits", () => {
     await expect(assertDriverCashCapacityForCollection(tx as never, "driver", "current-order", new Prisma.Decimal("100.00")))
       .resolves.toBeUndefined();
   });
+  it("treats overdue cash moved to shortage suspense as unsettled until finance resolves it", async () => {
+    const tx = fixture({ held: "0.00" });
+    tx.cashOnDelivery.findMany.mockResolvedValueOnce([{
+      cashCollected: new Prisma.Decimal("1000"), cashReconciled: new Prisma.Decimal("900"),
+      remittanceDueAt: new Date("2026-12-16T22:00:00Z"), collectedAt: new Date("2026-12-16T12:00:00Z"),
+    }]);
+    await expect(assertDriverCashCapacityForAssignment(tx as never, "driver", "new-cod", new Date("2026-12-17T09:00:00Z")))
+      .rejects.toMatchObject({ code: "DRIVER_CASH_REMITTANCE_OVERDUE", overdueAmount: "100.00" });
+    expect(tx.cashOnDelivery.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ status: { in: ["COLLECTED", "UNDER_RECONCILIATION"] } }),
+    }));
+  });
   it("a zero limit disables cash handling, not online delivery", async () => {
     const tx = fixture({ amount: "1.00", limit: "0.00" });
     await expect(assertDriverCashCapacityForAssignment(tx as never, "driver", "order")).rejects.toMatchObject({ code: "DRIVER_CASH_LIMIT_EXCEEDED" });

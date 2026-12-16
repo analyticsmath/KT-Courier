@@ -48,6 +48,29 @@ describe("courier payment readiness", () => {
       status:"DEPOSIT_PAID_CASH_DUE",dispatchEligible:true,cashDue:"120.85",paymentReference:"pay_123",
     });
   });
+  it("keeps high-risk commitment restrictions after a successful digital deposit", async () => {
+    const cashOnDelivery = {
+      policyMode: "DEPOSIT_PLUS_COD", status: "READY_FOR_COLLECTION", paymentId: "payment-id",
+      digitalRequired: { toNumber: () => 85 }, digitalPaid: { toFixed: () => "85.00" },
+      cashObligation: { toFixed: () => "85.00" },
+      events: [
+        { eventType: "DEPOSIT_VERIFIED", safeEvidence: { journalId: "journal-1" } },
+        { eventType: "COMMITTED", safeEvidence: { originRegionId: "restricted", highRiskRegionIdsAtDecision: ["restricted"] } },
+      ],
+    };
+    const payments = [{ ...payment, amount: { toFixed: () => "85.00" } }];
+    const db = query({ ...base, payments, cashOnDelivery });
+    expect(await getCourierPaymentReadiness("order-1", db as never)).toMatchObject({
+      status: "PAYMENT_REQUIRED", dispatchEligible: false, reasonCode: "CASH_RISK_RESTRICTED",
+    });
+    expect(db.order.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      select: expect.objectContaining({ cashOnDelivery: expect.objectContaining({
+        select: expect.objectContaining({ events: expect.objectContaining({ take: 2 }) }),
+      }) }),
+    }));
+    const collected = query({ ...base, payments, cashOnDelivery: { ...cashOnDelivery, status: "COLLECTED", cashCollected: { toFixed: () => "85.00" } } });
+    expect(await getCourierPaymentReadiness("order-1", collected as never)).toMatchObject({ status: "CASH_COLLECTED", dispatchEligible: true });
+  });
   it("requires verified digital deposit for mixed COD", async () => { const db=query({...base,cashOnDelivery:{policyMode:"DEPOSIT_PLUS_COD",digitalRequired:{toNumber:()=>85},cashObligation:{toFixed:()=>"85.00"}}}); expect(await getCourierPaymentReadiness("order-1",db as never)).toMatchObject({status:"PAYMENT_REQUIRED",dispatchEligible:false}); });
   it("blocks a payment explicitly held for reconciliation despite a posted journal", async () => {
     const db = query({ ...base, payments: [{ ...payment, reconciliationStatus: "REQUIRED" }] });

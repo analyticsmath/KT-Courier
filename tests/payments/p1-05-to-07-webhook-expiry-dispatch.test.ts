@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/db/prisma", () => ({
   prisma: {
     order: { findMany: mocks.orderFindMany, findUnique: mocks.orderFindUnique },
+    systemSetting: { findUnique: vi.fn().mockResolvedValue(null), upsert: vi.fn().mockResolvedValue({}) },
     paymentWebhookEvent: {
       count: mocks.webhookCount,
       updateMany: mocks.webhookUpdateMany,

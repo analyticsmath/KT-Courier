@@ -43,7 +43,7 @@ type PaymentEvidence = {
 type CodEvidence = {
   paymentId?: string | null;
   digitalPaid?: { toFixed(n: number): string };
-  events?: readonly { safeEvidence: unknown }[];
+  events?: readonly { eventType?: string; safeEvidence: unknown }[];
   policyMode: string;
   digitalRequired: { toNumber(): number };
   cashObligation: { toFixed(n: number): string };
@@ -98,8 +98,7 @@ const empty = (
   });
 
 function hasHighRiskSnapshot(evidence: CourierOrderPaymentEvidence): boolean {
-  const codEvidence = evidence.cashOnDelivery?.events?.[0]?.safeEvidence;
-  if (isHighRiskCashPolicyEvidence(codEvidence)) return true;
+  if (evidence.cashOnDelivery?.events?.some(event => isHighRiskCashPolicyEvidence(event.safeEvidence))) return true;
   if (
     evidence.pricingSnapshot &&
     typeof evidence.pricingSnapshot === "object" &&
@@ -126,13 +125,18 @@ export function classifyCourierPayment(evidence: CourierOrderPaymentEvidence): C
       cashDue,
     });
   }
+  // The commitment and the deposit event are separate evidence records. A
+  // successful deposit must not erase the original no-cash locality decision.
+  // Already collected cash remains reconcilable; do not strand custody.
+  if (cod && new Prisma.Decimal(cod.cashObligation.toFixed(2)).gt(cod.cashCollected?.toFixed(2) ?? "0.00") && hasHighRiskSnapshot(evidence)) {
+    return Object.freeze({
+      ...empty("PAYMENT_REQUIRED", "CASH_RISK_RESTRICTED"),
+      paymentReference: payment?.publicReference ?? null,
+      amount: payment?.amount.toFixed(2) ?? null,
+      cashDue,
+    });
+  }
   if (cod?.policyMode === "FULL_COD" && cod.digitalRequired.toNumber() === 0) {
-    if (hasHighRiskSnapshot(evidence)) {
-      return Object.freeze({
-        ...empty("PAYMENT_REQUIRED", "CASH_RISK_RESTRICTED"),
-        cashDue,
-      });
-    }
     const collected = new Prisma.Decimal(cod.cashCollected?.toFixed(2) ?? "0.00");
     const obligation = new Prisma.Decimal(cod.cashObligation.toFixed(2));
     const outstanding = obligation.sub(collected);
@@ -190,7 +194,7 @@ export function classifyCourierPayment(evidence: CourierOrderPaymentEvidence): C
         ? payment.metadata as Record<string, unknown>
         : {};
       const split = meta.walletSplit === true;
-      const deposited = cod.events?.[0]?.safeEvidence;
+      const deposited = (cod.events?.find(event => event.eventType === "DEPOSIT_VERIFIED") ?? cod.events?.[0])?.safeEvidence;
       const depositEvidence = deposited && typeof deposited === "object" && !Array.isArray(deposited)
         ? deposited as Record<string, unknown>
         : {};
@@ -309,8 +313,8 @@ export async function listCourierPaymentReadiness(
           events: {
             where: { eventType: { in: ["DEPOSIT_VERIFIED", "COMMITTED"] } },
             orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-            take: 1,
-            select: { safeEvidence: true },
+            take: 2,
+            select: { eventType: true, safeEvidence: true },
           },
         },
       },

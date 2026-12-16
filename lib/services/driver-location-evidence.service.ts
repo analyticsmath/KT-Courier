@@ -98,6 +98,12 @@ export async function recordDriverLocationSample(
   const reference = `dloc_${randomUUID().replaceAll("-", "")}`;
   try {
     await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "Order" WHERE "id" = ${assignment.orderId} FOR UPDATE`);
+      await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "OrderAssignment" WHERE "id" = ${assignmentId} FOR UPDATE`);
+      const current = await assertAcceptedCurrentDriver(assignmentId, driverProfileId, input.assignmentVersion, tx);
+      if (current.driverUserId !== driverUserId || !["PICKUP_SCHEDULED", "PICKED_UP", "IN_TRANSIT", "DELIVERY_ATTEMPTED"].includes(current.orderStatus)) {
+        throw new DriverOperationError("Location evidence is not accepted in the current delivery state.", "DRIVER_OPERATION_INVALID_STATE");
+      }
       await createOperationReceiptInTx(tx, {
         operationId: input.operationId,
         payload: input,
@@ -109,7 +115,7 @@ export async function recordDriverLocationSample(
       const previousRows = await tx.$queryRaw<PriorLocation[]>(Prisma.sql`
         SELECT "latitude", "longitude", "clientCapturedAt"
         FROM "DriverLocationEvidence"
-        WHERE "assignmentId" = ${assignmentId}
+        WHERE "assignmentId" = ${assignmentId} AND "validationStatus" = 'ACCEPTED'
         ORDER BY "clientCapturedAt" DESC, "receivedAt" DESC
         LIMIT 1
         FOR UPDATE
@@ -123,7 +129,7 @@ export async function recordDriverLocationSample(
         longitude: input.longitude,
         pickup: assignment.order.pickupAddress,
         dropoff: assignment.order.dropoffAddress,
-        orderStatus: assignment.order.status,
+        orderStatus: current.orderStatus,
       });
       await tx.$executeRaw(Prisma.sql`
         INSERT INTO "DriverLocationEvidence"
@@ -136,7 +142,7 @@ export async function recordDriverLocationSample(
         orderId: assignment.orderId,
         assignmentId,
         driverProfileId,
-        orderStatus: assignment.order.status,
+        orderStatus: current.orderStatus,
         assignmentStatus: authority.assignmentStatus,
         locationEvidenceReference: reference,
         locationValidationStatus: status,
@@ -340,6 +346,12 @@ export async function recordQaSimulatedDriverLocation(
 
   try {
     await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "Order" WHERE "id" = ${assignment.orderId} FOR UPDATE`);
+      await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "OrderAssignment" WHERE "id" = ${assignmentId} FOR UPDATE`);
+      const current = await assertAcceptedCurrentDriver(assignmentId, driverProfileId, input.assignmentVersion, tx);
+      if (current.driverUserId !== driverUserId || !["PICKUP_SCHEDULED", "PICKED_UP", "IN_TRANSIT", "DELIVERY_ATTEMPTED"].includes(current.orderStatus)) {
+        throw new DriverOperationError("Location evidence is not accepted in the current delivery state.", "DRIVER_OPERATION_INVALID_STATE");
+      }
       const txQaScope = await checkOrderDriverQaScope(tx, {
         orderId: assignment.orderId,
         driverProfileId,
@@ -364,7 +376,7 @@ export async function recordQaSimulatedDriverLocation(
       const previousRows = await tx.$queryRaw<PriorLocation[]>(Prisma.sql`
         SELECT "latitude", "longitude", "clientCapturedAt"
         FROM "DriverLocationEvidence"
-        WHERE "assignmentId" = ${assignmentId}
+        WHERE "assignmentId" = ${assignmentId} AND "validationStatus" = 'ACCEPTED'
         ORDER BY "clientCapturedAt" DESC, "receivedAt" DESC
         LIMIT 1
         FOR UPDATE
@@ -395,7 +407,7 @@ export async function recordQaSimulatedDriverLocation(
         longitude: target.longitude,
         pickup: effectivePickup,
         dropoff: effectiveDropoff,
-        orderStatus: assignment.order.status,
+        orderStatus: current.orderStatus,
         source: "QA_SIMULATED",
       });
       await tx.$executeRaw(Prisma.sql`
@@ -409,7 +421,7 @@ export async function recordQaSimulatedDriverLocation(
         orderId: assignment.orderId,
         assignmentId,
         driverProfileId,
-        orderStatus: assignment.order.status,
+        orderStatus: current.orderStatus,
         assignmentStatus: authority.assignmentStatus,
         locationEvidenceReference: reference,
         locationValidationStatus: status,
@@ -450,17 +462,17 @@ export async function getLatestSafeDriverLocationProjection(
   assignmentId: string,
   driverProfileId: string,
 ): Promise<Readonly<{ observedAt: string; source: string; validationStatus: string; latitude: number; longitude: number; isQaSimulated?: boolean }> | null> {
-  const rows = await prisma.$queryRaw<Array<Readonly<{ latitude: Prisma.Decimal; longitude: Prisma.Decimal; receivedAt: Date; validationStatus: string; source: string }>>>(Prisma.sql`
-    SELECT "latitude", "longitude", "receivedAt", "validationStatus", "source"
+  const rows = await prisma.$queryRaw<Array<Readonly<{ latitude: Prisma.Decimal; longitude: Prisma.Decimal; observedAt: Date; validationStatus: string; source: string }>>>(Prisma.sql`
+    SELECT "latitude", "longitude", "clientCapturedAt" AS "observedAt", "validationStatus", "source"
     FROM "DriverLocationEvidence"
     WHERE "assignmentId" = ${assignmentId} AND "driverProfileId" = ${driverProfileId} AND "validationStatus" = 'ACCEPTED'
-    ORDER BY "receivedAt" DESC
+    ORDER BY "clientCapturedAt" DESC, "receivedAt" DESC, "id" DESC
     LIMIT 1
   `);
   const latest = rows[0];
-  if (!latest || !isFreshTrackingObservation(latest.receivedAt)) return null;
+  if (!latest || !isFreshTrackingObservation(latest.observedAt)) return null;
   return Object.freeze({
-    observedAt: latest.receivedAt.toISOString(),
+    observedAt: latest.observedAt.toISOString(),
     source: latest.source,
     validationStatus: latest.validationStatus,
     latitude: Math.round(Number(latest.latitude) * 100) / 100,

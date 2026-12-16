@@ -4,6 +4,7 @@ import { membershipAllows } from "@/lib/client-platform/store-permissions";
 import { OrderStatus, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { LedgerMoney } from "@/lib/ledger/money";
+import { assertParcelPaymentDeadlineOpen } from "@/lib/payments/parcel-payment-deadline";
 import { PaymentError } from "@/lib/payments/errors";
 
 const PAYABLE_ORDER_STATUSES = new Set<OrderStatus>([
@@ -199,6 +200,8 @@ export async function resolveOrderPaymentSubject(
       "Order status does not allow payment.",
     );
   }
+
+  assertParcelPaymentDeadlineOpen(order.paymentDueAt);
 
   const quote = order.pricingQuote;
   const snapshot = order.pricingSnapshot as {

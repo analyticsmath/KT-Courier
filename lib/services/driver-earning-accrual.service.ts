@@ -1,5 +1,6 @@
+import { verifiedSplitWalletAmount } from "@/lib/payments/verified-split-wallet-receipt";
 /* eslint-disable @typescript-eslint/no-explicit-any -- Phase 17 Prisma Client generation and model type proof are intentionally deferred. */
-import { assertMarketplaceDigitalReceipt, assertMarketplaceCashJournals, marketplaceDigitalReceiptInclude } from "@/lib/marketplace-checkout/payment-funding";
+import { assertMarketplaceDigitalFunding, assertMarketplaceCashJournals, marketplaceDigitalReceiptInclude } from "@/lib/marketplace-checkout/payment-funding";
 import { parseMarketplacePaymentPlan } from "@/lib/marketplace-checkout/payment-plan";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
@@ -74,7 +75,7 @@ export async function accrueDriverEarningInTransaction(transaction: Prisma.Trans
       const parent = bridge?.storeOrder.marketplaceOrder;
       const group = bridge?.storeOrder.checkoutStoreGroup;
       if (!bridge || !parent || !group || payment.orderId !== null || payment.marketplaceOrderId !== parent.id || payment.marketplaceCheckoutId !== parent.checkoutId || parent.paymentId !== payment.id || group.deliveryQuoteReference !== bridge.courierOrder.pricingQuoteId || !group.deliveryFee.equals(snapshot.driverSettlementBasisAmount) || bridge.courierOrder.orderNumber !== snapshot.orderPublicReference) throw new DriverEarningError("DRIVER_EARNING_PAYMENT_INVALID", "Marketplace driver funding requires the canonical courier bridge and frozen delivery fee allocation.");
-      assertMarketplaceDigitalReceipt(payment, parent.digitalRequired.toFixed(2));
+      await assertMarketplaceDigitalFunding(tx, payment, parent.digitalRequired.toFixed(2));
       if (parent.cashRequired.gt(0)) {
         const plan = parseMarketplacePaymentPlan(group.paymentPlan);
         const cod = bridge.courierOrder.cashOnDelivery;
@@ -96,7 +97,8 @@ export async function accrueDriverEarningInTransaction(transaction: Prisma.Trans
       }
       const expectedHeldCode = platformFundsHeldCodeForIsolation(Boolean(payment.isQaAcceptance));
       const heldCredit = receipt.entries.filter((entry: any) => entry.direction === "CREDIT" && entry.account.code === expectedHeldCode).reduce((sum: Prisma.Decimal, entry: any) => sum.add(entry.amount), new Prisma.Decimal(0));
-      if (!payment.amount.equals(expected) || receipt.currency !== "ZAR" || !receipt.totalDebits.equals(expected) || !receipt.totalCredits.equals(expected) || !heldCredit.equals(expected)) throw new DriverEarningError("DRIVER_EARNING_PAYMENT_INVALID", "Courier earning requires its exact fully funded source receipt.");
+      const wallet = await verifiedSplitWalletAmount(tx, payment).catch(() => { throw new DriverEarningError("DRIVER_EARNING_PAYMENT_INVALID", "Split courier payment requires its verified wallet consumption receipt."); });
+      if (!payment.amount.add(wallet).equals(expected) || receipt.currency !== "ZAR" || !receipt.totalDebits.equals(payment.amount) || !receipt.totalCredits.equals(payment.amount) || !heldCredit.equals(payment.amount)) throw new DriverEarningError("DRIVER_EARNING_PAYMENT_INVALID", "Courier earning requires its exact fully funded source receipt.");
     }
     const ids = snapshot.commissionCharges.map((row) => row.commissionAllocationId).sort();
     if (ids.length) await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "CommissionAllocation" WHERE "id" IN (${Prisma.join(ids)}) ORDER BY "id" FOR UPDATE`);

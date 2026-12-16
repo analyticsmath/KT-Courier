@@ -42,7 +42,7 @@ export function isCashOnDeliveryOverdue(
   }>,
   now: Date = new Date(),
 ): boolean {
-  if (record.status !== "COLLECTED") return false;
+  if (!["COLLECTED", "UNDER_RECONCILIATION"].includes(record.status)) return false;
   if (record.remittanceDueAt) {
     return record.remittanceDueAt.getTime() <= now.getTime();
   }
@@ -57,7 +57,7 @@ export function buildOverdueDriverCashWhere(
   const dayStart = johannesburgDayStart(now);
   return {
     ...(extra ?? {}),
-    status: "COLLECTED",
+    status: { in: ["COLLECTED", "UNDER_RECONCILIATION"] },
     OR: [
       { remittanceDueAt: { lte: now } },
       { remittanceDueAt: null, collectedAt: { lt: dayStart } },

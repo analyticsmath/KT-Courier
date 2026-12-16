@@ -1,5 +1,5 @@
 import { parseMarketplacePaymentPlan } from "@/lib/marketplace-checkout/payment-plan";
-import { assertMarketplaceDigitalReceipt, marketplaceDigitalReceiptInclude } from "@/lib/marketplace-checkout/payment-funding";
+import { assertMarketplaceDigitalFunding, marketplaceDigitalReceiptInclude } from "@/lib/marketplace-checkout/payment-funding";
 import { storeAccess } from "@/lib/client-platform/store-access";
 /* eslint-disable @typescript-eslint/no-explicit-any -- Phase 21 Prisma delegates are intentionally dynamic until Phase 26.5 permits generation. */
 import { createHash, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
@@ -909,7 +909,7 @@ export async function initializeMarketplaceStoreOrderOperations(input: Readonly<
       assertStoreOrder(plan.mode === "DEPOSIT_PLUS_COD" && order.status === "PENDING_SETTLEMENT" && order.checkoutStoreGroup.fulfilmentMode === "COURIER_DELIVERY" && order.checkoutStoreGroup.groupTotal.equals(plan.authoritativeTotal), "STORE_ORDER_SETTLEMENT_PENDING", "Operational review requires a settled digital order or a verified committed courier deposit.");
       const payment = await model(tx, "payment").findUnique({ where: { id: order.marketplaceOrder.paymentId }, include: { ...marketplaceDigitalReceiptInclude, marketplaceOrder: { include: { storeOrders: { select: { id: true } } } } } });
       assertStoreOrder(payment?.marketplaceOrder?.storeOrders.length === 1 && payment.marketplaceOrder.storeOrders[0].id === order.id, "STORE_ORDER_SETTLEMENT_PENDING", "The deposit must belong to this single-store order.");
-      assertMarketplaceDigitalReceipt(payment, plan.digitalRequired);
+      await assertMarketplaceDigitalFunding(tx as unknown as Prisma.TransactionClient, payment, plan.digitalRequired);
     }
     assertStoreOrder(!order.operationalPolicyId && !order.operationalSnapshot, "STORE_ORDER_ALREADY_INITIALIZED", "Operational snapshot is already immutable.");
     const policy = await model(tx, "storeOrderOperationalPolicy").findFirst({ where: { status: "ACTIVE", effectiveFrom: { lte: new Date() }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: new Date() } }] }, orderBy: [{ effectiveFrom: "desc" }, { versionNumber: "desc" }] });

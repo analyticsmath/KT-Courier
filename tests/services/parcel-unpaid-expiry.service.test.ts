@@ -3,6 +3,8 @@ import { OrderStatus } from "@/types/db";
 
 const mocks = vi.hoisted(() => ({
   findMany: vi.fn(),
+  cursorRead: vi.fn(),
+  cursorWrite: vi.fn(),
   orderFindUnique: vi.fn(),
   paymentAttemptUpdateMany: vi.fn(),
   paymentUpdate: vi.fn(),
@@ -24,6 +26,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/db/prisma", () => ({
   prisma: {
     order: { findMany: mocks.findMany },
+    systemSetting: { findUnique: mocks.cursorRead, upsert: mocks.cursorWrite },
     $transaction: mocks.$transaction,
   },
 }));
@@ -65,6 +68,8 @@ describe("24-hour unpaid parcel expiry processor (EXP-01..07)", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.cursorRead.mockResolvedValue(null);
+    mocks.cursorWrite.mockResolvedValue({});
     txMock = {
       $queryRaw: mocks.$queryRaw.mockResolvedValue([]),
       order: { findUnique: mocks.orderFindUnique },
@@ -100,6 +105,18 @@ describe("24-hour unpaid parcel expiry processor (EXP-01..07)", () => {
     });
   });
 
+  it("rotates past held payment rows rather than starving a later overdue booking", async () => {
+    mocks.cursorRead.mockResolvedValue({ value: { id: "earlier-order", dueAt: pastDue.toISOString() } });
+    mocks.findMany.mockResolvedValue([]);
+    await expireUnpaidCourierOrdersBatch({ mode: "APPLY", batchSize: 1, now });
+    expect(mocks.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { AND: [UNPAID_PARCEL_EXPIRY_ELIGIBLE_WHERE(now), { OR: [
+        { paymentDueAt: { gt: pastDue } },
+        { paymentDueAt: pastDue, id: { gt: "earlier-order" } },
+      ] }] },
+    }));
+    expect(mocks.cursorWrite).toHaveBeenCalledWith(expect.objectContaining({ update: { value: {} } }));
+  });
   it("supports DRY_RUN without mutating any order, payment, or notification row", async () => {
     mocks.findMany.mockResolvedValue([
       { id: "o-1", orderNumber: "KT-EXP-1", paymentDueAt: pastDue, payments: [] },
@@ -210,9 +227,15 @@ describe("24-hour unpaid parcel expiry processor (EXP-01..07)", () => {
     expect(mocks.transition).not.toHaveBeenCalled();
   });
 
-  it("never expires FULL_COD or ambiguous ongoing Paystack PROCESSING attempts without Paystack fail verdict", async () => {
+  it.each(["RESERVED", "REQUESTING", "PROCESSING", "UNKNOWN", "FAILED"] as const)("holds unresolved %s attempts or a pending webhook during expiry", async (attemptStatus) => {
+    // FAILED is normally cancellable, but a verified webhook waiting to post
+    // changes that. Check pending events regardless of the Verify API result.
+    if (attemptStatus === "FAILED") {
+      mocks.recover.mockResolvedValue({ recovered: false, outcome: "PENDING" });
+      txMock.paymentWebhookEvent = { count: vi.fn().mockResolvedValue(1) };
+    }
     mocks.findMany.mockResolvedValue([
-      { id: "o-proc", orderNumber: "KT-PROC-1", paymentDueAt: pastDue, payments: [{ id: "pay-p1", status: "PROCESSING", reconciliationStatus: "CLEAR", attempts: [{ id: "att-p1", status: "PROCESSING" }] }] },
+      { id: "o-proc", orderNumber: "KT-PROC-1", paymentDueAt: pastDue, payments: [{ id: "pay-p1", status: "PROCESSING", reconciliationStatus: "CLEAR", attempts: [{ id: "att-p1", status: attemptStatus }] }] },
     ]);
     mocks.orderFindUnique.mockResolvedValue({
       id: "o-proc",
@@ -232,7 +255,7 @@ describe("24-hour unpaid parcel expiry processor (EXP-01..07)", () => {
           reconciliationStatus: "CLEAR",
           successLedgerJournalId: null,
           metadata: null,
-          attempts: [{ id: "att-p1", status: "PROCESSING", expiresAt: null }],
+          attempts: [{ id: "att-p1", status: attemptStatus, expiresAt: null, merchantReference: "merchant-on-expiry" }],
         },
       ],
     });

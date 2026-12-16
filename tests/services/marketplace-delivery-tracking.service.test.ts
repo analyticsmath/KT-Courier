@@ -36,6 +36,12 @@ describe("marketplace customer tracking projection", () => {
     expect(projectCustomerTrackingStoreOrder(base, new Date("2026-08-04T10:04:00Z")).liveLocation).toBeNull();
     expect(projectCustomerTrackingStoreOrder(base, new Date("2026-08-04T09:56:00Z")).liveLocation).toBeNull();
   });
+  it("does not expose a stale bridge's location after cancellation or reassignment", () => {
+    const now = new Date("2026-08-04T10:01:00Z");
+    for (const change of [{ marketplaceStatus: "CANCELLED" }, { assignmentStatus: "ASSIGNED" }, { assignmentStatus: "REVOKED" }, { acceptanceStatus: "REJECTED" }]) {
+      expect(projectCustomerTrackingStoreOrder({ ...base, ...change }, now).liveLocation).toBeNull();
+    }
+  });
   it("shows cash still due, collected or cancelled without confusing bank remittance with customer debt", () => {
     const cash = { ...base, cashObligation: new Prisma.Decimal("60.01"), cashCollected: new Prisma.Decimal(0), cashStatus: "READY" };
     expect(projectCustomerTrackingStoreOrder(cash).cashOnDelivery).toEqual({ obligation: "60.01", collected: "0.00", outstanding: "60.01", status: "READY" });

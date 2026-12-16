@@ -7,6 +7,8 @@ import { issueShipmentDocumentInTx } from "./service";
 
 // Only recover never-issued documents. Explicitly voided/superseded
 // documents remain governed by the existing scoped reissue workflow.
+const RECOVERY_CURSOR_KEY = "operations.shipment_document_recovery_cursor.v1";
+
 const missingWaybill: Prisma.OrderWhereInput = {
   status: { in: ["CONFIRMED", "PICKUP_SCHEDULED", "IN_PROGRESS", "PICKED_UP", "IN_TRANSIT", "DELIVERY_ATTEMPTED", "DELIVERED", "COMPLETED"] },
   shipmentDocuments: { none: { type: "WAYBILL" } },
@@ -56,10 +58,15 @@ async function recoverOne(orderId: string, type: ShipmentDocumentKind) {
  */
 export async function recoverMissingParcelDocumentsBatch(input: { mode: "DRY_RUN" | "APPLY"; batchSize: number }) {
   const limit = Math.min(Math.max(input.batchSize, 1), 100);
+  const state = await prisma.systemSetting.findUnique({ where: { key: RECOVERY_CURSOR_KEY }, select: { value: true } });
+  const cursor = typeof state?.value === "string" && state.value.length <= 191 ? state.value : null;
   const candidates = await prisma.order.findMany({
-    where: MISSING_PARCEL_DOCUMENT_WHERE,
+    where: {
+      ...MISSING_PARCEL_DOCUMENT_WHERE,
+      ...(cursor && input.mode === "APPLY" ? { id: { gt: cursor } } : {}),
+    },
     select: { id: true, orderNumber: true, status: true, proofOfDelivery: { select: { id: true } }, shipmentDocuments: { select: { type: true } } },
-    orderBy: [{ updatedAt: "asc" }, { id: "asc" }],
+    orderBy: { id: "asc" },
     take: limit,
   });
   let completed = 0, retried = 0, issued = 0;
@@ -91,6 +98,17 @@ export async function recoverMissingParcelDocumentsBatch(input: { mode: "DRY_RUN
       if (failed) retried++;
       else if (recovered) completed++;
     }
+  }
+  // The durable registered processor lease serializes normal runs. Advance
+  // even past an unrepairable row, wrap at the end, and recheck each candidate
+  // before issuing. A crash before persistence safely replays the batch.
+  if (input.mode === "APPLY") {
+    const value = candidates.length === limit ? candidates.at(-1)!.id : "";
+    await prisma.systemSetting.upsert({
+      where: { key: RECOVERY_CURSOR_KEY },
+      create: { key: RECOVERY_CURSOR_KEY, label: "Shipment document recovery cursor", type: "STRING", value },
+      update: { value },
+    });
   }
   return {
     itemsExamined: candidates.length,

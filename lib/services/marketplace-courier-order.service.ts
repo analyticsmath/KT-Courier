@@ -5,7 +5,7 @@ import { prisma } from "@/lib/db/prisma";
 import { withLedgerRetry } from "@/lib/ledger/retry";
 import { OrderSource, OrderStatus } from "@/types/db";
 import { generateOrderNumber } from "@/lib/utils/order-number";
-import { assertMarketplaceDigitalReceipt, marketplaceDigitalReceiptInclude } from "@/lib/marketplace-checkout/payment-funding";
+import { assertMarketplaceDigitalFunding, marketplaceDigitalReceiptInclude } from "@/lib/marketplace-checkout/payment-funding";
 import {
   assertMarketplaceStoreOrderEligibility,
   resolveMarketplaceStoreOrderPaymentMode,
@@ -111,7 +111,7 @@ export async function createMarketplaceCourierOrderFromFrozenEvidence(input: Rea
       const groupCount = await database.marketplaceStoreOrder.count({ where: { marketplaceOrderId: storeOrder.marketplaceOrderId } });
       if (groupCount !== 1 || !new Prisma.Decimal(paymentPlan!.authoritativeTotal).equals(storeOrder.groupTotal) || !payment || payment.marketplaceCheckoutId !== checkout.id || payment.marketplaceOrderId !== storeOrder.marketplaceOrderId) throw new MarketplaceCourierOrderError("MARKETPLACE_COURIER_PAYMENT_INVALID", "Cash requires a source-bound single-store deposit.");
       try {
-        assertMarketplaceDigitalReceipt(payment, paymentPlan!.digitalRequired);
+        await assertMarketplaceDigitalFunding(tx, payment, paymentPlan!.digitalRequired);
       } catch (err: unknown) {
         throw new MarketplaceCourierOrderError("MARKETPLACE_COURIER_PAYMENT_INVALID", err instanceof Error ? err.message : "Digital deposit receipt is invalid.");
       }
@@ -123,8 +123,8 @@ export async function createMarketplaceCourierOrderFromFrozenEvidence(input: Rea
         throw new MarketplaceCourierOrderError("MARKETPLACE_COURIER_PAYMENT_INVALID", "Prepaid payment is not succeeded or currency is invalid.");
       }
       try {
-        const requiredAmount = paymentPlan ? paymentPlan.digitalRequired : payment.amount.toFixed(2);
-        assertMarketplaceDigitalReceipt(payment, requiredAmount);
+        const requiredAmount = storeOrder.marketplaceOrder.digitalRequired.toFixed(2);
+        await assertMarketplaceDigitalFunding(tx, payment, requiredAmount);
       } catch (err: unknown) {
         throw new MarketplaceCourierOrderError("MARKETPLACE_COURIER_PAYMENT_INVALID", err instanceof Error ? err.message : "Digital receipt verification failed for prepaid courier order.");
       }

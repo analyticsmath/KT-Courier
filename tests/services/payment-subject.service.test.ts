@@ -43,6 +43,12 @@ describe("payment subject service", () => {
     expect(result.amount.toString()).toBe("10.00");
     expect(mocks.findUnique).toHaveBeenCalledOnce();
   });
+  it("rejects a new payment at or after the parcel deadline even before the expiry worker runs", async () => {
+    mocks.findUnique.mockResolvedValueOnce({ ...order, status: "PENDING", paymentDueAt: new Date(0) });
+    await expect(resolveOrderPaymentSubject("o", "u")).rejects.toMatchObject({ code: "PAYMENT_ORDER_NOT_PAYABLE" });
+    mocks.findUnique.mockResolvedValueOnce({ ...order, status: "PENDING", paymentDueAt: new Date(Date.now() + 60_000) });
+    await expect(resolveOrderPaymentSubject("o", "u")).resolves.toMatchObject({ paymentAllowed: true });
+  });
   it("rejects missing pricing evidence and already-paid orders", async () => {
     mocks.findUnique.mockResolvedValueOnce({ ...order, pricingSnapshot: null });
     await expect(resolveOrderPaymentSubject("o", "u")).rejects.toMatchObject({

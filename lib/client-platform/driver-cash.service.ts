@@ -263,6 +263,7 @@ export async function driverCashSummary(
       ? await prisma.driverCashRemittanceAllocation.findMany({
           where: {
             orderId: { in: collectibleOrderIds },
+            status: "PENDING",
             batch: { driverProfileId: driver.id, status: { in: ["PENDING", "PROCESSING"] } },
           },
           select: { orderId: true, amount: true },
@@ -360,6 +361,30 @@ export async function driverCashSummary(
     })),
   };
 }
+/**
+ * A proof is a financial evidence artifact, not merely an upload ID.
+ * Serialize submissions by the server-computed content digest across both
+ * remittance forms. Rejected slips may be re-uploaded for corrected review.
+ */
+async function assertUnusedDepositProof(tx: Prisma.TransactionClient, proof: { id: string; checksum: string }) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`deposit-proof:${proof.checksum}`}))`;
+  const where = {
+    OR: [
+      { privateMediaObjectId: proof.id },
+      { status: { in: ["PENDING", "PROCESSING", "CONFIRMED"] }, privateMediaObject: { is: { checksum: proof.checksum } } },
+    ],
+  };
+  const [usedSingle, usedBatch] = await Promise.all([
+    tx.driverCashDeposit.findFirst({ where, select: { id: true } }),
+    typeof tx.driverCashRemittanceBatch?.findFirst === "function"
+      ? tx.driverCashRemittanceBatch.findFirst({ where, select: { id: true } })
+      : null,
+  ]);
+  if (usedSingle || usedBatch) throw new PlatformError(
+    "DEPOSIT_PROOF_REUSED", "This deposit slip was already submitted for another deposit.", 409,
+  );
+}
+
 export async function submitDriverDeposit(
   userId: string,
   input: z.infer<typeof DepositSchema>,
@@ -445,11 +470,7 @@ export async function submitDriverDeposit(
           throw new PlatformError("DEPOSIT_PROOF_NOT_VERIFIED",
             "Upload a valid bank deposit slip to your private driver documents before submitting.", 422);
         }
-        const used = await tx.driverCashDeposit.findFirst({ where: { privateMediaObjectId: proof.id }, select: { id: true } });
-        const usedInBatch = typeof tx.driverCashRemittanceBatch?.findFirst === "function"
-          ? await tx.driverCashRemittanceBatch.findFirst({ where: { privateMediaObjectId: proof.id }, select: { id: true } })
-          : null;
-        if (used || usedInBatch) throw new PlatformError("DEPOSIT_PROOF_REUSED", "This deposit slip was already submitted for another deposit.", 409);
+        await assertUnusedDepositProof(tx, { id: proof.id, checksum: proof.checksum });
         proofId = proof.id;
       }
       const row = await tx.driverCashDeposit.create({
@@ -827,6 +848,7 @@ export async function submitDriverRemittanceBatch(
         }
 
         let proofId: string | null = null;
+        let verifiedProof: { id: string; checksum: string; status: string } | null = null;
         if (method === "BANK_DEPOSIT") {
           const proof = await tx.privateMediaObject.findUnique({
             where: { publicReference: input.privateMediaReference! },
@@ -841,7 +863,7 @@ export async function submitDriverRemittanceBatch(
             proof.ownerId !== driver.id ||
             proof.createdByUserId !== userId ||
             proof.purpose !== "DRIVER_CASH_DEPOSIT_RECEIPT" ||
-            proof.status !== "READY" ||
+            !["READY", "RETAINED"].includes(proof.status) ||
             !proof.checksum ||
             !proof.byteSize ||
             !proof.detectedMimeType
@@ -853,6 +875,7 @@ export async function submitDriverRemittanceBatch(
             );
           }
           proofId = proof.id;
+          verifiedProof = { id: proof.id, checksum: proof.checksum, status: proof.status };
         }
         const reqHash = hashBatchRequest(input, proofId);
         const prior = await tx.driverCashRemittanceBatch.findUnique({
@@ -871,14 +894,11 @@ export async function submitDriverRemittanceBatch(
             replayed: true,
           };
         }
-        if (proofId) {
-          const [usedSingle, usedBatch] = await Promise.all([
-            tx.driverCashDeposit.findFirst({ where: { privateMediaObjectId: proofId }, select: { id: true } }),
-            tx.driverCashRemittanceBatch.findFirst({ where: { privateMediaObjectId: proofId }, select: { id: true } }),
-          ]);
-          if (usedSingle || usedBatch) {
-            throw new PlatformError("DEPOSIT_PROOF_REUSED", "This deposit slip was already submitted for another deposit.", 409);
+        if (verifiedProof) {
+          if (verifiedProof.status !== "READY") {
+            throw new PlatformError("DEPOSIT_PROOF_NOT_VERIFIED", "Upload a new bank deposit slip before submitting.", 422);
           }
+          await assertUnusedDepositProof(tx, verifiedProof);
         }
 
         const allocRows: Array<{
@@ -903,7 +923,7 @@ export async function submitDriverRemittanceBatch(
             throw new PlatformError("CASH_DEPOSIT_ALREADY_SUBMITTED", "One of the selected orders already has a standalone deposit awaiting review.", 409);
           }
           const pendingBatchAgg = await tx.driverCashRemittanceAllocation.aggregate({
-            where: { cashOnDeliveryId: cod.id, batch: { status: { in: ["PENDING", "PROCESSING"] } } },
+            where: { cashOnDeliveryId: cod.id, status: "PENDING", batch: { status: { in: ["PENDING", "PROCESSING"] } } },
             _sum: { amount: true },
           });
           const pendingAllocated = pendingBatchAgg._sum.amount ?? new Prisma.Decimal(0);

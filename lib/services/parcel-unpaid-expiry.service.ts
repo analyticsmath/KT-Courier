@@ -20,6 +20,8 @@ import {
 } from "@/lib/notifications/admin-alert-dispatch.service";
 import { OrderOperationalEventType, OrderStatus } from "@/types/db";
 
+const EXPIRY_CURSOR_KEY = "operations.unpaid_parcel_expiry_cursor.v1";
+
 export const UNPAID_PARCEL_EXPIRY_REASON_CODE = "PAYMENT_DEADLINE_EXPIRED" as const;
 
 export const UNPAID_PARCEL_EXPIRY_ELIGIBLE_WHERE = (now: Date): Prisma.OrderWhereInput => ({
@@ -54,8 +56,18 @@ export async function expireUnpaidCourierOrdersBatch(options?: {
   const batchSize = Math.min(Math.max(options?.batchSize ?? 50, 1), 500);
   const now = options?.now ?? new Date();
 
+  const state = await prisma.systemSetting.findUnique({ where: { key: EXPIRY_CURSOR_KEY }, select: { value: true } });
+  const value = state?.value;
+  const stored = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  const due = typeof stored.dueAt === "string" ? new Date(stored.dueAt) : null;
+  const cursor = mode === "APPLY" && due && Number.isFinite(due.getTime()) && typeof stored.id === "string" && stored.id.length <= 191
+    ? { dueAt: due, id: stored.id } : null;
+  const eligible = UNPAID_PARCEL_EXPIRY_ELIGIBLE_WHERE(now);
   const candidates = await prisma.order.findMany({
-    where: UNPAID_PARCEL_EXPIRY_ELIGIBLE_WHERE(now),
+    where: cursor ? { AND: [eligible, { OR: [
+      { paymentDueAt: { gt: cursor.dueAt } },
+      { paymentDueAt: cursor.dueAt, id: { gt: cursor.id } },
+    ] }] } : eligible,
     select: {
       id: true,
       orderNumber: true,
@@ -69,7 +81,7 @@ export async function expireUnpaidCourierOrdersBatch(options?: {
           status: true,
           reconciliationStatus: true,
           attempts: {
-            where: { status: { in: ["REQUIRES_ACTION", "PROCESSING", "UNKNOWN"] } },
+            where: { status: { in: ["RESERVED", "REQUESTING", "REQUIRES_ACTION", "PROCESSING", "UNKNOWN"] } },
             select: { id: true, status: true },
           },
         },
@@ -200,7 +212,6 @@ export async function expireUnpaidCourierOrdersBatch(options?: {
               .map((a) => (a as { merchantReference?: string | null }).merchantReference)
               .filter((ref): ref is string => typeof ref === "string" && ref.length > 0);
             const pendingWebhookCount =
-              externalOutcome === "SKIPPED" &&
               merchantRefs.length > 0 &&
               typeof tx.paymentWebhookEvent?.count === "function"
                 ? await tx.paymentWebhookEvent.count({
@@ -220,6 +231,8 @@ export async function expireUnpaidCourierOrdersBatch(options?: {
               pendingWebhookCount > 0 ||
                 payment?.attempts.some(
                   (a) =>
+                    a.status === "RESERVED" ||
+                    a.status === "REQUESTING" ||
                     a.status === "PROCESSING" ||
                     a.status === "UNKNOWN" ||
                     (a.status === "REQUIRES_ACTION" &&
@@ -407,6 +420,16 @@ export async function expireUnpaidCourierOrdersBatch(options?: {
     }
   }
 
+  // Reconciliation-held and in-flight charges must not starve genuinely
+  // unpaid bookings. The next leased execution continues, then wraps.
+  const last = candidates.at(-1);
+  const nextCursor = candidates.length === batchSize && last?.paymentDueAt
+    ? { id: last.id, dueAt: last.paymentDueAt.toISOString() } : {};
+  await prisma.systemSetting.upsert({
+    where: { key: EXPIRY_CURSOR_KEY },
+    create: { key: EXPIRY_CURSOR_KEY, label: "Unpaid parcel expiry cursor", type: "JSON", value: nextCursor },
+    update: { value: nextCursor },
+  });
   return Object.freeze({
     itemsExamined,
     itemsClaimed: itemsCompleted + itemsReconciled,

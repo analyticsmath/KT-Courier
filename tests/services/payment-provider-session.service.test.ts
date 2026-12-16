@@ -108,6 +108,19 @@ describe("payment provider session service", () => {
   });
 
 
+  it("does not start a provider charge from a prepared but expired parcel payment", async () => {
+    payment.subjectType = "COURIER_ORDER";
+    payment.order = { status: "PENDING", orderNumber: "KT-1", paymentDueAt: new Date(0) };
+    const fake = new FakePaymentProvider("requires-action", "PAYSTACK");
+    await expect(createProviderCheckoutSession(
+      { id: "payer-1" },
+      { paymentId: "payment-1", provider: "PAYSTACK", idempotencyKey: "attempt:expired-parcel" },
+      { registry: new PaymentProviderRegistry({ adapters: [fake] }), callbackUrls },
+    )).rejects.toMatchObject({ code: "PAYMENT_ORDER_NOT_PAYABLE" });
+    expect(fake.calls).toBe(0);
+    expect(attempt).toBeNull();
+  });
+
   it("reserves with a locked counter, calls the adapter outside transactions, and finalizes requires-action safely", async () => {
     const fake = new FakePaymentProvider("requires-action", "PAYSTACK");
     const original = fake.createCheckoutSession.bind(fake);

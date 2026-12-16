@@ -9,7 +9,7 @@ import { createPlatformSubsidyJournal, type PromotionJournalIntent } from './pro
 import { postLedgerJournalWithinTransaction } from '@/lib/services/ledger-posting.service';
 import { lockBudgets, lockCampaignVersions } from './promotion-repositories';
 import { ensureWalletForOwnerInTx, ensureLedgerAccountInTx } from '@/lib/services/wallet-account.service';
-import { assertMarketplaceDigitalReceipt, marketplaceDigitalReceiptInclude } from '@/lib/marketplace-checkout/payment-funding';
+import { assertMarketplaceDigitalFunding, marketplaceDigitalReceiptInclude } from '@/lib/marketplace-checkout/payment-funding';
 import { PROMOTION_ACCOUNT_CODES } from '@/lib/promotions/promotion-ledger-policy';
 import { recordAdminAlertIntentInTx } from '@/lib/notifications/admin-alert-dispatch.service';
 
@@ -118,8 +118,7 @@ export async function commitMarketplacePromotionRedemptions(input: RedemptionCom
     || payment.marketplaceCheckoutId !== input.checkoutId
     || (payment.marketplaceOrderId && payment.marketplaceOrderId !== input.marketplaceOrderId)
     || !marketplaceOrder.cashRequired.isZero()
-    || !marketplaceOrder.digitalRequired.equals(checkout.digitalRequired ?? checkout.grandTotal)
-    || !payment.amount.equals(marketplaceOrder.digitalRequired)) {
+    || !marketplaceOrder.digitalRequired.equals(checkout.digitalRequired ?? checkout.grandTotal)) {
     throw new Error('Promotion commitment needs source-owned accepted checkout, order and digital funding evidence.');
   }
   const qaFlags = [
@@ -131,7 +130,7 @@ export async function commitMarketplacePromotionRedemptions(input: RedemptionCom
     throw new Error('QA acceptance checkout, marketplace order, and payment must stay strictly isolated from live commercial accounts.');
   }
   const isQaAcceptance = qaFlags.every(Boolean);
-  assertMarketplaceDigitalReceipt(payment, marketplaceOrder.digitalRequired.toFixed(2));
+  await assertMarketplaceDigitalFunding(tx, payment, marketplaceOrder.digitalRequired.toFixed(2));
 
   // 1. Idempotency Check
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`promotion-commit:${input.operationId}`},0))::text`;

@@ -348,6 +348,17 @@ describe("P2-COD: R249 50/50 split, R900+R124.50 limit, and multi-order partial/
       }),
     ).rejects.toMatchObject({ code: "DEPOSIT_PROOF_REUSED" });
 
+    // A fresh upload ID must not permit the same deposit slip to be credited again.
+    const copiedSlip = await seedSlipProof("slip1-copy");
+    await db.privateMediaObject.update({ where: { id: copiedSlip.id }, data: { checksum: slip1.checksum } });
+    await expect(submitDriverDeposit(driverUserId, {
+      orderId: largeHold.order.id,
+      amount: "651.00",
+      bankReference: "SINGLE-REUPLOADED-SLIP",
+      privateMediaReference: copiedSlip.publicReference,
+      operationId: `single-${tag}-duplicate-bytes`,
+    })).rejects.toMatchObject({ code: "DEPOSIT_PROOF_REUSED" });
+
     // Self-review denied if same user holds permission (driverUser blocked by permission & owner rule)
     await expect(
       reviewDriverRemittanceBatch(driverUser, batch1.id, {
@@ -427,6 +438,9 @@ describe("P2-COD: R249 50/50 split, R900+R124.50 limit, and multi-order partial/
     expect(driverBatches).toHaveLength(2);
     expect(adminBatches.some((b) => b.id === batch2.id)).toBe(true);
     expect(await db.cashOnDeliveryReconciliation.count({ where: { cashOnDeliveryId: { in: [cod1Done.id, cod2Done.id, cod3Done.id] } } })).toBe(3);
+    const finalReceipt = await db.cashOnDeliveryReconciliation.findFirstOrThrow({ where: { cashOnDeliveryId: cod1Done.id } });
+    expect(finalReceipt.expectedAmount.toFixed(2)).toBe("24.50");
+    expect(finalReceipt.receivedAmount.toFixed(2)).toBe("24.50");
     await expect(assertMarketplaceCashJournals(db, cod1Done)).resolves.toBeUndefined();
     await expect(assertMarketplaceCashJournals(db, cod3Done)).resolves.toBeUndefined();
 

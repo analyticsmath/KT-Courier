@@ -24,7 +24,7 @@ export const POSTGRES18_COMPATIBILITY_STAGES = Object.freeze({
   storefront: {
     reportPath: "output/production-closure/pg18-storefront-vitest.json",
     receiptPath: "output/production-closure/pg18-storefront-compatibility.json",
-    expectedTests: 37,
+    expectedTests: 38,
     expectedFiles: [
       "storefront-cache-events.integration.test.ts",
       "storefront-country-parity.integration.test.ts",

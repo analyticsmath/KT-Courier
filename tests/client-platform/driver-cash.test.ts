@@ -181,6 +181,16 @@ describe("driver cash deposit verification", () => {
     await expect(submitDriverDeposit("driver-user", input)).rejects.toMatchObject({ code: "CASH_DEPOSIT_ALREADY_SUBMITTED" });
     expect(db.driverCashDeposit.create).not.toHaveBeenCalled(); expect(reconcile).not.toHaveBeenCalled();
   });
+  it("rejects a separately uploaded copy of an already submitted deposit slip", async () => {
+    db.driverCashDeposit.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: "earlier-deposit" });
+    await expect(submitDriverDeposit("driver-user", input)).rejects.toMatchObject({ code: "DEPOSIT_PROOF_REUSED" });
+    expect(db.driverCashDeposit.findFirst).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { OR: expect.arrayContaining([
+        { status: { in: ["PENDING", "PROCESSING", "CONFIRMED"] }, privateMediaObject: { is: { checksum: "deadbeef" } } },
+      ]) },
+    }));
+    expect(db.driverCashDeposit.create).not.toHaveBeenCalled();
+  });
   it("blocks submission when actual bank instructions are missing", async () => {
     db.systemSetting.findUnique.mockResolvedValue(null);
     await expect(

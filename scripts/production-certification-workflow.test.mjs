@@ -549,7 +549,7 @@ test("storefront integration stays on a strict disposable PostgreSQL service and
     testResults: storefrontConfig.expectedFiles.map((file, fileIndex) => ({
       name: "D:/isolated/tests/integration/" + file,
       status: "passed",
-      assertionResults: Array.from({ length: fileIndex < 4 ? 4 : 3 }, (_, testIndex) => ({ fullName: "Storefront invariant " + fileIndex + "/" + testIndex, status: "passed" })),
+      assertionResults: Array.from({ length: fileIndex < 5 ? 4 : 3 }, (_, testIndex) => ({ fullName: "Storefront invariant " + fileIndex + "/" + testIndex, status: "passed" })),
     })),
   };
   const receipt = {
@@ -676,7 +676,7 @@ test("PostgreSQL 18 payment and storefront evidence runs inside the modernized C
 
   const expectations = [
     ["postgres18PaymentFoundation", "paymentFoundation", "test:integration:payment-foundation", 12, 4],
-    ["postgres18Storefront", "storefront", "test:integration:storefront", 37, 11],
+    ["postgres18Storefront", "storefront", "test:integration:storefront", 38, 11],
   ];
   for (const [stageName, compatibilityStage, command, tests, files] of expectations) {
     const stageConfig = POSTGRES18_COMPATIBILITY_STAGES[compatibilityStage];

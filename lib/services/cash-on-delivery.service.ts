@@ -237,11 +237,15 @@ export async function recordCashCollection(input: { orderId: string; collectorDr
     if (cod.status === "COLLECTED" || cod.status === "RECONCILED") throw new CashOnDeliveryError("COD_ALREADY_COLLECTED", "Cash is already collected.");
     if (cod.status !== "READY_FOR_COLLECTION" || cod.order.currentDriverProfileId !== input.collectorDriverId) throw new CashOnDeliveryError("COD_COLLECTOR_NOT_AUTHORIZED", "Collector is not assigned to this COD order.");
     if (!["IN_TRANSIT", "DELIVERY_ATTEMPTED", "DELIVERED", "COMPLETED"].includes(cod.order.status)) throw new CashOnDeliveryError("COD_DELIVERY_NOT_READY", "Cash can only be collected after pickup during delivery.");
-    if (cod.policyMode === "DEPOSIT_PLUS_COD") {
-      const funding = await getCourierPaymentReadiness(input.orderId, tx);
-      if (!funding.dispatchEligible || funding.status !== "DEPOSIT_PAID_CASH_DUE") {
-        throw new CashOnDeliveryError("COD_DEPOSIT_NOT_SATISFIED", "Verified digital deposit is required before cash collection.");
-      }
+    const funding = await getCourierPaymentReadiness(input.orderId, tx);
+    if (funding.reasonCode === "CASH_RISK_RESTRICTED") {
+      throw new CashOnDeliveryError("COD_COLLECTOR_NOT_AUTHORIZED", "Cash collection is restricted for this pickup or drop-off locality.");
+    }
+    if (cod.policyMode === "DEPOSIT_PLUS_COD" && (!funding.dispatchEligible || funding.status !== "DEPOSIT_PAID_CASH_DUE")) {
+      throw new CashOnDeliveryError("COD_DEPOSIT_NOT_SATISFIED", "Verified digital deposit is required before cash collection.");
+    }
+    if (cod.policyMode === "FULL_COD" && (!funding.dispatchEligible || funding.status !== "CASH_DUE_ON_DELIVERY")) {
+      throw new CashOnDeliveryError("COD_COLLECTOR_NOT_AUTHORIZED", "Cash collection requires a valid authorized legacy COD obligation.");
     }
     if (!amount.equals(cod.cashObligation.sub(cod.cashCollected))) throw new CashOnDeliveryError("COD_OVER_COLLECTION", "Collection amount must equal the outstanding cash obligation.");
     // Never allow a legacy/manual assignment to bypass the money custody cap.
@@ -289,11 +293,9 @@ export async function reconcileCashCollection(input: { orderId: string; actorUse
     if (rows.length !== 1) throw new CashOnDeliveryError("NOT_COD_ORDER", "Order has no COD obligation.");
     const cod = await tx.cashOnDelivery.findUnique({ where: { id: rows[0].id } });
     if (!cod?.collectorDriverId) throw new CashOnDeliveryError("COD_NOT_RECONCILABLE", "COD collection has no collector custody evidence.");
-    const priorPartial = allowPartial
-      ? await tx.cashOnDeliveryEvent.findUnique({ where: { operationId: `partial-remit:${input.operationId}` } })
-      : null;
+    const priorPartial = await tx.cashOnDeliveryEvent.findUnique({ where: { operationId: `partial-remit:${input.operationId}` } });
     if (priorPartial) {
-      if (priorPartial.cashOnDeliveryId !== cod.id || priorPartial.requestHash !== requestHash || priorPartial.actorUserId !== input.actorUserId) {
+      if (priorPartial.eventType !== "PARTIAL_REMITTANCE" || priorPartial.cashOnDeliveryId !== cod.id || priorPartial.requestHash !== requestHash || priorPartial.actorUserId !== input.actorUserId) {
         throw new CashOnDeliveryError("COD_RECONCILIATION_CONFLICT", "Remittance operation conflicts with its immutable receipt.");
       }
       return cod;
@@ -309,6 +311,7 @@ export async function reconcileCashCollection(input: { orderId: string; actorUse
 
     const cashReconciledSoFar = cod.cashReconciled ?? new Prisma.Decimal(0);
     const remainingToReconcile = cod.cashCollected.sub(cashReconciledSoFar);
+    if (cashReconciledSoFar.isNegative() || remainingToReconcile.lessThanOrEqualTo(0)) throw new CashOnDeliveryError("COD_NOT_RECONCILABLE", "Collected cash has no valid outstanding remittance balance.");
     if (received.greaterThan(remainingToReconcile)) throw new CashOnDeliveryError("COD_OVER_COLLECTION", "Received remittance cannot exceed outstanding collected cash.");
 
     if (allowPartial) {
@@ -356,8 +359,8 @@ export async function reconcileCashCollection(input: { orderId: string; actorUse
               create: {
                 operationId: input.operationId,
                 requestHash,
-                expectedAmount: cod.cashCollected,
-                receivedAmount: cod.cashCollected,
+                expectedAmount: remainingToReconcile,
+                receivedAmount: received,
                 discrepancyAmount: new Prisma.Decimal(0),
                 collectorDriverId: cod.collectorDriverId,
                 reconciledByUserId: input.actorUserId,
@@ -402,13 +405,13 @@ export async function reconcileCashCollection(input: { orderId: string; actorUse
     }
 
     const accounts = await custodyAccounts(cod.collectorDriverId, tx, Boolean(cod.isQaAcceptance));
-    const hasDiscrepancy = received.lessThan(cod.cashCollected);
-    const discrepancy = hasDiscrepancy ? cod.cashCollected.sub(received) : new Prisma.Decimal(0);
+    const hasDiscrepancy = received.lessThan(remainingToReconcile);
+    const discrepancy = hasDiscrepancy ? remainingToReconcile.sub(received) : new Prisma.Decimal(0);
 
     const journalEntries = [
       ...(received.greaterThan(0) ? [{ accountId: accounts.platformCash.id, direction: "DEBIT" as const, amount: received.toFixed(2), lineCode: "PLATFORM_CASH_RECEIVED" }] : []),
       ...(hasDiscrepancy ? [{ accountId: accounts.shortageSuspense.id, direction: "DEBIT" as const, amount: discrepancy.toFixed(2), lineCode: "COD_SHORTAGE_SUSPENSE" }] : []),
-      { accountId: accounts.driverCash.id, direction: "CREDIT" as const, amount: cod.cashCollected.toFixed(2), lineCode: "DRIVER_CUSTODY_RELEASED" },
+      { accountId: accounts.driverCash.id, direction: "CREDIT" as const, amount: remainingToReconcile.toFixed(2), lineCode: "DRIVER_CUSTODY_RELEASED" },
     ];
 
     const journal = await postLedgerJournalWithinTransaction(tx, {
@@ -431,7 +434,7 @@ export async function reconcileCashCollection(input: { orderId: string; actorUse
     return tx.cashOnDelivery.update({
       where: { id: cod.id },
       data: {
-        cashReconciled: received,
+        cashReconciled: cashReconciledSoFar.add(received),
         remittanceDiscrepancy: discrepancy,
         status: targetStatus,
         reconciliationStatus: targetReconStatus,
@@ -444,7 +447,7 @@ export async function reconcileCashCollection(input: { orderId: string; actorUse
           create: {
             operationId: input.operationId,
             requestHash,
-            expectedAmount: cod.cashCollected,
+            expectedAmount: remainingToReconcile,
             receivedAmount: received,
             discrepancyAmount: discrepancy,
             collectorDriverId: cod.collectorDriverId,

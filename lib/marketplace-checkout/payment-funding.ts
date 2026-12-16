@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { verifiedSplitWalletAmount } from "@/lib/payments/verified-split-wallet-receipt";
 import { MarketplaceCheckoutError } from "./errors";
 import { isCanonicalExternalPaymentReceipt } from "@/lib/payments/canonical-external-receipt";
 
@@ -30,7 +31,8 @@ export function assertMarketplaceDigitalReceipt(payment: unknown, required: stri
     return;
   }
   const meta = p.metadata && typeof p.metadata === "object" ? (p.metadata as Record<string, unknown>) : null;
-  const walletAmountStr = typeof meta?.walletAmount === "string" ? meta.walletAmount : null;
+  const walletAmountStr = meta?.walletSplit === true && typeof meta.walletAmount === "string" && /^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(meta.walletAmount) ? meta.walletAmount : null;
+  if (meta?.walletSplit === true && (!walletAmountStr || !new Prisma.Decimal(walletAmountStr).gt(0))) throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "Invalid split wallet funding.");
   const walletAmount = walletAmountStr ? new Prisma.Decimal(walletAmountStr) : new Prisma.Decimal(0);
   const totalDigital = p.amount ? p.amount.add(walletAmount) : new Prisma.Decimal(0);
   if (!totalDigital.equals(expected)) {
@@ -43,6 +45,19 @@ export function assertMarketplaceDigitalReceipt(payment: unknown, required: stri
     throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "A source-bound verified digital receipt is required for this marketplace payment plan.");
   }
 }
+/** Returns total verified digital funding, not just the external provider portion. */
+export async function assertMarketplaceDigitalFunding(tx: Pick<Prisma.TransactionClient, "ledgerJournal">, payment: unknown, required?: string): Promise<Prisma.Decimal> {
+  const p = payment as Parameters<typeof verifiedSplitWalletAmount>[1] & { amount: Prisma.Decimal };
+  if (!p?.amount) throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "Missing digital payment.");
+  let wallet: Prisma.Decimal;
+  try { wallet = await verifiedSplitWalletAmount(tx, p); }
+  catch { throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "Split payment has no matching verified wallet consumption receipt."); }
+  const funded = p.amount.add(wallet);
+  if (required !== undefined && !funded.equals(required)) throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "Digital funding differs from the accepted total.");
+  assertMarketplaceDigitalReceipt(payment, funded.toFixed(2));
+  return funded;
+}
+
 export const marketplaceDigitalReceiptInclude = {
   successfulAttempt: true,
   successWebhookEvent: true,

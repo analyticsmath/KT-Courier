@@ -32,17 +32,24 @@ describe("canonical offline 50/50 COD custody and shortage persistence", () => {
       const promotionExpense = await prisma.ledgerAccount.findUniqueOrThrow({ where: { code: "PLATFORM-PROMOTION-EXPENSE-ZAR" } });
       const suspense = await prisma.ledgerAccount.findUniqueOrThrow({ where: { code: "PLATFORM-CASH-SHORT-OVER-SUSPENSE-ZAR" } });
       expect(suspense.purpose).toBe("COD_SHORTAGE_SUSPENSE"); expect(suspense.allowNegative).toBe(false); expect(suspense.id).not.toBe(promotionExpense.id);
-      const received = suffix === "zero" ? "0.00" : collected.cod.cashCollected.sub("0.01").toFixed(2);
+      const partial = suffix === "shortage" ? collected.cod.cashCollected.div(2).toDecimalPlaces(2) : collected.cod.cashCollected.mul(0);
+      if (partial.gt(0)) {
+        const partialRequest = { orderId: f.order.id, actorUserId: f.admin.id, operationId: randomUUID(), receivedAmount: partial.toFixed(2), allowPartial: true };
+        await reconcileCashCollection(partialRequest);
+        await reconcileCashCollection(partialRequest);
+        await expect(reconcileCashCollection({ ...partialRequest, allowPartial: false })).rejects.toMatchObject({ code: "COD_RECONCILIATION_CONFLICT" });
+      }
+      const received = suffix === "zero" ? "0.00" : collected.cod.cashCollected.sub(partial).sub("0.01").toFixed(2);
       const reconcile = { orderId: f.order.id, actorUserId: f.admin.id, receivedAmount: received, operationId: randomUUID(), evidenceReference: "SYNTHETIC_REMITTANCE_RECEIPT_NOT_PHYSICAL_EVIDENCE" };
       await reconcileCashCollection(reconcile);
       const shortage = await codState(f.order.id);
-      expect(shortage.cod.status).toBe("UNDER_RECONCILIATION"); expect(shortage.cod.cashReconciled.toFixed(2)).toBe(received); expect(shortage.cod.remittanceDiscrepancy.equals(shortage.cod.cashCollected.sub(received))).toBe(true); expect(shortage.cod.reconciliationJournalId).toBeNull(); expect(shortage.cod.suspenseJournalId).not.toBeNull(); expect(shortage.cod.adjustmentJournalId).toBeNull();
-      expect(shortage.cod.reconciliations).toHaveLength(1); expect(shortage.journals).toHaveLength(2);
+      expect(shortage.cod.status).toBe("UNDER_RECONCILIATION"); expect(shortage.cod.cashReconciled.equals(partial.add(received))).toBe(true); expect(shortage.cod.remittanceDiscrepancy.equals(shortage.cod.cashCollected.sub(partial).sub(received))).toBe(true); expect(shortage.cod.reconciliationJournalId).toBeNull(); expect(shortage.cod.suspenseJournalId).not.toBeNull(); expect(shortage.cod.adjustmentJournalId).toBeNull();
+      expect(shortage.cod.reconciliations).toHaveLength(1); expect(shortage.journals).toHaveLength(partial.gt(0) ? 3 : 2); expect(shortage.cod.reconciliations[0].expectedAmount.equals(collected.cod.cashCollected.sub(partial))).toBe(true);
       const journal = shortage.journals.find(row => row.id === shortage.cod.suspenseJournalId)!; expect(journal.totalDebits.equals(journal.totalCredits)).toBe(true); expect(journal.entries.every(row => row.amount.greaterThan(0))).toBe(true); expect(journal.entries).toHaveLength(suffix === "zero" ? 2 : 3);
       await reconcileCashCollection(reconcile); expect(await codState(f.order.id)).toEqual(shortage);
       await expect(reconcileCashCollection({ ...reconcile, receivedAmount: collected.cod.cashCollected.toFixed(2) })).rejects.toMatchObject({ code: "COD_RECONCILIATION_CONFLICT" }); expect(await codState(f.order.id)).toEqual(shortage);
       const correction = { orderId: f.order.id, actorUserId: f.admin.id, adjustmentReason: "Synthetic independently reviewed disposable shortage", adjustmentType: "RECOVER_FROM_DRIVER" as const, operationId: randomUUID() };
-      await adjustCashOnDelivery(correction); const final = await codState(f.order.id); expect(final.cod.status).toBe("RECONCILED"); expect(final.journals).toHaveLength(3); expect(final.cod.events.filter(row => row.eventType === "ADMIN_ADJUSTED")).toHaveLength(1);
+      await adjustCashOnDelivery(correction); const final = await codState(f.order.id); expect(final.cod.status).toBe("RECONCILED"); expect(final.journals).toHaveLength(partial.gt(0) ? 4 : 3); expect(final.cod.events.filter(row => row.eventType === "ADMIN_ADJUSTED")).toHaveLength(1);
       await adjustCashOnDelivery(correction); expect(await codState(f.order.id)).toEqual(final);
       await expect(adjustCashOnDelivery({ ...correction, adjustmentType: "FORGIVE_SHORTAGE" })).rejects.toMatchObject({ code: "COD_ADJUSTMENT_CONFLICT" }); expect(await codState(f.order.id)).toEqual(final);
       await expect(adjustCashOnDelivery({ ...correction, operationId: randomUUID() })).rejects.toMatchObject({ code: "COD_ALREADY_ADJUSTED" }); expect(await codState(f.order.id)).toEqual(final);

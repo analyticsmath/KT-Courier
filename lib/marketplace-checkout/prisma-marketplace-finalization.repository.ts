@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { withPaymentDatabaseRetry } from "@/lib/payments/retry";
-import { assertMarketplaceDigitalReceipt, marketplaceDigitalReceiptInclude } from "./payment-funding";
+import { assertMarketplaceDigitalFunding, marketplaceDigitalReceiptInclude } from "./payment-funding";
 import { assertMarketplacePaymentPlanTotals } from "./payment-plan";
 import { prisma } from "@/lib/db/prisma";
 import { createTransactionContext } from "@/lib/db/transaction-context";
@@ -77,8 +77,8 @@ export function createPrismaMarketplaceFinalizationRepository(database: any = pr
     lockVerifiedSuccessfulPayment: async (paymentId: string) => {
       await db.$queryRaw(Prisma.sql`SELECT "id" FROM "Payment" WHERE "id" = ${paymentId} FOR UPDATE`);
       const payment = await db.payment.findUnique({ where: { id: paymentId }, include: marketplaceDigitalReceiptInclude });
-      if (payment?.status === "SUCCEEDED") assertMarketplaceDigitalReceipt(payment, money(payment.amount));
-      return payment ? { id: payment.id, publicReference: payment.publicReference, status: payment.status, amount: money(payment.amount), currency: payment.currency, marketplaceCheckoutId: payment.marketplaceCheckoutId } : null;
+      const funded = payment?.status === "SUCCEEDED" ? await assertMarketplaceDigitalFunding(db, payment) : payment?.amount;
+      return payment ? { id: payment.id, publicReference: payment.publicReference, status: payment.status, amount: money(funded), currency: payment.currency, marketplaceCheckoutId: payment.marketplaceCheckoutId } : null;
     },
     lockCheckout: async (checkoutId: string) => {
       await db.$queryRaw(Prisma.sql`SELECT "id" FROM "MarketplaceCheckout" WHERE "id" = ${checkoutId} FOR UPDATE`);
