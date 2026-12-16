@@ -2,6 +2,7 @@
 import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
+import { customerOrderReviewPermissions } from "@/lib/notifications/customer-order-review";
 import { PERMISSIONS } from "@/lib/auth/permission-keys";
 
 function walkApiRoutes(dir: string): string[] {
@@ -72,7 +73,7 @@ describe("P1R-009: Route and Server Action Authorization Inventory Drift Prevent
     for (const file of walkApiRoutes(apiDir)) {
       const rel = path.relative(root, file).replace(/\\/g, "/");
       const source = fs.readFileSync(file, "utf8");
-      for (const match of source.matchAll(/requireAdminApiPermission\(\s*PERMISSIONS\.([A-Z0-9_]+)/g)) {
+      for (const match of source.matchAll(/(?:requireAdminApiPermission\(\s*|notificationAdminAccess\(\s*request\s*,\s*)PERMISSIONS\.([A-Z0-9_]+)/g)) {
         const expected = (PERMISSIONS as Record<string, string>)[match[1]];
         const entry = byPath.get(rel);
         if (!expected || !entry || !entry.requiredPermissions.includes(expected)) {
@@ -81,6 +82,22 @@ describe("P1R-009: Route and Server Action Authorization Inventory Drift Prevent
       }
     }
     expect(offenders, `Routes whose enforced permission is missing from the inventory:\n${offenders.join("\n")}`).toEqual([]);
+  });
+
+  it("indexes preparation and action-specific notification permissions without confusing preparation with approval", () => {
+    const content = JSON.parse(fs.readFileSync(artifactPath, "utf8"));
+    const get = (routePath: string) => content.routes.find((row: { routePath: string }) => row.routePath === routePath);
+    expect(get("app/api/admin/notifications/customer-orders/prepare/route.ts")).toMatchObject({
+      httpMethods: ["POST"],
+      authorizationMechanism: "ADMIN_SESSION_PERMISSION",
+      requiredRoles: ["ADMIN", "SUPER_ADMIN"],
+      requiredPermissions: [PERMISSIONS.NOTIFICATION_TEMPLATE_MANAGE, PERMISSIONS.NOTIFICATION_CATEGORY_MANAGE, PERMISSIONS.NOTIFICATION_ROUTE_MANAGE],
+      rateLimitingApplied: true,
+      originProtection: "DELEGATED_TO_GUARD_HELPER",
+    });
+    expect(get("app/api/admin/notifications/customer-orders/[eventType]/route.ts").requiredPermissions).toEqual(
+      [...new Set([PERMISSIONS.NOTIFICATION_TEMPLATE_READ, ...Object.values(customerOrderReviewPermissions)])],
+    );
   });
 
   it("locks the isolated live Paystack verification API to superadmin with rate limits and ownership", () => {

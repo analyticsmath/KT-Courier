@@ -54,9 +54,24 @@ export function createPrismaSubscriptionRenewalLifecycleRepository(database: any
         const contract = await tx.subscriptionContract.findUnique({ where: { publicReference: input.contractReference }, include: { billingCycles: { include: { invoice: true }, orderBy: { cycleNumber: "desc" }, take: 1 } } });
         if (!contract || !["ACTIVE", "GRACE", "PAST_DUE"].includes(contract.status)) return { outcome: contract?.status === "CANCELLATION_SCHEDULED" ? "CANCELLED" as const : "RECONCILIATION_REQUIRED" as const };
         const prior = contract.billingCycles[0];
-        if (!prior?.invoice) return { outcome: "RECONCILIATION_REQUIRED" as const };
+        if (!prior) return { outcome: "RECONCILIATION_REQUIRED" as const };
         if (contract.cancellationEffectiveAt && prior.periodEnd >= contract.cancellationEffectiveAt) return { outcome: "CANCELLED" as const };
-        if (prior.periodStart > input.at) return { outcome: "NOT_DUE" as const };
+        if (prior.periodStart > input.at && prior.invoice) return { outcome: "NOT_DUE" as const };
+        // Historical releases created the scheduled cycle without its invoice.
+        // Repair only BEFORE billing, from the immediately preceding paid cycle
+        // with canonical settlement evidence. Never fabricate a late invoice.
+        if (!prior.invoice) {
+          if (prior.status !== "SCHEDULED" || prior.cycleNumber < 2 || prior.billingDate <= input.at) return { outcome: "RECONCILIATION_REQUIRED" as const };
+          const paid = await tx.subscriptionBillingCycle.findUnique({ where: { contractId_cycleNumber: { contractId: contract.id, cycleNumber: prior.cycleNumber - 1 } }, include: { invoice: true, settlement: true } });
+          if (!paid?.invoice || paid.status !== "PAID" || paid.invoice.status !== "PAID" || paid.settlement?.status !== "SETTLED" || paid.settlement.invoiceId !== paid.invoice.id || paid.periodEnd.getTime() !== prior.periodStart.getTime() || prior.billingDate.getTime() !== prior.periodStart.getTime() || paid.invoice.payerUserId !== contract.payerUserId || paid.invoice.currency !== prior.currency || !new Prisma.Decimal(prior.amountDue).equals(paid.invoice.total) || !new Prisma.Decimal(contract.contractedPrice).equals(paid.invoice.total)) return { outcome: "RECONCILIATION_REQUIRED" as const };
+          const first = paid.cycleNumber === 1 ? paid : await tx.subscriptionBillingCycle.findUnique({ where: { contractId_cycleNumber: { contractId: contract.id, cycleNumber: 1 } }, select: { periodStart: true } });
+          if (!first || prior.periodEnd.getTime() !== nextMonthlyBillingBoundary(prior.periodStart, first.periodStart.getUTCDate()).getTime()) return { outcome: "RECONCILIATION_REQUIRED" as const };
+          const invoice = await tx.subscriptionInvoice.upsert({ where: { billingCycleId: prior.id }, create: { publicReference: ref("subinv"), invoiceNumber: ref("INV"), contractId: contract.id, billingCycleId: prior.id, payerUserId: contract.payerUserId, status: "ISSUED", currency: prior.currency, subtotal: paid.invoice.subtotal, taxAmount: paid.invoice.taxAmount, total: paid.invoice.total, planSnapshot: paid.invoice.planSnapshot, benefitSnapshot: paid.invoice.benefitSnapshot, supplierSnapshot: paid.invoice.supplierSnapshot, legalDocumentVersion: paid.invoice.legalDocumentVersion, issuedAt: input.at, dueAt: prior.billingDate }, update: {} });
+          return { outcome: "CREATED" as const, billingCycleReference: prior.publicReference, invoiceReference: invoice.publicReference };
+        }
+        // Do not stack invoices behind an unpaid, void or refunded cycle.
+        if (prior.status !== "PAID" || prior.invoice.status !== "PAID") return { outcome: "RECONCILIATION_REQUIRED" as const };
+        if (prior.periodEnd <= input.at) return { outcome: "RECONCILIATION_REQUIRED" as const };
         const existing = await tx.subscriptionBillingCycle.findUnique({ where: { contractId_cycleNumber: { contractId: contract.id, cycleNumber: prior.cycleNumber + 1 } }, include: { invoice: true } });
         if (existing?.invoice) return { outcome: "REPLAY" as const, billingCycleReference: existing.publicReference, invoiceReference: existing.invoice.publicReference };
         const firstCycle = prior.cycleNumber === 1 ? prior : await tx.subscriptionBillingCycle.findUnique({ where: { contractId_cycleNumber: { contractId: contract.id, cycleNumber: 1 } }, select: { periodStart: true } });

@@ -243,6 +243,28 @@ for (const file of routeFiles) {
     if (value && !requiredPermissions.includes(value)) requiredPermissions.push(value);
   }
 
+  // Notification guards delegate to requireAdminApiPermission internally.
+  // Include the actual permission argument, not just the directory prefix.
+  for (const match of content.matchAll(/notificationAdminAccess\(\s*request\s*,\s*PERMISSIONS\.([A-Z0-9_]+)/g)) {
+    const value = permissionValues.get(match[1]);
+    if (value && !requiredPermissions.includes(value)) requiredPermissions.push(value);
+  }
+  if (relPath === "app/api/admin/notifications/customer-orders/prepare/route.ts") {
+    // All three permissions are required by the preparation action.
+    for (const key of ["NOTIFICATION_CATEGORY_MANAGE", "NOTIFICATION_ROUTE_MANAGE"]) {
+      requiredPermissions.push(permissionValues.get(key));
+    }
+  }
+  if (relPath === "app/api/admin/notifications/customer-orders/[eventType]/route.ts") {
+    // The additional gate is selected by the validated action.
+    const policy = fs.readFileSync(path.join(root, "lib/notifications/customer-order-review.ts"), "utf8");
+    const actionMap = policy.split("export const customerOrderReviewPermissions = {")[1].split("} as const")[0];
+    for (const match of actionMap.matchAll(/PERMISSIONS\.([A-Z0-9_]+)/g)) {
+      const value = permissionValues.get(match[1]);
+      if (value && !requiredPermissions.includes(value)) requiredPermissions.push(value);
+    }
+  }
+
   // The finance cash-custody permission is a deliberate literal additional
   // gate, not a PERMISSIONS constant. Record it without weakening this guard.
   for (const match of content.matchAll(/requireAdminApiPermission\(\s*"([a-z0-9_.]+)"/g)) {

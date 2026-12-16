@@ -1,13 +1,13 @@
 {
   "summary": {
-    "totalRoutes": 814,
+    "totalRoutes": 815,
     "totalServerActions": 0,
     "publicRoutes": 100,
-    "authenticatedRoutes": 709,
-    "permissionGatedRoutes": 556,
+    "authenticatedRoutes": 710,
+    "permissionGatedRoutes": 557,
     "webhookSignatureRoutes": 5,
-    "rateLimitedRoutes": 256,
-    "generatedAt": "2026-12-03T16:23:04.837Z"
+    "rateLimitedRoutes": 257,
+    "generatedAt": "2026-12-16T19:44:23.626Z"
   },
   "serverActions": [],
   "routes": [
@@ -3255,7 +3255,9 @@
         "ADMIN",
         "SUPER_ADMIN"
       ],
-      "requiredPermissions": [],
+      "requiredPermissions": [
+        "notification_delivery.retry"
+      ],
       "rateLimitingApplied": true,
       "idempotencyEnforced": false,
       "bolaOwnershipValidated": true,
@@ -3273,7 +3275,9 @@
         "ADMIN",
         "SUPER_ADMIN"
       ],
-      "requiredPermissions": [],
+      "requiredPermissions": [
+        "notification_audit.read"
+      ],
       "rateLimitingApplied": true,
       "idempotencyEnforced": false,
       "bolaOwnershipValidated": true,
@@ -3291,7 +3295,9 @@
         "ADMIN",
         "SUPER_ADMIN"
       ],
-      "requiredPermissions": [],
+      "requiredPermissions": [
+        "notification_category.manage"
+      ],
       "rateLimitingApplied": true,
       "idempotencyEnforced": false,
       "bolaOwnershipValidated": true,
@@ -3310,7 +3316,10 @@
         "ADMIN",
         "SUPER_ADMIN"
       ],
-      "requiredPermissions": [],
+      "requiredPermissions": [
+        "notification_category.read",
+        "notification_category.manage"
+      ],
       "rateLimitingApplied": true,
       "idempotencyEnforced": false,
       "bolaOwnershipValidated": true,
@@ -3328,7 +3337,36 @@
         "ADMIN",
         "SUPER_ADMIN"
       ],
-      "requiredPermissions": [],
+      "requiredPermissions": [
+        "notification_template.read",
+        "notification_template.approve",
+        "notification_template.publish",
+        "notification_route.approve",
+        "notification_route.manage",
+        "notification_route.activate"
+      ],
+      "rateLimitingApplied": true,
+      "idempotencyEnforced": false,
+      "bolaOwnershipValidated": true,
+      "originProtection": "DELEGATED_TO_GUARD_HELPER",
+      "remediationStatus": "COMPLIANT",
+      "authorizationEvidence": "Static route inventory; service authority and runtime behavior require separate verification."
+    },
+    {
+      "routePath": "app/api/admin/notifications/customer-orders/prepare/route.ts",
+      "httpMethods": [
+        "POST"
+      ],
+      "authorizationMechanism": "ADMIN_SESSION_PERMISSION",
+      "requiredRoles": [
+        "ADMIN",
+        "SUPER_ADMIN"
+      ],
+      "requiredPermissions": [
+        "notification_template.manage",
+        "notification_category.manage",
+        "notification_route.manage"
+      ],
       "rateLimitingApplied": true,
       "idempotencyEnforced": false,
       "bolaOwnershipValidated": true,
@@ -3346,7 +3384,9 @@
         "ADMIN",
         "SUPER_ADMIN"
       ],
-      "requiredPermissions": [],
+      "requiredPermissions": [
+        "notification_delivery.retry"
+      ],
       "rateLimitingApplied": true,
       "idempotencyEnforced": true,
       "bolaOwnershipValidated": true,
@@ -3364,7 +3404,9 @@
         "ADMIN",
         "SUPER_ADMIN"
       ],
-      "requiredPermissions": [],
+      "requiredPermissions": [
+        "notification_delivery.read"
+      ],
       "rateLimitingApplied": true,
       "idempotencyEnforced": false,
       "bolaOwnershipValidated": true,
@@ -3382,7 +3424,9 @@
         "ADMIN",
         "SUPER_ADMIN"
       ],
-      "requiredPermissions": [],
+      "requiredPermissions": [
+        "notification_delivery.read"
+      ],
       "rateLimitingApplied": true,
       "idempotencyEnforced": false,
       "bolaOwnershipValidated": true,
@@ -3400,7 +3444,9 @@
         "ADMIN",
         "SUPER_ADMIN"
       ],
-      "requiredPermissions": [],
+      "requiredPermissions": [
+        "notification_provider_status.read"
+      ],
       "rateLimitingApplied": true,
       "idempotencyEnforced": false,
       "bolaOwnershipValidated": true,
@@ -3418,7 +3464,9 @@
         "ADMIN",
         "SUPER_ADMIN"
       ],
-      "requiredPermissions": [],
+      "requiredPermissions": [
+        "notification_reconciliation.retry"
+      ],
       "rateLimitingApplied": true,
       "idempotencyEnforced": false,
       "bolaOwnershipValidated": true,
@@ -3436,7 +3484,9 @@
         "ADMIN",
         "SUPER_ADMIN"
       ],
-      "requiredPermissions": [],
+      "requiredPermissions": [
+        "notification_reconciliation.read"
+      ],
       "rateLimitingApplied": true,
       "idempotencyEnforced": false,
       "bolaOwnershipValidated": true,
@@ -3454,7 +3504,9 @@
         "ADMIN",
         "SUPER_ADMIN"
       ],
-      "requiredPermissions": [],
+      "requiredPermissions": [
+        "notification_reconciliation.read"
+      ],
       "rateLimitingApplied": true,
       "idempotencyEnforced": false,
       "bolaOwnershipValidated": true,
@@ -3472,7 +3524,9 @@
         "ADMIN",
         "SUPER_ADMIN"
       ],
-      "requiredPermissions": [],
+      "requiredPermissions": [
+        "notification_route.activate"
+      ],
       "rateLimitingApplied": true,
       "idempotencyEnforced": false,
       "bolaOwnershipValidated": true,
@@ -3490,7 +3544,9 @@
         "ADMIN",
         "SUPER_ADMIN"
       ],
-      "requiredPermissions": [],
+      "requiredPermissions": [
+        "notification_route.approve"
+      ],
       "rateLimitingApplied": true,
       "idempotencyEnforced": false,
       "bolaOwnershipValidated": true,
@@ -3508,7 +3564,9 @@
         "ADMIN",
         "SUPER_ADMIN"
       ],
-      "requiredPermissions": [],
+      "requiredPermissions": [
+        "notification_route.retire"
+      ],
       "rateLimitingApplied": true,
       "idempotencyEnforced": false,
       "bolaOwnershipValidated": true,
@@ -3527,7 +3585,10 @@
         "ADMIN",
         "SUPER_ADMIN"
       ],
-      "requiredPermissions": [],
+      "requiredPermissions": [
+        "notification_route.read",
+        "notification_route.manage"
+      ],
       "rateLimitingApplied": true,
       "idempotencyEnforced": false,
       "bolaOwnershipValidated": true,
@@ -3545,7 +3606,9 @@
         "ADMIN",
         "SUPER_ADMIN"
       ],
-      "requiredPermissions": [],
+      "requiredPermissions": [
+        "notification_route.manage"
+      ],
       "rateLimitingApplied": true,
       "idempotencyEnforced": false,
       "bolaOwnershipValidated": true,
@@ -3564,7 +3627,10 @@
         "ADMIN",
         "SUPER_ADMIN"
       ],
-      "requiredPermissions": [],
+      "requiredPermissions": [
+        "notification_route.read",
+        "notification_route.manage"
+      ],
       "rateLimitingApplied": true,
       "idempotencyEnforced": false,
       "bolaOwnershipValidated": true,
@@ -3583,7 +3649,10 @@
         "ADMIN",
         "SUPER_ADMIN"
       ],
-      "requiredPermissions": [],
+      "requiredPermissions": [
+        "notification_suppression.read",
+        "notification_suppression.manage"
+      ],
       "rateLimitingApplied": true,
       "idempotencyEnforced": false,
       "bolaOwnershipValidated": true,
@@ -3601,7 +3670,9 @@
         "ADMIN",
         "SUPER_ADMIN"
       ],
-      "requiredPermissions": [],
+      "requiredPermissions": [
+        "notification_template.approve"
+      ],
       "rateLimitingApplied": true,
       "idempotencyEnforced": false,
       "bolaOwnershipValidated": true,
@@ -3619,7 +3690,9 @@
         "ADMIN",
         "SUPER_ADMIN"
       ],
-      "requiredPermissions": [],
+      "requiredPermissions": [
+        "notification_template.publish"
+      ],
       "rateLimitingApplied": true,
       "idempotencyEnforced": false,
       "bolaOwnershipValidated": true,
@@ -3637,7 +3710,9 @@
         "ADMIN",
         "SUPER_ADMIN"
       ],
-      "requiredPermissions": [],
+      "requiredPermissions": [
+        "notification_template.retire"
+      ],
       "rateLimitingApplied": true,
       "idempotencyEnforced": false,
       "bolaOwnershipValidated": true,
@@ -3655,7 +3730,9 @@
         "ADMIN",
         "SUPER_ADMIN"
       ],
-      "requiredPermissions": [],
+      "requiredPermissions": [
+        "notification_template.manage"
+      ],
       "rateLimitingApplied": true,
       "idempotencyEnforced": false,
       "bolaOwnershipValidated": true,
@@ -3674,7 +3751,10 @@
         "ADMIN",
         "SUPER_ADMIN"
       ],
-      "requiredPermissions": [],
+      "requiredPermissions": [
+        "notification_template.read",
+        "notification_template.manage"
+      ],
       "rateLimitingApplied": true,
       "idempotencyEnforced": false,
       "bolaOwnershipValidated": true,
@@ -3692,7 +3772,9 @@
         "ADMIN",
         "SUPER_ADMIN"
       ],
-      "requiredPermissions": [],
+      "requiredPermissions": [
+        "notification_template.manage"
+      ],
       "rateLimitingApplied": true,
       "idempotencyEnforced": false,
       "bolaOwnershipValidated": true,
@@ -3711,7 +3793,10 @@
         "ADMIN",
         "SUPER_ADMIN"
       ],
-      "requiredPermissions": [],
+      "requiredPermissions": [
+        "notification_template.read",
+        "notification_template.manage"
+      ],
       "rateLimitingApplied": true,
       "idempotencyEnforced": false,
       "bolaOwnershipValidated": true,
