@@ -18,16 +18,47 @@ import {
   validateGitHubWorkflowEvidence,
 } from "./github-actions-evidence.mjs";
 
+const manifest = JSON.parse(readFileSync(new URL("../docs/production-closure/critical-skip-crosswalk.json", import.meta.url), "utf8"));
+const keyboardFile = "tests/e2e/keyboard-navigation.spec.ts";
+
 test("release-critical crosswalk covers the current source marker inventory exactly", () => {
   const rows = scanCurrentDeferralInventory();
-  assert.equal(rows.length, 65);
-  assert.equal(rows.some((row) => row.file === "tests/e2e/payfast-checkout.spec.ts"), false);
-  assert.equal(rows.filter((row) => row.classification === "RELEASE_CRITICAL").length, 24);
-  assert.ok(rows.some((row) => row.file === "tests/integration/reviewed-client-initialization.integration.test.ts" && row.classification === "RELEASE_CRITICAL"));
+  // Compare exact paths first, so an unexpected change names the affected file.
   assert.doesNotThrow(() => verifyCriticalSkipCrosswalk(rows));
+  const removed = manifest.releaseCriticalTests.filter((row) => row.sourceDeferralRemoved);
+  const expectedCriticalMarkers = manifest.releaseCriticalTests.length + manifest.supportingHelpers.length - removed.length;
+  const expectedScopeMarkers = manifest.scopeRules.reduce((count, rule) => count + rule.files.length, 0);
+  assert.equal(rows.length, expectedCriticalMarkers + expectedScopeMarkers);
+  assert.equal(rows.some((row) => row.file === "tests/e2e/payfast-checkout.spec.ts"), false);
+  assert.equal(rows.filter((row) => row.classification === "RELEASE_CRITICAL").length, expectedCriticalMarkers);
+  assert.deepEqual(removed.map((row) => row.file), [keyboardFile]);
+  assert.equal(manifest.releaseCriticalTests.length, 23);
+  assert.equal(manifest.supportingHelpers.length, 1);
+  assert.equal(rows.some((row) => row.file === keyboardFile), false);
+  assert.ok(rows.some((row) => row.file === "tests/integration/reviewed-client-initialization.integration.test.ts" && row.classification === "RELEASE_CRITICAL"));
 
   const missingCritical = rows.filter((row) => row.file !== "tests/integration/reviewed-client-initialization.integration.test.ts");
   assert.throws(() => verifyCriticalSkipCrosswalk(missingCritical), /cover the current release-critical marker inventory exactly/);
+
+  // Removing a deferral is not permission to drop the test from the required
+  // execution manifest, nor to reintroduce its skip on a later release.
+  const withoutKeyboard = structuredClone(manifest);
+  withoutKeyboard.releaseCriticalTests = withoutKeyboard.releaseCriticalTests.filter((row) => row.file !== keyboardFile);
+  assert.throws(() => verifyCriticalSkipCrosswalk(rows, withoutKeyboard), /reviewed critical test\/helper inventory changed/);
+
+  const reintroduced = [...rows, { file: keyboardFile, classification: "RELEASE_CRITICAL" }];
+  assert.throws(() => verifyCriticalSkipCrosswalk(reintroduced), /resolved release-critical marker has reappeared/);
+
+  const wrongTitle = structuredClone(manifest);
+  wrongTitle.releaseCriticalTests.find((row) => row.file === keyboardFile).expectedTitles = ["unreviewed replacement"];
+  assert.throws(() => verifyCriticalSkipCrosswalk(rows, wrongTitle), /browser test baseline differs/);
+
+  const undeclaredRemoval = structuredClone(manifest);
+  delete undeclaredRemoval.releaseCriticalTests.find((row) => row.file === keyboardFile).sourceDeferralRemoved;
+  assert.throws(() => verifyCriticalSkipCrosswalk(rows, undeclaredRemoval), /cover the current release-critical marker inventory exactly/);
+
+  const unexpected = [...rows, { file: "tests/e2e/unreviewed-skip.spec.ts", classification: "RELEASE_CRITICAL" }];
+  assert.throws(() => verifyCriticalSkipCrosswalk(unexpected), /unexpected: tests\/e2e\/unreviewed-skip.spec.ts/);
 });
 
 test("scope decisions remain explicit exclusions, never test passes", () => {

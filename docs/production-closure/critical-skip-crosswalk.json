@@ -13,6 +13,9 @@
   "releaseCriticalTests": [
     {
       "file": "tests/e2e/keyboard-navigation.spec.ts",
+      "sourceDeferralRemoved": {
+        "reason": "The conditional Playwright skip was replaced by a fail-fast disposable browser guard and a mandatory native keyboard journey. Exact execution evidence remains required."
+      },
       "kind": "playwright",
       "stage": "e2eChromium",
       "project": "keyboard",

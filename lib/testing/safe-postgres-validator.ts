@@ -69,3 +69,21 @@ export function isDisposableBrowserValidationAllowed(env = process.env): boolean
   return env.KT_RUNTIME_ENV === "e2e" && env.KT_NETWORK_DISABLED === "true" &&
     isLocalCheckoutValidationAllowed(env) && new URL(env.DATABASE_URL!).pathname === "/kt_phase75_e2e";
 }
+
+
+/** Browser mutations must target the exact loopback application of the owned
+ * disposable runner, not merely any configured PLAYWRIGHT_BASE_URL. */
+export function isDisposableBrowserTargetAllowed(baseUrl: string | undefined, env = process.env): boolean {
+  if (!isDisposableBrowserValidationAllowed(env) || env.KT_E2E_NETWORK_INTERNAL !== "true" ||
+      env.KT_LOCAL_STOREFRONT_VALIDATION !== "true") return false;
+  try {
+    const target = new URL(baseUrl ?? "");
+    return target.protocol === "http:" && ["localhost", "127.0.0.1"].includes(target.hostname) &&
+      target.port !== "" && target.username === "" && target.password === "" &&
+      target.pathname === "/" && target.search === "" && target.hash === "" &&
+      new URL(env.PLAYWRIGHT_BASE_URL ?? "").href === target.href &&
+      new URL(env.E2E_BASE_URL ?? "").href === target.href;
+  } catch {
+    return false;
+  }
+}

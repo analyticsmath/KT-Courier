@@ -1,20 +1,33 @@
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { hasTestDeferrals, isInactiveRecruitmentTest } from "./release-test-deferrals.mjs";
-const recruitmentReadiness = readFileSync("lib/recruitment/production-readiness.ts", "utf8");
-const files = [];
-function walk(directory) { for (const entry of readdirSync(directory, { withFileTypes: true })) { const path = `${directory}/${entry.name}`; if (entry.isDirectory()) walk(path); else if (/\.(?:ts|tsx|mjs)$/.test(path)) files.push(path); } }
-walk("tests");
-const rows = [];
-for (const file of files.sort()) {
+import { readFileSync, writeFileSync } from "node:fs";
+import { scanCurrentDeferralInventory, verifyCriticalSkipCrosswalk, dispositionForScope } from "./verify-critical-skip-closure.mjs";
+
+const manifest = JSON.parse(readFileSync("docs/production-closure/critical-skip-crosswalk.json", "utf8"));
+const inventory = scanCurrentDeferralInventory();
+verifyCriticalSkipCrosswalk(inventory, manifest);
+const rows = inventory.map(({ file, classification }) => {
+  if (classification !== "RELEASE_CRITICAL") {
+    const scope = dispositionForScope({ file, classification }, manifest);
+    return { file, classification, status: scope.disposition, reason: scope.authority };
+  }
   const source = readFileSync(file, "utf8");
-  if (!hasTestDeferrals(source, file)) continue;
-  const legacy = /payfast/.test(file);
-  const recruitment = /^tests\/phase26\/(?:e2e|integration)\//.test(file);
-  const inactiveRecruitment = isInactiveRecruitmentTest(file, recruitmentReadiness);
-  const optional = recruitment ? inactiveRecruitment : /(?:promoter|subscription|advertising|developer|recruitment|screening|hiring|talent|retention|home-cinematic)/.test(file);
   const conditional = /skipIf|describeReal|describeCatalogIntegration|isLocalValidationServerAvailable|\[SKIP_DB_EXECUTION\]/.test(source);
-  rows.push({ file, classification: legacy ? "LEGACY_COMPATIBILITY" : optional ? "DEFERRED_OPTIONAL_INACTIVE" : "RELEASE_CRITICAL", status: legacy || optional ? "EXCLUDED_WITH_SCOPE" : conditional ? "MUST_EXECUTE_WITH_DISPOSABLE_FLAGS" : "OPEN_ENGINEERING", reason: legacy ? "PayFast compatibility is outside current Paystack launch authority." : inactiveRecruitment ? "Optional Phase 26 recruitment remains source-locked false; see OPTIONAL_RECRUITMENT_EXCLUSION.md. Excluded, not passed. Canonical driver/staff launch tests remain required." : optional ? "Inactive optional commercial/developer/recruitment policy or cinematic visual regression; not proof of an active flow." : conditional ? "Safety guard must be enabled only in disposable infrastructure; certification rejects actual skips/early-return markers." : "Active launch capability still contains a placeholder; must be replaced with executable functional assertions." });
-}
-const text = ["# Test deferral audit", "", "Generated from the current test tree. This inventory does not make an exclusion or placeholder a pass. Optional features stay inactive until independently certified. The production certification wrapper rejects non-zero skipped/todo/pending/flaky counts and safety early-return markers.", "", "| File | Classification | Status | Reason |", "|---|---|---|---|", ...rows.map((r) => `| ${r.file} | ${r.classification} | ${r.status} | ${r.reason} |`), "", `Audited files with skip/deferral markers: ${rows.length}. Release-critical open placeholders: ${rows.filter((r) => r.status === "OPEN_ENGINEERING").length}.`, ""];
+  return {
+    file, classification,
+    status: conditional ? "MUST_EXECUTE_WITH_DISPOSABLE_FLAGS" : "OPEN_ENGINEERING",
+    reason: conditional ? "Safety guard must be enabled only in disposable infrastructure; certification rejects actual skips/early-return markers." : "Active launch capability still contains a placeholder; must be replaced with executable functional assertions.",
+  };
+});
+const removed = manifest.releaseCriticalTests.filter((row) => Object.hasOwn(row, "sourceDeferralRemoved"));
+const openCriticalPlaceholders = rows.filter((row) => row.status === "OPEN_ENGINEERING").length;
+const text = [
+  "# Test deferral audit", "",
+  "Generated from the current test tree and checked against the reviewed critical-skip crosswalk. This inventory does not make an exclusion or placeholder a pass. Optional features stay inactive until independently certified. The production certification wrapper rejects non-zero skipped/todo/pending/flaky counts and safety early-return markers.",
+  "", "| File | Classification | Status | Reason |", "|---|---|---|---|",
+  ...rows.map((row) => `| ${row.file} | ${row.classification} | ${row.status} | ${row.reason} |`),
+  "", `Audited files with current skip/deferral markers: ${rows.length}. Release-critical open placeholders: ${openCriticalPlaceholders}.`,
+  "", "## Resolved source deferrals — mandatory execution retained", "",
+  ...removed.map((row) => `- \`${row.file}\`: ${row.sourceDeferralRemoved.reason}`),
+  "", `Required release-critical execution inventory: ${manifest.releaseCriticalTests.length} test files and ${manifest.supportingHelpers.length} supporting helper(s). Source-marker removal alone is never proof of a passing test.`, "",
+];
 writeFileSync("docs/production-closure/TEST_DEFERRALS.md", text.join("\n"));
-console.log(JSON.stringify({ files: rows.length, openCriticalPlaceholders: rows.filter((r) => r.status === "OPEN_ENGINEERING").length }));
+console.log(JSON.stringify({ files: rows.length, openCriticalPlaceholders, resolvedMarkers: removed.length, requiredCriticalTestFiles: manifest.releaseCriticalTests.length }));

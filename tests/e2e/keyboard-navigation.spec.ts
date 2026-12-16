@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { isDisposableBrowserTargetAllowed } from "../../lib/testing/safe-postgres-validator";
 import { attachConsoleMonitor } from "./fixtures/console-monitor";
 import { installOfflineStorefrontCategoryMediaFixture } from "./fixtures/offline-storefront-category-media";
 
@@ -14,9 +15,9 @@ async function tabTo(page: Page, target: Locator) {
 }
 
 test.describe("Keyboard-Only Execution Journey", () => {
-  test("keyboard-only journey navigates shop, search, product, cart and checkout contact using Tab, Enter and Space", async ({ page }) => {
+  test("keyboard-only journey navigates shop, search, product, cart and checkout contact using Tab, Enter and Space", async ({ page, baseURL }) => {
     test.setTimeout(90_000); // This journey exercises five distinct page/route transitions.
-    if (!process.env.PLAYWRIGHT_BASE_URL) throw new Error("Run through the disposable E2E runner.");
+    if (!isDisposableBrowserTargetAllowed(baseURL)) throw new Error("Run through the isolated disposable E2E runner with a matching loopback browser origin.");
     const monitor = attachConsoleMonitor(page);
     await installOfflineStorefrontCategoryMediaFixture(page);
 

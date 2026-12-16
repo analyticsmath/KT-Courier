@@ -63,13 +63,25 @@ export function verifyCriticalSkipCrosswalk(rows, manifest = crosswalk) {
   const baselineArtifacts = ["ci-full-browser-e2e-receipt", "postgres-14", "postgres-15", "postgres-16", "postgres-17", "postgres-18", "postgres-19"];
   requireCondition(baselineArtifacts.every((name) => /^sha256:[a-f0-9]{64}$/.test(reviewedBaseline?.artifactDigests?.[name] ?? "")), "reviewed inventory baseline artifact digests are incomplete");
   const releaseRows = rows.filter((row) => row.classification === "RELEASE_CRITICAL").map((row) => row.file).sort();
+  // Historical release-critical tests remain mandatory even when their skip
+  // marker has been removed. Only explicitly reviewed marker removals may be
+  // absent from the static scan; all entries still require execution evidence.
   const mappedReleaseFiles = [
     ...manifest.releaseCriticalTests.map((row) => row.file),
     ...manifest.supportingHelpers.map((row) => row.file),
   ].sort();
   requireCondition(new Set(mappedReleaseFiles).size === mappedReleaseFiles.length, "crosswalk contains duplicate release-critical paths");
-  requireCondition(JSON.stringify(releaseRows) === JSON.stringify(mappedReleaseFiles), "crosswalk does not cover the current release-critical marker inventory exactly");
   requireCondition(manifest.releaseCriticalTests.length === 23 && manifest.supportingHelpers.length === 1, "reviewed critical test/helper inventory changed");
+  const removedMarkers = manifest.releaseCriticalTests.filter((row) => Object.hasOwn(row, "sourceDeferralRemoved"));
+  for (const row of removedMarkers) {
+    requireCondition(row.sourceDeferralRemoved && typeof row.sourceDeferralRemoved.reason === "string" && row.sourceDeferralRemoved.reason.trim().length >= 20, `reviewed marker removal lacks a reason: ${row.file}`);
+    requireCondition(!rows.some((current) => current.file === row.file), `a resolved release-critical marker has reappeared: ${row.file}`);
+  }
+  const removedFiles = new Set(removedMarkers.map((row) => row.file));
+  const expectedMarkers = mappedReleaseFiles.filter((file) => !removedFiles.has(file));
+  const missingMarkers = expectedMarkers.filter((file) => !releaseRows.includes(file));
+  const unexpectedMarkers = releaseRows.filter((file) => !expectedMarkers.includes(file));
+  requireCondition(JSON.stringify(releaseRows) === JSON.stringify(expectedMarkers), `crosswalk does not cover the current release-critical marker inventory exactly (missing: ${missingMarkers.join(", ") || "none"}; unexpected: ${unexpectedMarkers.join(", ") || "none"})`);
   for (const row of manifest.releaseCriticalTests) {
     requireCondition(existsSync(path.join(repositoryRoot, row.file)), `crosswalk test file is missing: ${row.file}`);
     requireCondition(["playwright", "vitest"].includes(row.kind), `crosswalk test kind is invalid: ${row.file}`);
@@ -373,6 +385,7 @@ export function evaluateCriticalSkipClosure({ evidenceRoot, expectedSha, expecte
     inventory: {
       markedFiles: currentRows.length,
       releaseCriticalMarkers: currentRows.filter((row) => row.classification === "RELEASE_CRITICAL").length,
+      releaseCriticalResolvedMarkers: crosswalk.releaseCriticalTests.filter((row) => Object.hasOwn(row, "sourceDeferralRemoved")).length,
       releaseCriticalTests: crosswalk.releaseCriticalTests.length,
       supportingHelpers: crosswalk.supportingHelpers.length,
       executedReleaseCriticalTests: criticalEvidence.filter((row) => row.status === "FIXED_AND_VERIFIED").length,
