@@ -9,6 +9,9 @@ describe("subscription provider-event resolution", () => {
     expect(resolveSubscriptionProviderEvent(base)).toBe("INITIAL_PAYMENT");
     expect(resolveSubscriptionProviderEvent({ ...base, cycleNumber: 2 })).toBe("RENEWAL_PAYMENT");
     expect(resolveSubscriptionProviderEvent({ ...base, invoiceStatus: "PAID", previousProviderPaymentReference: "pf_A1" })).toBe("DUPLICATE");
+    expect(resolveSubscriptionProviderEvent({ ...base, invoiceStatus: "VOID" })).toBe("RECONCILIATION_REQUIRED");
+    expect(resolveSubscriptionProviderEvent({ ...base, invoiceStatus: "REFUNDED" })).toBe("RECONCILIATION_REQUIRED");
+    expect(resolveSubscriptionProviderEvent({ ...base, cycleNumber: 0 })).toBe("RECONCILIATION_REQUIRED");
     expect(resolveSubscriptionProviderEvent({ ...base, amount: "24.99" })).toBe("RECONCILIATION_REQUIRED");
     expect(resolveSubscriptionProviderEvent({ ...base, providerToken: "other_token_123" })).toBe("RECONCILIATION_REQUIRED");
     expect(resolveSubscriptionProviderEvent({ ...base, merchantInvoiceReference: "subinv_other" })).toBe("RECONCILIATION_REQUIRED");

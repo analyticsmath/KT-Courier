@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Phase 25 Prisma delegates are generated during deferred validation. */
+import { createPromoterQualificationAuthorities } from "./qualification-authorities";
 import { createHash, randomUUID } from "node:crypto";
 import { accrueCommissionInTransaction } from "@/lib/services/commission-accrual.service";
 import { createWithdrawalRequest } from "@/lib/services/withdrawal-request.service";
@@ -54,10 +55,29 @@ export async function observePromoterQualificationEvidence(db: Db, input: Input)
   return db.$transaction(async (tx: Db) => {
     const attribution = await tx.promoterAttribution.findUnique({ where: { id: input.attributionId }, include: { programVersion: true } });
     if (!attribution || attribution.status === "INVALIDATED" || attribution.subjectType !== input.subjectType || attribution.programVersion.qualifyingEventType !== input.qualifyingEventType) throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "The event does not match a valid attributed program.");
+    // The submitted source IDs are only lookup keys. Resolve real payment,
+    // fulfilment, ownership, ledger and expiry evidence before observing
+    // qualification; the request's success flags cannot create entitlement.
+    const authorities = createPromoterQualificationAuthorities(tx);
+    let canonical = null;
+    if (input.qualifyingEventType === "CUSTOMER_FIRST_COMPLETED_SETTLED_COURIER_ORDER" && attribution.customerUserId && input.courierOrderId && !input.marketplaceOrderId && !input.marketplaceStoreOrderId) {
+      canonical = await authorities.courierOrder(input.courierOrderId, attribution.customerUserId);
+    } else if (input.qualifyingEventType === "CUSTOMER_FIRST_COMPLETED_SETTLED_MARKETPLACE_ORDER" && attribution.customerUserId && input.marketplaceOrderId && !input.courierOrderId && !input.marketplaceStoreOrderId) {
+      canonical = await authorities.marketplaceOrder(input.marketplaceOrderId, attribution.customerUserId);
+    } else if (input.qualifyingEventType === "STORE_FIRST_SETTLED_MARKETPLACE_ORDER" && attribution.storeId && input.marketplaceStoreOrderId && !input.courierOrderId && !input.marketplaceOrderId) {
+      canonical = await authorities.storeSettlement(input.marketplaceStoreOrderId, attribution.storeId);
+    }
+    if (!canonical || !canonical.ledgerJournalId || !canonical.completedAt || canonical.completedAt < attribution.attributedAt ||
+        canonical.completedAt > attribution.expiresAt || canonical.completedAt > new Date() ||
+        (input.paymentId && canonical.paymentId !== input.paymentId) ||
+        (input.storeSettlementId && (!("settlementId" in canonical) || canonical.settlementId !== input.storeSettlementId))) {
+      throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "Canonical settled qualification evidence is missing, mismatched or outside its attribution period.");
+    }
+    const evidenceFingerprint = fingerprint({ event: input.qualifyingEventType, subject: attribution.subjectKey, aggregate: canonical.id, payment: canonical.paymentId, ledger: canonical.ledgerJournalId });
     const duplicate = await tx.promoterQualification.findUnique({ where: { attributionId_programVersionId: { attributionId: attribution.id, programVersionId: attribution.programVersionId } } });
-    const requestHash = input.requestHash ?? fingerprint(input.evidence);
-    if (duplicate) { if (duplicate.evidenceFingerprint !== input.evidenceFingerprint) throw new PromoterError("PROMOTER_INVALID_COMMAND", "A different event cannot replace qualification evidence."); return duplicate; }
-    const qualification = await tx.promoterQualification.create({ data: { publicReference: ref("PQL"), attributionId: attribution.id, programVersionId: attribution.programVersionId, status: "EVIDENCE_OBSERVED", qualifyingEventType: input.qualifyingEventType, courierOrderId: input.courierOrderId ?? null, marketplaceOrderId: input.marketplaceOrderId ?? null, marketplaceStoreOrderId: input.marketplaceStoreOrderId ?? null, paymentId: input.paymentId ?? null, storeSettlementId: input.storeSettlementId ?? null, qualifyingAmount: input.qualifyingAmount ?? null, evidenceFingerprint: input.evidenceFingerprint, operationId: input.operationId, requestHash } });
+    const requestHash = fingerprint({ qualification: evidenceFingerprint, attribution: attribution.id });
+    if (duplicate) { if (duplicate.evidenceFingerprint !== evidenceFingerprint) throw new PromoterError("PROMOTER_INVALID_COMMAND", "A different event cannot replace qualification evidence."); return duplicate; }
+    const qualification = await tx.promoterQualification.create({ data: { publicReference: ref("PQL"), attributionId: attribution.id, programVersionId: attribution.programVersionId, status: "EVIDENCE_OBSERVED", qualifyingEventType: input.qualifyingEventType, courierOrderId: input.courierOrderId ?? null, marketplaceOrderId: input.marketplaceOrderId ?? null, marketplaceStoreOrderId: input.marketplaceStoreOrderId ?? null, paymentId: canonical.paymentId, storeSettlementId: "settlementId" in canonical ? canonical.settlementId : null, qualifyingAmount: canonical.amount, evidenceFingerprint, operationId: input.operationId, requestHash } });
     await append(tx, "PROMOTER_QUALIFICATION_PENDING", qualification.publicReference, `event:${input.operationId}`); return qualification;
   });
 }

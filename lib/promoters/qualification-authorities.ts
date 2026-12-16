@@ -53,7 +53,13 @@ export function createPromoterQualificationAuthorities(db: QualificationDb = pri
         select: { id: true, paymentId: true, payment: { select: { amount: true, successLedgerJournalId: true } }, storeOrders: { select: { id: true } } },
       });
       if (!order) return null;
-      return { id: order.id, paymentId: order.paymentId, amount: order.payment.amount, ledgerJournalId: order.payment.successLedgerJournalId };
+      const settled = await db.marketplaceSettlementSnapshot.findMany({
+        where: { marketplaceStoreOrderId: { in: order.storeOrders.map(row => row.id) }, sourcePaymentId: order.paymentId, status: "COMPLETED", settledAt: { not: null } },
+        select: { marketplaceStoreOrderId: true, settledAt: true },
+      });
+      if (new Set(settled.map(row => row.marketplaceStoreOrderId)).size !== order.storeOrders.length) return null;
+      const completedAt = new Date(Math.max(...settled.map(row => row.settledAt!.getTime())));
+      return { id: order.id, paymentId: order.paymentId, amount: order.payment.amount, ledgerJournalId: order.payment.successLedgerJournalId, completedAt };
     },
     async businessOrder(orderId: string, businessAccountId: string): Promise<never> {
       void orderId;
@@ -74,10 +80,10 @@ export function createPromoterQualificationAuthorities(db: QualificationDb = pri
       if (!snapshot?.storeEarningReference) return null;
       const earning = await db.storeEarning.findFirst({
         where: { publicReference: snapshot.storeEarningReference, storeId, paymentId: snapshot.sourcePaymentId, isQaAcceptance: false, status: { in: ["ACCRUED", "RELEASED"] }, amount: { gt: 0 }, refundedAmount: 0, refundReservedAmount: 0, reversedAmount: 0 },
-        select: { id: true, accrualLedgerJournalId: true },
+        select: { id: true, accrualLedgerJournalId: true, amount: true },
       });
       if (!earning) return null;
-      return { id: snapshot.marketplaceStoreOrderId, settlementId: snapshot.id, paymentId: snapshot.sourcePaymentId, settledAt: snapshot.settledAt, earningId: earning.id, ledgerJournalId: earning.accrualLedgerJournalId };
+      return { id: snapshot.marketplaceStoreOrderId, settlementId: snapshot.id, paymentId: snapshot.sourcePaymentId, settledAt: snapshot.settledAt, earningId: earning.id, ledgerJournalId: earning.accrualLedgerJournalId, amount: earning.amount, completedAt: snapshot.settledAt };
     },
   });
 }

@@ -11,7 +11,7 @@ const formatActivationTime = (value: string) => {
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}-${String(date.getUTCDate()).padStart(2, "0")} ${String(date.getUTCHours()).padStart(2, "0")}:${String(date.getUTCMinutes()).padStart(2, "0")} UTC`;
 };
 
-export function CustomerOrderNotificationReview({ rows, locked }: { rows: CustomerOrderReviewRow[]; locked: boolean }) {
+export function CustomerOrderNotificationReview({ rows, locked, canPrepareDrafts = false }: { rows: CustomerOrderReviewRow[]; locked: boolean; canPrepareDrafts?: boolean }) {
   const router = useRouter();
   const [busy, setBusy] = useState<string | null>(null);
   const [refreshing, startTransition] = useTransition();
@@ -28,7 +28,19 @@ export function CustomerOrderNotificationReview({ rows, locked }: { rows: Custom
     } catch (failure) { setError(failure instanceof Error ? failure.message : "The review action could not be completed."); }
     finally { setBusy(null); }
   }
+  async function prepareDrafts() {
+    setBusy("prepare"); setError(""); setMessage("");
+    try {
+      const response = await fetch("/api/admin/notifications/customer-orders/prepare", { method: "POST" });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Draft preparation failed.");
+      setMessage("Current notification drafts prepared. Independent review, publication and activation are still required.");
+      startTransition(() => router.refresh());
+    } catch (failure) { setError(failure instanceof Error ? failure.message : "Draft preparation failed."); }
+    finally { setBusy(null); }
+  }
   return <div className="space-y-6">
+    {canPrepareDrafts && <button type="button" disabled={Boolean(busy) || refreshing} onClick={prepareDrafts} className="rounded-lg border border-[var(--eo-border)] px-4 py-2 disabled:opacity-50">{busy === "prepare" ? "Preparing…" : "Prepare missing or updated notification drafts"}</button>}
     {locked && <p role="status">Notification publication is locked pending provider validation.</p>}
     {error && <p role="alert" className="text-red-700">{error}</p>}
     <p role="status" aria-live="polite">{message}</p>

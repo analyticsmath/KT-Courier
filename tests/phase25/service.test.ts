@@ -148,11 +148,13 @@ describe("Phase 25 attribution and qualification services", () => {
     }
   });
   it("requires a completed settled canonical event and makes hold state explicit", async () => {
-    const attribution = { id: "a", status: "ATTRIBUTED", subjectType: "CUSTOMER", programVersionId: "v", programVersion: { qualifyingEventType: "CUSTOMER_FIRST_COMPLETED_SETTLED_COURIER_ORDER", qualificationHoldDays: 7 } };
-    const db = txDb({ promoterAttribution: { findUnique: vi.fn().mockResolvedValue(attribution) }, promoterQualification: { findUnique: vi.fn().mockResolvedValue(null), create: vi.fn().mockResolvedValue({ id: "q", status: "EVIDENCE_OBSERVED" }) } });
-    const result = await observePromoterQualificationEvidence(db, { attributionId: "a", subjectType: "CUSTOMER", qualifyingEventType: attribution.programVersion.qualifyingEventType, paymentSucceeded: true, paymentSettled: true, fulfilmentCompleted: true, evidence: { settled: true }, evidenceFingerprint: "e", operationId });
+    const attribution = { id: "a", status: "ATTRIBUTED", subjectType: "CUSTOMER", customerUserId: "customer", subjectKey: "customer", attributedAt: new Date("2020-01-01"), expiresAt: new Date("2099-01-01"), programVersionId: "v", programVersion: { qualifyingEventType: "CUSTOMER_FIRST_COMPLETED_SETTLED_COURIER_ORDER", qualificationHoldDays: 7 } };
+    const db = txDb({ order: { findFirst: vi.fn().mockResolvedValue({ id: "order", payments: [{ id: "payment", amount: 100, successLedgerJournalId: "journal" }], statusHistory: [{ createdAt: new Date("2021-01-01") }] }) }, promoterAttribution: { findUnique: vi.fn().mockResolvedValue(attribution) }, promoterQualification: { findUnique: vi.fn().mockResolvedValue(null), create: vi.fn().mockResolvedValue({ id: "q", status: "EVIDENCE_OBSERVED" }) } });
+    const result = await observePromoterQualificationEvidence(db, { attributionId: "a", courierOrderId: "order", paymentId: "payment", subjectType: "CUSTOMER", qualifyingEventType: attribution.programVersion.qualifyingEventType, paymentSucceeded: true, paymentSettled: true, fulfilmentCompleted: true, evidence: { settled: true }, evidenceFingerprint: "e", operationId });
     expect(result.status).toBe("EVIDENCE_OBSERVED");
-    expect(db.promoterQualification.create).toHaveBeenCalled();
+    expect(db.promoterQualification.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ paymentId: "payment", qualifyingAmount: 100 }) }));
+    db.order.findFirst.mockResolvedValueOnce(null);
+    await expect(observePromoterQualificationEvidence(db, { attributionId: "a", courierOrderId: "foreign", subjectType: "CUSTOMER", qualifyingEventType: attribution.programVersion.qualifyingEventType, paymentSucceeded: true, paymentSettled: true, fulfilmentCompleted: true, operationId })).rejects.toMatchObject({ code: "PROMOTER_NOT_ELIGIBLE" });
   });
   it("does not release a qualification before hold expiry", async () => {
     const db = txDb({ promoterQualification: { findUnique: vi.fn().mockResolvedValue({ id: "q", publicReference: "PQ-q", status: "EVIDENCE_OBSERVED", programVersion: { qualificationHoldDays: 7 } }), updateMany: vi.fn().mockImplementation(async ({ data }: any) => { db.promoterQualification.findUniqueOrThrow.mockResolvedValue({ id: "q", status: data.status, holdUntil: data.holdUntil }); return { count: 1 }; }), findUniqueOrThrow: vi.fn() } });

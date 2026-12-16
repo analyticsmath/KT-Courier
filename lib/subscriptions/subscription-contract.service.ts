@@ -1,3 +1,4 @@
+import { subscriptionPaystackMerchantReference } from "./paystack-attempt-identity";
 import { nextMonthlyBillingBoundary } from "./billing-calendar";
 import { createHash, randomBytes } from "node:crypto";
 import { Prisma } from "@prisma/client";
@@ -55,10 +56,10 @@ export async function prepareInitialSubscriptionPayment(repository: Subscription
     payment: { publicReference: ref("pay"), subjectType: "SUBSCRIPTION_INVOICE", payerUserId: review.payerUserId, amount: review.snapshot.plan.priceAmount, currency: "ZAR" }, operationId: input.operationId, requestHash,
   });
   if (prepared.replayed) return Object.freeze({ ...prepared, action: null, replayed: true });
-  // PayFast's recurring merchant reference is the immutable invoice, not a
+  // Paystack's merchant reference is derived from the immutable invoice, not a
   // generic one-off payment/session reference. Phase 12 resolves it back to
   // its prepared Payment through the subscription invoice boundary.
-  const authorization = await provider.createAuthorization({ contractReference: prepared.contractReference, paymentReference: prepared.invoiceReference, amount: review.snapshot.plan.priceAmount, currency: "ZAR", payerReference: review.payerUserId, payerEmail: input.payerEmail, returnUrl: input.returnUrl, cancelUrl: input.cancelUrl, notificationUrl: input.notificationUrl, operationId: input.operationId });
+  const authorization = await provider.createAuthorization({ contractReference: prepared.contractReference, paymentReference: subscriptionPaystackMerchantReference(prepared.invoiceReference), amount: review.snapshot.plan.priceAmount, currency: "ZAR", payerReference: review.payerUserId, payerEmail: input.payerEmail, returnUrl: input.returnUrl, cancelUrl: input.cancelUrl, notificationUrl: input.notificationUrl, operationId: input.operationId });
   await repository.markAuthorizationAction({ contractReference: prepared.contractReference, authorityReference: prepared.authorityReference, operationId: input.operationId, safeEvidence: authorization.safeEvidence });
   return Object.freeze({ ...prepared, action: authorization.action, replayed: false });
 }

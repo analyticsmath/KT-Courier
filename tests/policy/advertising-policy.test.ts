@@ -30,6 +30,9 @@ vi.mock("@/lib/db/prisma", () => {
     store: {
       findUnique: vi.fn(),
     },
+    catalogMediaAsset: { findFirst: vi.fn() },
+    storefrontStoreDocument: { findFirst: vi.fn() },
+    storefrontProductDocument: { findFirst: vi.fn() },
     advertisingAccount: {
       findUnique: vi.fn(),
       create: vi.fn(),
@@ -441,10 +444,11 @@ describe("Phase 24: Advertising Policy Tests (25 Constraints)", () => {
         placementDefinitionId: "pl-1",
         dailyBudget: new Prisma.Decimal(100),
         totalBudget: new Prisma.Decimal(1000),
-        campaign: { status: "ACTIVE", store: { status: "ACTIVE", name: "Store 1" } },
+        campaign: { storeId: "store-1", status: "ACTIVE", store: { status: "ACTIVE", name: "Store 1" } },
         product: { status: "ACTIVE" },
         fundingAllocations: [{ remainingAmount: new Prisma.Decimal(100) }],
-        creativeSnapshots: [{ destinationReference: "/prod-1" }],
+        creativeSnapshots: [{ destinationReference: "/shop/products/tea", creativeType: "CANONICAL_PRODUCT_CARD", disclosureLabel: "Sponsored", offerReference: "offer-1", productId: "prod-1", productVersionReference: "version-1", imageAssetReference: "media-1", title: "Tea", safePriceSnapshot: new Prisma.Decimal(10) }],
+        approvedAt: new Date(), approvedByUserId: "reviewer",
         activatedAt: new Date()
       }
     ]);
@@ -456,6 +460,9 @@ describe("Phase 24: Advertising Policy Tests (25 Constraints)", () => {
     m(mockDb.advertisingServeDecision.count).mockResolvedValue(0);
     m(mockDb.advertisingServeDecision.create).mockResolvedValueOnce({ id: "sd-1" });
 
+    m(mockDb.storefrontStoreDocument.findFirst).mockResolvedValueOnce({ name: "Store 1", slug: "store-1" });
+    m(mockDb.catalogMediaAsset.findFirst).mockResolvedValueOnce({ publicReference: "media-1" });
+    m(mockDb.storefrontProductDocument.findFirst).mockResolvedValueOnce({ productId: "prod-1", publicationVersion: "version-1", primaryMediaPublicReference: "media-1", title: "Tea", priceAmount: new Prisma.Decimal(10), productSlug: "tea" });
     const organic = [{ id: "prod-2" }];
     const results = await servingService.composeSponsoredMarketplacePlacements(organic, "pl-code", {
       searchKeyword: "green tea ", // lowercase with space

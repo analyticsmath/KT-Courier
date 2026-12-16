@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db/prisma";
 import { Prisma, StoreStatus, ProductStatus, AdvertisingCampaignStatus, AdvertisingCampaignVersionStatus, AdvertisingPlacementStatus } from "@prisma/client";
-import { createHmac } from "node:crypto";
+import { createAdvertisingPublicationAuthorities } from "./publication-authorities";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { enforceGovernedModuleOrFallback } from "@/lib/governance/module-activation";
 import { assertAdvertisingProductionReady, resolveAdvertisingGovernedReady } from "./production-lock";
 
@@ -53,8 +54,11 @@ export class AdvertisingServingService {
       const decoded = Buffer.from(token, "base64url").toString("utf-8");
       const { payload, signature } = JSON.parse(decoded);
       const expected = createHmac("sha256", getAdSecret()).update(JSON.stringify(payload)).digest("hex");
-      if (signature !== expected) return null;
-      if (Date.now() > payload.expiresAt) return null;
+      if (typeof signature !== "string" || !/^[0-9a-f]{64}$/.test(signature) ||
+          !timingSafeEqual(Buffer.from(signature, "hex"), Buffer.from(expected, "hex"))) return null;
+      if (!Number.isSafeInteger(payload.issuedAt) || !Number.isSafeInteger(payload.expiresAt) ||
+          payload.issuedAt > Date.now() || Date.now() >= payload.expiresAt ||
+          payload.expiresAt <= payload.issuedAt || payload.expiresAt - payload.issuedAt > 3_600_000) return null;
       return payload;
     } catch {
       return null;
@@ -139,9 +143,9 @@ export class AdvertisingServingService {
 
       // Check daily budget limits (cumulative spend today)
       const startOfDay = new Date();
-      startOfDay.setHours(0, 0, 0, 0);
+      startOfDay.setUTCHours(0, 0, 0, 0);
       const endOfDay = new Date();
-      endOfDay.setHours(23, 59, 59, 999);
+      endOfDay.setUTCHours(23, 59, 59, 999);
 
       const dailySpendResult = await this.db.advertisingClickCharge.aggregate({
         where: {
@@ -258,6 +262,28 @@ export class AdvertisingServingService {
         }
       }
 
+      // Activation is not a permanent publication certificate. An expired
+      // store certification, changed offer/price or withdrawn media must
+      // suppress advertising without disturbing the organic results.
+      const creative = ver.creativeSnapshots[0];
+      if (!creative || !ver.approvedAt || !ver.approvedByUserId || !ver.activatedAt) continue;
+      const authorities = createAdvertisingPublicationAuthorities(this.db);
+      const storefront = await authorities.storefrontAdapter.findPublicStore(ver.campaign.storeId, now);
+      if (!storefront || !await authorities.mediaAdapter.findReadyStoreMedia(ver.campaign.storeId, creative.imageAssetReference)) continue;
+      if (creative.disclosureLabel !== "Sponsored") continue;
+      if (ver.sponsoredObjectType === "STORE") {
+        if (ver.sponsoredStoreId !== ver.campaign.storeId || creative.storeId !== ver.campaign.storeId ||
+            creative.creativeType !== "CANONICAL_STORE_CARD" || creative.storeDisplayName !== storefront.name ||
+            creative.destinationReference !== `/shop/stores/${encodeURIComponent(storefront.slug)}`) continue;
+      } else if (ver.sponsoredObjectType === "PRODUCT") {
+        const offer = creative.offerReference ? await authorities.storefrontAdapter.findPublicOffer(ver.campaign.storeId, creative.offerReference) : null;
+        if (!offer || creative.creativeType !== "CANONICAL_PRODUCT_CARD" || ver.sponsoredProductId !== offer.productId ||
+            creative.productId !== offer.productId || creative.productVersionReference !== offer.publicationVersion ||
+            creative.imageAssetReference !== offer.primaryMediaPublicReference || creative.title !== offer.title ||
+            !creative.safePriceSnapshot?.equals(offer.priceAmount) ||
+            creative.destinationReference !== `/shop/products/${encodeURIComponent(offer.productSlug)}`) continue;
+      } else continue;
+
       eligibleVersions.push({
         version: ver,
         dailySpend,
@@ -306,7 +332,7 @@ export class AdvertisingServingService {
     const creative = winner.creativeSnapshots[0];
 
     // 5. Create Serve Decision & Token
-    const serveDecisionId = `AD-SD-${Math.random().toString(36).substr(2, 9).toUpperCase()}`;
+    const serveDecisionId = `AD-SD-${randomUUID()}`;
     await this.db.advertisingServeDecision.create({
       data: {
         publicReference: serveDecisionId,

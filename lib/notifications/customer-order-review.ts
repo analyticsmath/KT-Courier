@@ -1,3 +1,4 @@
+import { isCurrentNotificationRouteVersion } from "./route-repair-policy";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { PERMISSIONS } from "@/lib/auth/permission-keys";
@@ -35,7 +36,10 @@ export async function reviewCustomerOrderNotification(db: Prisma.TransactionClie
   } else {
     const route = await db.notificationEventRoute.findUnique({ where: { key: customerOrderRouteKey(eventType) } });
     const version = route ? await db.notificationEventRouteVersion.findFirst({ where: { routeId: route.id }, orderBy: { versionNumber: "desc" } }) : null;
-    if (!version) throw new NotificationPolicyError("CLIENT_NOTIFICATION_NOT_FOUND");
+    const template = await db.notificationTemplate.findUnique({ where: { key: definition.templateKey } });
+    const currentTemplate = template ? await db.notificationTemplateVersion.findFirst({ where: { templateId: template.id }, orderBy: { versionNumber: "desc" } }) : null;
+    const currentPolicy = await db.notificationRecipientPolicyVersion.findFirst({ where: { key: customerOrderRecipientPolicyKey }, orderBy: { versionNumber: "desc" } });
+    if (!version || !isCurrentNotificationRouteVersion(version, currentTemplate, currentPolicy)) throw new NotificationPolicyError("CLIENT_NOTIFICATION_APPROVAL_REQUIRED");
     result = action === "APPROVE_ROUTE" ? await authority.routes.approve(version.publicReference, actorUserId) : await authority.routes.activate(version.publicReference, actorUserId);
   }
   await db.notificationAuditEvent.create({ data: { publicReference: `naudit_${randomUUID()}`, actorUserId, eventType: `CUSTOMER_ORDER_${action}`, entityReference: result.publicReference, safeEvidence: { eventType, status: result.status } } });

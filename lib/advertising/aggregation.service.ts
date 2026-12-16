@@ -10,9 +10,9 @@ export class AdvertisingAggregationService {
 
   async aggregateDailyMetrics(date: Date) {
     const startOfTargetDay = new Date(date);
-    startOfTargetDay.setHours(0, 0, 0, 0);
+    startOfTargetDay.setUTCHours(0, 0, 0, 0);
     const endOfTargetDay = new Date(date);
-    endOfTargetDay.setHours(23, 59, 59, 999);
+    endOfTargetDay.setUTCHours(23, 59, 59, 999);
 
     // 1. Group served impressions by campaignVersion and placementDefinition
     const servedImpressions = await this.db.advertisingMeasurementEvent.groupBy({

@@ -1,3 +1,4 @@
+import { isCurrentNotificationRouteVersion } from "./route-repair-policy";
 import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { createNotificationAuthority } from "./authority";
@@ -31,7 +32,7 @@ export async function prepareRequiredDomainNotifications(db: Prisma.TransactionC
         )
       : new Set<string>();
     const needsUpgradeVersion =
-      !latestTemplateVersion ||
+      !latestTemplateVersion || latestTemplateVersion.status === "RETIRED" ||
       definition.variables.some((requiredVar) => !declaredVars.has(requiredVar)) ||
       (latestTemplateVersion.plainTextTemplate !== definition.body &&
         definition.sourceAuthority === "COURIER_ORDER");
@@ -79,13 +80,13 @@ export async function reviewRequiredDomainNotification(db: Prisma.TransactionCli
     if (!route) throw new NotificationPolicyError("CLIENT_NOTIFICATION_NOT_FOUND");
     const routeVersion = await db.notificationEventRouteVersion.findFirst({ where: { routeId: route.id }, orderBy: { versionNumber: "desc" } });
     if (action === "PREPARE_ROUTE") {
-      if (routeVersion) result = routeVersion;
+      if (routeVersion && isCurrentNotificationRouteVersion(routeVersion, version, policy)) result = routeVersion;
       else {
-        if (!policy || policy.status !== "APPROVED" || !template || !version || version.status !== "PUBLISHED") throw new NotificationPolicyError("CLIENT_NOTIFICATION_APPROVAL_REQUIRED");
+        if (!policy || policy.status !== "APPROVED" || !policy.approvedAt || !template || !version || version.status !== "PUBLISHED" || !version.approvedAt) throw new NotificationPolicyError("CLIENT_NOTIFICATION_APPROVAL_REQUIRED");
         result = await authority.routes.createVersion(route.publicReference, { categoryKey: definition.categoryKey, recipientPolicyVersionId: policy.id, templateKey: template.key, templateVersionId: version.id, channelPolicy: { channels: ["IN_APP", "EMAIL"] }, fallbackPolicy: "IN_APP_ONLY", priority: "NORMAL", quietHoursBypass: false, digestMode: "IMMEDIATE", expiryMinutes: 1440 });
       }
     } else {
-      if (!routeVersion) throw new NotificationPolicyError("CLIENT_NOTIFICATION_NOT_FOUND");
+      if (!routeVersion || !isCurrentNotificationRouteVersion(routeVersion, version, policy)) throw new NotificationPolicyError("CLIENT_NOTIFICATION_APPROVAL_REQUIRED");
       result = action === "APPROVE_ROUTE" ? await authority.routes.approve(routeVersion.publicReference, actorUserId) : await authority.routes.activate(routeVersion.publicReference, actorUserId);
     }
   }

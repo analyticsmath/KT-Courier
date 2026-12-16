@@ -1,3 +1,4 @@
+import { subscriptionPaystackMerchantReference } from "./paystack-attempt-identity";
 import { nextMonthlyBillingBoundary } from "./billing-calendar";
 import { assertPaymentSubjectIntegrity } from "@/lib/payments/payment-subject-policy";
 import { SubscriptionError } from "@/lib/subscriptions/errors";
@@ -82,10 +83,17 @@ export function createPrismaSubscriptionPaymentSuccessHookRepository(database: a
       const tokenFingerprint = typeof event?.safePayloadSnapshot === "object" && event.safePayloadSnapshot && !Array.isArray(event.safePayloadSnapshot)
         ? (event.safePayloadSnapshot as Record<string, unknown>).recurringTokenFingerprint
         : null;
-      const providerEvent = invoice && event && payment.successfulAttempt?.providerReference
+      const attemptReference = payment.successfulAttempt?.merchantReference;
+      const invoiceBoundReference = !!invoice && (
+        attemptReference === subscriptionPaystackMerchantReference(invoice.publicReference) ||
+        // Preserve read-only application of historical attempts created before
+        // the reference migration. Never generate a new legacy reference.
+        attemptReference === invoice.publicReference
+      );
+      const providerEvent = invoice && event && invoiceBoundReference && payment.successfulAttempt?.providerReference
         ? {
             merchantInvoiceReference: event.merchantReference,
-            preparedInvoiceReference: invoice.publicReference,
+            preparedInvoiceReference: attemptReference,
             providerPaymentReference: payment.successfulAttempt.providerReference,
             previousProviderPaymentReference: invoice.status === "PAID" ? payment.successfulAttempt.providerReference : null,
             providerTokenFingerprint: typeof tokenFingerprint === "string" ? tokenFingerprint : null,
@@ -107,7 +115,7 @@ export function createPrismaSubscriptionPaymentSuccessHookRepository(database: a
         await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "SubscriptionContract" WHERE "id" = ${lockedInvoice.contractId} FOR UPDATE`);
         const payment = await tx.payment.findUnique({ where: { id: paymentId }, include: { successWebhookEvent: true } });
         const invoice = await tx.subscriptionInvoice.findUnique({ where: { id: invoiceId }, include: { contract: { include: { paymentAuthority: true } }, billingCycle: true } });
-        if (!payment || !invoice || payment.status !== "SUCCEEDED" || payment.subjectType !== "SUBSCRIPTION_INVOICE" || payment.subscriptionInvoiceId !== invoice.id || payment.userId !== invoice.payerUserId || payment.amount.toFixed(2) !== invoice.total.toFixed(2)) return { outcome: "RECONCILIATION_REQUIRED" as const };
+        if (!payment || !invoice || payment.status !== "SUCCEEDED" || !payment.successLedgerJournalId || payment.subjectType !== "SUBSCRIPTION_INVOICE" || payment.subscriptionInvoiceId !== invoice.id || payment.userId !== invoice.payerUserId || payment.amount.toFixed(2) !== invoice.total.toFixed(2)) return { outcome: "RECONCILIATION_REQUIRED" as const };
         const tokenFingerprint = payment.successWebhookEvent?.safePayloadSnapshot && typeof payment.successWebhookEvent.safePayloadSnapshot === "object" && !Array.isArray(payment.successWebhookEvent.safePayloadSnapshot)
           ? (payment.successWebhookEvent.safePayloadSnapshot as Record<string, unknown>).recurringTokenFingerprint
           : null;
@@ -118,7 +126,7 @@ export function createPrismaSubscriptionPaymentSuccessHookRepository(database: a
         }
         const existingSettlement = await tx.subscriptionInvoiceSettlement.findUnique({ where: { invoiceId: invoice.id } });
         if (invoice.status === "PAID" && invoice.billingCycle.status === "PAID" && existingSettlement) return { outcome: "DUPLICATE" as const };
-        if (!["PENDING_INITIAL_PAYMENT", "ACTIVE", "GRACE"].includes(invoice.contract.status)) return { outcome: "RECONCILIATION_REQUIRED" as const };
+        if (invoice.status !== "ISSUED" || !["PENDING_PROVIDER_AUTHORIZATION", "PENDING_INITIAL_PAYMENT", "ACTIVE", "GRACE", "PAST_DUE"].includes(invoice.contract.status)) return { outcome: "RECONCILIATION_REQUIRED" as const };
         await tx.subscriptionRenewalApplication.upsert({ where: { paymentId: payment.id }, create: { publicReference: safeReference("subapply", payment.id), invoiceId: invoice.id, paymentId: payment.id, operationId, classification: invoice.billingCycle.cycleNumber === 1 ? "INITIAL_PAYMENT" : "RENEWAL_PAYMENT", safeEvidence: { invoiceReference: invoice.publicReference, paymentReference: payment.publicReference, cycleNumber: invoice.billingCycle.cycleNumber } }, update: {} });
         if (!existingSettlement) {
           const accounts = await tx.ledgerAccount.findMany({ where: { wallet: { ownerType: "PLATFORM", ownerId: "platform", currency: "ZAR", status: "ACTIVE" }, code: { in: ["PLATFORM-CUSTOMER-FUNDS-HELD-ZAR", "PLATFORM-SUBSCRIPTION-DEFERRED-REVENUE-ZAR", "PLATFORM-SUBSCRIPTION-TAX-PAYABLE-ZAR"] }, currency: "ZAR", status: "ACTIVE" }, select: { id: true, code: true, purpose: true, category: true } });

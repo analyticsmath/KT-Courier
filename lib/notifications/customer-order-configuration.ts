@@ -1,3 +1,4 @@
+import { isCurrentNotificationRouteVersion } from "./route-repair-policy";
 import { Prisma } from "@prisma/client";
 import { createNotificationAuthority } from "./authority";
 import { NotificationPolicyError } from "./contracts";
@@ -38,11 +39,11 @@ export async function prepareCustomerOrderRouteVersion(db: Prisma.TransactionCli
   if (!definition) throw new NotificationPolicyError("CLIENT_NOTIFICATION_NOT_FOUND");
   const route = await db.notificationEventRoute.findUnique({ where: { key: customerOrderRouteKey(eventType) } });
   const template = await db.notificationTemplate.findUnique({ where: { key: definition.templateKey } });
-  const policy = await db.notificationRecipientPolicyVersion.findFirst({ where: { key: customerOrderRecipientPolicyKey, status: "APPROVED" }, orderBy: { versionNumber: "desc" } });
-  const version = template ? await db.notificationTemplateVersion.findFirst({ where: { templateId: template.id, status: "PUBLISHED" }, orderBy: { versionNumber: "desc" } }) : null;
-  if (!route || !template || !policy || !version) throw new NotificationPolicyError("CLIENT_NOTIFICATION_APPROVAL_REQUIRED");
+  const policy = await db.notificationRecipientPolicyVersion.findFirst({ where: { key: customerOrderRecipientPolicyKey }, orderBy: { versionNumber: "desc" } });
+  const version = template ? await db.notificationTemplateVersion.findFirst({ where: { templateId: template.id }, orderBy: { versionNumber: "desc" } }) : null;
+  if (!route || !template || !policy || !version || policy.status !== "APPROVED" || !policy.approvedAt || version.status !== "PUBLISHED" || !version.approvedAt) throw new NotificationPolicyError("CLIENT_NOTIFICATION_APPROVAL_REQUIRED");
   const previous = await db.notificationEventRouteVersion.findFirst({ where: { routeId: route.id }, orderBy: { versionNumber: "desc" } });
   // Repeated clicks do not create duplicate drafts or reactivate retired versions.
-  if (previous) return previous;
+  if (previous && isCurrentNotificationRouteVersion(previous, version, policy)) return previous;
   return createNotificationAuthority(db, new Map()).routes.createVersion(route.publicReference, { categoryKey: definition.categoryKey, recipientPolicyVersionId: policy.id, templateKey: template.key, templateVersionId: version.id, channelPolicy: { channels: ["IN_APP", "EMAIL"] }, fallbackPolicy: "IN_APP_ONLY", priority: "NORMAL", quietHoursBypass: false, digestMode: "IMMEDIATE", expiryMinutes: 1440 });
 }

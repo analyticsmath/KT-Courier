@@ -1,3 +1,4 @@
+import { subscriptionPaystackAttemptIdentity } from "./paystack-attempt-identity";
 import { nextMonthlyBillingBoundary } from "./billing-calendar";
 import { SubscriptionError } from "@/lib/subscriptions/errors";
 import { assertSubscriptionsProductionReady } from "@/lib/subscriptions/production-lock";
@@ -77,9 +78,13 @@ export function createPrismaSubscriptionRenewalLifecycleRepository(database: any
         if (!["ACTIVE", "GRACE", "PAST_DUE"].includes(cycle.contract.status) || !["SCHEDULED", "INVOICE_CREATED", "PAYMENT_PENDING"].includes(cycle.status)) return { outcome: "RECONCILIATION_REQUIRED" as const };
         const priorPayment = await tx.payment.findUnique({ where: { subscriptionInvoiceId: cycle.invoice.id } });
         if (priorPayment) return { outcome: "REPLAY" as const, authorityReference: cycle.contract.paymentAuthority.publicReference, invoiceReference: cycle.invoice.publicReference, paymentReference: priorPayment.publicReference, amount: priorPayment.amount.toFixed(2) };
+        // Resolve before writing any new payment. Missing/mismatched runtime
+        // evidence goes to reconciliation rather than inventing test metadata.
+        let identity;
+        try { identity = subscriptionPaystackAttemptIdentity(cycle.invoice.publicReference); }
+        catch { return { outcome: "RECONCILIATION_REQUIRED" as const }; }
         const payment = await tx.payment.create({ data: { publicReference: ref("pay"), userId: cycle.contract.payerUserId, orderId: null, marketplaceCheckoutId: null, marketplaceOrderId: null, subscriptionInvoiceId: cycle.invoice.id, subjectType: "SUBSCRIPTION_INVOICE", provider: "PAYSTACK", purpose: "ORDER", status: "PROVIDER_PENDING", amount: cycle.invoice.total, currency: "ZAR", creationIdempotencyKey: `subscription-renewal:${cycle.id}`, creationRequestHash: createHash("sha256").update(`subscription-renewal-invoice:${cycle.invoice.id}`).digest("hex"), latestAttemptNumber: 1, version: 1, metadata: { subjectType: "SUBSCRIPTION_INVOICE", invoiceReference: cycle.invoice.publicReference, renewal: true } } });
-        const environment = process.env.PAYSTACK_ENVIRONMENT?.trim().toUpperCase() === "LIVE" ? "PRODUCTION" : "SANDBOX";
-        await tx.paymentAttempt.create({ data: { paymentId: payment.id, publicReference: ref("pat"), attemptNumber: 1, provider: "PAYSTACK", idempotencyKey: `subscription-renewal-attempt:${cycle.invoice.id}`, requestHash: createHash("sha256").update(`subscription-renewal-attempt:${cycle.invoice.id}`).digest("hex"), merchantReference: cycle.invoice.publicReference, status: "REQUESTING", amount: cycle.invoice.total, currency: "ZAR", providerEnvironment: environment, providerProtocolVersion: "paystack-recurring-v1", configurationFingerprint: `paystack-v1:${environment.toLowerCase()}`, providerCredentialVersion: "paystack-v1", startedAt: new Date(), version: 0 } });
+        await tx.paymentAttempt.create({ data: { paymentId: payment.id, publicReference: ref("pat"), attemptNumber: 1, provider: "PAYSTACK", idempotencyKey: `subscription-renewal-attempt:${cycle.invoice.id}`, requestHash: createHash("sha256").update(`subscription-renewal-attempt:${cycle.invoice.id}`).digest("hex"), ...identity, status: "REQUESTING", amount: cycle.invoice.total, currency: "ZAR", startedAt: new Date(), version: 0 } });
         await tx.subscriptionBillingCycle.update({ where: { id: cycle.id }, data: { status: "PAYMENT_PENDING" } });
         await tx.subscriptionRenewalJob.upsert({ where: { billingCycleId: cycle.id }, create: { publicReference: ref("subrenew"), contractId: cycle.contractId, billingCycleId: cycle.id, status: "PAYMENT_PENDING", operationId: `subscription-renewal:${cycle.id}`, requestHash: `cycle:${cycle.id}`, attemptCount: 0, nextAttemptAt: new Date() }, update: { status: "PAYMENT_PENDING" } });
         return { outcome: "PREPARED" as const, authorityReference: cycle.contract.paymentAuthority.publicReference, invoiceReference: cycle.invoice.publicReference, paymentReference: payment.publicReference, amount: payment.amount.toFixed(2) };

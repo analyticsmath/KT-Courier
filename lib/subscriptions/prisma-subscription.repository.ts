@@ -1,3 +1,4 @@
+import { subscriptionPaystackAttemptIdentity } from "./paystack-attempt-identity";
 /* eslint-disable @typescript-eslint/no-explicit-any -- Prisma generation is intentionally deferred to Phase 26.5. */
 import { prisma } from "@/lib/db/prisma";
 import type { SubscriptionContractRepository } from "@/lib/subscriptions/subscription-contract.service";
@@ -83,9 +84,8 @@ export function createPrismaSubscriptionContractRepository(database: any = db): 
         // Phase 12 resolves recurring ITNs through the normal immutable
         // PaymentAttempt boundary. The recurring merchant reference remains
         // the exact subscription invoice, never a browser session.
-        const providerEnvironment = process.env.PAYSTACK_ENVIRONMENT?.trim().toUpperCase() === "LIVE" ? "PRODUCTION" : "SANDBOX";
-        const credentialVersion = "paystack-v1";
-        const attempt = await tx.paymentAttempt.create({ data: { paymentId: payment.id, publicReference: `pat_${payment.id.slice(-24)}`, attemptNumber: 1, provider: "PAYSTACK", idempotencyKey: `subscription-attempt:${invoice.id}`, requestHash: `subscription-invoice:${invoice.id}`, merchantReference: invoice.publicReference, status: "REQUESTING", amount: invoice.total, currency: "ZAR", providerEnvironment, providerProtocolVersion: "paystack-recurring-v1", configurationFingerprint: `paystack-v1:${providerEnvironment.toLowerCase()}`, providerCredentialVersion: credentialVersion, startedAt: new Date(), version: 0 } });
+        const identity = subscriptionPaystackAttemptIdentity(invoice.publicReference);
+        const attempt = await tx.paymentAttempt.create({ data: { paymentId: payment.id, publicReference: `pat_${payment.id.slice(-24)}`, attemptNumber: 1, provider: "PAYSTACK", idempotencyKey: `subscription-attempt:${invoice.id}`, requestHash: `subscription-invoice:${invoice.id}`, ...identity, status: "REQUESTING", amount: invoice.total, currency: "ZAR", startedAt: new Date(), version: 0 } });
         await tx.payment.update({ where: { id: payment.id }, data: { provider: "PAYSTACK", status: "PROVIDER_PENDING", latestAttemptNumber: 1, version: { increment: 1 } } });
         await tx.paymentStatusHistory.createMany({ data: [
           { paymentId: payment.id, fromStatus: null, toStatus: "CREATED", reasonCode: "SUBSCRIPTION_INITIAL_PAYMENT_PREPARED", actorType: "PAYER", actorId: contract.payerUserId, metadata: { invoiceReference: invoice.publicReference } },
@@ -101,8 +101,12 @@ export function createPrismaSubscriptionContractRepository(database: any = db): 
         const contract = await tx.subscriptionContract.findUnique({ where: { publicReference: contractReference } });
         const authority = await tx.subscriptionPaymentAuthority.findUnique({ where: { publicReference: authorityReference } });
         if (!contract || !authority || authority.contractId !== contract.id) throw new Error("SUBSCRIPTION_AUTHORITY_MISMATCH");
-        await tx.subscriptionPaymentAuthority.update({ where: { id: authority.id }, data: { status: "PENDING", version: { increment: 1 } } });
-        await tx.subscriptionContract.update({ where: { id: contract.id }, data: { status: "PENDING_INITIAL_PAYMENT", version: { increment: 1 } } });
+        // A fast provider webhook may win the race with the initialization
+        // response. Never downgrade an already activated or cancelled contract
+        // or its payment authority to pending.
+        if (contract.status !== "PENDING_PROVIDER_AUTHORIZATION" || authority.status !== "PENDING") return;
+        const updated = await tx.subscriptionContract.updateMany({ where: { id: contract.id, status: "PENDING_PROVIDER_AUTHORIZATION", version: contract.version }, data: { status: "PENDING_INITIAL_PAYMENT", version: { increment: 1 } } });
+        if (updated.count !== 1) return;
         await tx.subscriptionContractStatusHistory.upsert({ where: { contractId_operationId: { contractId: contract.id, operationId: `${operationId}:provider-action` } }, create: { contractId: contract.id, fromStatus: contract.status, toStatus: "PENDING_INITIAL_PAYMENT", actorType: "SYSTEM", operationId: `${operationId}:provider-action`, safeMetadata: safeEvidence }, update: {} });
       });
     },

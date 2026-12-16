@@ -364,7 +364,7 @@ export class AdvertisingBillingService {
 
       // Adjust safe campaign spend aggregate in AdvertisingDailyAggregate
       const startOfDay = new Date(charge.chargedAt || new Date());
-      startOfDay.setHours(0, 0, 0, 0);
+      startOfDay.setUTCHours(0, 0, 0, 0);
       await tx.advertisingDailyAggregate.update({
         where: {
           campaignVersionId_placementDefinitionId_date: {

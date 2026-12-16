@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/db/prisma";
 import { createPrismaSubscriptionRenewalLifecycleRepository } from "@/lib/subscriptions/subscription-renewal-lifecycle.service";
 import { requireDisposableStoreSettlementDatabase } from "@/scripts/disposable-store-settlement-guard";
@@ -9,6 +9,14 @@ import { runSubscriptionRenewalBatch } from "@/lib/subscriptions/subscription-re
 const marker = `subscription-cycle-${randomUUID()}`;
 let userId = "", programId = "", planId = "", contractId = "";
 let validated = false;
+beforeEach(() => {
+  // No provider calls are made. Explicit sandbox identity is required to
+  // exercise persistence; credentials are synthetic and never leave CI.
+  vi.stubEnv("PAYSTACK_MODE", "test");
+  vi.stubEnv("PAYSTACK_SECRET_KEY", "sk_test_disposable_subscription_123");
+  vi.stubEnv("PAYSTACK_CREDENTIAL_VERSION", "disposable-v1");
+  vi.stubEnv("PAYMENT_APP_ORIGIN", "http://localhost:3000");
+});
 beforeAll(async () => {
   requireDisposableStoreSettlementDatabase(); validated = true;
   const user = await prisma.user.create({ data: { email: `${marker}@example.test`, role: "CUSTOMER", status: "ACTIVE" } }); userId = user.id;

@@ -26,5 +26,6 @@ export function resolveSubscriptionProviderEvent(input: Readonly<{
   const tokenFingerprint = input.providerToken ? createHash("sha256").update(input.providerToken, "utf8").digest("hex") : null;
   if (input.merchantInvoiceReference !== input.preparedInvoiceReference || input.payerUserId !== input.invoicePayerUserId || input.amount !== input.invoiceAmount || input.currency !== "ZAR" || input.invoiceCurrency !== "ZAR" || input.providerEnvironment !== input.preparedEnvironment || (input.expectedTokenFingerprint && tokenFingerprint !== input.expectedTokenFingerprint)) return "RECONCILIATION_REQUIRED";
   if (input.invoiceStatus === "PAID") return input.previousProviderPaymentReference === input.providerPaymentReference ? "DUPLICATE" : "RECONCILIATION_REQUIRED";
+  if (input.invoiceStatus !== "ISSUED" || !Number.isSafeInteger(input.cycleNumber) || input.cycleNumber < 1) return "RECONCILIATION_REQUIRED";
   return input.cycleNumber === 1 ? "INITIAL_PAYMENT" : "RENEWAL_PAYMENT";
 }
