@@ -72,7 +72,11 @@ async function main() {
   safeLog(`Docker smoke project: ${projectName}`);
   assertSuccess(runDocker(["info"]), "docker info");
   assertSuccess(runCompose(["config", "--quiet"], { projectName, env: smokeEnv }), "compose config");
-  assertSuccess(runCompose(["build"], { projectName, env: smokeEnv }), "docker compose build");
+  // Build each exact-source image once; never ask the runtime start to rebuild
+  // them concurrently with registry pulls or database startup.
+  for (const service of ["migrate", "app", "worker", "scheduler"]) {
+    assertSuccess(runCompose(["build", service], { projectName, env: smokeEnv }), `docker compose build ${service}`);
+  }
   assertSuccess(runCompose(["up", "-d", "db"], { projectName, env: smokeEnv }), "smoke db startup");
 
   const dbHealth = await waitForServiceHealth("db", {
@@ -121,7 +125,7 @@ async function main() {
   if (firstSeedState !== secondSeedState) throw new Error("Seed changed idempotent record counts on its second run.");
   safeLog(`Seed verification: ${secondSeedState}`);
 
-  assertSuccess(runCompose(["up", "-d", "--build"], { projectName, env: smokeEnv }), "full application stack startup");
+  assertSuccess(runCompose(["up", "-d", "--no-build"], { projectName, env: smokeEnv }), "full application stack startup");
 
   const appHealth = await waitForServiceHealth("app", {
     projectName,

@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Prisma generation is deferred to Phase 26.5. */
+import { lockAndCheckStoreQuota } from "@/lib/subscriptions/store-quota.service";
 import { marketplaceFreshAdmissionReason } from "./fresh-commerce-admission";
 import type { NewCommerceAdmissionContext } from "@/lib/runtime/new-commerce-admission.server";
 import { randomUUID } from "node:crypto";
@@ -63,7 +64,16 @@ export function createPrismaMarketplaceReservationRepository(database: any = pri
       const paymentBindingFound = !row.paymentId || payments.some((payment: any) => payment.id === row.paymentId);
       return { reservation: state(row), paymentStatus, paymentOutcomeKnown: paymentBindingFound && !unsafe && (payments.length > 0 || noPaymentAuthority) };
     },
-    createReservation: async (input) => state(await current().marketplaceInventoryReservation.create({ data: { publicReference: input.id, checkoutId: input.checkoutId, status: input.status, commercialFingerprint: input.commercialFingerprint, expiresAt: input.expiresAt, paymentId: input.paymentId ?? null, items: { create: input.items.map((item: ReservationLine) => ({ inventoryLevelId: item.inventoryLevelId, inventoryItemReference: item.inventoryItemReference, locationReference: item.locationReference, quantity: item.quantity })) } }, include: { items: true } })),
+    createReservation: async (input) => {
+      const tx = transactions.getStore();
+      if (!tx) throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "Reservation requires an active transaction.");
+      const groups: { storeId: string }[] = await tx.marketplaceCheckoutStoreGroup.findMany({ where: { checkoutId: input.checkoutId }, select: { storeId: true }, orderBy: { storeId: "asc" } });
+      const at = new Date();
+      for (const group of groups) {
+        if (!await lockAndCheckStoreQuota(tx, group.storeId, "STORE_ORDER_QUOTA", at)) throw new MarketplaceCheckoutError("PAYMENT_PREPARATION_BLOCKED", "A store has reached its order capacity for this membership period. Choose another store or try again later.");
+      }
+      return state(await tx.marketplaceInventoryReservation.create({ data: { publicReference: input.id, checkoutId: input.checkoutId, status: input.status, commercialFingerprint: input.commercialFingerprint, expiresAt: input.expiresAt, paymentId: input.paymentId ?? null, items: { create: input.items.map((item: ReservationLine) => ({ inventoryLevelId: item.inventoryLevelId, inventoryItemReference: item.inventoryItemReference, locationReference: item.locationReference, quantity: item.quantity })) } }, include: { items: true } }));
+    },
     updateReservation: async (id, patch) => state(await current().marketplaceInventoryReservation.update({ where: { id }, data: { status: patch.status, paymentId: patch.paymentId, consumedAt: patch.status === "CONSUMED" ? new Date() : undefined, releasedAt: ["RELEASED", "EXPIRED"].includes(patch.status ?? "") ? new Date() : undefined, releaseReason: patch.status === "EXPIRED" ? "CHECKOUT_EXPIRED" : undefined }, include: { items: true } })),
     applyLevelReservation: async (levelId, quantityDelta) => {
       const level = await current().catalogInventoryLevel.findUnique({ where: { id: levelId } });

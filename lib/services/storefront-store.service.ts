@@ -1,3 +1,4 @@
+import { getStoreCommissionReadiness } from "@/lib/admin/store-commission-readiness";
 import { prisma } from "@/lib/db/prisma";
 import { Prisma } from "@prisma/client";
 import { getGlobalCommercePolicyRevision } from "@/lib/admin/commerce-readiness-revision";
@@ -22,6 +23,7 @@ export async function rebuildStorefrontStoreDocument(storeId: string, transactio
     const txWithOptional = tx as unknown as {
       systemSetting?: { findUnique?: unknown };
       commissionPlan?: Prisma.TransactionClient["commissionPlan"];
+      subscriptionEntitlementGrant?: Prisma.TransactionClient["subscriptionEntitlementGrant"];
       storeCatalogOffer?: Prisma.TransactionClient["storeCatalogOffer"];
     };
     const [documents, storeMedia, checkoutCertification, sellerIdentity, operationalPolicy, commissionPlan, globalPolicyRevision, sellableOfferCount] = await Promise.all([
@@ -72,19 +74,8 @@ export async function rebuildStorefrontStoreDocument(storeId: string, transactio
             select: { status: true, effectiveFrom: true, effectiveUntil: true },
           })
         : Promise.resolve(null),
-      txWithOptional.commissionPlan?.findFirst
-        ? txWithOptional.commissionPlan.findFirst({
-            where: {
-              subjectType: "MARKETPLACE_STORE_ORDER",
-              scopeKey: `STORE:${store.id}`,
-              currency: "ZAR",
-              status: "ACTIVE",
-              approvedAt: { not: null },
-              effectiveFrom: { lte: now },
-              OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: now } }],
-            },
-            select: { id: true },
-          })
+      typeof txWithOptional.commissionPlan?.findMany === "function" && typeof txWithOptional.subscriptionEntitlementGrant?.findFirst === "function"
+        ? getStoreCommissionReadiness(store.id, tx, now)
         : Promise.resolve(null),
       typeof txWithOptional.systemSetting?.findUnique === "function"
         ? getGlobalCommercePolicyRevision(tx)
@@ -135,7 +126,7 @@ export async function rebuildStorefrontStoreDocument(storeId: string, transactio
       certification: checkoutCertification,
       hasApprovedSellerIdentity: isStoreSellerIdentityEffective(sellerIdentity, now),
       hasActiveOperationalPolicy: isStoreOperationalPolicyEffective(operationalPolicy, now),
-      hasActiveCommissionPlan: Boolean(commissionPlan),
+      hasActiveCommissionPlan: commissionPlan?.ready === true,
       storeCommerceReadinessRevision: store.commerceReadinessRevision ?? 0,
       currentGlobalPolicyRevision: globalPolicyRevision,
       isQaAcceptanceStore: Boolean((store as { isQaAcceptance?: boolean }).isQaAcceptance),

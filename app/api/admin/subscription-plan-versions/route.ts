@@ -15,6 +15,10 @@ const benefitSchema = z.object({
   permittedConsumingPhase: z.nativeEnum(SubscriptionBenefitConsumingPhase), reversalPolicy: z.nativeEnum(SubscriptionBenefitReversalPolicy).default("RELEASE_UNCONSUMED"), sourceVersion: version.default("v1"),
 }).strict().superRefine((b, ctx) => {
   const validValue = b.valueType === "MONEY" || b.valueType === "PERCENTAGE" ? b.amount != null && Number(b.amount) > 0 && (b.valueType !== "PERCENTAGE" || Number(b.amount) <= 100) && b.quantity == null : b.valueType === "QUANTITY" ? b.quantity != null && b.amount == null : b.valueType === "BOOLEAN" && b.amount == null && b.quantity == null;
+  if ((b.benefitType === "STORE_CATALOG_QUOTA" && (b.valueType !== "QUANTITY" || b.permittedConsumingPhase !== "STORE_OPERATIONS")) ||
+      (b.benefitType === "STORE_ORDER_QUOTA" && (b.valueType !== "QUANTITY" || b.permittedConsumingPhase !== "CHECKOUT_REVIEW"))) {
+    ctx.addIssue({ code: "custom", message: "Merchant quotas require a quantity and their dedicated consuming phase." });
+  }
   if (!validValue) ctx.addIssue({ code: "custom", message: "Benefit value does not match its type." });
 });
 const planSchema = z.object({

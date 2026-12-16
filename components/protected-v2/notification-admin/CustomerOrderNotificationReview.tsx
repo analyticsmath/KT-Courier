@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 
 type Action = "APPROVE_TEMPLATE" | "PUBLISH_TEMPLATE" | "APPROVE_RECIPIENT_POLICY" | "PREPARE_ROUTE" | "APPROVE_ROUTE" | "ACTIVATE_ROUTE";
-export type CustomerOrderReviewRow = { eventType: string; label: string; recipientSummary: string; title: string; body: string; templateStatus: string; recipientPolicyStatus: string; routeStatus: string; activatedAt: string | null; actions: { action: Action; label: string }[]; publisherMustDiffer: boolean; activatorMustDiffer: boolean };
+export type CustomerOrderReviewRow = { eventType: string; recipientPolicyKey: string; label: string; recipientSummary: string; title: string; body: string; templateStatus: string; recipientPolicyStatus: string; routeStatus: string; activatedAt: string | null; actions: { action: Action; label: string }[]; publisherMustDiffer: boolean; activatorMustDiffer: boolean };
 const formatActivationTime = (value: string) => {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "an unknown time";
@@ -17,13 +17,37 @@ export function CustomerOrderNotificationReview({ rows, locked, canPrepareDrafts
   const [refreshing, startTransition] = useTransition();
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [batchAction, setBatchAction] = useState<Action>("PREPARE_ROUTE");
+  const eligibleRows = rows.filter(row => row.actions.some(action => action.action === batchAction));
+  const batchTargets = batchAction === "APPROVE_RECIPIENT_POLICY"
+    ? [...new Map(eligibleRows.map(row => [row.recipientPolicyKey, row])).values()] : eligibleRows;
+  const batchUnit = batchAction === "APPROVE_RECIPIENT_POLICY" ? "recipient policies" : "events";
+  async function saveReview(eventType: string, action: Action) {
+    const response = await fetch(`/api/admin/notifications/customer-orders/${encodeURIComponent(eventType)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "The review action could not be completed.");
+    return String(result.data.status);
+  }
+  async function reviewBatch() {
+    if (locked || !batchTargets.length || busy || refreshing) return;
+    setBusy("batch"); setError(""); setMessage("");
+    let saved = 0;
+    const failed: string[] = [];
+    // One explicit stage at a time; each existing API request rechecks
+    // permissions, current evidence and separation of reviewer duties.
+    for (const row of batchTargets) {
+      try { await saveReview(row.eventType, batchAction); saved++; }
+      catch (failure) { failed.push(`${row.label}: ${failure instanceof Error ? failure.message : "Review failed"}`); }
+    }
+    setMessage(`${saved} of ${batchTargets.length} eligible ${batchUnit} reviews saved.`);
+    if (failed.length) setError(failed.join("; "));
+    startTransition(() => router.refresh()); setBusy(null);
+  }
   async function act(eventType: string, action: Action) {
     setBusy(`${eventType}:${action}`); setError(""); setMessage("");
     try {
-      const response = await fetch(`/api/admin/notifications/customer-orders/${eventType}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "The review action could not be completed.");
-      setMessage(`Saved: ${String(result.data.status).replaceAll("_", " ").toLowerCase()}.`);
+      const status = await saveReview(eventType, action);
+      setMessage(`Saved: ${status.replaceAll("_", " ").toLowerCase()}.`);
       startTransition(() => router.refresh());
     } catch (failure) { setError(failure instanceof Error ? failure.message : "The review action could not be completed."); }
     finally { setBusy(null); }
@@ -41,6 +65,19 @@ export function CustomerOrderNotificationReview({ rows, locked, canPrepareDrafts
   }
   return <div className="space-y-6">
     {canPrepareDrafts && <button type="button" disabled={Boolean(busy) || refreshing} onClick={prepareDrafts} className="rounded-lg border border-[var(--eo-border)] px-4 py-2 disabled:opacity-50">{busy === "prepare" ? "Preparing…" : "Prepare missing or updated notification drafts"}</button>}
+    {!locked && <section aria-label="Bulk notification review" className="rounded-xl border border-[var(--eo-border)] p-4 space-y-3">
+      <h2 className="font-semibold">Review eligible events together</h2>
+      <p className="text-sm">Review the copy and recipient policy below before applying a step. Each event is checked separately, and publication or activation still requires a different administrator from the approver.</p>
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="flex flex-col gap-1 text-sm">Review step
+          <select value={batchAction} onChange={event => setBatchAction(event.target.value as Action)} className="rounded-md border border-[var(--eo-border)] p-2">
+            {(["APPROVE_RECIPIENT_POLICY", "APPROVE_TEMPLATE", "PUBLISH_TEMPLATE", "PREPARE_ROUTE", "APPROVE_ROUTE", "ACTIVATE_ROUTE"] as const).map(action => <option key={action} value={action}>{action.replaceAll("_", " ").toLowerCase()}</option>)}
+          </select>
+        </label>
+        <button type="button" disabled={!batchTargets.length || Boolean(busy) || refreshing} onClick={reviewBatch} className="rounded-md border border-[var(--eo-border)] p-2 disabled:opacity-50">{busy === "batch" ? "Saving reviews…" : `Apply to ${batchTargets.length} eligible ${batchUnit}`}</button>
+      </div>
+      {batchTargets.length > 0 && <details className="text-sm"><summary>Review targets included in this step</summary><ul className="list-disc pl-5">{batchTargets.map(row => <li key={row.eventType}>{row.label}</li>)}</ul></details>}
+    </section>}
     {locked && <p role="status">Notification publication is locked pending provider validation.</p>}
     {error && <p role="alert" className="text-red-700">{error}</p>}
     <p role="status" aria-live="polite">{message}</p>

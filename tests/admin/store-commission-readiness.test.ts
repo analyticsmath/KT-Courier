@@ -5,7 +5,9 @@ const now = new Date("2026-10-24T12:00:00.000Z");
 const active = {
   id: "policy-1", publicReference: "CP-STORE-V1", versionNumber: 1,
   status: "ACTIVE", approvedAt: new Date("2026-10-20"), effectiveFrom: new Date("2026-10-21"),
-  effectiveUntil: null, rules: [{ id: "rule" }],
+  effectiveUntil: null, subjectType: "MARKETPLACE_STORE_ORDER", scopeKey: "STORE:store-123", currency: "ZAR", basisType: "ORDER_SUBTOTAL",
+  calculationVersion: "v1", createdByUserId: "maker", approvedByUserId: "checker",
+  rules: [{ id: "rule", beneficiaryType: "PLATFORM", allocationType: "PLATFORM_COMMISSION_REVENUE", calculationMethod: "PERCENTAGE_BPS", rateBasisPoints: 800 }],
 };
 
 describe("marketplace store settlement readiness", () => {
@@ -26,6 +28,9 @@ describe("marketplace store settlement readiness", () => {
     expect(classifyStoreCommissionReadiness([active], null, now)).toMatchObject({ status: "READY", ready: true });
     expect(classifyStoreCommissionReadiness([{ ...active, approvedAt: null }], null, now).ready).toBe(false);
     expect(classifyStoreCommissionReadiness([{ ...active, rules: [] }], null, now).ready).toBe(false);
+    expect(classifyStoreCommissionReadiness([{ ...active, approvedByUserId: "maker" }], null, now).ready).toBe(false);
+    expect(classifyStoreCommissionReadiness([{ ...active, rules: [{ ...active.rules[0], rateBasisPoints: 1500 }] }], null, now).ready).toBe(false);
+    expect(classifyStoreCommissionReadiness([active, { ...active, id: "p2", versionNumber: 2 }], null, now)).toMatchObject({ status: "AMBIGUOUS", ready: false });
   });
   it("prevents a subscribed store from silently receiving a different plan", () => {
     expect(classifyStoreCommissionReadiness([active], { planReference: "CP-OTHER", planVersion: 1 }, now))

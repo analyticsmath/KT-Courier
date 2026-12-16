@@ -112,7 +112,7 @@ function rulesHaveValidBounds(
   return totalBps <= 10000;
 }
 
-function isCurrentIndependentlyApprovedPlan(plan: CommissionPlanCandidate, now: Date): boolean {
+export function isCurrentIndependentlyApprovedPlan(plan: CommissionPlanCandidate, now: Date): boolean {
   const effectiveFrom = new Date(plan.effectiveFrom).getTime();
   const effectiveUntil = plan.effectiveUntil === null ? null : new Date(plan.effectiveUntil).getTime();
   const approvedAt = plan.approvedAt === null ? null : new Date(plan.approvedAt).getTime();
@@ -198,7 +198,7 @@ export function evaluateMarketplaceStoreCommissionPlanCoverage(input: Commission
         ? "Current independently approved marketplace subtotal plans cover every commercially eligible store settlement scope."
         : "No commercially eligible marketplace store settlement scope currently requires a store commission plan."
       : nonNegotiatedStorePlanCount > 0 ? "One or more active store agreements are outside the negotiated 8–10% subtotal range. Finance must review and approve new versions; historic settled orders remain unchanged."
-      : "Require one current independently approved marketplace subtotal plan for every commercially eligible store settlement scope; drafts and unrelated scopes do not count.",
+      : "A publicly trading store requires its own current independently approved marketplace subtotal plan. Resolve that store’s agreement; onboarding and historic orders do not require a new trading agreement.",
     evidence: {
       activeStoreCount: activeStoreIds.length,
       activeStorePlanCount: activeStoreIds.filter((id) => storePlanCounts.get(id) === 1).length,
@@ -237,12 +237,8 @@ type MarketplaceEligibilityStoreReader = Readonly<{
       where?: {
         status?: "ACTIVE";
         isQaAcceptance?: boolean;
-        OR?: Array<{
-          checkoutCertification?: { is?: { status?: "APPROVED" } };
-          storefrontDocument?: { is?: { publicStatus?: "ACTIVE" } };
-          catalogOffers?: { some?: { status?: { in?: Array<"ACTIVE" | "OUT_OF_STOCK"> } } };
-          marketplaceStoreOrders?: { some?: Record<string, never> };
-        }>;
+        checkoutCertification?: { is?: { status: "APPROVED"; approvedAt: { not: null }; expiresAt: { gt: Date } } };
+        storefrontDocument?: { is?: { publicStatus: "ACTIVE"; publishedOfferCount: { gt: number } } };
       };
       select?: { id?: true };
     }) => Promise<Array<{ id: string }>>;
@@ -252,10 +248,13 @@ type MarketplaceEligibilityStoreReader = Readonly<{
 
 /**
  * Resolves approved non-QA stores that are commercially selling or eligible for
- * storefront publication/orders, distinct from ordinary active business courier accounts.
+ * storefront publication, distinct from ordinary active business courier accounts.
+ * Uncertified vendors and draft catalog activity remain in their onboarding queue;
+ * old paid orders use frozen commission evidence, not new-plan eligibility.
  */
 export async function loadCommerciallyEligibleMarketplaceStoreIds(
   db: MarketplaceEligibilityStoreReader,
+  now = new Date(),
 ): Promise<{
   commerciallyEligibleStoreIds: string[];
   activeBusinessAccountCount: number | null;
@@ -265,12 +264,8 @@ export async function loadCommerciallyEligibleMarketplaceStoreIds(
       where: {
         status: "ACTIVE",
         isQaAcceptance: false,
-        OR: [
-          { checkoutCertification: { is: { status: "APPROVED" } } },
-          { storefrontDocument: { is: { publicStatus: "ACTIVE" } } },
-          { catalogOffers: { some: { status: { in: ["ACTIVE", "OUT_OF_STOCK"] } } } },
-          { marketplaceStoreOrders: { some: {} } },
-        ],
+        checkoutCertification: { is: { status: "APPROVED", approvedAt: { not: null }, expiresAt: { gt: now } } },
+        storefrontDocument: { is: { publicStatus: "ACTIVE", publishedOfferCount: { gt: 0 } } },
       },
       select: { id: true },
     }),

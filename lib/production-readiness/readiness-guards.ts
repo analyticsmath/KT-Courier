@@ -210,7 +210,7 @@ export async function applyReleaseAndParityGuardsToEntries(
           "Marketplace store scopes could not be re-read for commission verification.",
         );
       } else {
-        const storeCoverageScope = await loadCommerciallyEligibleMarketplaceStoreIds(prisma);
+        const storeCoverageScope = await loadCommerciallyEligibleMarketplaceStoreIds(prisma, options.now);
         const marketplaceCoverage = evaluateMarketplaceStoreCommissionPlanCoverage({
           now: options.now,
           activeStoreIds: storeCoverageScope.commerciallyEligibleStoreIds,

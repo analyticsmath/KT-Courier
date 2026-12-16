@@ -1,3 +1,4 @@
+import { remainingStoreQuota, type StoreQuotaKind } from "@/lib/subscriptions/store-quota.service";
 import { prisma } from "@/lib/db/prisma";
 import { storeAccess } from "./store-access";
 import { canStartSubscriptionCheckout } from "@/lib/subscriptions/production-lock";
@@ -113,13 +114,17 @@ export async function businessMembershipView(userId: string) {
       dueAt: i.dueAt.toISOString(),
       paidAt: i.paidAt?.toISOString() ?? null,
     })),
-    benefits: benefits.map((b) => ({
+    benefits: await Promise.all(benefits.map(async (b) => ({
       ...b,
+      remainingQuantity: ["STORE_CATALOG_QUOTA", "STORE_ORDER_QUOTA"].includes(b.benefitDefinition.benefitType) &&
+        ["ACTIVE", "EXHAUSTED"].includes(b.status) && b.effectiveFrom <= now && b.effectiveUntil > now
+        ? await remainingStoreQuota(prisma, storeId, b.benefitDefinition.benefitType as StoreQuotaKind, b)
+        : b.remainingQuantity,
       originalAmount: b.originalAmount?.toFixed(2) ?? null,
       remainingAmount: b.remainingAmount?.toFixed(2) ?? null,
       effectiveFrom: b.effectiveFrom.toISOString(),
       effectiveUntil: b.effectiveUntil.toISOString(),
-    })),
+    }))),
     plans: plans.map((p) => ({
       ...p,
       priceAmount: p.priceAmount.toFixed(2),

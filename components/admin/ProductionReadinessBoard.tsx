@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { summarizeReadinessResponsibility } from "@/lib/production-readiness/responsibility";
 import { commercialLaunchScopeLabel } from "@/lib/runtime/commercial-launch-profile";
 import Link from "next/link";
 import {
@@ -75,6 +76,7 @@ export function ProductionReadinessBoard({
   const ready = capabilities.filter(c => c.status === "READY").length;
   const excluded = capabilities.filter(c => c.status === "DISABLED_BY_POLICY").length;
   const blocked = capabilities.filter(c => isBlocker(c.status)).length;
+  const byResponsibility = summarizeReadinessResponsibility(capabilities);
   const filtered = view === "BLOCKERS" ? capabilities.filter(c => isBlocker(c.status)) : capabilities;
 
   return <section aria-labelledby="launch-gates-heading" className="space-y-7">
@@ -82,9 +84,23 @@ export function ProductionReadinessBoard({
       <h2 id="launch-gates-heading" className="text-xl font-semibold tracking-tight text-[var(--kt-brand-navy)]">Launch control</h2>
       <p className="max-w-3xl text-sm leading-6 text-[var(--kt-text-soft)]">The readiness register distinguishes exact-release software certification from configuration and approval gates. Engineering-verified workflows do not assert completed live transactions or grant commercial authorization. The live capability matrix and operating grant remain separate.</p>
     </header>
+    <section aria-label="Who needs to act" className="grid gap-3 md:grid-cols-3">
+      {([
+        ["DEVELOPMENT", "Software and test checks", "Developer: exact-release engineering verification."],
+        ["DEPLOYMENT", "Production configuration and evidence", "Release operator: deployment, provider and worker health."],
+        ["BUSINESS_OPERATIONS", "Business setup and routine approvals", "Administrators: configure business policies and review real records."],
+      ] as const).map(([key, label, description]) => <div key={key} className="rounded-xl border border-[var(--kt-border)] bg-white p-4">
+        <h3 className="font-semibold text-sm">{label}</h3>
+        <p className="mt-1 text-2xl font-semibold">{byResponsibility[key].length}</p>
+        <p className="text-xs text-[var(--kt-text-muted)]">{description}</p>
+        {byResponsibility[key].length > 0 && <ul className="mt-2 space-y-1 text-xs">{byResponsibility[key].map(entry => <li key={entry.key}>
+          <Link className="underline" href={routes[entry.key]?.href ?? (key === "DEVELOPMENT" ? "https://github.com/analyticsmath/KT-Courier/actions" : "#launch-gates-heading")}>{readable(entry.key)}</Link>
+        </li>)}</ul>}
+      </div>)}
+    </section>
     <dl className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-[var(--kt-border)] bg-[var(--kt-border)] sm:grid-cols-3">
       {[
-        { label: "Launch blockers", count: blocked, subtitle: "Register gates requiring action or evidence; live matrix and operating grant separate", strong: true },
+        { label: "Commercial launch checks outstanding", count: blocked, subtitle: "Includes deployment evidence and business approval; not a software defect count", strong: true },
         { label: "Verified ready", count: ready, subtitle: "Passed their configured gate", strong: false },
         { label: "Excluded by policy", count: excluded, subtitle: "Not part of this launch", strong: false },
       ].map(k => <div key={k.label} className="space-y-3 bg-white p-5 sm:p-6">
@@ -163,8 +179,14 @@ export function ProductionReadinessBoard({
         {convergence?.storefrontEligibility && (
           <p className="rounded-lg bg-[var(--kt-surface-muted)] p-3 text-xs text-[var(--kt-text-soft)]">
             {convergence.storefrontEligibility.summary}
+            {" "}Store onboarding is an individual vendor/administrator operation; an incomplete store stays hidden without counting as an unfinished software workflow.
           </p>
         )}
+        {convergence && !convergence.releaseAuthorization.authorized && <div className="rounded-lg border border-[var(--kt-border)] p-3 text-xs space-y-2">
+          <h4 className="font-semibold">Release authorization — release operator</h4>
+          <p>When the exact release is certified, deployment parity and a genuine protected-data audit are recorded, the independent release authority must validate its signed evidence. This is not a vendor setup task.</p>
+          <Link href="https://github.com/analyticsmath/KT-Courier/actions/workflows/production-release-authorization.yml" className="underline">Open protected release authorization workflow</Link>
+        </div>}
         {closurePlan.length > 0 && (
           <div className="space-y-2">
             <h4 className="text-xs font-semibold uppercase tracking-wide text-[var(--kt-text-soft)]">

@@ -7,7 +7,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { buildCatalogPublicationSnapshot } from "@/lib/catalog/catalog-publication-snapshot";
 import { StorefrontProjectionService } from "@/lib/services/storefront-projection.service";
-import { createGate4Store, createGate4ActiveProductScenario } from "./gate4/fixtures";
+import { createGate4Store, createGate4ActiveProductScenario, createGate4User } from "./gate4/fixtures";
 import { validateGate4DatabaseSafety } from "./gate4/harness-safety";
 
 export async function createStorefrontFixture(options?: { privateSnapshot: boolean }) {
@@ -69,6 +69,7 @@ export async function createStorefrontFixture(options?: { privateSnapshot: boole
     });
   }
   const globalPolicyRevision = await prisma.$transaction((tx) => getGlobalCommercePolicyRevision(tx));
+  const financeReviewer = await createGate4User("storefront", "finance-review", "ADMIN");
   await prisma.commissionPlan.create({
     data: {
       publicReference: `CMP-DISPOSABLE-${randomUUID()}`,
@@ -83,10 +84,11 @@ export async function createStorefrontFixture(options?: { privateSnapshot: boole
       createdByUserId: source.adminUser.id,
       submittedByUserId: store.ownerUserId!,
       submittedAt: new Date(),
-      approvedByUserId: source.adminUser.id,
+      approvedByUserId: financeReviewer.user.id,
       approvedAt: new Date(),
       activatedAt: new Date(),
       calculationVersion: "disposable-v1",
+      rules: { create: { publicReference: `CRU-DISPOSABLE-${randomUUID()}`, ruleCode: "STORE_PLATFORM_FEE", allocationType: "PLATFORM_COMMISSION_REVENUE", beneficiaryType: "PLATFORM", calculationMethod: "PERCENTAGE_BPS", rateBasisPoints: 800, priority: 1 } },
     },
   });
   await prisma.storeCheckoutCertification.create({ data: {

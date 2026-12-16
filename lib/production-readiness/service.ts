@@ -208,7 +208,7 @@ export async function getProductionReadiness() {
   });
 
   await probe("marketplace_commission_plan_coverage", async () => {
-    const { commerciallyEligibleStoreIds } = await loadCommerciallyEligibleMarketplaceStoreIds(prisma);
+    const { commerciallyEligibleStoreIds } = await loadCommerciallyEligibleMarketplaceStoreIds(prisma, now);
     const plans = commerciallyEligibleStoreIds.length > 0
       ? await prisma.commissionPlan.findMany({
           where: {

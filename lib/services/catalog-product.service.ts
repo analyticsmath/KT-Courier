@@ -1,3 +1,4 @@
+import { lockAndCheckStoreQuota } from "@/lib/subscriptions/store-quota.service";
 import { prisma } from "@/lib/db/prisma";
 import { type Prisma } from "@prisma/client";
 import { validateProductAttributeValues } from "@/lib/catalog/product-attribute-validation";
@@ -97,6 +98,15 @@ export async function createStorePrivateCatalogProduct(storeId: string, actorUse
     inventoryReady: false,
   });
   return withCatalogTransaction(transaction, async (tx) => {
+    await tx.$queryRaw`SELECT TRUE AS locked FROM pg_advisory_xact_lock(hashtextextended(${`catalog-product-operation:${actorUserId}:DRAFT_CREATED:${input.operationId}`}, 0))`;
+    const receipt = await tx.catalogOperationReceipt.findUnique({ where: { actorUserId_action_operationId: { actorUserId, action: "PRODUCT:DRAFT_CREATED", operationId: input.operationId } } });
+    if (receipt) {
+      if (!receipt.aggregateReference || receipt.storeId !== storeId || receipt.requestHash !== catalogRequestHash(input)) throw new CatalogConflictError("OPERATION_REPLAY_MISMATCH", "This operation was already used for different product facts.");
+      const existing = await tx.catalogProduct.findFirst({ where: { publicReference: receipt.aggregateReference, scope: "STORE_PRIVATE", sourceStoreId: storeId }, include: { variants: true } });
+      if (!existing) throw new CatalogNotFoundError();
+      return existing;
+    }
+    if (!await lockAndCheckStoreQuota(tx, storeId, "STORE_CATALOG_QUOTA", new Date())) throw new CatalogPolicyError("SUBSCRIPTION_CATALOG_QUOTA_EXHAUSTED", "Your paid membership's new product allowance for this period has been reached.");
     const product = await tx.catalogProduct.create({
       data: {
         publicReference,

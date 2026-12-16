@@ -272,12 +272,8 @@ describe("Commission coverage scoping across active business accounts vs commerc
         where: expect.objectContaining({
           status: "ACTIVE",
           isQaAcceptance: false,
-          OR: expect.arrayContaining([
-            { checkoutCertification: { is: { status: "APPROVED" } } },
-            { storefrontDocument: { is: { publicStatus: "ACTIVE" } } },
-            { catalogOffers: { some: { status: { in: ["ACTIVE", "OUT_OF_STOCK"] } } } },
-            { marketplaceStoreOrders: { some: {} } },
-          ]),
+          checkoutCertification: { is: { status: "APPROVED", approvedAt: { not: null }, expiresAt: { gt: expect.any(Date) } } },
+          storefrontDocument: { is: { publicStatus: "ACTIVE", publishedOfferCount: { gt: 0 } } },
         }),
       }),
     );

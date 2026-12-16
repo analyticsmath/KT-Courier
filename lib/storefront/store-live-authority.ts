@@ -1,3 +1,4 @@
+import { getStoreCommissionReadiness } from "@/lib/admin/store-commission-readiness";
 import type { Prisma } from "@prisma/client";
 import { getGlobalCommercePolicyRevision } from "@/lib/admin/commerce-readiness-revision";
 import { MarketplaceCheckoutError } from "@/lib/marketplace-checkout/errors";
@@ -14,6 +15,7 @@ type StoreLiveCheckDb = Pick<
   | "storeSellerLegalIdentity"
   | "storeOrderOperationalPolicy"
   | "commissionPlan"
+  | "subscriptionEntitlementGrant"
   | "storeCatalogOffer"
   | "systemSetting"
 >;
@@ -58,18 +60,7 @@ export async function assertStoreCurrentlySellingLive(
         select: { status: true, effectiveFrom: true, effectiveUntil: true },
         orderBy: [{ effectiveFrom: "desc" }, { versionNumber: "desc" }],
       }),
-      db.commissionPlan.findFirst({
-        where: {
-          subjectType: "MARKETPLACE_STORE_ORDER",
-          scopeKey: `STORE:${storeId}`,
-          currency: "ZAR",
-          status: "ACTIVE",
-          approvedAt: { not: null },
-          effectiveFrom: { lte: at },
-          OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: at } }],
-        },
-        select: { id: true },
-      }),
+      getStoreCommissionReadiness(storeId, db, at),
       getGlobalCommercePolicyRevision(db as unknown as Prisma.TransactionClient),
       db.storeCatalogOffer.count({
         where: {
@@ -114,7 +105,7 @@ export async function assertStoreCurrentlySellingLive(
       certification: store!.checkoutCertification,
       hasApprovedSellerIdentity: isStoreSellerIdentityEffective(sellerIdentity, at),
       hasActiveOperationalPolicy: isStoreOperationalPolicyEffective(operationalPolicy, at),
-      hasActiveCommissionPlan: Boolean(commissionPlan),
+      hasActiveCommissionPlan: commissionPlan.ready,
       storeCommerceReadinessRevision: store!.commerceReadinessRevision,
       currentGlobalPolicyRevision: globalPolicyRevision,
       isQaAcceptanceStore: Boolean((store as { isQaAcceptance?: boolean } | null)?.isQaAcceptance),

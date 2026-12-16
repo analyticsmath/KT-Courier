@@ -4,7 +4,7 @@ const dependencies = vi.hoisted(() => ({
   certificationFindUnique: vi.fn(),
   sellerIdentityFindFirst: vi.fn(),
   operationalPolicyFindFirst: vi.fn(),
-  commissionPlanFindFirst: vi.fn(),
+  commissionPlanFindMany: vi.fn(),
   systemSettingFindUnique: vi.fn(),
   storeCatalogOfferCount: vi.fn(),
   queryRaw: vi.fn(),
@@ -18,7 +18,8 @@ vi.mock("@/lib/db/prisma", () => ({
         storeCheckoutCertification: { findUnique: dependencies.certificationFindUnique },
         storeSellerLegalIdentity: { findFirst: dependencies.sellerIdentityFindFirst },
         storeOrderOperationalPolicy: { findFirst: dependencies.operationalPolicyFindFirst },
-        commissionPlan: { findFirst: dependencies.commissionPlanFindFirst },
+        commissionPlan: { findMany: dependencies.commissionPlanFindMany },
+        subscriptionEntitlementGrant: { findFirst: async () => null },
         systemSetting: { findUnique: dependencies.systemSettingFindUnique },
         storeCatalogOffer: { count: dependencies.storeCatalogOfferCount },
         $queryRaw: dependencies.queryRaw,
@@ -28,7 +29,8 @@ vi.mock("@/lib/db/prisma", () => ({
     storeCheckoutCertification: { findUnique: dependencies.certificationFindUnique },
     storeSellerLegalIdentity: { findFirst: dependencies.sellerIdentityFindFirst },
     storeOrderOperationalPolicy: { findFirst: dependencies.operationalPolicyFindFirst },
-    commissionPlan: { findFirst: dependencies.commissionPlanFindFirst },
+    commissionPlan: { findMany: dependencies.commissionPlanFindMany },
+        subscriptionEntitlementGrant: { findFirst: async () => null },
     systemSetting: { findUnique: dependencies.systemSettingFindUnique },
     storeCatalogOffer: { count: dependencies.storeCatalogOfferCount },
     $queryRaw: dependencies.queryRaw,
@@ -77,7 +79,7 @@ beforeEach(() => {
     effectiveFrom: new Date(Date.now() - 60_000),
     effectiveUntil: null,
   });
-  dependencies.commissionPlanFindFirst.mockResolvedValue({ id: "cp-1" });
+  dependencies.commissionPlanFindMany.mockResolvedValue([{ id: "cp-1", publicReference: "CP-1", versionNumber: 1, subjectType: "MARKETPLACE_STORE_ORDER", scopeKey: "STORE:store", status: "ACTIVE", currency: "ZAR", basisType: "ORDER_SUBTOTAL", calculationVersion: "v1", createdByUserId: "maker", approvedByUserId: "checker", approvedAt: new Date(Date.now()-60000), effectiveFrom: new Date(Date.now()-60000), effectiveUntil: null, rules: [{ id: "rule", allocationType: "PLATFORM_COMMISSION_REVENUE", beneficiaryType: "PLATFORM", calculationMethod: "PERCENTAGE_BPS", rateBasisPoints: 800 }] }]);
   dependencies.systemSettingFindUnique.mockResolvedValue({ value: { version: 1 } });
   dependencies.storeCatalogOfferCount.mockResolvedValue(1);
 });
@@ -143,7 +145,7 @@ test("store service marks store ineligible on revision drift, missing commission
 
   dependencies.storeUpsert.mockClear();
   dependencies.storeFindUnique.mockResolvedValue({ id: "store", slug: "tea-store", name: "Tea Store", status: "ACTIVE", commerceReadinessRevision: 1, updatedAt: new Date(), defaultPickupAddress: pickup, savedAddresses: [pickup] });
-  dependencies.commissionPlanFindFirst.mockResolvedValueOnce(null);
+  dependencies.commissionPlanFindMany.mockResolvedValueOnce([]);
   await rebuildStorefrontStoreDocument("store");
   expect(dependencies.storeUpsert.mock.calls[0][0].create).toMatchObject({ publicStatus: "INELIGIBLE" });
 
