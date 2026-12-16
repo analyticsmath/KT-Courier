@@ -19,7 +19,7 @@ const settledPayment = {
 } satisfies Prisma.PaymentWhereInput;
 
 export function createPromoterQualificationAuthorities(db: QualificationDb = prisma) {
-  return Object.freeze({
+  const authorities = {
     async courierOrder(orderId: string, customerUserId: string) {
       const order = await db.order.findFirst({
         where: {
@@ -84,6 +84,58 @@ export function createPromoterQualificationAuthorities(db: QualificationDb = pri
       });
       if (!earning) return null;
       return { id: snapshot.marketplaceStoreOrderId, settlementId: snapshot.id, paymentId: snapshot.sourcePaymentId, settledAt: snapshot.settledAt, earningId: earning.id, ledgerJournalId: earning.accrualLedgerJournalId, amount: earning.amount, completedAt: snapshot.settledAt };
+    },
+  };
+  return Object.freeze({
+    ...authorities,
+    // Independently establish "first" from canonical completed activity, not
+    // whichever order ID arrived at the qualification handler first. A tie
+    // has one stable winner, even if multiple events arrive concurrently.
+    async isFirstQualifiedEvent(input: {
+      eventType: string; subjectId: string; id: string; completedAt: Date;
+    }): Promise<boolean> {
+      const earlier = (other: { id: string; completedAt: Date | null } | null) =>
+        other?.completedAt != null && (
+          other.completedAt < input.completedAt ||
+          (other.completedAt.getTime() === input.completedAt.getTime() && other.id < input.id)
+        );
+      if (input.eventType === "CUSTOMER_FIRST_COMPLETED_SETTLED_COURIER_ORDER") {
+        const candidates = await db.order.findMany({
+          where: {
+            id: { not: input.id }, customerId: input.subjectId, source: "CUSTOMER",
+            isQaAcceptance: false, status: { in: ["DELIVERED", "COMPLETED"] },
+            payments: { some: { ...settledPayment, userId: input.subjectId, subjectType: "COURIER_ORDER" } },
+            statusHistory: { some: { status: { in: ["DELIVERED", "COMPLETED"] }, createdAt: { lte: input.completedAt } } },
+          }, select: { id: true },
+        });
+        for (const row of candidates) if (earlier(await authorities.courierOrder(row.id, input.subjectId))) return false;
+        return true;
+      }
+      if (input.eventType === "CUSTOMER_FIRST_COMPLETED_SETTLED_MARKETPLACE_ORDER") {
+        const candidates = await db.marketplaceOrder.findMany({
+          where: {
+            id: { not: input.id }, customerUserId: input.subjectId, isQaAcceptance: false, status: "CONFIRMED", cashRequired: 0,
+            payment: { is: { ...settledPayment, userId: input.subjectId } },
+            storeOrders: { some: {}, every: { status: "SETTLED", derivedStatus: "DELIVERED", operationalScope: "LIVE",
+              settlementSnapshots: { some: { status: "COMPLETED", settledAt: { lte: input.completedAt } } },
+            } },
+          }, select: { id: true },
+        });
+        for (const row of candidates) if (earlier(await authorities.marketplaceOrder(row.id, input.subjectId))) return false;
+        return true;
+      }
+      if (input.eventType === "STORE_FIRST_SETTLED_MARKETPLACE_ORDER") {
+        const candidates = await db.marketplaceSettlementSnapshot.findMany({
+          where: {
+            marketplaceStoreOrderId: { not: input.id }, status: "COMPLETED", settledAt: { lte: input.completedAt },
+            marketplaceStoreOrder: { is: { storeId: input.subjectId, status: "SETTLED", derivedStatus: "DELIVERED", operationalScope: "LIVE", marketplaceOrder: { isQaAcceptance: false, status: "CONFIRMED", cashRequired: 0 } } },
+            sourcePayment: { is: settledPayment },
+          }, distinct: ["marketplaceStoreOrderId"], select: { marketplaceStoreOrderId: true },
+        });
+        for (const row of candidates) if (earlier(await authorities.storeSettlement(row.marketplaceStoreOrderId, input.subjectId))) return false;
+        return true;
+      }
+      return false;
     },
   });
 }

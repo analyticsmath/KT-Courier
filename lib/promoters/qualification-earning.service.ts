@@ -73,6 +73,11 @@ export async function observePromoterQualificationEvidence(db: Db, input: Input)
         (input.storeSettlementId && (!("settlementId" in canonical) || canonical.settlementId !== input.storeSettlementId))) {
       throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "Canonical settled qualification evidence is missing, mismatched or outside its attribution period.");
     }
+    if (!(await authorities.isFirstQualifiedEvent({
+      eventType: input.qualifyingEventType,
+      subjectId: attribution.customerUserId ?? attribution.storeId,
+      id: canonical.id, completedAt: canonical.completedAt,
+    }))) throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "Qualification requires the first canonical settled completed event.");
     const evidenceFingerprint = fingerprint({ event: input.qualifyingEventType, subject: attribution.subjectKey, aggregate: canonical.id, payment: canonical.paymentId, ledger: canonical.ledgerJournalId });
     const duplicate = await tx.promoterQualification.findUnique({ where: { attributionId_programVersionId: { attributionId: attribution.id, programVersionId: attribution.programVersionId } } });
     const requestHash = fingerprint({ qualification: evidenceFingerprint, attribution: attribution.id });

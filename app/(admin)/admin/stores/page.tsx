@@ -13,6 +13,7 @@ import { hasPermission } from "@/lib/auth/permissions";
 import { PERMISSIONS } from "@/lib/auth/permission-keys";
 import { getStoreStatusConfig } from "@/lib/constants/statuses";
 import { listStores } from "@/lib/services/admin-stores.service";
+import { StoreCheckoutBatchPreparation } from "@/components/admin/StoreCheckoutBatchPreparation";
 import { StoreAccountStatusActions } from "@/components/admin/StoreAccountStatusActions";
 import { getStoreOperationsSnapshot } from "@/lib/services/admin-store-operations.service";
 import { StoreOperationsPanel } from "@/components/admin/StoreOperationsPanel";
@@ -59,6 +60,9 @@ export default async function AdminStoresPage({ searchParams }: { searchParams: 
     </nav>
     {metrics && <OperationalPanel title="Store operations report">
       <StoreOperationsPanel snapshot={metrics} statusFilter={selectedFilter} />
+    </OperationalPanel>}
+    {selectedFilter === "CHECKOUT_BLOCKED" && canApprove && canReadOrderReports && <OperationalPanel title="Prepare checkout certifications">
+      <StoreCheckoutBatchPreparation key={page} stores={stores.filter(store => store.status === "ACTIVE" && !store.isQaAcceptance).map(store => ({ id: store.id, name: store.name }))} />
     </OperationalPanel>}
     <OperationalPanel title={selectedFilter === "PENDING" ? "Vendor approvals" : "Store directory"} description="Pickup setup warnings identify missing saved collection, postal and map evidence. They are not confirmation that a delivery route, trading hours or marketplace payment is ready. Account approval and checkout remain separate gates."><EditorialTable caption="Store administration directory" mobileMode="stack" rows={stores} emptyState={<ProtectedState kind="empty" title={selectedFilter === "PENDING" ? "No vendor accounts are waiting for approval" : "No stores match this view"} description="New store accounts will appear here when their canonical registration has been completed." />} columns={[
     { id: "store", header: "Store", priority: "primary", cell: (store) => <div className="eo-store-identity"><Link href={`/admin/stores/${encodeURIComponent(store.id)}`}><strong>{store.name}</strong></Link><small>/{store.slug}</small></div> },

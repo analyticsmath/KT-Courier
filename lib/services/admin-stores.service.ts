@@ -26,7 +26,7 @@ export interface AdminStoreListOptions {
 }
 
 export interface AdminStoreListResult {
-  data: (AdminStoreListItem & { pickupReadiness: StoreCollectionEvidenceSummary; checkoutBlockers: string[] })[];
+  data: (AdminStoreListItem & { pickupReadiness: StoreCollectionEvidenceSummary; checkoutBlockers: string[]; isQaAcceptance: boolean })[];
   total: number;
 }
 
@@ -59,7 +59,7 @@ export async function listStores(
         defaultPickupAddress: true,
         savedAddresses: { where: { type: "PICKUP" } },
         checkoutCertification: true,
-        storefrontDocument: { select: { publishedOfferCount: true } },
+        storefrontDocument: { select: { publishedOfferCount: true, publicStatus: true } },
       },
     }),
     prisma.store.count({ where }),
@@ -67,7 +67,7 @@ export async function listStores(
 
   const now = new Date();
   const storeIds = stores.map((store) => store.id);
-  const [sellerIdentities, activeOperationalPolicy, commissionPlans, currentGlobalPolicyRevision] = await Promise.all([
+  const [sellerIdentities, activeOperationalPolicy, commissionPlans, currentGlobalPolicyRevision, publishedProductCounts] = await Promise.all([
     storeIds.length > 0 && prisma.storeSellerLegalIdentity?.findMany
       ? prisma.storeSellerLegalIdentity.findMany({
           where: {
@@ -106,6 +106,15 @@ export async function listStores(
     typeof (prisma as unknown as { systemSetting?: { findUnique?: unknown } }).systemSetting?.findUnique === "function"
       ? getGlobalCommercePolicyRevision(prisma)
       : Promise.resolve(1),
+    // A missing store projection is not evidence of a missing catalogue.
+    // Read the actual product documents even before store publication.
+    storeIds.length > 0 && prisma.storefrontProductDocument?.groupBy
+      ? prisma.storefrontProductDocument.groupBy({
+          by: ["storeId"],
+          where: { storeId: { in: storeIds }, status: "ACTIVE" },
+          _count: { _all: true },
+        })
+      : Promise.resolve(null),
   ]);
   const approvedIdentityStoreIds = new Set(
     (sellerIdentities ?? []).map((item) => item.storeId),
@@ -114,15 +123,13 @@ export async function listStores(
     (commissionPlans ?? []).map((item) => item.scopeKey),
   );
   const hasActiveOperationalPolicy = Boolean(activeOperationalPolicy);
+  const productsByStore = new Map((publishedProductCounts ?? []).map(row => [row.storeId, row._count._all]));
   const mapped = stores.map((store) => {
     const pickup = selectStorePickupCandidate(store.id, store.defaultPickupAddress, store.savedAddresses);
-    return {
-      ...toAdminStoreListItem(store),
-      pickupReadiness: describeStoreCollectionEvidence(pickup),
-      checkoutBlockers: describeStoreCheckoutBlockers({
+    const checkoutBlockers = describeStoreCheckoutBlockers({
         status: store.status,
         name: store.name,
-        publishedOfferCount: store.storefrontDocument?.publishedOfferCount ?? 0,
+        publishedOfferCount: publishedProductCounts === null ? (store.storefrontDocument?.publishedOfferCount ?? 0) : (productsByStore.get(store.id) ?? 0),
         pickup,
         certification: store.checkoutCertification,
         hasApprovedSellerIdentity: approvedIdentityStoreIds.has(store.id),
@@ -130,9 +137,17 @@ export async function listStores(
         hasActiveCommissionPlan: activeCommissionPlanScopes.has(`STORE:${store.id}`),
         storeCommerceReadinessRevision: store.commerceReadinessRevision ?? 1,
         currentGlobalPolicyRevision,
-        isQaAcceptanceStore: Boolean((store as { isQaAcceptance?: boolean }).isQaAcceptance),
+        isQaAcceptanceStore: Boolean(store.isQaAcceptance),
         now,
-      }),
+      });
+    if (store.status === "ACTIVE" && !store.isQaAcceptance && store.storefrontDocument?.publicStatus !== "ACTIVE") {
+      checkoutBlockers.push("Public storefront projection missing or inactive");
+    }
+    return {
+      ...toAdminStoreListItem(store),
+      isQaAcceptance: Boolean(store.isQaAcceptance),
+      pickupReadiness: describeStoreCollectionEvidence(pickup),
+      checkoutBlockers,
     };
   });
   // These are operator-facing read-only filters, not a change to payment,

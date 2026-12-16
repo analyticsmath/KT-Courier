@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 export const DEFAULT_PLAYWRIGHT_TIMEOUT_MS = 15 * 60 * 1000;
 export const PHASE1_FULL_CHROMIUM_TIMEOUT_MS = 120 * 60 * 1000;
 export const PHASE2_3_DIRECTED_TIMEOUT_MS = 45 * 60 * 1000;
@@ -179,6 +180,22 @@ export function e2eImageNames(runId) {
     appImage: `kt-couriers-e2e-app:${runId}`,
     migrateImage: `kt-couriers-e2e-migrate:${runId}`,
   };
+}
+
+// Only the explicitly opted-in GitHub job can reuse immutable images. Never
+// share a DB, container, volume, network, or Playwright evidence across runs.
+export function exactCertificationImageCacheKey({ env, sourceSha, sourceTreeSha, clean, buildProfile }) {
+  if (env.KT_E2E_REUSE_CERTIFICATION_IMAGES !== "true" || env.GITHUB_ACTIONS !== "true" ||
+      !/^\d+$/.test(env.GITHUB_RUN_ID ?? "") || !/^\d+$/.test(env.GITHUB_RUN_ATTEMPT ?? "") ||
+      !/^[a-zA-Z0-9_-]+$/.test(env.GITHUB_JOB ?? "") || !clean ||
+      !/^[a-f0-9]{40}$/.test(sourceSha ?? "") || !/^[a-f0-9]{40}$/.test(sourceTreeSha ?? "") ||
+      sourceSha !== env.KT_CERTIFICATION_HEAD_SHA || !/^[a-f0-9]{64}$/.test(buildProfile ?? "")) return null;
+  return createHash("sha256").update(JSON.stringify([env.GITHUB_RUN_ID, env.GITHUB_RUN_ATTEMPT, env.GITHUB_JOB, sourceSha, sourceTreeSha, buildProfile])).digest("hex");
+}
+
+export function validCertificationCachedImage(receipt, key, imageId) {
+  return receipt?.key === key && /^sha256:[a-f0-9]{64}$/.test(imageId ?? "") &&
+    receipt.imageId === imageId;
 }
 
 export function disposableProviderEnvironment(env = {}) {

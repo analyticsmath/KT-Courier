@@ -1037,7 +1037,7 @@ export async function prepareStoreCheckoutCertificationFromPreflight(
       }
       const prior = await tx.storeCheckoutCertification.findUnique({ where: { storeId } });
       if (
-        prior?.status === "APPROVED" &&
+        prior && ["APPROVED", "PENDING_REVIEW"].includes(prior.status) &&
         prior.expiresAt > new Date() &&
         /^[a-f0-9]{64}$/.test(prior.routeEvidenceDigest ?? "") &&
         /^[a-f0-9]{64}$/.test(prior.checkoutEvidenceDigest ?? "") &&
@@ -1046,11 +1046,20 @@ export async function prepareStoreCheckoutCertificationFromPreflight(
         prior.engineProofSuiteSha === engineProof.suiteSha &&
         prior.policyFingerprint === engineProof.policyFingerprint &&
         prior.sourceCommerceReadinessRevision === engineProof.sourceCommerceReadinessRevision &&
-        prior.globalPolicyRevision === engineProof.globalPolicyRevision
+        prior.globalPolicyRevision === engineProof.globalPolicyRevision &&
+        (prior.status === "APPROVED" || (
+          /^[a-f0-9]{64}$/.test(prior.engineProofDigest ?? "") &&
+          prior.proofOfferReference === engineProof.proofOfferReference &&
+          prior.proofPriceVersionReference === engineProof.proofPriceVersionReference
+        ))
       ) {
+        // Never replace another reviewer's current pending proof merely because
+        // a batch request raced with an individual proof submission.
         throw new StoreCertificationError(
           "CERTIFICATION_ALREADY_APPROVED",
-          "A current approved certification must first be revoked.",
+          prior.status === "APPROVED"
+            ? "A current approved certification must first be revoked."
+            : "A current checkout proof is already awaiting independent review.",
         );
       }
       const expiresAt = new Date(Date.now() + 30 * 86400_000);

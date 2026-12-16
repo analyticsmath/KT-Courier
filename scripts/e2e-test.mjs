@@ -1,4 +1,5 @@
 import { waitForBrowserNetworkStability } from "./browser-network-stability.mjs";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -6,7 +7,7 @@ import process from "node:process";
 import { disposableBrowserOrigins } from "./e2e-environment.mjs";
 import { runPhase1BrowserPlan } from "./phase1-browser-plan.mjs";
 import { certificationEnvironmentProfile } from "./certification-output.mjs";
-import { disposableProviderEnvironment, e2eImageNames, e2eStandaloneRuntimeDockerfile, isExactPhase2And3DirectedSelection, PHASE2_3_DIRECTED_EXPECTED_TESTS, playwrightTimeoutMs, isTransientE2EProvisioningFailure } from "./e2e-runner-policy.mjs";
+import { disposableProviderEnvironment, exactCertificationImageCacheKey, validCertificationCachedImage, e2eImageNames, e2eStandaloneRuntimeDockerfile, isExactPhase2And3DirectedSelection, PHASE2_3_DIRECTED_EXPECTED_TESTS, playwrightTimeoutMs, isTransientE2EProvisioningFailure } from "./e2e-runner-policy.mjs";
 import {
   assertSuccess,
   findAvailableLoopbackPort,
@@ -248,6 +249,49 @@ async function runProvisioningCommand(args, options, label, maxAttempts = 3) {
   throw new Error("Unreachable provisioning retry state.");
 }
 
+// Cache only image content on this job's local Docker daemon. The source,
+// compose build profile and image ID are all bound to the receipt. A cache miss
+// always performs the normal mandatory build; each selection gets its own tags.
+async function provisionExactSourceImage(service, image) {
+  const build = () => runProvisioningCommand(["build", service], { projectName, env }, `E2E ${service} build`);
+  const git = args => spawnSync("git", args, { encoding: "utf8" });
+  const head = git(["rev-parse", "HEAD"]);
+  const tree = git(["rev-parse", "HEAD^{tree}"]);
+  const status = git(["status", "--porcelain"]);
+  // Only use this for the normal certification profile. QA override images and
+  // externally supplied standalone builds retain their existing provenance.
+  const key = !qaOperational && !usesHostStandaloneBuild && exactCertificationImageCacheKey({
+    env: process.env,
+    sourceSha: head.stdout?.trim(),
+    sourceTreeSha: tree.stdout?.trim(),
+    clean: head.status === 0 && tree.status === 0 && status.status === 0 && !status.stdout.trim(),
+    buildProfile: createHash("sha256").update(JSON.stringify({
+      service, deterministicCoordinates: env.NEXT_PUBLIC_E2E_DETERMINISTIC_COORDINATES,
+      mapsKey: env.NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY,
+      cpus: env.KT_NEXT_BUILD_CPUS || "1", heap: env.KT_NEXT_BUILD_HEAP_MB || "4096",
+    })).digest("hex"),
+  });
+  if (!key) return assertSuccess(await build(), `E2E ${service} build`);
+  const cacheImage = `kt-couriers-e2e-${service}-certification:${key}`;
+  const receiptPath = path.resolve("output", "production-closure", `e2e-image-cache-${key}.json`);
+  let cached = null;
+  try { cached = JSON.parse(readFileSync(receiptPath, "utf8")); } catch { /* miss */ }
+  const cachedId = inspectImageId(cacheImage);
+  if (validCertificationCachedImage(cached, key, cachedId)) {
+    assertSuccess(runDocker(["image", "tag", cachedId, image]), `E2E ${service} exact-source image retag`);
+    if (inspectImageId(image) !== cachedId) throw new Error("Exact-source E2E image ID mismatch.");
+    safeLog(`Reused verified job-local ${service} image; isolated runtime and fixtures remain fresh.`);
+    return;
+  }
+  assertSuccess(await build(), `E2E ${service} build`);
+  const imageId = inspectImageId(image);
+  if (!imageId) throw new Error("Successful E2E build did not produce its run-scoped image.");
+  assertSuccess(runDocker(["image", "tag", imageId, cacheImage]), `E2E ${service} image cache tag`);
+  if (inspectImageId(cacheImage) !== imageId) throw new Error("E2E cache tag did not retain image ID.");
+  mkdirSync(path.dirname(receiptPath), { recursive: true });
+  writeFileSync(receiptPath, JSON.stringify({ key, imageId }));
+}
+
 async function startE2EServicesWithRetry(maxAttempts = 3) {
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     let port = await findAvailableLoopbackPort();
@@ -261,11 +305,11 @@ async function startE2EServicesWithRetry(maxAttempts = 3) {
     assertSuccess(runCompose(["config", "--quiet"], { projectName, env }), "E2E compose config");
 
     // STRICT FATAL GATE: images build must succeed sequentially to avoid concurrent BuildKit memory exhaustion
-    assertSuccess(await runProvisioningCommand(["build", "migrate"], { projectName, env }, "E2E migrate build"), "E2E migrate build");
+    await provisionExactSourceImage("migrate", e2eImages.migrateImage);
     if (usesHostStandaloneBuild) {
       prepareHostStandaloneImage();
     } else {
-      assertSuccess(await runProvisioningCommand(["build", "app"], { projectName, env }, "E2E application build"), "E2E application build");
+      await provisionExactSourceImage("app", e2eImages.appImage);
     }
 
     const dbUp = await runProvisioningCommand(["up", "-d", "db"], { projectName, env }, "E2E database startup");

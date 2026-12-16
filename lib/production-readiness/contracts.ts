@@ -20,7 +20,7 @@ export const PRODUCTION_READINESS_CAPABILITY_ROUTES: Readonly<Record<string, { h
   courier_services: { href: "/admin/pricing", label: "Courier pricing" },
   notification_routes: { href: "/admin/notifications/customer-orders", label: "Review notification routes" },
   notification_domain_engineering: { href: "/admin/emails", label: "Email provider diagnostic" },
-  vendor_onboarding_workflow_engineering: { href: "/admin/stores", label: "Store certification cockpit" },
+  vendor_onboarding_workflow_engineering: { href: "/admin/stores?status=CHECKOUT_BLOCKED", label: "Store certification cockpit" },
   notification_templates: { href: "/admin/notifications/customer-orders", label: "Review notification templates" },
   notification_recipient_policy: { href: "/admin/notifications", label: "Notification settings" },
   vendor_onboarding_acceptance: { href: "/admin/production-readiness#acceptance-evidence", label: "Record acceptance" },
@@ -37,7 +37,7 @@ export const PRODUCTION_READINESS_CAPABILITY_ROUTES: Readonly<Record<string, { h
 };
 
 export const PRODUCTION_READINESS_REPAIR_LINKS: readonly { label: string; href: string }[] = [
-  { label: "Store repair cockpit", href: "/admin/stores" },
+  { label: "Store repair cockpit", href: "/admin/stores?status=CHECKOUT_BLOCKED" },
   { label: "Driver onboarding", href: "/admin/drivers" },
   { label: "Commission plans", href: "/admin/commission-plans" },
   { label: "Provider diagnostics", href: "/admin/payment-providers" },

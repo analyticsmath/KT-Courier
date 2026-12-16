@@ -13,6 +13,18 @@ describe("canonical KT50 qualification authority", () => {
     expect(await createPromoterQualificationAuthorities(db).courierOrder("order", "customer")).toBeNull();
   });
 
+  it("rejects later courier completions even when the latest event arrives first", async () => {
+    const findMany = vi.fn().mockResolvedValue([{ id: "earlier" }]);
+    const findFirst = vi.fn().mockResolvedValue({ id: "earlier", payments: [{ id: "p", amount: 100, successLedgerJournalId: "j" }], statusHistory: [{ createdAt: new Date("2026-12-10") }] });
+    const db = { order: { findMany, findFirst } } as unknown as Prisma.TransactionClient;
+    const authority = createPromoterQualificationAuthorities(db);
+    const event = { eventType: "CUSTOMER_FIRST_COMPLETED_SETTLED_COURIER_ORDER", subjectId: "customer", id: "later", completedAt: new Date("2026-12-11") };
+    expect(await authority.isFirstQualifiedEvent(event)).toBe(false);
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: { not: "later" }, customerId: "customer", isQaAcceptance: false }) }));
+    findFirst.mockResolvedValueOnce(null);
+    expect(await authority.isFirstQualifiedEvent(event)).toBe(true);
+  });
+
   it("requires every constituent marketplace order to be delivered and settled", async () => {
     const findFirst = vi.fn().mockResolvedValue(null);
     const db = { marketplaceOrder: { findFirst } } as unknown as Prisma.TransactionClient;

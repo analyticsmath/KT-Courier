@@ -319,8 +319,11 @@ describe("Disposable smoke seed authorization & identity", () => {
 
     it("scripts/e2e-test.mjs treats app container build as a fatal assertSuccess gate after bounded provisioning retries", () => {
       expect(e2eScript).toMatch(
-        /assertSuccess\(\s*await runProvisioningCommand\(\["build",\s*"app"\],\s*\{ projectName, env \},\s*"E2E application build"\),\s*"E2E application build"\s*\)/,
+        /await provisionExactSourceImage\("app", e2eImages.appImage\)/,
       );
+      expect(e2eScript).toContain('runProvisioningCommand(["build", service], { projectName, env }');
+      expect(e2eScript).toContain('assertSuccess(await build(), `E2E ${service} build`)');
+      expect(e2eScript).toContain('if (inspectImageId(image) !== cachedId) throw new Error');
       expect(e2eScript).toMatch(
         /async function runProvisioningCommand\(args, options, label, maxAttempts = 3\)/,
       );

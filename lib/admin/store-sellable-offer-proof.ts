@@ -93,6 +93,30 @@ export async function selectEligibleSellableOffersForStore(
     activeParcelProfiles?: ParcelLimits[];
   }>,
 ): Promise<EligibleProofOffer[]> {
+  const eligible: EligibleProofOffer[] = [];
+  let after: string | undefined;
+  // Keep each query bounded, but do not silently ignore older sellable offers.
+  // The certified offer may also no longer be in the most recently edited page.
+  do {
+    const page = await selectEligibleOfferPage(db, storeId, now, options, after);
+    eligible.push(...page.eligible);
+    if (page.nextCursor && page.nextCursor === after) throw new Error("Store offer proof pagination did not advance.");
+    after = page.nextCursor;
+  } while (after);
+  return eligible.sort((left, right) => {
+    const leftCourier = left.fulfilmentMode !== "STORE_PICKUP" ? 0 : 1;
+    const rightCourier = right.fulfilmentMode !== "STORE_PICKUP" ? 0 : 1;
+    return leftCourier - rightCourier || right.offerVersion - left.offerVersion;
+  });
+}
+
+async function selectEligibleOfferPage(
+  db: CatalogReadDb,
+  storeId: string,
+  now: Date,
+  options?: Readonly<{ trustedPackageVersions?: TrustedPackageVersion[]; activeParcelProfiles?: ParcelLimits[] }>,
+  after?: string,
+): Promise<{ eligible: EligibleProofOffer[]; nextCursor?: string }> {
   const client = db as unknown as {
     storeCatalogOffer?: CatalogReadDb["storeCatalogOffer"];
     storeOfferPriceVersion?: CatalogReadDb["storeOfferPriceVersion"];
@@ -103,7 +127,7 @@ export async function selectEligibleSellableOffersForStore(
     typeof client.storeOfferPriceVersion?.findMany !== "function" ||
     typeof client.catalogInventoryItem?.findMany !== "function"
   ) {
-    return [];
+    return { eligible: [] };
   }
 
   const offers = await client.storeCatalogOffer.findMany({
@@ -118,7 +142,8 @@ export async function selectEligibleSellableOffersForStore(
       },
       variant: { status: "ACTIVE" },
     },
-    orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
+    orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }, { id: "asc" }],
+    ...(after ? { cursor: { id: after }, skip: 1 } : {}),
     take: 25,
     include: {
       product: {
@@ -151,7 +176,7 @@ export async function selectEligibleSellableOffersForStore(
     },
   });
 
-  if (offers.length === 0) return [];
+  if (offers.length === 0) return { eligible: [] };
 
   const offerIds = offers.map((offer) => offer.id);
   const [prices, inventories] = await Promise.all([
@@ -371,12 +396,5 @@ export async function selectEligibleSellableOffersForStore(
     });
   }
 
-  eligible.sort((left, right) => {
-    const leftCourier = left.fulfilmentMode !== "STORE_PICKUP" ? 0 : 1;
-    const rightCourier = right.fulfilmentMode !== "STORE_PICKUP" ? 0 : 1;
-    if (leftCourier !== rightCourier) return leftCourier - rightCourier;
-    return right.offerVersion - left.offerVersion;
-  });
-
-  return eligible;
+  return { eligible, nextCursor: offers.length === 25 ? offers[offers.length - 1]!.id : undefined };
 }

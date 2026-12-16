@@ -305,7 +305,7 @@ export function buildExecutableClosurePlan(input: Readonly<{
       blockerCode: "STOREFRONT_CERTIFICATION_REQUIRED",
       actionKind: "STORE_CERTIFICATION",
       canPrefillDraft: false,
-      targetRoute: "/admin/stores",
+      targetRoute: "/admin/stores?status=CHECKOUT_BLOCKED",
       summary: input.convergence.storefrontEligibility.summary,
     });
   }

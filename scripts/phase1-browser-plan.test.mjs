@@ -4,7 +4,7 @@ import { phase1BrowserPlan, browserStagePassed, discoveredBrowserTests } from ".
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_PLAYWRIGHT_TIMEOUT_MS, PHASE1_FULL_CHROMIUM_TIMEOUT_MS, PHASE2_3_DIRECTED_TIMEOUT_MS, PHASE2_3_DIRECTED_EXPECTED_TESTS, PHASE2_3_DIRECTED_SPECS, disposableProviderEnvironment, e2eImageNames, e2eStandaloneRuntimeDockerfile, isExactPhase2And3DirectedSelection, playwrightTimeoutMs } from "./e2e-runner-policy.mjs";
+import { DEFAULT_PLAYWRIGHT_TIMEOUT_MS, PHASE1_FULL_CHROMIUM_TIMEOUT_MS, PHASE2_3_DIRECTED_TIMEOUT_MS, PHASE2_3_DIRECTED_EXPECTED_TESTS, PHASE2_3_DIRECTED_SPECS, disposableProviderEnvironment, exactCertificationImageCacheKey, validCertificationCachedImage, e2eImageNames, e2eStandaloneRuntimeDockerfile, isExactPhase2And3DirectedSelection, playwrightTimeoutMs } from "./e2e-runner-policy.mjs";
 
 test("every native browser stage count matches its actual discovery", () => {
   const env = { ...disposableProviderEnvironment({ PATH: process.env.PATH }), NODE_ENV: "test", KT_RUNTIME_ENV: "e2e", KT_E2E_PAYSTACK_ACCEPTANCE: "true", KT_E2E_NETWORK_INTERNAL: "true", KT_NETWORK_DISABLED: "true", KT_LOCAL_STOREFRONT_VALIDATION: "true", KT_LOCAL_CHECKOUT_VALIDATION: "true", E2E_BASE_URL: "http://localhost:3200" };
@@ -117,4 +117,23 @@ test("missing counts, omitted cases, skips, flaky results and nonzero exits refu
   for (const stats of [undefined, { ...clean, expected: 0 }, { ...clean, unexpected: 1 }, { ...clean, skipped: 1 }, { ...clean, flaky: 1 }]) assert.equal(browserStagePassed(stage, 0, stats), false);
   assert.equal(browserStagePassed(stage, 1, clean), false);
   assert.equal(browserStagePassed(stage, null, clean), false);
+});
+
+test("certification image cache is bound to exact clean source, job, attempt and build profile", () => {
+  const sha = "a".repeat(40);
+  const input = { sourceSha: sha, sourceTreeSha: "b".repeat(40), clean: true, buildProfile: "c".repeat(64), env: {
+    KT_E2E_REUSE_CERTIFICATION_IMAGES: "true", GITHUB_ACTIONS: "true", GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "1", GITHUB_JOB: "browser", KT_CERTIFICATION_HEAD_SHA: sha,
+  }};
+  const key = exactCertificationImageCacheKey(input);
+  assert.match(key, /^[a-f0-9]{64}$/);
+  assert.equal(exactCertificationImageCacheKey({ ...input, clean: false }), null);
+  assert.equal(exactCertificationImageCacheKey({ ...input, sourceSha: "d".repeat(40) }), null);
+  assert.equal(exactCertificationImageCacheKey({ ...input, env: { ...input.env, GITHUB_ACTIONS: "false" } }), null);
+  assert.notEqual(exactCertificationImageCacheKey({ ...input, sourceTreeSha: "d".repeat(40) }), key);
+  assert.notEqual(exactCertificationImageCacheKey({ ...input, buildProfile: "d".repeat(64) }), key);
+  assert.notEqual(exactCertificationImageCacheKey({ ...input, env: { ...input.env, GITHUB_RUN_ATTEMPT: "2" } }), key);
+  const imageId = "sha256:" + "e".repeat(64);
+  assert.equal(validCertificationCachedImage({ key, imageId }, key, imageId), true);
+  assert.equal(validCertificationCachedImage({ key, imageId }, key, "sha256:" + "f".repeat(64)), false);
+  assert.ok(!validCertificationCachedImage(null, key, imageId));
 });
