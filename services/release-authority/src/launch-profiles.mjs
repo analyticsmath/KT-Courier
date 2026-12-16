@@ -20,6 +20,40 @@ export const PARCEL_DIGITAL_EXCLUDED_CAPABILITIES = Object.freeze([
 export const PARCEL_DIGITAL_ALLOWED_OPERATIONS = Object.freeze([
   "PARCEL_CARD_CHECKOUT", "PARCEL_WALLET_CHECKOUT", "FUNDED_LIABILITY_RECOVERY",
 ]);
+// Combined digital launch requires marketplace policies/certification as well
+// as all parcel checks. COD, EFT and external payouts remain separate.
+export const MARKETPLACE_DIGITAL_PROFILE = "MARKETPLACE_DIGITAL_V1";
+export const MARKETPLACE_DIGITAL_SCOPE_SENTINEL = "marketplace_digital_v1";
+export const MARKETPLACE_DIGITAL_MANDATORY_CHECKS = Object.freeze([
+  "audit", "checkout", "commissions", "notifications", "retention",
+  "store_operational_policy", MARKETPLACE_DIGITAL_SCOPE_SENTINEL,
+]);
+export const MARKETPLACE_DIGITAL_EXCLUDED_CAPABILITIES = Object.freeze(
+  PARCEL_DIGITAL_EXCLUDED_CAPABILITIES.filter(key => key !== "STORE_CHECKOUT" && key !== "STORE_GO_LIVE_CERTIFICATION"),
+);
+export const MARKETPLACE_DIGITAL_ALLOWED_OPERATIONS = Object.freeze([
+  ...PARCEL_DIGITAL_ALLOWED_OPERATIONS, "MARKETPLACE_CHECKOUT",
+]);
+export function isScopedDigitalProfile(profile) {
+  return profile === PARCEL_DIGITAL_PROFILE || profile === MARKETPLACE_DIGITAL_PROFILE;
+}
+export function digitalProfileDefinition(profile) {
+  if (profile === PARCEL_DIGITAL_PROFILE) return {
+    mandatoryChecks: PARCEL_DIGITAL_MANDATORY_CHECKS,
+    excludedCapabilities: PARCEL_DIGITAL_EXCLUDED_CAPABILITIES,
+    allowedOperations: PARCEL_DIGITAL_ALLOWED_OPERATIONS,
+  };
+  if (profile === MARKETPLACE_DIGITAL_PROFILE) return {
+    mandatoryChecks: MARKETPLACE_DIGITAL_MANDATORY_CHECKS,
+    excludedCapabilities: MARKETPLACE_DIGITAL_EXCLUDED_CAPABILITIES,
+    allowedOperations: MARKETPLACE_DIGITAL_ALLOWED_OPERATIONS,
+  };
+  return null;
+}
+export function isScopedDigitalScope(scope) {
+  return isParcelDigitalScope(scope) || (Array.isArray(scope) && scope.includes(MARKETPLACE_DIGITAL_SCOPE_SENTINEL));
+}
+
 export const CORE_REQUIRED_LAUNCH_SCOPE = Object.freeze([
   "audit", "checkout", "cod", "commissions", "notifications", "retention", "store_operational_policy",
 ]);
@@ -53,14 +87,17 @@ export function resolveLaunchProfile({ version = 3, scope, excludedCapabilities,
         SAFE_ID.test(key) && typeof value === "string" && SAFE_ID.test(value))) {
     return invalid("Launch scope, exclusions or policy references are malformed.");
   }
-  if (isParcelDigitalScope(scope)) {
-    if (version !== 3 || !sameMembers(scope, PARCEL_DIGITAL_MANDATORY_CHECKS) ||
-        !sameMembers(excludedCapabilities, PARCEL_DIGITAL_EXCLUDED_CAPABILITIES)) {
-      return invalid("Parcel launch requires its exact signed v3 checks and exclusions.");
+  if (isScopedDigitalScope(scope)) {
+    const profile = isParcelDigitalScope(scope) ? PARCEL_DIGITAL_PROFILE : MARKETPLACE_DIGITAL_PROFILE;
+    const definition = digitalProfileDefinition(profile);
+    if (version !== 3 || !sameMembers(scope, definition.mandatoryChecks) ||
+        !sameMembers(excludedCapabilities, definition.excludedCapabilities)) {
+      return invalid("Digital launch requires its exact signed v3 checks and exclusions.");
     }
     if (!Object.hasOwn(policies, "commission") || !Object.hasOwn(policies, "retention") ||
-        !Object.hasOwn(policies, "launch_scope")) {
-      return invalid("Parcel launch requires commission, retention and approved launch-scope references.");
+        !Object.hasOwn(policies, "launch_scope") ||
+        (profile === MARKETPLACE_DIGITAL_PROFILE && !Object.hasOwn(policies, "store_operational_policy"))) {
+      return invalid("Digital launch requires commission, retention, approved launch scope and applicable store policy references.");
     }
     const reference = policies.launch_scope;
     const match = /^commercial_launch_scope:([1-9]\d*)$/.exec(reference);
@@ -69,9 +106,9 @@ export function resolveLaunchProfile({ version = 3, scope, excludedCapabilities,
       return invalid("Parcel launch requires a canonical positive approved launch-scope version.");
     }
     return Object.freeze({
-      launchProfile: PARCEL_DIGITAL_PROFILE,
+      launchProfile: profile,
       launchScopeVersion,
-      allowedOperations: PARCEL_DIGITAL_ALLOWED_OPERATIONS,
+      allowedOperations: definition.allowedOperations,
     });
   }
   if (!CORE_REQUIRED_LAUNCH_SCOPE.every(check => scope.includes(check)) ||

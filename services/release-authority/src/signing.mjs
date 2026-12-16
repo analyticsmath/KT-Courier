@@ -1,4 +1,4 @@
-import { isParcelDigitalScope, resolveLaunchProfile } from "./launch-profiles.mjs";
+import { isScopedDigitalScope, resolveLaunchProfile } from "./launch-profiles.mjs";
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import {
   AUDIENCE,
@@ -173,7 +173,7 @@ export function buildUnsignedPayloadV3({
     runtimeConfigDigest: digest,
     authorizationNotAfter: new Date(notAfterMs).toISOString(),
   };
-  if (isParcelDigitalScope(payload.scope)) resolveLaunchProfile(payload);
+  if (isScopedDigitalScope(payload.scope)) resolveLaunchProfile(payload);
   return payload;
 }
 

@@ -1,3 +1,5 @@
+import { marketplaceFreshAdmissionReason } from "@/lib/marketplace-checkout/fresh-commerce-admission";
+import type { PaymentChannel } from "@/lib/payments/providers/payment-provider-adapter";
 import type { NewCommerceAdmissionContext } from "@/lib/runtime/new-commerce-admission.server";
 import { randomBytes } from "node:crypto";
 import { Prisma } from "@prisma/client";
@@ -245,6 +247,8 @@ export type MarketplacePaymentPreparationCommand = Readonly<{
   guestAccessTokenHash?: string | null;
   operationId: string;
   walletAmount?: string | null;
+  admission?: NewCommerceAdmissionContext;
+  channel?: PaymentChannel;
 }>;
 
 export async function prepareMarketplacePayment(command: MarketplacePaymentPreparationCommand): Promise<MarketplacePreparedPayment> {
@@ -257,6 +261,8 @@ export async function prepareMarketplacePayment(command: MarketplacePaymentPrepa
       commercialFingerprint: command.commercialFingerprint,
       operationId: command.operationId,
       walletAmount: command.walletAmount,
+      admission: command.admission,
+      channel: command.channel,
     },
     {
       subjectType: "MARKETPLACE_CHECKOUT",
@@ -290,6 +296,8 @@ export async function prepareMarketplaceCheckoutPayment(
     commercialFingerprint: string;
     operationId: string;
     walletAmount?: string | null;
+    admission?: NewCommerceAdmissionContext;
+    channel?: PaymentChannel;
   }>,
   subject: Readonly<{
     subjectType: "MARKETPLACE_CHECKOUT";
@@ -331,6 +339,8 @@ export async function prepareMarketplaceCheckoutPayment(
     }
     const existingCheckoutPayment = await tx.payment.findUnique({ where: { marketplaceCheckoutId: command.checkoutId } });
     if (existingCheckoutPayment) throw new PaymentError("PAYMENT_IDEMPOTENCY_CONFLICT", "Marketplace checkout already has a payment under a different operation.");
+    const freshBlock = await marketplaceFreshAdmissionReason(tx, checkout, command.admission, command.channel);
+    if (freshBlock) throw new PaymentError("PAYMENT_PROVIDER_PRODUCTION_NOT_READY", freshBlock);
     // Expiry and preparation serialize on the checkout. A stale outer HTTP
     // read can never create a fresh payment after reservation release wins.
     const reservation = await tx.marketplaceInventoryReservation.findFirst({ where: { checkoutId: checkout.id, status: { in: ["ACTIVE", "PAYMENT_PENDING_HOLD"] }, commercialFingerprint: command.commercialFingerprint, expiresAt: { gt: new Date() } } });

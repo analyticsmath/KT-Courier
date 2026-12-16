@@ -1,3 +1,4 @@
+import { isCommercialOperationIncluded } from "@/lib/runtime/commercial-launch-profile";
 import { Prisma } from "@prisma/client";
 import { MarketplaceCheckoutError } from "./errors";
 import { PaymentPolicyError, resolvePaymentBreakdown, type PaymentPolicyContext } from "@/lib/payments/payment-policy.service";
@@ -35,7 +36,8 @@ export function digitalMarketplacePaymentPlan(total: string): MarketplacePayment
 }
 /** Resolve only server-owned prices and quote scope. Missing historical policy
  * preserves digital checkout; a conflicting, invalid or ineligible rule blocks. */
-export async function resolveMarketplacePaymentPlan(input: PaymentPolicyContext & { total: string; fulfilmentMode: string; groupCount: number; promotionDiscount?: string }, db: Parameters<typeof resolvePaymentBreakdown>[1]): Promise<MarketplacePaymentPlan> {
+export async function resolveMarketplacePaymentPlan(input: PaymentPolicyContext & { total: string; fulfilmentMode: string; groupCount: number; promotionDiscount?: string; isQaAcceptance?: boolean }, db: Parameters<typeof resolvePaymentBreakdown>[1]): Promise<MarketplacePaymentPlan> {
+  if (!input.isQaAcceptance && !isCommercialOperationIncluded("COD")) return digitalMarketplacePaymentPlan(input.total);
   let split;
   try { split = await resolvePaymentBreakdown({ ...input, authoritativeTotal: input.total }, db); }
   catch (error) { if (error instanceof PaymentPolicyError && error.code === "PAYMENT_POLICY_NOT_CONFIGURED" && error.message === "No active payment policy matches this order.") return digitalMarketplacePaymentPlan(input.total); throw error; }

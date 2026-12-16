@@ -1,3 +1,4 @@
+import { evaluateLiveCommerceActivation } from "@/lib/runtime/commercial-release-authority.server";
 import { prisma } from "@/lib/db/prisma";
 import { getGlobalCommercePolicyRevision } from "@/lib/admin/commerce-readiness-revision";
 import { describeStoreCheckoutBlockers } from "@/lib/admin/store-checkout-blockers";
@@ -110,6 +111,7 @@ export interface StoreOnboardingFacts {
   hasActiveCommissionPlan: boolean;
   certification: PublicStoreCheckoutCertificate | null;
   storefrontPublicStatus: string | null;
+  marketplaceCheckoutAvailable: boolean;
   isQaAcceptanceStore?: boolean;
   now?: Date;
 }
@@ -244,7 +246,7 @@ export function deriveStoreOnboardingProjection(
   });
   const uniqueBlockers = [...new Set(blockers)];
 
-  const readyForCheckout =
+  const storeCertifiedForCheckout =
     facts.storeStatus === "ACTIVE" &&
     isStorePubliclyCheckoutReady({
       status: facts.storeStatus,
@@ -261,6 +263,8 @@ export function deriveStoreOnboardingProjection(
       now,
     }) &&
     facts.liveStorefrontProducts > 0;
+  const storefrontPublished = facts.storefrontPublicStatus === "ACTIVE";
+  const readyForCheckout = storeCertifiedForCheckout && facts.marketplaceCheckoutAvailable && storefrontPublished;
 
   const ownerSetupStarted =
     facts.sellerIdentityStatus !== "NOT_STARTED" ||
@@ -280,6 +284,12 @@ export function deriveStoreOnboardingProjection(
     shopState = "ACCOUNT_APPLICATION";
     shopStateSummary =
       "Your business application is awaiting KT Couriers approval. While it is reviewed, you can submit your legal seller identity, save your collection address, create stock locations, and prepare product drafts.";
+  } else if (storeCertifiedForCheckout && !facts.marketplaceCheckoutAvailable) {
+    shopState = "SHOP_PAUSED";
+    shopStateSummary = "Your store setup and checkout certification are complete. Public purchasing is awaiting platform-wide marketplace activation by KT Couriers; you do not need to repeat your store setup.";
+  } else if (storeCertifiedForCheckout && !storefrontPublished) {
+    shopState = "SHOP_PAUSED";
+    shopStateSummary = "Your store is certified, but its public listing is not active. KT Couriers needs to verify or rebuild the storefront publication.";
   } else if (readyForCheckout) {
     shopState = "SHOP_LIVE";
     shopStateSummary = `Your shop is live on the public marketplace with ${facts.liveStorefrontProducts} purchasable ${facts.liveStorefrontProducts === 1 ? "listing" : "listings"} and active checkout certification.`;
@@ -375,7 +385,13 @@ export function deriveStoreOnboardingProjection(
   if (!facts.hasActiveCommissionPlan) {
     adminReviewBlockers.push("Approved store commission plan for marketplace settlements.");
   }
-  if (!readyForCheckout && ownerActionBlockers.length === 0) {
+  if (storeCertifiedForCheckout && !facts.marketplaceCheckoutAvailable) {
+    adminReviewBlockers.push("Platform-wide marketplace checkout activation by KT Couriers.");
+  }
+  if (storeCertifiedForCheckout && !storefrontPublished) {
+    adminReviewBlockers.push("Public storefront publication verification by KT Couriers.");
+  }
+  if (!storeCertifiedForCheckout && ownerActionBlockers.length === 0) {
     if (
       !facts.certification ||
       facts.certification.status !== "APPROVED" ||
@@ -414,7 +430,7 @@ export function deriveStoreOnboardingProjection(
           ? "ACTION_REQUIRED"
           : "IN_PROGRESS";
 
-  const stage4Done = readyForCheckout;
+  const stage4Done = storeCertifiedForCheckout;
   const stage4Status: StoreOnboardingStageStatus = stage4Done
     ? "COMPLETE"
     : ownerActionBlockers.length > 0
@@ -600,8 +616,8 @@ export function deriveStoreOnboardingProjection(
         },
         {
           label: "Two-person checkout certification",
-          done: readyForCheckout,
-          detail: readyForCheckout
+          done: storeCertifiedForCheckout,
+          detail: storeCertifiedForCheckout
             ? `Certified (${facts.certification?.proofOfferReference ?? "verified offer"})`
             : facts.certification?.status === "PENDING_REVIEW"
               ? "Prepared — awaiting second admin approval"
@@ -622,6 +638,10 @@ export function deriveStoreOnboardingProjection(
       href: "/store/catalog/products/new",
       actor: "NONE",
     };
+  } else if (storeCertifiedForCheckout) {
+    nextAction = facts.marketplaceCheckoutAvailable
+      ? { label: "Await storefront publication", description: "Your store is certified. KT Couriers must verify the public listing; no further seller setup is required.", href: "/store/support", actor: "ADMIN" }
+      : { label: "Await platform activation", description: "Your store is certified. KT Couriers must activate marketplace checkout; no further seller setup is required.", href: "/store/support", actor: "ADMIN" };
   } else if (
     facts.sellerIdentityStatus === "NOT_STARTED" ||
     facts.sellerIdentityStatus === "REJECTED"
@@ -1000,6 +1020,7 @@ export async function getStoreOnboardingByStoreId(
     sellerIdentityStatus = "REJECTED";
   }
 
+  const activation = await evaluateLiveCommerceActivation().catch(() => null);
   return deriveStoreOnboardingProjection({
     storePublicReference: store.slug,
     storeName: store.name,
@@ -1030,6 +1051,7 @@ export async function getStoreOnboardingByStoreId(
     hasActiveCommissionPlan: Boolean(commissionPlan),
     certification,
     storefrontPublicStatus: storefrontStoreDoc?.publicStatus ?? null,
+    marketplaceCheckoutAvailable: Boolean(activation?.publicCheckoutExposed && activation?.storeCardAllowed),
     isQaAcceptanceStore: Boolean((store as { isQaAcceptance?: boolean }).isQaAcceptance),
     now,
   });

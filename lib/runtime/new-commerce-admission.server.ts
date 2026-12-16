@@ -1,3 +1,4 @@
+import { isScopedDigitalProfile } from "@/services/release-authority/src/launch-profiles.mjs";
 import { GOVERNED_COMMERCE_CONTROL_KEY, GOVERNED_COMMERCIAL_LAUNCH_SCOPE_KEY, readGovernedCommerceControlState, readGovernedCommercialLaunchScope } from "@/lib/governance/commercial-scope";
 import type { ActivationDbClient } from "@/lib/governance/module-activation";
 import type { Prisma } from "@prisma/client";
@@ -60,7 +61,8 @@ export async function newCommerceAdmissionBlockReason(
     await options.db.$executeRaw`SELECT "key" FROM "SystemSetting" WHERE "key" = ${GOVERNED_COMMERCE_CONTROL_KEY} FOR UPDATE`;
   }
   if ((await readGovernedCommerceControlState({ db: options.db })).paused) return "COMMERCIAL_ACTIVATION_PAUSED";
-  if (resolveCommercialLaunchProfile(env) === "PARCEL_DIGITAL_V1") {
+  const profile = resolveCommercialLaunchProfile(env);
+  if (isScopedDigitalProfile(profile)) {
     if (typeof options.db.$executeRaw === "function") {
       await options.db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${GOVERNED_COMMERCIAL_LAUNCH_SCOPE_KEY}))`;
       // A Serializable transaction may already have read payment/order rows.
@@ -69,7 +71,7 @@ export async function newCommerceAdmissionBlockReason(
       await options.db.$executeRaw`SELECT "key" FROM "SystemSetting" WHERE "key" = ${GOVERNED_COMMERCIAL_LAUNCH_SCOPE_KEY} FOR UPDATE`;
     }
     const scope = await readGovernedCommercialLaunchScope({ db: options.db });
-    if (!scope.approved || scope.mode !== "PARCEL_DIGITAL_V1" || scope.readAvailable === false) {
+    if (!scope.approved || scope.mode !== profile || scope.readAvailable === false) {
       return "RELEASE_AUTHORIZATION_SCOPE_APPROVAL_REQUIRED";
     }
     const expectedVersion = options.admission?.launchScopeVersion ?? options.expectedScopeVersion;

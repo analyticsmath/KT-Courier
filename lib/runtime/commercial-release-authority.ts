@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { PARCEL_DIGITAL_ALLOWED_OPERATIONS, PARCEL_DIGITAL_EXCLUDED_CAPABILITIES } from "@/services/release-authority/src/launch-profiles.mjs";
+import { digitalProfileDefinition, isScopedDigitalProfile, PARCEL_DIGITAL_EXCLUDED_CAPABILITIES } from "@/services/release-authority/src/launch-profiles.mjs";
 import { resolveCommercialLaunchProfile, type CommercialLaunchProfile } from "@/lib/runtime/commercial-launch-profile";
 import { classifyRuntimeEnvironment } from "@/lib/runtime/deployment-classification";
 import type { EnvironmentRecord } from "@/lib/runtime/commerce-switch";
@@ -14,7 +14,7 @@ export const ALL_OPTIONAL_PROGRAM_KEYS = ["ADVERTISING", "PROMOTERS", "SUBSCRIPT
 export type OptionalProgramKey = (typeof ALL_OPTIONAL_PROGRAM_KEYS)[number];
 
 export type LaunchScopeConfig = Readonly<{
-  mode: "CORE_LAUNCH_V1" | "GOVERNED_EXPANDED_SCOPE_V1" | "PARCEL_DIGITAL_V1" | "INVALID";
+  mode: "CORE_LAUNCH_V1" | "GOVERNED_EXPANDED_SCOPE_V1" | "PARCEL_DIGITAL_V1" | "MARKETPLACE_DIGITAL_V1" | "INVALID";
   includedOptionalPrograms: readonly OptionalProgramKey[];
   excludedCapabilities: readonly string[];
 }>;
@@ -24,11 +24,11 @@ export function resolveGovernedLaunchScope(
   explicitIncluded?: readonly OptionalProgramKey[],
 ): LaunchScopeConfig {
   const profile = resolveCommercialLaunchProfile(source);
-  if (profile === "PARCEL_DIGITAL_V1" || profile === "INVALID") {
+  if (isScopedDigitalProfile(profile) || profile === "INVALID") {
     return Object.freeze({
       mode: profile,
       includedOptionalPrograms: Object.freeze([]),
-      excludedCapabilities: Object.freeze([...PARCEL_DIGITAL_EXCLUDED_CAPABILITIES]),
+      excludedCapabilities: Object.freeze([...(digitalProfileDefinition(profile)?.excludedCapabilities ?? PARCEL_DIGITAL_EXCLUDED_CAPABILITIES)]),
     });
   }
   const rawIncluded = explicitIncluded ??
@@ -73,7 +73,7 @@ export type CommercialReleaseAuthorizationSnapshot = Readonly<{
   remainingMs?: number | null;
   renewalRecommended?: boolean;
   revoked?: boolean;
-  launchProfile?: "CORE_PLATFORM" | "PARCEL_DIGITAL_V1" | null;
+  launchProfile?: "CORE_PLATFORM" | "PARCEL_DIGITAL_V1" | "MARKETPLACE_DIGITAL_V1" | null;
   launchScopeVersion?: number | null;
   allowedOperations?: readonly string[] | null;
   scopeDigest?: string | null;
@@ -236,10 +236,10 @@ export function validateCommercialReleaseAuthorizationSnapshot(
   if (expectedProfile === "INVALID") {
     return { ok: false, reason: "RELEASE_AUTHORIZATION_SCOPE_MISMATCH" };
   }
-  if (expectedProfile === "PARCEL_DIGITAL_V1") {
+  if (isScopedDigitalProfile(expectedProfile)) {
     const operations = snapshot.allowedOperations;
-    const expectedOperations = [...PARCEL_DIGITAL_ALLOWED_OPERATIONS].sort();
-    if (snapshot.launchProfile !== "PARCEL_DIGITAL_V1" ||
+    const expectedOperations = [...digitalProfileDefinition(expectedProfile).allowedOperations].sort();
+    if (snapshot.launchProfile !== expectedProfile ||
       !Number.isSafeInteger(snapshot.launchScopeVersion) || (snapshot.launchScopeVersion ?? 0) < 1 ||
       !Array.isArray(operations) || operations.length !== expectedOperations.length ||
       [...operations].sort().some((operation, index) => operation !== expectedOperations[index]) ||

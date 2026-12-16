@@ -1,4 +1,4 @@
-import { PARCEL_DIGITAL_PROFILE, PARCEL_DIGITAL_EXCLUDED_CAPABILITIES, isParcelDigitalScope, resolveLaunchProfile } from "./launch-profiles.mjs";
+import { digitalProfileDefinition, isScopedDigitalScope, resolveLaunchProfile } from "./launch-profiles.mjs";
 import { createHash, createPublicKey, timingSafeEqual, verify } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
@@ -168,10 +168,10 @@ export function normalizeExcludedCapabilities(excludedCapabilities, options = {}
     throw Object.assign(new Error("excludedCapabilities must be an array."), { code: "ATTESTATION_INVALID", status: 400 });
   }
   const sorted = [...excludedCapabilities].sort();
-  const parcel = options.launchProfile === PARCEL_DIGITAL_PROFILE;
-  const allowed = parcel ? PARCEL_DIGITAL_EXCLUDED_CAPABILITIES : OPTIONAL_PROGRAM_CAPABILITIES;
+  const digital = digitalProfileDefinition(options.launchProfile);
+  const allowed = digital?.excludedCapabilities ?? OPTIONAL_PROGRAM_CAPABILITIES;
   if (new Set(sorted).size !== sorted.length || !sorted.every((item) => allowed.includes(item)) ||
-      (parcel && canonicalString(sorted) !== canonicalString([...PARCEL_DIGITAL_EXCLUDED_CAPABILITIES].sort()))) {
+      (digital && canonicalString(sorted) !== canonicalString([...digital.excludedCapabilities].sort()))) {
     throw Object.assign(new Error("excludedCapabilities contains unknown or duplicate capabilities."), { code: "ATTESTATION_INVALID", status: 400 });
   }
   if (Array.isArray(options.expectedExcludedCapabilities)) {
@@ -240,13 +240,13 @@ export function verifySignedEnvelope(envelope, trust, options = {}) {
   assertExactKeys(p.deployments, REQUIRED_DEPLOYMENTS);
   assertExactKeys(p.evidence, EVIDENCE_KEYS);
 
-  const parcel = isParcelDigitalScope(p.scope);
-  if (parcel) {
-    try { resolveLaunchProfile(p); }
-    catch { throw Object.assign(new Error("Invalid signed parcel launch profile."), { code: "ATTESTATION_INVALID", status: 400 }); }
+  let launchProfile = "CORE_PLATFORM";
+  if (isScopedDigitalScope(p.scope)) {
+    try { launchProfile = resolveLaunchProfile(p).launchProfile; }
+    catch { throw Object.assign(new Error("Invalid signed digital launch profile."), { code: "ATTESTATION_INVALID", status: 400 }); }
   }
   normalizeExcludedCapabilities(p.excludedCapabilities, {
-    launchProfile: parcel ? PARCEL_DIGITAL_PROFILE : "CORE_PLATFORM",
+    launchProfile,
     strictDefaultExclusions: version === 2,
     expectedExcludedCapabilities: options.expectedExcludedCapabilities,
   });

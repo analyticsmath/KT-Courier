@@ -241,9 +241,9 @@ export function evaluateCommerceActivation(
   const eftChannelAllowed = customerCheckoutAllowed && eftApproved && isCommercialOperationIncluded("PARCEL_EFT_CHECKOUT", source);
   const codOffered = customerCheckoutAllowed && codPolicyEligible && isCommercialOperationIncluded("COD", source);
 
-  if (resolveCommercialLaunchProfile(source) === "PARCEL_DIGITAL_V1") {
-    reasonCodes.push("MARKETPLACE_OUTSIDE_RELEASE_SCOPE", "COD_OUTSIDE_RELEASE_SCOPE", "EFT_OUTSIDE_RELEASE_SCOPE");
-  }
+  if (!isCommercialOperationIncluded("MARKETPLACE_CHECKOUT", source)) reasonCodes.push("MARKETPLACE_OUTSIDE_RELEASE_SCOPE");
+  if (!isCommercialOperationIncluded("COD", source)) reasonCodes.push("COD_OUTSIDE_RELEASE_SCOPE");
+  if (!isCommercialOperationIncluded("PARCEL_EFT_CHECKOUT", source)) reasonCodes.push("EFT_OUTSIDE_RELEASE_SCOPE");
 
   if (publicCheckoutExposed && !parcelPolicyEligible) {
     reasonCodes.push("PARCEL_CARD_POLICY_INELIGIBLE");

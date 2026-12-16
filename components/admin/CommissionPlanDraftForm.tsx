@@ -8,7 +8,7 @@ export function CommissionPlanDraftForm({ stores = [], selectedStoreId }: { stor
   const [courierScope, setCourierScope] = useState<"GLOBAL:COURIER_ORDER" | "QA:COURIER_ORDER">("GLOBAL:COURIER_ORDER");
   async function submit(formData: FormData) {
     setMessage(null);
-    const body = { subjectType, scopeKey: subjectType === "MARKETPLACE_STORE_ORDER" ? `STORE:${formData.get("storeId")}` : courierScope, basisType: formData.get("basisType"), effectiveFrom: new Date(String(formData.get("effectiveFrom"))).toISOString(), effectiveUntil: formData.get("effectiveUntil") ? new Date(String(formData.get("effectiveUntil"))).toISOString() : null, calculationVersion: String(formData.get("calculationVersion")), rules: [{ ruleCode: String(formData.get("ruleCode")).toUpperCase(), allocationType: "PLATFORM_COMMISSION_REVENUE", beneficiaryType: "PLATFORM", calculationMethod: "PERCENTAGE_BPS", rateBasisPoints: Number(formData.get("rateBasisPoints")), priority: 10, isRequired: true }], operationId: crypto.randomUUID() };
+    const body = { subjectType, scopeKey: subjectType === "MARKETPLACE_STORE_ORDER" ? `STORE:${formData.get("storeId")}` : courierScope, basisType: formData.get("basisType"), effectiveFrom: new Date(String(formData.get("effectiveFrom"))).toISOString(), effectiveUntil: formData.get("effectiveUntil") ? new Date(String(formData.get("effectiveUntil"))).toISOString() : null, calculationVersion: String(formData.get("calculationVersion")), rules: [{ ruleCode: String(formData.get("ruleCode")).toUpperCase(), allocationType: "PLATFORM_COMMISSION_REVENUE", beneficiaryType: "PLATFORM", calculationMethod: "PERCENTAGE_BPS", rateBasisPoints: subjectType === "MARKETPLACE_STORE_ORDER" ? Math.round(Number(formData.get("ratePercent")) * 100) : Number(formData.get("rateBasisPoints")), priority: 10, isRequired: true }], operationId: crypto.randomUUID() };
     const response = await fetch("/api/admin/commission-plans", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const data = await response.json() as { error?: string; plan?: { publicReference: string } };
     setMessage(response.ok ? `Draft ${data.plan?.publicReference ?? "commission plan"} created. Refresh to inspect it.` : data.error ?? "Unable to create commission plan draft.");
@@ -28,14 +28,14 @@ export function CommissionPlanDraftForm({ stores = [], selectedStoreId }: { stor
     )}
     {subjectType === "MARKETPLACE_STORE_ORDER" && <>
       <div><label htmlFor="commission-store">Store</label><select id="commission-store" name="storeId" required defaultValue={selectedStoreId ?? ""}><option value="" disabled>Choose an active store</option>{stores.map((store) => <option key={store.id} value={store.id}>{store.name}</option>)}</select></div>
-      <p>Commission applies to the seller subtotal. Delivery fees remain separate.</p>
+      <p>Choose a negotiated commission of 8–10% on seller subtotal. Delivery fees remain separate.</p>
     </>}
     <div><label htmlFor="commission-basis">Basis</label><select key={subjectType} id="commission-basis" name="basisType" defaultValue="ORDER_SUBTOTAL"><option value="ORDER_SUBTOTAL">Order subtotal</option>{subjectType === "COURIER_ORDER" && <option value="ORDER_TOTAL">Order total</option>}</select></div>
     <label htmlFor="commission-effective-from">Effective from<input id="commission-effective-from" name="effectiveFrom" type="datetime-local" required /></label>
     <label htmlFor="commission-effective-until">Effective until (exclusive)<input id="commission-effective-until" name="effectiveUntil" type="datetime-local" /></label>
     <label htmlFor="commission-calculation-version">Calculation version<input id="commission-calculation-version" name="calculationVersion" defaultValue="commission-v1" required /></label>
     <label htmlFor="commission-rule-code">Platform rule code<input id="commission-rule-code" name="ruleCode" defaultValue="PLATFORM_COMMISSION" required /></label>
-    <label htmlFor="commission-bps">Rate (basis points; 100 equals 1%)<input id="commission-bps" name="rateBasisPoints" type="number" min="0" max="10000" step="1" required /></label>
+    {subjectType === "MARKETPLACE_STORE_ORDER" ? <label htmlFor="commission-percent">Rate (%)<input id="commission-percent" name="ratePercent" type="number" min="8" max="10" step="0.01" required /></label> : <label htmlFor="commission-bps">Rate (basis points; 100 equals 1%)<input id="commission-bps" name="rateBasisPoints" type="number" min="0" max="10000" step="1" required /></label>}
     <button type="submit">Create draft</button>{message ? <p role="status">{message}</p> : null}
   </form>;
 }

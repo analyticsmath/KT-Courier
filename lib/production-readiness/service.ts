@@ -1,3 +1,4 @@
+import { isScopedDigitalProfile } from "@/services/release-authority/src/launch-profiles.mjs";
 import { prisma } from "@/lib/db/prisma";
 import { resolveCommercialLaunchProfile } from "@/lib/runtime/commercial-launch-profile";
 import { evaluateCodPolicyReadiness } from "@/lib/production-readiness/cod-readiness";
@@ -6,6 +7,7 @@ import {
   reconcileBoardWithCapabilityMatrix,
   resolveExcludedCapabilityMatrixKeys,
   PARCEL_DIGITAL_DEFERRED_REGISTER_KEYS,
+  MARKETPLACE_DIGITAL_DEFERRED_REGISTER_KEYS,
 } from "@/lib/production-readiness/reconciliation";
 import {
   readGovernedCommerceControlState,
@@ -96,14 +98,16 @@ export async function getProductionReadiness() {
   ];
   const runtimeProfile = resolveCommercialLaunchProfile();
   const parcelScopeApproved = commercialLaunchScope.mode === "PARCEL_DIGITAL_V1" && commercialLaunchScope.approved;
-  if (runtimeProfile === "PARCEL_DIGITAL_V1" || commercialLaunchScope.mode === "PARCEL_DIGITAL_V1" || runtimeProfile === "INVALID") {
-    const matched = runtimeProfile === "PARCEL_DIGITAL_V1" && parcelScopeApproved && commercialLaunchScope.readAvailable !== false;
+  const marketplaceScopeApproved = commercialLaunchScope.mode === "MARKETPLACE_DIGITAL_V1" && commercialLaunchScope.approved;
+  const digitalScopeApproved = parcelScopeApproved || marketplaceScopeApproved;
+  if (isScopedDigitalProfile(runtimeProfile) || isScopedDigitalProfile(commercialLaunchScope.mode) || runtimeProfile === "INVALID") {
+    const matched = isScopedDigitalProfile(runtimeProfile) && runtimeProfile === commercialLaunchScope.mode && digitalScopeApproved && commercialLaunchScope.readAvailable !== false;
     entries.push(capability(
       "commercial_launch_profile",
-      matched ? "READY" : parcelScopeApproved ? "BLOCKED_CONFIGURATION" : "BLOCKED_HUMAN_APPROVAL",
-      matched ? "PARCEL_DIGITAL_SCOPE_APPROVED" : parcelScopeApproved ? "RELEASE_AUTHORIZATION_SCOPE_MISMATCH" : "PARCEL_SCOPE_INDEPENDENT_APPROVAL_REQUIRED",
+      matched ? "READY" : digitalScopeApproved ? "BLOCKED_CONFIGURATION" : "BLOCKED_HUMAN_APPROVAL",
+      matched ? (marketplaceScopeApproved ? "MARKETPLACE_DIGITAL_SCOPE_APPROVED" : "PARCEL_DIGITAL_SCOPE_APPROVED") : digitalScopeApproved ? "RELEASE_AUTHORIZATION_SCOPE_MISMATCH" : runtimeProfile === "MARKETPLACE_DIGITAL_V1" || commercialLaunchScope.mode === "MARKETPLACE_DIGITAL_V1" ? "MARKETPLACE_SCOPE_INDEPENDENT_APPROVAL_REQUIRED" : "PARCEL_SCOPE_INDEPENDENT_APPROVAL_REQUIRED",
       matched
-        ? "Parcel card and wallet scope is independently approved. A matching signed operating grant and all in-scope evidence remain required."
+        ? "Digital launch scope is independently approved. A matching signed operating grant and all in-scope evidence remain required."
         : "The configured launch profile and independently approved commercial scope must agree. No scope approval or operating grant is created automatically.",
       "ADMIN_REVIEW",
       { runtimeProfile, scopeVersion: commercialLaunchScope.version, approved: commercialLaunchScope.approved },
@@ -590,7 +594,7 @@ export async function getProductionReadiness() {
     guardedEntries,
     capabilityMatrix,
     excludedMatrixKeys,
-    parcelScopeApproved ? PARCEL_DIGITAL_DEFERRED_REGISTER_KEYS : new Set(),
+    parcelScopeApproved ? PARCEL_DIGITAL_DEFERRED_REGISTER_KEYS : marketplaceScopeApproved ? MARKETPLACE_DIGITAL_DEFERRED_REGISTER_KEYS : new Set(),
   );
   const qaFunctionalAcceptance =
     typeof safePrisma.systemSetting?.findMany === "function"

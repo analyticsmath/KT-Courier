@@ -56,6 +56,7 @@ const baseFacts = (
   hasActiveCommissionPlan: false,
   certification: null,
   storefrontPublicStatus: null,
+  marketplaceCheckoutAvailable: true,
   now,
   ...overrides,
 });
@@ -121,8 +122,7 @@ describe("store onboarding 5-state projection", () => {
 
   it("shows SHOP_LIVE only when active store satisfies full certification, revision parity, and sellable offer proof", () => {
     const digest = "a".repeat(64);
-    const res = deriveStoreOnboardingProjection(
-      baseFacts({
+    const facts = baseFacts({
         storeStatus: "ACTIVE",
         hasApprovedSellerIdentity: true,
         sellerIdentityStatus: "APPROVED",
@@ -133,6 +133,7 @@ describe("store onboarding 5-state projection", () => {
         publishedOffers: 1,
         sellableOffers: 1,
         liveStorefrontProducts: 1,
+        storefrontPublicStatus: "ACTIVE",
         hasActiveOperationalPolicy: true,
         hasActiveCommissionPlan: true,
         certification: {
@@ -152,8 +153,14 @@ describe("store onboarding 5-state projection", () => {
           sourceCommerceReadinessRevision: 1,
           globalPolicyRevision: 1,
         },
-      }),
-    );
+      });
+    const res = deriveStoreOnboardingProjection(facts);
+    const closed = deriveStoreOnboardingProjection({ ...facts, marketplaceCheckoutAvailable: false });
+    expect(closed).toMatchObject({ shopState: "SHOP_PAUSED", readyForCheckout: false, nextAction: { actor: "ADMIN" } });
+    expect(closed.stages.find(stage => stage.id === "commercial_certification")?.status).toBe("COMPLETE");
+    expect(closed.adminReviewBlockers).toContain("Platform-wide marketplace checkout activation by KT Couriers.");
+    const unpublished = deriveStoreOnboardingProjection({ ...facts, storefrontPublicStatus: "INELIGIBLE" });
+    expect(unpublished).toMatchObject({ shopState: "SHOP_PAUSED", readyForCheckout: false, nextAction: { label: "Await storefront publication", actor: "ADMIN" } });
     expect(res.shopState).toBe("SHOP_LIVE");
     expect(res.shopStateLabel).toBe("Shop LIVE");
     expect(res.readyForCheckout).toBe(true);

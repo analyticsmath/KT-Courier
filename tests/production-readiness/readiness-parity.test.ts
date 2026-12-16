@@ -148,7 +148,7 @@ describe("board scope reconciliation, COD readiness parity, and commission cover
           subjectType: "MARKETPLACE_STORE_ORDER",
           scopeKey: "STORE:store_1",
           basisType: "ORDER_SUBTOTAL",
-          rules: [{ calculationMethod: "PERCENTAGE_BPS", rateBasisPoints: 800 }],
+          rules: [{ calculationMethod: "PERCENTAGE_BPS", rateBasisPoints: 800, beneficiaryType: "PLATFORM", allocationType: "PLATFORM_COMMISSION_REVENUE" }],
         },
       ],
       activeStoreIds: ["store_1"],

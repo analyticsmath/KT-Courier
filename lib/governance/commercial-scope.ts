@@ -1,5 +1,5 @@
 import { Prisma } from "@prisma/client";
-import { PARCEL_DIGITAL_EXCLUDED_CAPABILITIES } from "@/services/release-authority/src/launch-profiles.mjs";
+import { PARCEL_DIGITAL_EXCLUDED_CAPABILITIES, digitalProfileDefinition, isScopedDigitalProfile } from "@/services/release-authority/src/launch-profiles.mjs";
 import { z } from "zod";
 import { prisma } from "@/lib/db/prisma";
 import {
@@ -53,6 +53,7 @@ export type CommercialScopeExclusionKey = (typeof COMMERCIAL_SCOPE_EXCLUSION_KEY
 
 export type CommercialLaunchScopeMode =
   | "PARCEL_DIGITAL_V1"
+  | "MARKETPLACE_DIGITAL_V1"
   | "CORE_LAUNCH_V1"
   | "CUSTOM"
   | "FULL_COMMERCIAL_SCOPE";
@@ -60,7 +61,7 @@ export type CommercialLaunchScopeMode =
 export const CommercialLaunchScopeRecordSchema = z
   .object({
     status: z.enum(["DRAFT_REQUESTED", "APPROVED", "REVOKED"]),
-    mode: z.enum(["PARCEL_DIGITAL_V1", "CORE_LAUNCH_V1", "CUSTOM", "FULL_COMMERCIAL_SCOPE"]),
+    mode: z.enum(["PARCEL_DIGITAL_V1", "MARKETPLACE_DIGITAL_V1", "CORE_LAUNCH_V1", "CUSTOM", "FULL_COMMERCIAL_SCOPE"]),
     excludedCapabilities: z.array(z.enum(COMMERCIAL_SCOPE_EXCLUSION_KEYS)),
     requestedByUserId: z.string().min(1),
     requestedAt: z.string().datetime(),
@@ -75,11 +76,12 @@ export const CommercialLaunchScopeRecordSchema = z
   .strict()
   .superRefine((record, context) => {
     const unique = [...new Set(record.excludedCapabilities)].sort();
-    const parcelExpected = [...PARCEL_DIGITAL_EXCLUDED_CAPABILITIES].sort();
-    const valid = record.mode === "PARCEL_DIGITAL_V1"
+    const expected = digitalProfileDefinition(record.mode)?.excludedCapabilities;
+    const digitalExpected = expected ? [...expected].sort() : [];
+    const valid = Boolean(expected)
       ? unique.length === record.excludedCapabilities.length &&
-        unique.length === parcelExpected.length &&
-        unique.every((key, index) => key === parcelExpected[index])
+        unique.length === digitalExpected.length &&
+        unique.every((key, index) => key === digitalExpected[index])
       : unique.every(key => (OPTIONAL_COMMERCIAL_CAPABILITIES as readonly string[]).includes(key));
     if (!valid) context.addIssue({
       code: z.ZodIssueCode.custom,
@@ -97,6 +99,7 @@ export type GovernedCommercialLaunchScopeState = Readonly<{
   mode: CommercialLaunchScopeMode;
   scopeLabel:
     | "PARCEL_DIGITAL_ONLY"
+    | "MARKETPLACE_DIGITAL_ONLY"
     | "APPROVED_CORE_SCOPE_ONLY"
     | "CUSTOM_GOVERNED_SCOPE"
     | "FULL_COMMERCIAL_SCOPE";
@@ -544,10 +547,10 @@ export function evaluateGovernedCommercialLaunchScope(
   ): GovernedCommercialLaunchScopeState =>
     Object.freeze({
       settingKey: GOVERNED_COMMERCIAL_LAUNCH_SCOPE_KEY,
-      mode: fields?.mode === "PARCEL_DIGITAL_V1" ? "PARCEL_DIGITAL_V1" : "CORE_LAUNCH_V1",
-      scopeLabel: fields?.mode === "PARCEL_DIGITAL_V1" ? "PARCEL_DIGITAL_ONLY" : "APPROVED_CORE_SCOPE_ONLY",
-      excludedCapabilities: fields?.mode === "PARCEL_DIGITAL_V1"
-        ? [...PARCEL_DIGITAL_EXCLUDED_CAPABILITIES].sort()
+      mode: isScopedDigitalProfile(fields?.mode) ? fields.mode : "CORE_LAUNCH_V1",
+      scopeLabel: fields?.mode === "MARKETPLACE_DIGITAL_V1" ? "MARKETPLACE_DIGITAL_ONLY" : fields?.mode === "PARCEL_DIGITAL_V1" ? "PARCEL_DIGITAL_ONLY" : "APPROVED_CORE_SCOPE_ONLY",
+      excludedCapabilities: isScopedDigitalProfile(fields?.mode)
+        ? [...digitalProfileDefinition(fields.mode).excludedCapabilities].sort()
         : [...OPTIONAL_COMMERCIAL_CAPABILITIES].sort(),
       readAvailable: true,
       status,
@@ -590,18 +593,20 @@ export function evaluateGovernedCommercialLaunchScope(
   if (!validApproval) {
     return Object.freeze({ ...defaultState(record.status, record.version, record), readAvailable: false });
   }
-  const excluded: CommercialScopeExclusionKey[] = record.mode === "PARCEL_DIGITAL_V1"
-    ? [...PARCEL_DIGITAL_EXCLUDED_CAPABILITIES].sort()
+  const excluded: CommercialScopeExclusionKey[] = isScopedDigitalProfile(record.mode)
+    ? [...digitalProfileDefinition(record.mode).excludedCapabilities].sort()
     : normalizeExcludedOptionalCapabilities(record.excludedCapabilities as OptionalCommercialCapabilityKey[]);
-  const mode: CommercialLaunchScopeMode = record.mode === "PARCEL_DIGITAL_V1"
-    ? "PARCEL_DIGITAL_V1"
+  const mode: CommercialLaunchScopeMode = isScopedDigitalProfile(record.mode)
+    ? record.mode
     : excluded.length === 0
       ? "FULL_COMMERCIAL_SCOPE"
       : excluded.length === OPTIONAL_COMMERCIAL_CAPABILITIES.length
         ? "CORE_LAUNCH_V1"
         : "CUSTOM";
   const scopeLabel =
-    mode === "PARCEL_DIGITAL_V1"
+    mode === "MARKETPLACE_DIGITAL_V1"
+      ? "MARKETPLACE_DIGITAL_ONLY"
+      : mode === "PARCEL_DIGITAL_V1"
       ? "PARCEL_DIGITAL_ONLY"
       : mode === "FULL_COMMERCIAL_SCOPE"
       ? "FULL_COMMERCIAL_SCOPE"
@@ -666,7 +671,7 @@ export async function requestCommercialLaunchScope(
   }
   if (input.excludedCapabilities) {
     const requested = [...input.excludedCapabilities].sort();
-    const allowed = input.mode === "PARCEL_DIGITAL_V1" ? [...PARCEL_DIGITAL_EXCLUDED_CAPABILITIES].sort() : null;
+    const allowed = isScopedDigitalProfile(input.mode) ? [...digitalProfileDefinition(input.mode).excludedCapabilities].sort() : null;
     if (allowed
       ? requested.length !== allowed.length || requested.some((key, index) => key !== allowed[index])
       : requested.some(key => !(OPTIONAL_COMMERCIAL_CAPABILITIES as readonly string[]).includes(key))) {
@@ -674,8 +679,8 @@ export async function requestCommercialLaunchScope(
     }
   }
   const excluded: CommercialScopeExclusionKey[] =
-    input.mode === "PARCEL_DIGITAL_V1"
-      ? [...PARCEL_DIGITAL_EXCLUDED_CAPABILITIES].sort()
+    isScopedDigitalProfile(input.mode)
+      ? [...digitalProfileDefinition(input.mode).excludedCapabilities].sort()
       : input.mode === "FULL_COMMERCIAL_SCOPE"
       ? []
       : input.mode === "CORE_LAUNCH_V1"
@@ -704,8 +709,8 @@ export async function requestCommercialLaunchScope(
       const next: CommercialLaunchScopeRecord = {
         status: "DRAFT_REQUESTED",
         mode:
-          input.mode === "PARCEL_DIGITAL_V1"
-            ? "PARCEL_DIGITAL_V1"
+          isScopedDigitalProfile(input.mode)
+            ? input.mode
             : excluded.length === 0
             ? "FULL_COMMERCIAL_SCOPE"
             : excluded.length === OPTIONAL_COMMERCIAL_CAPABILITIES.length

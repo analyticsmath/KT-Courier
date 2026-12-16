@@ -114,7 +114,7 @@ describe("production commission-plan coverage", () => {
         }),
       ],
     });
-    expect(fixedValid.ready).toBe(true);
+    expect(fixedValid).toMatchObject({ ready: false, reasonCode: "STORE_COMMISSION_RATE_REVIEW_REQUIRED", evidence: { nonNegotiatedStorePlanCount: 1 } });
   });
 
   it("rejects duplicate active plans for one launch scope instead of reporting a false green", () => {

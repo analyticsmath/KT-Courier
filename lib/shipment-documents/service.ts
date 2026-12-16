@@ -176,8 +176,7 @@ async function assertOrderEligibleForDocument(
       );
     }
 
-    const isMarketplaceBridged = Boolean(order.marketplaceStoreOrderBridge);
-    if (!isMarketplaceBridged) {
+    {
       const readiness = await getCourierPaymentReadiness(order.id, db as Parameters<typeof getCourierPaymentReadiness>[1]);
       const financiallyAuthorized =
         readiness.dispatchEligible ||

@@ -130,6 +130,7 @@ export function verifyEnvironmentSchema(
     launchProfile === "INVALID" ? "COMMERCIAL_LAUNCH_PROFILE_INVALID" : "COMMERCIAL_LAUNCH_PROFILE_CONFIGURED",
     launchProfile === "PARCEL_DIGITAL_V1"
       ? "Parcel card and wallet only; matching independently approved scope and signed operating grant are required."
+      : launchProfile === "MARKETPLACE_DIGITAL_V1" ? "Digital parcel and marketplace checkout only; matching independently approved scope and signed operating grant required."
       : launchProfile === "INVALID" ? "The launch profile is not recognized; new commerce remains closed."
         : "Core platform launch scope applies; its complete release checks remain required.",
   ));

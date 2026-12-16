@@ -1,3 +1,6 @@
+import { marketplaceAdmissionContext } from "./fresh-commerce-admission";
+import type { ResolvedMarketplaceApproval } from "./controlled-acceptance-bridge";
+import type { NewCommerceAdmissionContext } from "@/lib/runtime/new-commerce-admission.server";
 import { prisma } from "@/lib/db/prisma";
 import { assertNewMarketplacePaymentPolicyReady } from "@/lib/marketplace-checkout/marketplace-fulfilment-readiness";
 import { MarketplaceCheckoutError } from "@/lib/marketplace-checkout/errors";
@@ -26,6 +29,7 @@ export interface MarketplacePaymentOrchestrator {
     guestAccessTokenHash: string | null; payerEmail: string; amount: string; currency: "ZAR";
     commercialFingerprint: string; operationId: string; walletAmount?: string | null;
     channel?: PaymentChannel;
+    admission?: NewCommerceAdmissionContext;
   }>): Promise<MarketplacePaymentPreparationResult>;
   /** Resume the EXISTING canonical payment, not a new financial intent. */
   resumeMarketplaceProviderAction?(input: Readonly<{
@@ -114,7 +118,7 @@ export async function prepareMarketplaceCheckoutPayment(
     operationId: string;
     walletAmount?: string | null;
     channel?: PaymentChannel;
-    testApproval?: { approved?: true; qaAcceptanceApproved?: true };
+    testApproval?: ResolvedMarketplaceApproval;
   }>,
 ): Promise<MarketplacePaymentPreparationResult> {
   const checkout = await repository.readCheckout(input.checkoutReference);
@@ -207,6 +211,7 @@ export async function prepareMarketplaceCheckoutPayment(
     payerEmail: input.payerEmail, amount: payable, currency: "ZAR",
     commercialFingerprint: checkout.acceptedFingerprint, operationId: input.operationId,
     walletAmount: input.walletAmount,
+    admission: marketplaceAdmissionContext(effectiveApproval, checkout),
     ...(input.channel ? { channel: input.channel } : {}),
   });
   const prepWalletAmount = input.walletAmount ?? "0.00";

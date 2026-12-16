@@ -165,21 +165,30 @@ export function evaluateMarketplaceStoreCommissionPlanCoverage(input: Commission
   const activeStoreIds = [...new Set(input.activeStoreIds)];
   const candidates = currentIndependentlyApprovedPlans(input.now, input.plans);
   const storePlanCounts = new Map<string, number>();
+  const storesWithNonNegotiatedPlans = new Set<string>();
   for (const plan of candidates) {
     if (plan.subjectType !== "MARKETPLACE_STORE_ORDER" || plan.basisType !== "ORDER_SUBTOTAL") continue;
     const match = /^STORE:(.+)$/.exec(plan.scopeKey);
     if (!match || !activeStoreIds.includes(match[1]!)) continue;
     storePlanCounts.set(match[1]!, (storePlanCounts.get(match[1]!) ?? 0) + 1);
+    const rule = plan.rules[0] as CommissionRuleCandidate;
+    if (plan.rules.length !== 1 || rule.beneficiaryType !== "PLATFORM" ||
+        rule.allocationType !== "PLATFORM_COMMISSION_REVENUE" || rule.calculationMethod !== "PERCENTAGE_BPS" ||
+        (rule.rateBasisPoints ?? 0) < 800 || (rule.rateBasisPoints ?? 0) > 1000 ||
+        rule.fixedAmount != null || rule.minimumAmount != null || rule.maximumAmount != null) {
+      storesWithNonNegotiatedPlans.add(match[1]!);
+    }
   }
 
   const missingStorePlanCount = activeStoreIds.filter((id) => !storePlanCounts.has(id)).length;
   const ambiguousStorePlanCount = activeStoreIds.filter((id) => (storePlanCounts.get(id) ?? 0) > 1).length;
-  const ready = missingStorePlanCount === 0 && ambiguousStorePlanCount === 0;
+  const nonNegotiatedStorePlanCount = storesWithNonNegotiatedPlans.size;
+  const ready = missingStorePlanCount === 0 && ambiguousStorePlanCount === 0 && nonNegotiatedStorePlanCount === 0;
   const reasonCode = ready
     ? "MARKETPLACE_COMMISSION_SCOPE_COVERAGE_CURRENT"
     : ambiguousStorePlanCount > 0
       ? "STORE_COMMISSION_SCOPE_AMBIGUOUS"
-      : "STORE_COMMISSION_PLAN_COVERAGE_INCOMPLETE";
+      : nonNegotiatedStorePlanCount > 0 ? "STORE_COMMISSION_RATE_REVIEW_REQUIRED" : "STORE_COMMISSION_PLAN_COVERAGE_INCOMPLETE";
 
   return {
     ready,
@@ -188,12 +197,14 @@ export function evaluateMarketplaceStoreCommissionPlanCoverage(input: Commission
       ? activeStoreIds.length > 0
         ? "Current independently approved marketplace subtotal plans cover every commercially eligible store settlement scope."
         : "No commercially eligible marketplace store settlement scope currently requires a store commission plan."
+      : nonNegotiatedStorePlanCount > 0 ? "One or more active store agreements are outside the negotiated 8–10% subtotal range. Finance must review and approve new versions; historic settled orders remain unchanged."
       : "Require one current independently approved marketplace subtotal plan for every commercially eligible store settlement scope; drafts and unrelated scopes do not count.",
     evidence: {
       activeStoreCount: activeStoreIds.length,
       activeStorePlanCount: activeStoreIds.filter((id) => storePlanCounts.get(id) === 1).length,
       missingStorePlanCount,
       ambiguousStorePlanCount,
+      nonNegotiatedStorePlanCount,
     },
   } as const;
 }

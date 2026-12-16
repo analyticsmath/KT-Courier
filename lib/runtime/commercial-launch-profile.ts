@@ -1,10 +1,12 @@
 import {
   PARCEL_DIGITAL_PROFILE,
-  PARCEL_DIGITAL_ALLOWED_OPERATIONS,
+  MARKETPLACE_DIGITAL_PROFILE,
+  digitalProfileDefinition,
+  isScopedDigitalProfile,
 } from "@/services/release-authority/src/launch-profiles.mjs";
 import type { EnvironmentRecord } from "@/lib/runtime/commerce-switch";
 
-export type CommercialLaunchProfile = "CORE_PLATFORM" | "PARCEL_DIGITAL_V1" | "INVALID";
+export type CommercialLaunchProfile = "CORE_PLATFORM" | "PARCEL_DIGITAL_V1" | "MARKETPLACE_DIGITAL_V1" | "INVALID";
 export type CommercialOperation =
   | "PARCEL_CARD_CHECKOUT"
   | "PARCEL_WALLET_CHECKOUT"
@@ -18,7 +20,7 @@ export function resolveCommercialLaunchProfile(
   source: EnvironmentRecord = process.env,
 ): CommercialLaunchProfile {
   const value = (source.KT_COMMERCIAL_LAUNCH_PROFILE ?? "").trim();
-  if (value === PARCEL_DIGITAL_PROFILE) return PARCEL_DIGITAL_PROFILE;
+  if (value === PARCEL_DIGITAL_PROFILE || value === MARKETPLACE_DIGITAL_PROFILE) return value;
   if (!value || value === "CORE_PLATFORM" || value === "CORE_LAUNCH_V1" || value === "GOVERNED_EXPANDED_SCOPE_V1") {
     return "CORE_PLATFORM";
   }
@@ -35,12 +37,13 @@ export function isCommercialOperationIncluded(
   const profile = resolveCommercialLaunchProfile(source);
   if (profile === "INVALID") return false;
   return profile === "CORE_PLATFORM" ||
-    (PARCEL_DIGITAL_ALLOWED_OPERATIONS as readonly string[]).includes(operation);
+    (isScopedDigitalProfile(profile) && (digitalProfileDefinition(profile).allowedOperations as readonly string[]).includes(operation));
 }
 
 export function commercialLaunchScopeLabel(mode: string): string {
   switch (mode) {
     case "PARCEL_DIGITAL_V1": return "Parcel delivery: card and wallet";
+    case "MARKETPLACE_DIGITAL_V1": return "Parcel and marketplace: card and wallet";
     case "CORE_LAUNCH_V1": return "Core parcel and marketplace services";
     case "FULL_COMMERCIAL_SCOPE": return "Full commercial platform";
     default: return "Custom reviewed commercial scope";

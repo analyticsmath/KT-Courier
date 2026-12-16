@@ -235,6 +235,7 @@ export function createPrismaMarketplaceReviewRepository(database: any = prisma):
             fulfilmentMode: group.fulfilmentMode,
             groupCount: authority.length,
             promotionDiscount: result.promotionDiscount,
+            isQaAcceptance: Boolean(scope?.isQaAcceptance),
           }, db);
         }
         return { storeId: stored.storeId, plan };

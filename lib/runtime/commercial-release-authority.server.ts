@@ -1,3 +1,4 @@
+import { isScopedDigitalProfile } from "@/services/release-authority/src/launch-profiles.mjs";
 import { assertSafeRemoteUrl } from "@/lib/security/safe-remote-url";
 import { classifyRuntimeEnvironment } from "@/lib/runtime/deployment-classification";
 import { resolveCommerceSwitch, type EnvironmentRecord } from "@/lib/runtime/commerce-switch";
@@ -143,15 +144,15 @@ export async function resolveVerifiedCommercialReleaseAuthorization(
   if (governedScope.readAvailable === false) {
     return unAuthorizedSnapshot("RELEASE_AUTHORIZATION_SCOPE_UNAVAILABLE", releaseSha);
   }
-  if (expectedLaunchProfile === "PARCEL_DIGITAL_V1" &&
-      (!governedScope.approved || governedScope.mode !== "PARCEL_DIGITAL_V1")) {
+  if (isScopedDigitalProfile(expectedLaunchProfile) &&
+      (!governedScope.approved || governedScope.mode !== expectedLaunchProfile)) {
     return unAuthorizedSnapshot("RELEASE_AUTHORIZATION_SCOPE_APPROVAL_REQUIRED", releaseSha);
   }
-  if (expectedLaunchProfile === "CORE_PLATFORM" && governedScope.mode === "PARCEL_DIGITAL_V1") {
+  if (expectedLaunchProfile === "CORE_PLATFORM" && isScopedDigitalProfile(governedScope.mode)) {
     return unAuthorizedSnapshot("RELEASE_AUTHORIZATION_SCOPE_MISMATCH", releaseSha);
   }
   const scopeVersionMatches = (snapshot: CommercialReleaseAuthorizationSnapshot) =>
-    expectedLaunchProfile !== "PARCEL_DIGITAL_V1" || snapshot.launchScopeVersion === governedScope.version;
+    !isScopedDigitalProfile(expectedLaunchProfile) || snapshot.launchScopeVersion === governedScope.version;
 
   const runtimeConfigDigest = computeLiveCommerceConfigDigest(env);
   const expectedDeployments = buildExpectedDeploymentBinding(env);
@@ -244,8 +245,8 @@ export async function resolveVerifiedCommercialReleaseAuthorization(
     remainingMs: typeof body?.remainingMs === "number" ? body.remainingMs : null,
     renewalRecommended: body?.renewalRecommended === true,
     revoked: body?.revoked === true,
-    launchProfile: body?.launchProfile === "PARCEL_DIGITAL_V1"
-      ? "PARCEL_DIGITAL_V1"
+    launchProfile: isScopedDigitalProfile(body?.launchProfile)
+      ? body.launchProfile
       : body?.launchProfile === "CORE_PLATFORM" ? "CORE_PLATFORM" : null,
     launchScopeVersion: typeof body?.launchScopeVersion === "number" ? body.launchScopeVersion : null,
     allowedOperations: Array.isArray(body?.allowedOperations) && body.allowedOperations.every(item => typeof item === "string")

@@ -22,6 +22,7 @@ import {
   createPhase10And11MarketplacePaymentOrchestrator,
   prepareMarketplaceCheckoutPayment,
 } from "@/lib/marketplace-checkout/marketplace-payment-preparation.service";
+import { marketplaceAdmissionContext } from "./fresh-commerce-admission";
 import { createPrismaMarketplaceReservationRepository } from "@/lib/marketplace-checkout/prisma-marketplace-reservation.repository";
 import {
   releaseMarketplaceCheckoutReservation,
@@ -766,7 +767,7 @@ export async function beginMarketplaceReservation(input: {
   });
   assertMarketplaceCheckoutProductionReady("RESERVATION", effectiveApproval);
   const reserved = await reserveMarketplaceCheckoutInventory(
-    createPrismaMarketplaceReservationRepository(),
+    createPrismaMarketplaceReservationRepository(prisma, marketplaceAdmissionContext(effectiveApproval, checkout)),
     {
       checkoutId: checkout.id,
       publicReference: ref("reservation"),

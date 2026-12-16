@@ -115,6 +115,7 @@ export async function assertAcceptedCheckoutEvidence(checkoutId: string, at = ne
           fulfilmentMode: group.fulfilmentMode,
           groupCount: checkout.storeGroups.length,
           promotionDiscount: "0.00",
+          isQaAcceptance: checkout.isQaAcceptance,
         }, db);
       }
       if (!marketplacePaymentPlansEqual(current, group.paymentPlan)) fail();

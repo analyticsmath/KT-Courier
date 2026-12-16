@@ -1,3 +1,4 @@
+import { resolveCommercialLaunchProfile } from "@/lib/runtime/commercial-launch-profile";
 import {
   isSafeLocalTestDatabaseUrl,
   isDisposableBrowserValidationAllowed,
@@ -118,6 +119,12 @@ export function evaluatePromotionsReleaseGate(
     // and cancellations never strand existing customer/merchant liabilities.
     if (operation && LIABILITY_CLEANUP_OPERATIONS.has(operation)) {
       return Object.freeze({ approved: true, reason: null });
+    }
+    // A scoped digital grant excludes promotional activation and new discount
+    // commitments. An already reserved commitment must remain settleable.
+    if (resolveCommercialLaunchProfile(source) !== "CORE_PLATFORM") {
+      if (operation === "COMMITMENT") return Object.freeze({ approved: true, reason: null });
+      return Object.freeze({ approved: false, reason: "PROMOTIONS_OUTSIDE_RELEASE_SCOPE" });
     }
     if (switchState.hasConflictingLegacySwitch) {
       return Object.freeze({

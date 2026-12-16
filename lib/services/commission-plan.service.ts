@@ -1,3 +1,4 @@
+import { isActualProductionInstance } from "@/lib/promotions/production-lock";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
@@ -72,7 +73,22 @@ function normalizedRules(rules: readonly PlanRuleInput[]) {
   return normalized;
 }
 
+/** Commercial store terms are a single 8–10% merchandise-subtotal rate.
+ * Historical posted settlements are not repriced by a new agreement. */
+export function assertNegotiatedStoreCommission(input: Pick<PlanDraftInput, "subjectType" | "basisType" | "rules">) {
+  if (input.subjectType !== "MARKETPLACE_STORE_ORDER") return;
+  const rule = input.rules[0];
+  if (input.basisType !== "ORDER_SUBTOTAL" || input.rules.length !== 1 ||
+      !rule || rule.beneficiaryType !== "PLATFORM" || rule.allocationType !== "PLATFORM_COMMISSION_REVENUE" ||
+      rule.calculationMethod !== "PERCENTAGE_BPS" || !Number.isInteger(rule.rateBasisPoints) ||
+      rule.rateBasisPoints! < 800 || rule.rateBasisPoints! > 1000 ||
+      rule.fixedAmount !== undefined || rule.minimumAmount !== undefined || rule.maximumAmount !== undefined) {
+    throw new CommissionError("COMMISSION_INVALID_PLAN", "Marketplace commission must be a single store-specific 8–10% seller-subtotal rate, excluding delivery fees, without fixed amounts or limits.");
+  }
+}
+
 function normalizedDraft(input: PlanDraftInput) {
+  if (isActualProductionInstance()) assertNegotiatedStoreCommission(input);
   const validScope = input.subjectType === "COURIER_ORDER"
     ? (input.scopeKey === "GLOBAL:COURIER_ORDER" || input.scopeKey === "QA:COURIER_ORDER")
     : input.subjectType === "MARKETPLACE_STORE_ORDER" && /^STORE:c[a-z0-9]{20,40}$/i.test(input.scopeKey);
@@ -130,7 +146,7 @@ async function transitionPlan(planId: string, actorUserId: string, operationId: 
     const plan = await tx.commissionPlan.findUnique({ where: { id: planId }, include: { rules: { orderBy: { priority: "asc" } } } });
     if (!plan) throw new CommissionError("COMMISSION_PLAN_NOT_FOUND", "Commission plan was not found.");
     assertCommissionPlanTransition(plan.status, to);
-    if (to === "UNDER_REVIEW" || to === "ACTIVE") normalizedDraft({ subjectType: plan.subjectType, scopeKey: plan.scopeKey, basisType: plan.basisType, calculationVersion: plan.calculationVersion, effectiveFrom: plan.effectiveFrom.toISOString(), effectiveUntil: plan.effectiveUntil?.toISOString(), rules: plan.rules.map((rule) => ({ ...rule, fixedAmount: rule.fixedAmount?.toFixed(2), minimumAmount: rule.minimumAmount?.toFixed(2), maximumAmount: rule.maximumAmount?.toFixed(2), rateBasisPoints: rule.rateBasisPoints ?? undefined })) });
+    if (to === "UNDER_REVIEW" || to === "APPROVED" || to === "ACTIVE") normalizedDraft({ subjectType: plan.subjectType, scopeKey: plan.scopeKey, basisType: plan.basisType, calculationVersion: plan.calculationVersion, effectiveFrom: plan.effectiveFrom.toISOString(), effectiveUntil: plan.effectiveUntil?.toISOString(), rules: plan.rules.map((rule) => ({ ...rule, fixedAmount: rule.fixedAmount?.toFixed(2), minimumAmount: rule.minimumAmount?.toFixed(2), maximumAmount: rule.maximumAmount?.toFixed(2), rateBasisPoints: rule.rateBasisPoints ?? undefined })) });
     if (to === "APPROVED" && plan.createdByUserId === actorUserId) throw new CommissionError("COMMISSION_MAKER_CHECKER_REQUIRED", "The plan creator cannot approve the same policy version.");
     if (to === "ACTIVE") {
       assertCommissionProductionReady(options);

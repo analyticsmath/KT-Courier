@@ -2,6 +2,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
+import { isCommercialOperationIncluded } from "@/lib/runtime/commercial-launch-profile";
 import { newCommerceAdmissionBlockReason } from "@/lib/runtime/new-commerce-admission.server";
 import type { ProviderSessionDto } from "@/lib/dto/payment.dto";
 import { PaymentError } from "@/lib/payments/errors";
@@ -421,6 +422,8 @@ async function reserveMarketplaceAttempt(
       if (existing.paymentId !== payment.id || existing.requestHash !== requestHash) throw new PaymentError("PAYMENT_ATTEMPT_IDEMPOTENCY_CONFLICT", "Provider-session key was reused for different marketplace evidence.");
       return { paymentId: payment.id, paymentStatus: payment.status as PaymentState, paymentPublicReference: payment.publicReference, payerUserId, payerEmail: input.payerEmail.trim().toLowerCase(), payerName: null, orderReference: payment.marketplaceCheckout.publicReference, amount: payment.amount.toFixed(2), currency: "ZAR", description, attempt: existing, requestHash, callbackUrls, paymentChannel, replayed: true } as ReservedSession;
     }
+    if (!payment.isQaAcceptance && paymentChannel === "EFT" && !isCommercialOperationIncluded("PARCEL_EFT_CHECKOUT")) throw new PaymentError("EFT_UNAVAILABLE", "EFT is outside the approved launch scope.");
+    if (!payment.isQaAcceptance && payment.marketplaceCheckout.cashRequired?.gt(0) && !isCommercialOperationIncluded("COD")) throw new PaymentError("PAYMENT_PROVIDER_PRODUCTION_NOT_READY", "COD_OUTSIDE_RELEASE_SCOPE");
     const admissionBlock = await newCommerceAdmissionBlockReason("MARKETPLACE_CHECKOUT", {
       db: tx, isQaAcceptance: payment.isQaAcceptance, expectedScopeVersion,
       admission: controlledAcceptanceApproved && payment.userId ? {

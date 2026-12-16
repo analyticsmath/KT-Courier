@@ -1,4 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Prisma generation is deferred to Phase 26.5. */
+import { marketplaceFreshAdmissionReason } from "./fresh-commerce-admission";
+import type { NewCommerceAdmissionContext } from "@/lib/runtime/new-commerce-admission.server";
 import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { withSerializableRetry } from "@/lib/db/serializable-retry";
@@ -14,14 +16,18 @@ function state(row: any): MarketplaceReservationState {
 }
 
 /** Concrete stable-order reservation repository shared by customer and recovery paths. */
-export function createPrismaMarketplaceReservationRepository(database: any = prisma): MarketplaceReservationRepository {
+export function createPrismaMarketplaceReservationRepository(database: any = prisma, freshAdmission?: NewCommerceAdmissionContext): MarketplaceReservationRepository {
   const transactions = new AsyncLocalStorage<any>();
   const current = () => transactions.getStore() ?? database;
   return Object.freeze({
     transaction: async <T>(work: () => Promise<T>) => transactions.getStore() ? work() : withSerializableRetry<T>(() => database.$transaction((tx: any) => transactions.run(tx, work), { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 30000, maxWait: 10000 })),
     lockCheckout: async (checkoutId) => {
       await current().$queryRaw(Prisma.sql`SELECT "id" FROM "MarketplaceCheckout" WHERE "id" = ${checkoutId} FOR UPDATE`);
-      const checkout = await current().marketplaceCheckout.findUnique({ where: { id: checkoutId } });
+      const checkout = await current().marketplaceCheckout.findUnique({ where: { id: checkoutId }, ...(freshAdmission ? { include: { storeGroups: { select: { storeId: true } } } } : {}) });
+      if (checkout && freshAdmission) {
+        const block = await marketplaceFreshAdmissionReason(current(), checkout, freshAdmission);
+        if (block) throw new MarketplaceCheckoutError("PAYMENT_PREPARATION_BLOCKED", block);
+      }
       return checkout ? { id: checkout.id, status: checkout.status, acceptedFingerprint: checkout.acceptedFingerprint, reviewAcceptedAt: checkout.reviewAcceptedAt } : null;
     },
     lockLevelsInStableOrder: async (levelIds) => {

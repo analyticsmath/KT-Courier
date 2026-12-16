@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { commercialLaunchScopeLabel } from "@/lib/runtime/commercial-launch-profile";
 import type { GovernedCommercialLaunchScopeState } from "@/lib/governance/commercial-scope";
 
-type SelectableProfile = "PARCEL_DIGITAL_V1" | "CORE_LAUNCH_V1" | "FULL_COMMERCIAL_SCOPE";
+type SelectableProfile = "PARCEL_DIGITAL_V1" | "MARKETPLACE_DIGITAL_V1" | "CORE_LAUNCH_V1" | "FULL_COMMERCIAL_SCOPE";
 
 export function CommercialLaunchScopeControls({
   scope, canManage, actorUserId,
@@ -16,7 +16,7 @@ export function CommercialLaunchScopeControls({
 }) {
   const router = useRouter();
   const [mode, setMode] = useState<SelectableProfile>(
-    scope.mode === "PARCEL_DIGITAL_V1" || scope.mode === "FULL_COMMERCIAL_SCOPE" ? scope.mode : "CORE_LAUNCH_V1",
+    scope.mode === "PARCEL_DIGITAL_V1" || scope.mode === "MARKETPLACE_DIGITAL_V1" || scope.mode === "FULL_COMMERCIAL_SCOPE" ? scope.mode : "CORE_LAUNCH_V1",
   );
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -60,7 +60,7 @@ export function CommercialLaunchScopeControls({
       </p>
     </div>
     <p className="text-sm text-[var(--kt-text-soft)]">
-      Parcel digital scope permits parcel bookings paid by card or wallet. Store purchases, cash, EFT and deferred programmes remain closed.
+      Parcel digital scope permits parcel bookings paid by card or wallet. The combined digital scope additionally permits certified marketplace purchases; cash, EFT and deferred programmes remain closed in both scopes.
       Paid orders still receive fulfilment, refunds and settlement through their verified financial workflows.
       Driver commission, privacy, delivery and payment evidence remain required.
     </p>
@@ -73,6 +73,7 @@ export function CommercialLaunchScopeControls({
       <label className="block text-sm font-medium" htmlFor="commercial-scope-profile">Proposed launch scope</label>
       <select id="commercial-scope-profile" value={mode} onChange={event => setMode(event.target.value as SelectableProfile)} className="min-h-11 w-full rounded-lg border border-[var(--kt-border)] bg-white px-3 text-sm">
         <option value="PARCEL_DIGITAL_V1">Parcel delivery — card and wallet</option>
+        <option value="MARKETPLACE_DIGITAL_V1">Parcel and marketplace — card and wallet</option>
         <option value="CORE_LAUNCH_V1">Core platform — parcel, cash and marketplace</option>
         <option value="FULL_COMMERCIAL_SCOPE">Full commercial platform including growth programmes</option>
       </select>

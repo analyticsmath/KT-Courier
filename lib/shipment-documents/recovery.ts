@@ -12,6 +12,7 @@ const missingWaybill: Prisma.OrderWhereInput = {
   shipmentDocuments: { none: { type: "WAYBILL" } },
   OR: [
     { payments: { some: { subjectType: "COURIER_ORDER", status: "SUCCEEDED", successLedgerJournalId: { not: null }, reconciliationStatus: { not: "REQUIRED" } } } },
+    { marketplaceStoreOrderBridge: { is: { storeOrder: { acceptanceStatus: "ACCEPTED", marketplaceOrder: { payment: { is: { status: "SUCCEEDED", successLedgerJournalId: { not: null }, reconciliationStatus: { not: "REQUIRED" }, isQaAcceptance: false } } } } } } },
     { cashOnDelivery: { is: { policyMode: "FULL_COD", status: { in: ["READY_FOR_COLLECTION", "COLLECTED", "UNDER_RECONCILIATION", "RECONCILED"] } } } },
   ],
 };
@@ -22,7 +23,6 @@ const missingPod: Prisma.OrderWhereInput = {
 };
 export const MISSING_PARCEL_DOCUMENT_WHERE: Prisma.OrderWhereInput = {
   isQaAcceptance: false,
-  marketplaceStoreOrderBridge: { is: null },
   OR: [missingWaybill, missingPod],
 };
 
@@ -34,7 +34,7 @@ async function recoverOne(orderId: string, type: ShipmentDocumentKind) {
   return withPaymentDatabaseRetry(() => prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "Order" WHERE "id" = ${orderId} FOR UPDATE`;
     const eligible = await tx.order.findFirst({
-      where: { id: orderId, isQaAcceptance: false, marketplaceStoreOrderBridge: { is: null }, AND: [type === "WAYBILL" ? missingWaybill : missingPod] },
+      where: { id: orderId, isQaAcceptance: false, AND: [type === "WAYBILL" ? missingWaybill : missingPod] },
       select: { id: true },
     });
     if (!eligible) return false;

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  MARKETPLACE_DIGITAL_ALLOWED_OPERATIONS, MARKETPLACE_DIGITAL_EXCLUDED_CAPABILITIES,
   PARCEL_DIGITAL_ALLOWED_OPERATIONS,
   PARCEL_DIGITAL_EXCLUDED_CAPABILITIES,
 } from "@/services/release-authority/src/launch-profiles.mjs";
@@ -247,5 +248,39 @@ describe("signed parcel digital release scope", () => {
     const refundBlocked = entries.map(entry => entry.key === "refund_acceptance"
       ? { ...entry, status: "BLOCKED_LIVE_ACCEPTANCE" as const } : entry);
     expect(reconcileBoardWithCapabilityMatrix(refundBlocked, rows, exclusions, PARCEL_DIGITAL_DEFERRED_REGISTER_KEYS).overallStatus).toBe("BLOCKED");
+  });
+});
+
+describe("combined digital scope", () => {
+  const combinedEnv = { ...env, KT_COMMERCIAL_LAUNCH_PROFILE: "MARKETPLACE_DIGITAL_V1" };
+  const combinedRecord = () => record({ mode: "MARKETPLACE_DIGITAL_V1", excludedCapabilities: [...MARKETPLACE_DIGITAL_EXCLUDED_CAPABILITIES] });
+  const combinedSnapshot = () => snapshot({
+    launchProfile: "MARKETPLACE_DIGITAL_V1",
+    runtimeConfigDigest: computeLiveCommerceConfigDigest(combinedEnv),
+    allowedOperations: [...MARKETPLACE_DIGITAL_ALLOWED_OPERATIONS],
+  });
+  it("allows digital commerce with a matching signed grant, never COD or EFT", () => {
+    const activation = evaluateCommerceActivation(combinedEnv, { now, releaseAuthorization: combinedSnapshot(), codPolicyEligible: true });
+    expect(activation).toMatchObject({ parcelCardAllowed: true, storeCardAllowed: true, codOffered: false });
+    expect(isCommercialOperationIncluded("PARCEL_EFT_CHECKOUT", combinedEnv)).toBe(false);
+    expect(isCommercialOperationIncluded("MARKETPLACE_CHECKOUT", env)).toBe(false);
+  });
+  it("independently reviews the exact combined scope and binds it to the transaction", async () => {
+    stored = null;
+    const draft = await requestCommercialLaunchScope("maker", { mode: "MARKETPLACE_DIGITAL_V1", expectedVersion: 0, reason: "Launch digital parcel and marketplace" }, { now });
+    expect(draft).toMatchObject({ approved: false, version: 1 });
+    await expect(reviewCommercialLaunchScope("maker", { expectedVersion: 1, action: "APPROVE", reason: "Self approval forbidden" }, { now })).rejects.toMatchObject({ code: "COMMERCIAL_SCOPE_SELF_APPROVAL_FORBIDDEN" });
+    expect(await reviewCommercialLaunchScope("checker", { expectedVersion: 1, action: "APPROVE", reason: "Independent digital release review" }, { now })).toMatchObject({ approved: true, version: 2, excludedCapabilities: [...MARKETPLACE_DIGITAL_EXCLUDED_CAPABILITIES].sort() });
+    const db = { systemSetting: { findUnique: mocks.findUnique }, $executeRaw: mocks.executeRaw };
+    expect(await newCommerceAdmissionBlockReason("MARKETPLACE_CHECKOUT", { db: db as never, env: combinedEnv, expectedScopeVersion: 2 })).toBeNull();
+    expect(await newCommerceAdmissionBlockReason("MARKETPLACE_CHECKOUT", { db: db as never, env: combinedEnv, expectedScopeVersion: 1 })).toBe("RELEASE_AUTHORIZATION_SCOPE_MISMATCH");
+    stored = combinedRecord(); stored.status = "REVOKED";
+    expect(await newCommerceAdmissionBlockReason("MARKETPLACE_CHECKOUT", { db: db as never, env: combinedEnv, expectedScopeVersion: 2 })).toBe("RELEASE_AUTHORIZATION_SCOPE_APPROVAL_REQUIRED");
+    expect(await newCommerceAdmissionBlockReason("FUNDED_LIABILITY_RECOVERY", { db: db as never, env: combinedEnv })).toBeNull();
+  });
+  it("refuses a parcel grant as combined authority", async () => {
+    stored = combinedRecord();
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify(snapshot()), { status: 200 }));
+    expect((await resolveVerifiedCommercialReleaseAuthorization({ env: combinedEnv, now, allowLoopbackForTest: true, fetchImpl })).authorized).toBe(false);
   });
 });

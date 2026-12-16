@@ -33,6 +33,11 @@ export const PARCEL_DIGITAL_DEFERRED_REGISTER_KEYS: ReadonlySet<string> = new Se
   "payout_workflow_engineering",
 ]);
 
+/** Never defer seller, store or marketplace readiness for the combined digital scope. */
+export const MARKETPLACE_DIGITAL_DEFERRED_REGISTER_KEYS: ReadonlySet<string> = new Set([
+  "cod_policy", "cod_remittance", "payout_acceptance", "payout_workflow_engineering",
+]);
+
 export type MatrixReconciliationSummary = Readonly<{
   overallStatus: "READY" | "BLOCKED";
   registerReady: boolean;

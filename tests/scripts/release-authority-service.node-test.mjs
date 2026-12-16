@@ -1,5 +1,6 @@
 import {
   PARCEL_DIGITAL_PROFILE,
+  MARKETPLACE_DIGITAL_PROFILE, MARKETPLACE_DIGITAL_MANDATORY_CHECKS, MARKETPLACE_DIGITAL_EXCLUDED_CAPABILITIES, MARKETPLACE_DIGITAL_ALLOWED_OPERATIONS,
   PARCEL_DIGITAL_MANDATORY_CHECKS,
   PARCEL_DIGITAL_EXCLUDED_CAPABILITIES,
   PARCEL_DIGITAL_ALLOWED_OPERATIONS,
@@ -367,8 +368,9 @@ function buildDomainInputs(nowMs, commitSha, receiptReference = `audit-${commitS
   };
 }
 
-async function exerciseFullServiceLifecycle(store, { name, parcel = false }) {
-  const expectedLaunchProfile = parcel ? PARCEL_DIGITAL_PROFILE : "CORE_PLATFORM";
+async function exerciseFullServiceLifecycle(store, { name, parcel = false, marketplace = false }) {
+  const scoped = parcel || marketplace;
+  const expectedLaunchProfile = marketplace ? MARKETPLACE_DIGITAL_PROFILE : parcel ? PARCEL_DIGITAL_PROFILE : "CORE_PLATFORM";
   const now = new Date("2026-11-24T12:00:00.000Z");
   let currentNow = now;
   const commitSha = "07a5f71a482f32e93d6f211fe99961e024fc9551";
@@ -432,13 +434,14 @@ async function exerciseFullServiceLifecycle(store, { name, parcel = false }) {
     assert.equal(putTrustRes.status, 200);
 
     const { evidence, policies, auditReceipt } = buildDomainInputs(now.getTime(), commitSha, `audit-${name}-001`);
-    const scope = parcel ? {
-      mandatoryChecks: [...PARCEL_DIGITAL_MANDATORY_CHECKS],
-      excludedCapabilities: [...PARCEL_DIGITAL_EXCLUDED_CAPABILITIES],
+    const scope = scoped ? {
+      mandatoryChecks: [...(marketplace ? MARKETPLACE_DIGITAL_MANDATORY_CHECKS : PARCEL_DIGITAL_MANDATORY_CHECKS)],
+      excludedCapabilities: [...(marketplace ? MARKETPLACE_DIGITAL_EXCLUDED_CAPABILITIES : PARCEL_DIGITAL_EXCLUDED_CAPABILITIES)],
     } : undefined;
-    if (parcel) {
+    if (scoped) {
       delete policies.cod;
       policies.launch_scope = "commercial_launch_scope:7";
+      if (marketplace) policies.store_operational_policy = "store_policy:4";
     }
 
     // Unpersisted boolean audit claims in /admin/collect must fail closed
@@ -504,7 +507,7 @@ async function exerciseFullServiceLifecycle(store, { name, parcel = false }) {
     const { context } = await collectRes.json();
     assert.equal(context.treeSha, treeSha);
     assert.equal(context.launchProfile, expectedLaunchProfile);
-    assert.equal(context.launchScopeVersion, parcel ? 7 : null);
+    assert.equal(context.launchScopeVersion, scoped ? 7 : null);
 
     // 3. Offline 4-role human signing ceremony (never stored on server) — v3 binds runtimeConfigDigest + authorizationNotAfter
     const testConfigDigest = "c".repeat(64);
@@ -569,8 +572,8 @@ async function exerciseFullServiceLifecycle(store, { name, parcel = false }) {
     // A claim must bind the caller's intended profile before consuming the
     // single-use issuance. Omitting it retains legacy full-core semantics.
     const refusedClaimProfiles = [
-      parcel ? "CORE_PLATFORM" : PARCEL_DIGITAL_PROFILE,
-      ...(parcel ? [undefined] : []),
+      scoped ? "CORE_PLATFORM" : PARCEL_DIGITAL_PROFILE,
+      ...(scoped ? [undefined, marketplace ? PARCEL_DIGITAL_PROFILE : MARKETPLACE_DIGITAL_PROFILE] : []),
     ];
     for (const refusedProfile of refusedClaimProfiles) {
       const mismatchedClaimRes = await fetch(`${origin}/v1/release-authority/issuances/claim`, {
@@ -643,19 +646,19 @@ async function exerciseFullServiceLifecycle(store, { name, parcel = false }) {
     assert.equal(verifyValidBody.receiptId, authResult.receiptId);
     assert.equal(verifyValidBody.runtimeConfigDigest, testConfigDigest);
     assert.equal(verifyValidBody.launchProfile, expectedLaunchProfile);
-    assert.equal(verifyValidBody.launchScopeVersion, parcel ? 7 : null);
-    assert.deepEqual(verifyValidBody.allowedOperations, parcel ? PARCEL_DIGITAL_ALLOWED_OPERATIONS : null);
+    assert.equal(verifyValidBody.launchScopeVersion, scoped ? 7 : null);
+    assert.deepEqual(verifyValidBody.allowedOperations, marketplace ? MARKETPLACE_DIGITAL_ALLOWED_OPERATIONS : parcel ? PARCEL_DIGITAL_ALLOWED_OPERATIONS : null);
     const wrongProfileRes = await fetch(`${origin}/v1/release-authority/authorizations/verify`, {
       method: "POST",
       headers: { authorization: `Bearer ${readToken}`, "content-type": "application/json" },
       body: JSON.stringify({
         releaseSha: commitSha, runtimeConfigDigest: testConfigDigest,
-        expectedLaunchProfile: parcel ? "CORE_PLATFORM" : PARCEL_DIGITAL_PROFILE,
+        expectedLaunchProfile: scoped ? "CORE_PLATFORM" : PARCEL_DIGITAL_PROFILE,
       }),
     });
     assert.equal(wrongProfileRes.status, 409);
     assert.equal((await wrongProfileRes.json()).code, "RELEASE_AUTHORIZATION_CONFIG_MISMATCH");
-    if (parcel) {
+    if (scoped) {
       const implicitCoreRes = await fetch(`${origin}/v1/release-authority/authorizations/verify`, {
         method: "POST",
         headers: { authorization: `Bearer ${readToken}`, "content-type": "application/json" },
@@ -1213,6 +1216,15 @@ test("parcel-only signed operating authority preserves audit, signature, expiry,
   const dataDir = mkdtempSync(path.join(os.tmpdir(), "kt-ra-parcel-"));
   try {
     await exerciseFullServiceLifecycle(createDurableFileStore(dataDir), { name: "parcel", parcel: true });
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("combined digital signed operating authority preserves full service lifecycle and rejects parcel/core substitution", async () => {
+  const dataDir = mkdtempSync(path.join(os.tmpdir(), "kt-ra-marketplace-"));
+  try {
+    await exerciseFullServiceLifecycle(createDurableFileStore(dataDir), { name: "marketplace", marketplace: true });
   } finally {
     rmSync(dataDir, { recursive: true, force: true });
   }

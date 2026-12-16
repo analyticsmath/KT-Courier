@@ -19,7 +19,7 @@ const ActionSchema = z.discriminatedUnion("action", [
   z
     .object({
       action: z.literal("REQUEST_SCOPE"),
-      mode: z.enum(["PARCEL_DIGITAL_V1", "CORE_LAUNCH_V1", "CUSTOM", "FULL_COMMERCIAL_SCOPE"]),
+      mode: z.enum(["PARCEL_DIGITAL_V1", "MARKETPLACE_DIGITAL_V1", "CORE_LAUNCH_V1", "CUSTOM", "FULL_COMMERCIAL_SCOPE"]),
       excludedCapabilities: z.array(z.enum(COMMERCIAL_SCOPE_EXCLUSION_KEYS)).optional(),
       expectedVersion: z.number().int().min(0),
       reason: z.string().trim().min(10).max(500),

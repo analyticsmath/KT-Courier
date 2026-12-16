@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  MARKETPLACE_DIGITAL_PROFILE, MARKETPLACE_DIGITAL_MANDATORY_CHECKS, MARKETPLACE_DIGITAL_EXCLUDED_CAPABILITIES, MARKETPLACE_DIGITAL_ALLOWED_OPERATIONS,
   CORE_REQUIRED_LAUNCH_SCOPE,
   CORE_OPTIONAL_CAPABILITIES,
   PARCEL_DIGITAL_PROFILE,
@@ -90,5 +91,33 @@ describe("explicit signed parcel launch profile", () => {
     const input = parcel();
     input.version = 2;
     expect(() => resolveLaunchProfile(input)).toThrow();
+  });
+});
+
+describe("combined digital marketplace launch profile", () => {
+  function combined() {
+    return { version: 3, scope: [...MARKETPLACE_DIGITAL_MANDATORY_CHECKS] as string[],
+      excludedCapabilities: [...MARKETPLACE_DIGITAL_EXCLUDED_CAPABILITIES] as string[],
+      policies: { ...parcel().policies, store_operational_policy: "store_operational_policy:4" } as Record<string, string> };
+  }
+  it("includes both digital services without enabling COD, EFT or external transfers", () => {
+    expect(resolveLaunchProfile(combined())).toEqual({ launchProfile: MARKETPLACE_DIGITAL_PROFILE, launchScopeVersion: 7, allowedOperations: MARKETPLACE_DIGITAL_ALLOWED_OPERATIONS });
+    expect(MARKETPLACE_DIGITAL_ALLOWED_OPERATIONS).toContain("MARKETPLACE_CHECKOUT");
+    expect(MARKETPLACE_DIGITAL_ALLOWED_OPERATIONS).not.toContain("COD");
+    expect(MARKETPLACE_DIGITAL_ALLOWED_OPERATIONS).not.toContain("PARCEL_EFT_CHECKOUT");
+    expect(MARKETPLACE_DIGITAL_EXCLUDED_CAPABILITIES).not.toContain("STORE_CHECKOUT");
+    expect(MARKETPLACE_DIGITAL_EXCLUDED_CAPABILITIES).not.toContain("STORE_GO_LIVE_CERTIFICATION");
+  });
+  it("rejects omitted store policy, incomplete checks, mismatched exclusions and mixed sentinels", () => {
+    for (const key of MARKETPLACE_DIGITAL_MANDATORY_CHECKS) {
+      const input = combined(); input.scope = input.scope.filter(value => value !== key);
+      expect(() => resolveLaunchProfile(input), key).toThrow();
+    }
+    const missing = combined(); delete missing.policies.store_operational_policy;
+    expect(() => resolveLaunchProfile(missing)).toThrow();
+    const hybrid = combined(); hybrid.scope.push("parcel_digital_v1");
+    expect(() => resolveLaunchProfile(hybrid)).toThrow();
+    const wrong = combined(); wrong.excludedCapabilities.push("STORE_CHECKOUT");
+    expect(() => resolveLaunchProfile(wrong)).toThrow();
   });
 });
