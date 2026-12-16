@@ -284,3 +284,28 @@ describe("combined digital scope", () => {
     expect((await resolveVerifiedCommercialReleaseAuthorization({ env: combinedEnv, now, allowLoopbackForTest: true, fetchImpl })).authorized).toBe(false);
   });
 });
+
+
+describe("core operating lease during a scope transition", () => {
+  const coreEnv = { ...env, KT_COMMERCIAL_LAUNCH_PROFILE: "CORE_PLATFORM" };
+  const db = { systemSetting: { findUnique: mocks.findUnique }, $executeRaw: mocks.executeRaw };
+
+  it.each(["DRAFT_REQUESTED", "APPROVED", "REVOKED"])("blocks fresh parcel and marketplace admission with a %s scoped record", async status => {
+    stored = record({
+      status, mode: "MARKETPLACE_DIGITAL_V1",
+      excludedCapabilities: [...MARKETPLACE_DIGITAL_EXCLUDED_CAPABILITIES],
+    });
+    for (const operation of ["PARCEL_CARD_CHECKOUT", "PARCEL_WALLET_CHECKOUT", "MARKETPLACE_CHECKOUT"] as const) {
+      expect(await newCommerceAdmissionBlockReason(operation, { db: db as never, env: coreEnv })).toBe("RELEASE_AUTHORIZATION_SCOPE_MISMATCH");
+    }
+    expect(await newCommerceAdmissionBlockReason("FUNDED_LIABILITY_RECOVERY", { db: db as never, env: coreEnv })).toBeNull();
+  });
+
+  it("keeps the default core scope usable and fails closed when the scope cannot be validated", async () => {
+    stored = null;
+    expect(await newCommerceAdmissionBlockReason("MARKETPLACE_CHECKOUT", { db: db as never, env: coreEnv })).toBeNull();
+    stored = { corrupted: true };
+    expect(await newCommerceAdmissionBlockReason("MARKETPLACE_CHECKOUT", { db: db as never, env: coreEnv })).toBe("RELEASE_AUTHORIZATION_SCOPE_UNAVAILABLE");
+    expect(await newCommerceAdmissionBlockReason("PARCEL_CARD_CHECKOUT", { db: db as never, env: coreEnv })).toBe("RELEASE_AUTHORIZATION_SCOPE_UNAVAILABLE");
+  });
+});

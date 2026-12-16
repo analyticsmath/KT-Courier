@@ -62,16 +62,23 @@ export async function newCommerceAdmissionBlockReason(
   }
   if ((await readGovernedCommerceControlState({ db: options.db })).paused) return "COMMERCIAL_ACTIVATION_PAUSED";
   const profile = resolveCommercialLaunchProfile(env);
+  // CORE_PLATFORM must also re-read the scope. An operator can request a
+  // narrower digital launch after the request's operating lease was verified.
+  // Preserve the same lock order for both profiles and for controlled access.
+  if (typeof options.db.$executeRaw === "function") {
+    await options.db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${GOVERNED_COMMERCIAL_LAUNCH_SCOPE_KEY}))`;
+    // A Serializable transaction may already have read payment/order rows.
+    // Locking the existing approval row forces an obsolete snapshot to abort
+    // and retry; an advisory lock alone would not refresh that snapshot.
+    await options.db.$executeRaw`SELECT "key" FROM "SystemSetting" WHERE "key" = ${GOVERNED_COMMERCIAL_LAUNCH_SCOPE_KEY} FOR UPDATE`;
+  }
+  const scope = await readGovernedCommercialLaunchScope({ db: options.db });
+  if (scope.readAvailable === false) return "RELEASE_AUTHORIZATION_SCOPE_UNAVAILABLE";
+  if (profile === "CORE_PLATFORM" && isScopedDigitalProfile(scope.mode)) {
+    return "RELEASE_AUTHORIZATION_SCOPE_MISMATCH";
+  }
   if (isScopedDigitalProfile(profile)) {
-    if (typeof options.db.$executeRaw === "function") {
-      await options.db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${GOVERNED_COMMERCIAL_LAUNCH_SCOPE_KEY}))`;
-      // A Serializable transaction may already have read payment/order rows.
-      // Locking the existing approval row forces an obsolete snapshot to abort
-      // and retry; an advisory lock alone would not refresh that snapshot.
-      await options.db.$executeRaw`SELECT "key" FROM "SystemSetting" WHERE "key" = ${GOVERNED_COMMERCIAL_LAUNCH_SCOPE_KEY} FOR UPDATE`;
-    }
-    const scope = await readGovernedCommercialLaunchScope({ db: options.db });
-    if (!scope.approved || scope.mode !== profile || scope.readAvailable === false) {
+    if (!scope.approved || scope.mode !== profile) {
       return "RELEASE_AUTHORIZATION_SCOPE_APPROVAL_REQUIRED";
     }
     const expectedVersion = options.admission?.launchScopeVersion ?? options.expectedScopeVersion;

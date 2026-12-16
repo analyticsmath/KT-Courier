@@ -1,3 +1,4 @@
+import { waitForBrowserNetworkStability } from "./browser-network-stability.mjs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -348,8 +349,11 @@ try {
     const result = spawnSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run", "--config=vitest.phase2-canonical-acceptance.config.ts", "--reporter=default", "--reporter=json", `--outputFile.json=${report}`], { cwd: process.cwd(), env, stdio: "inherit", shell: false, timeout: 1_200_000 });
     const counts = JSON.parse(readFileSync(report, "utf8"));
     if (result.status !== 0 || counts.numTotalTests !== 43 || counts.numPassedTests !== 43 || counts.numFailedTests || counts.numPendingTests || counts.numTodoTests) throw new Error("All forty-three canonical marketplace/store/refund/driver/COD PostgreSQL cases must execute and pass without deferrals.");
-  } else if (phase1Acceptance) runPhase1BrowserPlan(env);
-  else {
+  } else if (phase1Acceptance) {
+    const quiet = await waitForBrowserNetworkStability();
+    safeLog(`E2E_BROWSER_NETWORK_STABLE elapsedMs=${quiet.elapsedMs} changes=${quiet.changes}`);
+    runPhase1BrowserPlan(env);
+  } else {
     if (playwrightArgs.includes("tests/e2e/marketplace-checkout-payment.spec.ts")) {
       mkdirSync("output/production-closure", { recursive: true });
       const probe = spawnSync(process.execPath, ["node_modules/tsx/dist/cli.mjs", "scripts/phase2-paystack-control.ts", "__probe__", "probe"], { cwd: process.cwd(), env, stdio: "inherit", shell: false, timeout: 20_000 });
@@ -365,6 +369,9 @@ try {
       if (!passed) throw new Error("Canonical Paystack PostgreSQL acceptance failed; browser cases were not started.");
     }
     const projectsToRun = playwrightArgs.some((arg) => arg.startsWith("--project")) ? playwrightArgs : ["--project=chromium", "--project=mobile", "--project=keyboard", ...playwrightArgs];
+    const quiet = await waitForBrowserNetworkStability();
+    safeLog(`E2E_BROWSER_NETWORK_STABLE elapsedMs=${quiet.elapsedMs} changes=${quiet.changes}`);
+    if (!(await waitForHttp(`${baseUrl}/api/ready`, { timeoutMs: 10_000 })).ok) throw new Error("Disposable app lost readiness during browser network stabilization.");
     const timeout = playwrightTimeoutMs(projectsToRun);
     const selectionStartedAt = Date.now();
     const result = spawnSync(process.execPath, [path.join("node_modules", "playwright", "cli.js"), "test", ...projectsToRun], { cwd: process.cwd(), env, stdio: "inherit", shell: false, timeout });
