@@ -310,7 +310,7 @@ jobs:
       - name: Seed-twice, preflight, integration, and invariant verification
         run: npm run test:integration:ledger
       - name: Install Chromium for read-only ledger E2E
-        run: node node_modules/playwright/cli.js install --with-deps chromium
+        run: bash scripts/install-ci-chromium.sh
       - name: Read-only ledger E2E
         run: npm run test:e2e -- tests/e2e/ledger-admin.spec.ts
       - name: Upload failure diagnostics
@@ -511,7 +511,7 @@ jobs:
           tar -xzf "${{ runner.temp }}/e2e-bundle/e2e-host-standalone-bundle.tar.gz"
       - name: Preflight exact payment foundation selection
         run: node scripts/verify-ci-stage-receipt.mjs preflight paymentFoundation
-      - run: node node_modules/playwright/cli.js install --with-deps chromium
+      - run: bash scripts/install-ci-chromium.sh
       - name: Read-only Paystack payment foundation E2E
         env:
           PLAYWRIGHT_JSON_OUTPUT_FILE: output/production-closure/ci-browser-payment-foundation-execution.json
@@ -587,7 +587,7 @@ jobs:
         run: |
           (cd "${{ runner.temp }}/e2e-bundle" && sha256sum -c e2e-host-standalone-bundle.tar.gz.sha256)
           tar -xzf "${{ runner.temp }}/e2e-bundle/e2e-host-standalone-bundle.tar.gz"
-      - run: node node_modules/playwright/cli.js install --with-deps chromium
+      - run: bash scripts/install-ci-chromium.sh
       - name: Deterministic withdrawal browser flows without external banking
         run: npm run test:e2e -- --grep "withdrawal"
       - name: Upload failure diagnostics
@@ -648,7 +648,7 @@ jobs:
         run: |
           (cd "${{ runner.temp }}/e2e-bundle" && sha256sum -c e2e-host-standalone-bundle.tar.gz.sha256)
           tar -xzf "${{ runner.temp }}/e2e-bundle/e2e-host-standalone-bundle.tar.gz"
-      - run: node node_modules/playwright/cli.js install --with-deps chromium
+      - run: bash scripts/install-ci-chromium.sh
       - name: Customer wallet and finance refund browser flows
         run: npm run test:e2e -- --grep "refund"
       - name: Upload failure diagnostics
@@ -713,7 +713,7 @@ jobs:
         run: |
           (cd "${{ runner.temp }}/e2e-bundle" && sha256sum -c e2e-host-standalone-bundle.tar.gz.sha256)
           tar -xzf "${{ runner.temp }}/e2e-bundle/e2e-host-standalone-bundle.tar.gz"
-      - run: node node_modules/playwright/cli.js install --with-deps chromium
+      - run: bash scripts/install-ci-chromium.sh
       - name: Store and finance earning browser flows
         run: npm run test:e2e -- --grep "store earning"
       - name: Upload failure diagnostics
@@ -780,7 +780,7 @@ jobs:
           tar -xzf "${{ runner.temp }}/e2e-bundle/e2e-host-standalone-bundle.tar.gz"
       - name: Preflight exact driver earning selection
         run: node scripts/verify-ci-stage-receipt.mjs preflight driverEarning
-      - run: node node_modules/playwright/cli.js install --with-deps chromium
+      - run: bash scripts/install-ci-chromium.sh
       - name: Driver and finance earning Chromium flows with failure traces only
         env:
           PLAYWRIGHT_JSON_OUTPUT_FILE: output/production-closure/ci-browser-driver-earning-execution.json
@@ -854,7 +854,7 @@ jobs:
           tar -xzf "${{ runner.temp }}/e2e-bundle/e2e-host-standalone-bundle.tar.gz"
       - name: Preflight exact Chromium, mobile and keyboard inventory
         run: node scripts/verify-ci-stage-receipt.mjs preflight e2eChromium
-      - run: node node_modules/playwright/cli.js install --with-deps chromium
+      - run: bash scripts/install-ci-chromium.sh
       - name: Complete Chromium, mobile and keyboard plan with exact receipt
         env:
           PLAYWRIGHT_JSON_OUTPUT_FILE: output/production-closure/ci-browser-e2e-chromium-execution.json
@@ -1005,7 +1005,7 @@ jobs:
         run: |
           (cd "${{ runner.temp }}/e2e-bundle" && sha256sum -c e2e-host-standalone-bundle.tar.gz.sha256)
           tar -xzf "${{ runner.temp }}/e2e-bundle/e2e-host-standalone-bundle.tar.gz"
-      - run: node node_modules/playwright/cli.js install --with-deps chromium
+      - run: bash scripts/install-ci-chromium.sh
       - name: Storefront browser flows with failure traces only
         run: npm run test:e2e -- --grep "storefront"
       - name: Upload failure diagnostics
@@ -1051,7 +1051,7 @@ jobs:
         run: |
           node scripts/verify-ci-stage-receipt.mjs preflight storefrontAccessibility
           node scripts/verify-ci-stage-receipt.mjs preflight storefrontKeyboard
-      - run: node node_modules/playwright/cli.js install --with-deps chromium
+      - run: bash scripts/install-ci-chromium.sh
       - name: Storefront keyboard and accessibility flows
         env:
           PLAYWRIGHT_JSON_OUTPUT_FILE: output/production-closure/ci-browser-storefront-accessibility-execution.json
@@ -1117,7 +1117,7 @@ jobs:
           tar -xzf "${{ runner.temp }}/e2e-bundle/e2e-host-standalone-bundle.tar.gz"
       - name: Preflight exact QA operational selection
         run: node scripts/verify-ci-stage-receipt.mjs preflight qaOperational
-      - run: node node_modules/playwright/cli.js install --with-deps chromium
+      - run: bash scripts/install-ci-chromium.sh
       - name: Isolated QA operational browser acceptance (E01-E07 + Paystack stub)
         env:
           PLAYWRIGHT_JSON_OUTPUT_FILE: output/production-closure/ci-browser-qa-operational-execution.json

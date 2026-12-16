@@ -163,29 +163,29 @@ export async function GET(
     });
     const cardConfigured = qaCtx ? qaSandboxReady : (activation.parcelCardAllowed && paystackReadiness.ready);
     const eftConfigured = qaCtx ? false : (activation.eftChannelAllowed && eftReadiness.ready);
-    if (
-      !qaCtx &&
+    // A policy-approved split still requires release admission. Preserve the
+    // policy's more specific denial (risk, limit, approval) even on a closed
+    // release, so the customer UI never reintroduces a high-risk cash choice.
+    const publicCheckoutClosed =
       !controlledAccess?.eligible &&
       activation.runtime === "production" &&
       !activation.publicCheckoutExposed &&
-      !activation.localValidationBypassActive
-    ) {
+      !activation.localValidationBypassActive;
+    if (!qaCtx && (publicCheckoutClosed || !activation.codOffered)) {
       while (methods.length > 1) methods.pop();
-      cod = {
-        eligible: false,
-        amountDueAtDelivery: q.total.toFixed(2),
-        reasonCode: "COMMERCE_DISABLED",
-        message: "Public checkout is currently unavailable.",
-      };
-    }
-    if (!qaCtx && !activation.codOffered) {
-      while (methods.length > 1) methods.pop();
-      cod = {
-        eligible: false,
-        amountDueAtDelivery: q.total.toFixed(2),
-        reasonCode: activation.reasonCodes.includes("COD_OUTSIDE_RELEASE_SCOPE") ? "COD_OUTSIDE_RELEASE_SCOPE" : (cod.reasonCode ?? "NOT_ENABLED"),
-        message: "Cash on delivery is unavailable in the currently approved delivery scope.",
-      };
+      if (cod.eligible) {
+        const scopeExcluded = activation.reasonCodes.includes("COD_OUTSIDE_RELEASE_SCOPE");
+        cod = {
+          eligible: false,
+          amountDueAtDelivery: q.total.toFixed(2),
+          reasonCode: publicCheckoutClosed ? "COMMERCE_DISABLED" : scopeExcluded ? "COD_OUTSIDE_RELEASE_SCOPE" : "NOT_ENABLED",
+          message: publicCheckoutClosed
+            ? "Public checkout is currently unavailable."
+            : scopeExcluded
+              ? "Cash on delivery is not available in the currently approved delivery scope."
+              : "Cash on delivery is not currently enabled for this delivery and area.",
+        };
+      }
     }
     const card = {
       eligible: cardConfigured,

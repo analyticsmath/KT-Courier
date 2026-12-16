@@ -46,6 +46,21 @@ for (const width of [1440, 390]) test(`anonymous canonical courier quote, privat
   await expect(page).toHaveURL(new RegExp(`/quote/book\\?reference=${dto.id}$`));
   await expect(page.getByRole("heading", { name: "Complete your delivery" })).toBeVisible();
   await expect(page.getByRole("group", { name: "Collection address" })).toHaveCount(0);
+  const paymentMethodsPath = `**/api/public/delivery-quotes/${dto.id}/payment-methods`;
+  await page.route(paymentMethodsPath, async route => {
+    await route.fulfill({ json: {
+      methods: [{ mode: "DIGITAL_ONLY", digitalRequired: dto.total, cashRequired: "0.00" }],
+      card: { eligible: false },
+      cod: { eligible: false, reasonCode: "NOT_ENABLED" },
+      commerceActivation: { publicCheckoutExposed: false, customerCheckoutAllowed: false },
+    } });
+  });
+  await page.reload();
+  await expect(page.getByRole("status").filter({ hasText: "Online booking is paused" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Book and continue to card payment" })).toHaveCount(0);
+  expect(await prisma.order.count({ where: { pricingQuoteId: dto.id } })).toBe(0);
+  await page.unroute(paymentMethodsPath);
+  await page.getByRole("button", { name: "Check again", exact: true }).click();
   await expect(page.getByLabel("Sender name", { exact: true })).toBeVisible();
   expect((await page.context().cookies()).find(cookie => cookie.name === "kt_public_quote")?.value).toBe(ownedCookie.value);
   // The signed-in booking renders online payment and 50/50 deposit + cash; an unapproved

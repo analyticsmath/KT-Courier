@@ -36,6 +36,8 @@ describe("production notification governance gates", () => {
     expect(result.missingRecipientPolicies).toEqual([]);
     expect(result.missingRoutes).toEqual(["COURIER_ORDER:COURIER_ACCEPTED"]);
     expect(result.missingDomains).toEqual(["COURIER_ORDER:COURIER_ACCEPTED"]);
+    expect(result.templateDifferences[0]).toContain("v1 APPROVED");
+    expect(result.routeDifferences).toEqual(["COURIER_ORDER:COURIER_ACCEPTED — No event route"]);
   });
 
   it("requires the newest policy version to be approved", () => {
@@ -49,6 +51,7 @@ describe("production notification governance gates", () => {
     });
 
     expect(result.missingRecipientPolicies).toEqual(["COURIER_ORDER:COURIER_PAYMENT_CONFIRMED"]);
+    expect(result.recipientPolicyDifferences[0]).toContain("v2 DRAFT (approval missing)");
     expect(result.missingRoutes).toEqual(["COURIER_ORDER:COURIER_PAYMENT_CONFIRMED"]);
   });
 
@@ -68,5 +71,6 @@ describe("production notification governance gates", () => {
     expect(result.missingTemplates).toEqual([]);
     expect(result.missingRecipientPolicies).toEqual([]);
     expect(result.missingRoutes).toEqual(["COURIER_ORDER:COURIER_PAYMENT_CONFIRMED"]);
+    expect(result.routeDifferences).toEqual(["COURIER_ORDER:COURIER_PAYMENT_CONFIRMED — Stale template version"]);
   });
 });

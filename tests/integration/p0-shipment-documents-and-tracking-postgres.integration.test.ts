@@ -589,6 +589,17 @@ describe("P0 Shipment Documents, CompanyProfile SAVEPOINT, POD & Scoped Tracking
     );
     expect(snapB.id).toBe(snapA.id);
 
+    const { recoverMissingParcelDocumentsBatch } = await import("@/lib/shipment-documents/recovery");
+    const dryRun = await recoverMissingParcelDocumentsBatch({ mode: "DRY_RUN", batchSize: 100 });
+    expect(dryRun.itemsExamined).toBeGreaterThan(0);
+    expect(await prisma.shipmentDocument.count({ where: { orderId: order.id, type: "WAYBILL" } })).toBe(0);
+    await recoverMissingParcelDocumentsBatch({ mode: "APPLY", batchSize: 100 });
+    const recovered = await prisma.shipmentDocument.findFirstOrThrow({ where: { orderId: order.id, type: "WAYBILL", status: "ISSUED" } });
+    expect(recovered.revision).toBe(1);
+    await recoverMissingParcelDocumentsBatch({ mode: "APPLY", batchSize: 100 });
+    expect(await prisma.shipmentDocument.count({ where: { orderId: order.id, type: "WAYBILL" } })).toBe(1);
+    expect(await prisma.shipmentDocument.count({ where: { orderId: order.id, type: "POD" } })).toBe(0);
+
     const backfilledPdf = await downloadAuthorizedShipmentDocumentPdf({
       user: custOwner,
       orderId: order.id,

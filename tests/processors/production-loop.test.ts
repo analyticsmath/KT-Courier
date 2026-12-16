@@ -17,7 +17,7 @@ import {
 import { PROCESSOR_REGISTRY } from "@/lib/processors/processor-registry";
 
 describe("production processor orchestration", () => {
-  it("settles marketplace jobs after verified payment finalization and accounts for all 32 registered processors", () => {
+  it("settles marketplace jobs after verified payment finalization and accounts for all 33 registered processors", () => {
     expect(productionProcessors).toEqual([
       "apply-paystack-webhook-events",
       "consume-verified-payment-events",
@@ -34,6 +34,7 @@ describe("production processor orchestration", () => {
       "reconcile-expired-dispatch",
       "escalate-unassigned-courier-orders",
       "expire-unpaid-courier-orders",
+      "recover-missing-parcel-documents",
       "monitor-overdue-driver-cash",
       "dispatch-marketplace-orders",
       "scan-payment-reconciliation",
@@ -315,7 +316,7 @@ describe("production processor orchestration", () => {
 
     const firstMerge = mergeClusterProcessorHeartbeats({
       workerSnapshot: workerASnapshot,
-      totalRegistered: 32,
+      totalRegistered: 33,
     });
     expect(firstMerge.activeWorkerIds).toEqual(["query-storefront-categories"]);
 
@@ -343,7 +344,7 @@ describe("production processor orchestration", () => {
     const secondMerge = mergeClusterProcessorHeartbeats({
       workerSnapshot: workerBSnapshot,
       existingClusterHeartbeat: firstMerge,
-      totalRegistered: 32,
+      totalRegistered: 33,
     });
 
     expect(secondMerge.activeWorkerIds).toEqual(["operations", "query-storefront-categories"]);

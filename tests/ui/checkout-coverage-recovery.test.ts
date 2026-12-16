@@ -52,11 +52,15 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it("gives checkout customers a coverage and operations path when route verification blocks delivery", async () => {
+it.each([
+  { reason: undefined, details: "Delivery is not available at this address in the currently active service areas.", expectedLink: "/coverage-areas" },
+  { reason: "STORE_PICKUP_INCOMPLETE", details: "This store has not configured a complete collection address.", expectedLink: "/shop/stores" },
+  { reason: "STORE_PICKUP_UNVERIFIED", details: "This store's collection address could not be verified.", expectedLink: "/shop/stores" },
+])("gives the correct recovery path for $reason", async ({ reason, details, expectedLink }) => {
   fetchMock.mockImplementation(async (url: string) => {
     if (url.endsWith("/delivery-services")) return reply(200, { model: "MATRIX", services: [] });
     if (url.endsWith("/contact")) return reply(200, { checkout: { ...checkout, version: 2 } });
-    if (url.endsWith("/delivery-address")) return reply(422, { code: "CHECKOUT_REVIEW_REQUIRED", error: "Delivery is not available at this address in the currently active service areas." });
+    if (url.endsWith("/delivery-address")) return reply(422, { code: "CHECKOUT_REVIEW_REQUIRED", error: details, reason });
     if (url === "/api/checkout/checkout_test") return reply(200, { checkout });
     throw new Error(`Unexpected checkout request: ${url}`);
   });
@@ -77,8 +81,14 @@ it("gives checkout customers a coverage and operations path when route verificat
   });
   await submit(host.querySelector<HTMLFormElement>('form[aria-labelledby="checkout-address-heading"]')!);
 
-  expect(host.textContent).toContain("Delivery is not available at this address");
-  expect(host.textContent).toContain("Delivery availability must be confirmed for this address, active service, and route.");
-  expect([...host.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toContain("/coverage-areas");
+  const alert = host.querySelector('[role="alert"]')!;
+  expect(alert.textContent).toContain(details);
+  if (reason) {
+    expect(alert.textContent).toContain("The store needs to correct its collection details.");
+    expect(alert.textContent).not.toContain("Delivery availability must be confirmed");
+  } else {
+    expect(alert.textContent).toContain("Delivery availability must be confirmed for this address, active service, and route.");
+  }
+  expect([...alert.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toContain(expectedLink);
   expect([...host.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toContain("/contact");
 });

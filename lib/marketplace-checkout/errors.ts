@@ -12,7 +12,7 @@ export type MarketplaceCheckoutErrorCode =
   | "CHECKOUT_VERIFICATION_BLOCKED" | "CHECKOUT_VERIFICATION_INVALID" | "CHECKOUT_LEGAL_BLOCKED" | "GEOCODING_UNAVAILABLE";
 
 export class MarketplaceCheckoutError extends Error {
-  constructor(readonly code: MarketplaceCheckoutErrorCode, message: string, readonly reason?: "PACKAGING_REVIEW_REQUIRED") {
+  constructor(readonly code: MarketplaceCheckoutErrorCode, message: string, readonly reason?: "PACKAGING_REVIEW_REQUIRED" | "STORE_PICKUP_INCOMPLETE" | "STORE_PICKUP_UNVERIFIED") {
     super(message);
     this.name = "MarketplaceCheckoutError";
   }

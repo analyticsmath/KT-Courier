@@ -54,7 +54,7 @@ export function createPhase6MarketplaceQuoteAuthority(database: any = prisma): P
       const destination = checkout?.addressSnapshot;
       if (!checkout || !group || group.store.status !== "ACTIVE" || !destination) return null;
       if (!pickup?.line1 || !pickup.city || !pickup.province) {
-        throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "This store has not configured a complete collection address, including suburb, postal code and a confirmed map location. Please contact support or choose another store.");
+        throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "This store has not configured a complete collection address, including suburb, postal code and a confirmed map location. Please contact support or choose another store.", "STORE_PICKUP_INCOMPLETE");
       }
       // Even previously saved merchant coordinates are not a trusted location
       // authority. Provider verification binds the selected Place ID and map
@@ -63,7 +63,7 @@ export function createPhase6MarketplaceQuoteAuthority(database: any = prisma): P
       const destinationCoordinates = coordinates(destination?.protectedCoordinates);
       const serviceAreaReference = input.serviceAreaReference ?? destination?.serviceAreaReference;
       if (!pickupCoordinates) {
-        throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "This store's collection address could not be verified. Please contact support or choose another store.");
+        throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "This store's collection address could not be verified. Please contact support or choose another store.", "STORE_PICKUP_UNVERIFIED");
       }
       if (!destinationCoordinates || !serviceAreaReference) return null;
       if (destination.serviceAreaReference && input.serviceAreaReference && destination.serviceAreaReference !== input.serviceAreaReference) return null;

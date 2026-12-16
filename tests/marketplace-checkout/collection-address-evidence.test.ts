@@ -46,22 +46,22 @@ it("reverifies a saved browser map marker before pricing any merchant delivery",
 it("rejects saved map coordinates when the provider cannot independently verify them", async () => {
   geocode.mockResolvedValue(null);
   await expect(authority({ ...address, ...point }).resolveEvidence(input))
-    .rejects.toThrow("collection address could not be verified");
+    .rejects.toMatchObject({ code: "CHECKOUT_REVIEW_REQUIRED", reason: "STORE_PICKUP_UNVERIFIED", message: expect.stringContaining("collection address could not be verified") });
   expect(geocode).toHaveBeenCalledTimes(1);
 });
 it("blocks missing collection addresses with an actionable message", async () => {
-  await expect(authority(null).resolveEvidence(input)).rejects.toThrow("complete collection address");
+  await expect(authority(null).resolveEvidence(input)).rejects.toMatchObject({ code: "CHECKOUT_REVIEW_REQUIRED", reason: "STORE_PICKUP_INCOMPLETE", message: expect.stringContaining("complete collection address") });
   expect(geocode).not.toHaveBeenCalled();
 });
 it("blocks incomplete saved pickup evidence before contacting the geocoder", async () => {
   for (const patch of [{ line2: null }, { postalCode: null }, { latitude: null, longitude: null }]) {
-    await expect(authority({ ...address, ...patch }).resolveEvidence(input)).rejects.toThrow("complete collection address");
+    await expect(authority({ ...address, ...patch }).resolveEvidence(input)).rejects.toMatchObject({ code: "CHECKOUT_REVIEW_REQUIRED", reason: "STORE_PICKUP_INCOMPLETE", message: expect.stringContaining("complete collection address") });
   }
   expect(geocode).not.toHaveBeenCalled();
 });
 it("blocks unresolved store locations", async () => {
   geocode.mockResolvedValue(null);
-  await expect(authority().resolveEvidence(input)).rejects.toThrow("collection address could not be verified");
+  await expect(authority().resolveEvidence(input)).rejects.toMatchObject({ code: "CHECKOUT_REVIEW_REQUIRED", reason: "STORE_PICKUP_UNVERIFIED", message: expect.stringContaining("collection address could not be verified") });
 });
 it("never geocodes suspended stores", async () => {
   expect(await authority(address, "SUSPENDED").resolveEvidence(input)).toBeNull();

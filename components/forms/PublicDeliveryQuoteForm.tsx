@@ -74,6 +74,7 @@ export function PublicDeliveryQuoteForm({
     items: { mode: string; digitalRequired: string; cashRequired: string }[];
     cod: ParcelCodAvailability;
     card: ParcelCardAvailability;
+    checkoutPaused: boolean;
   } | null>(null);
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<ParcelPaymentMethod>("DIGITAL_ONLY");
   const [methodError, setMethodError] = useState("");
@@ -106,7 +107,9 @@ export function PublicDeliveryQuoteForm({
         const b = await r.json();
         if (!r.ok) throw Error(b.error);
         if (!controller.signal.aborted) {
-          setMethods({ quoteId: quote.id, items: b.methods, cod: b.cod, card: b.card ?? { eligible: false, message: "Card payment availability could not be verified." } });
+          setMethods({ quoteId: quote.id, items: b.methods, cod: b.cod, card: b.card ?? { eligible: false, message: "Card payment availability could not be verified." },
+            checkoutPaused: b.commerceActivation?.customerCheckoutAllowed === false,
+          });
           setMethodError("");
         }
       })
@@ -502,15 +505,17 @@ export function PublicDeliveryQuoteForm({
           </dl>
           <p className="text-sm">
             Quote valid until {new Date(quote.expiresAt).toLocaleString()}.
-            Choose online payment or a cash-on-delivery option only when your store, service and area are independently approved.
+            Available payment methods will be confirmed for this delivery before booking.
           </p>
           {signedIn && !bookedNextStep && (methods?.quoteId !== quote.id || !methods.card.eligible) ? (
             <div role={methodError ? "alert" : "status"} className="space-y-3 rounded-xl bg-[var(--kt-surface-muted)] p-4 text-sm">
               <p>{methodError ? "We could not check payment availability. Please try again."
                 : methods?.quoteId !== quote.id ? "Checking payment availability…"
-                : methods.cod.reasonCode === "COMMERCE_DISABLED"
+                : methods.checkoutPaused || methods.cod.reasonCode === "COMMERCE_DISABLED"
                   ? "Online booking is paused. Your quote is still visible until it expires. No delivery or payment has been started."
                   : "Online payment is temporarily unavailable. Both card payment and a cash deposit require online checkout. No payment has been started."}</p>
+              <Link className="underline" href={business ? "/store/new-delivery" : "/quote"}>Get a new quote</Link>
+              {" · "}<Link className="underline" href="/contact">Contact support</Link>
               {(methodError || methods?.quoteId === quote.id) && (
                 <Button type="button" variant="secondary" onClick={() => {
                   setMethods(null);

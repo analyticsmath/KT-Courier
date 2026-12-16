@@ -19,7 +19,7 @@ export function DriverLiveLocationSharing({
   assignmentVersion: number;
 }) {
   const watchId = useRef<number | null>(null);
-  const inFlight = useRef(false);
+  const inFlight = useRef<AbortController | null>(null);
   const lastSent = useRef(0);
   const generation = useRef(0);
   const alive = useRef(true);
@@ -32,6 +32,8 @@ export function DriverLiveLocationSharing({
       watchId.current = null;
     }
     generation.current += 1;
+    inFlight.current?.abort();
+    inFlight.current = null;
     setSharing(false);
     setStatus(message);
   }, []);
@@ -47,6 +49,8 @@ export function DriverLiveLocationSharing({
     return () => {
       alive.current = false;
       generation.current += 1;
+      inFlight.current?.abort();
+      inFlight.current = null;
       document.removeEventListener("visibilitychange", stopOnHidden);
       if (watchId.current !== null && navigator.geolocation) {
         navigator.geolocation.clearWatch(watchId.current);
@@ -61,11 +65,13 @@ export function DriverLiveLocationSharing({
     const now = Date.now();
     if (now - lastSent.current < MIN_REPORT_INTERVAL_MS) return;
     lastSent.current = now;
-    inFlight.current = true;
+    const controller = new AbortController();
+    inFlight.current = controller;
     const capturedAt = new Date(position.timestamp).toISOString();
     try {
       const response = await fetch(`/api/driver/assignments/${encodeURIComponent(assignmentId)}/location`, {
         method: "POST",
+        signal: controller.signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           operationId: crypto.randomUUID(),
@@ -96,7 +102,7 @@ export function DriverLiveLocationSharing({
     } catch {
       if (alive.current && watchId.current !== null && session === generation.current) setStatus("Network unavailable. Sharing will retry on the next GPS update.");
     } finally {
-      inFlight.current = false;
+      if (inFlight.current === controller) inFlight.current = null;
     }
   }
 

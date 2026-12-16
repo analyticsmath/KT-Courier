@@ -34,6 +34,7 @@ export const ADMIN_ALERT_EVENT_TYPES = [
   "REFERRAL_REWARD_AWARDED",
   "COUPON_PROMOTION_REDEEMED",
   "UNASSIGNED_ORDER_ESCALATED",
+  "SHIPMENT_DOCUMENT_RECOVERY_REQUIRED",
   "FINANCE_ANOMALY_ALERT",
 ] as const;
 
@@ -194,6 +195,7 @@ export const ADMIN_ALERT_EVENT_ADMIN_LINKS: Readonly<Record<AdminAlertEventType,
   REFERRAL_REWARD_AWARDED: "/admin/finance",
   COUPON_PROMOTION_REDEEMED: "/admin/promotions",
   UNASSIGNED_ORDER_ESCALATED: "/admin/dispatch",
+  SHIPMENT_DOCUMENT_RECOVERY_REQUIRED: "/admin/orders",
   FINANCE_ANOMALY_ALERT: "/admin/reconciliation",
 };
 
@@ -233,6 +235,7 @@ export const ADMIN_ALERT_EVENT_LABELS: Readonly<Record<AdminAlertEventType, stri
   REFERRAL_REWARD_AWARDED: "Referral reward awarded",
   COUPON_PROMOTION_REDEEMED: "Coupon or promotion redeemed",
   UNASSIGNED_ORDER_ESCALATED: "Unassigned parcel escalation",
+  SHIPMENT_DOCUMENT_RECOVERY_REQUIRED: "Missing official parcel document",
   FINANCE_ANOMALY_ALERT: "Finance or reconciliation anomaly",
 };
 

@@ -111,17 +111,15 @@ describe("Phase 1B — Security & Governance Foundations", () => {
   describe("Workstream 11 — Integration Registry", () => {
     it("should expose all platform integrations with safe status metadata", () => {
       const registry = getIntegrationRegistry();
-      expect(registry.length).toBe(16);
       const ids = registry.map((r) => r.id);
-      expect(ids).toContain("paystack");
+      expect(ids.slice().sort()).toEqual([
+        "analytics", "captcha-anti-abuse", "developer-api-auth", "developer-webhooks",
+        "error-monitoring", "google-identity", "google-maps-browser", "google-maps-server",
+        "object-storage", "paystack", "payout-provider", "push-notifications",
+        "resend-email", "sms-notifications", "whatsapp-notifications",
+      ].sort());
+      expect(new Set(ids).size).toBe(ids.length);
       expect(ids).not.toContain("payfast");
-      expect(ids).toContain("google-maps-browser");
-      expect(ids).toContain("google-maps-server");
-      expect(ids).toContain("resend-email");
-      expect(ids).toContain("sms-notifications");
-      expect(ids).toContain("whatsapp-notifications");
-      expect(ids).toContain("push-notifications");
-      expect(ids).toContain("payout-provider");
 
       registry.forEach((item) => {
         expect(item.safeStatusText).toBeDefined();

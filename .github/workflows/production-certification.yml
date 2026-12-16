@@ -176,7 +176,7 @@ jobs:
           node-version: "24.22.3"
           cache: npm
       - run: npm ci
-      - run: node node_modules/playwright/cli.js install --with-deps chromium
+      - run: bash scripts/install-ci-chromium.sh
       - name: Store earning reversal guard acceptance
         run: |
           node scripts/certification-command.mjs test:e2e -- tests/e2e/store-earnings-finance-admin.spec.ts --project=chromium --retries=0 --workers=1 --output=test-results/store-finance-focused
@@ -240,7 +240,7 @@ jobs:
           node-version: "24.22.3"
           cache: npm
       - run: npm ci
-      - run: node node_modules/playwright/cli.js install --with-deps chromium
+      - run: bash scripts/install-ci-chromium.sh
       - name: Isolated QA operational acceptance (E01-E07 + Paystack stub)
         env:
           PLAYWRIGHT_JSON_OUTPUT_FILE: output/production-closure/cert-qa-operational-execution.json
@@ -276,7 +276,7 @@ jobs:
           node-version: "24.22.3"
           cache: npm
       - run: npm ci
-      - run: node node_modules/playwright/cli.js install --with-deps chromium
+      - run: bash scripts/install-ci-chromium.sh
       - name: Dedicated mobile viewport and keyboard-only Playwright acceptance
         env:
           PLAYWRIGHT_JSON_OUTPUT_FILE: output/production-closure/cert-mobile-keyboard-execution.json

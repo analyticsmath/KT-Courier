@@ -201,6 +201,10 @@ async function main() {
         select: { id: true },
       });
     }
+    if (name === "recover-missing-parcel-documents") {
+      const { hasMissingParcelDocuments } = await import("../lib/shipment-documents/recovery");
+      return hasMissingParcelDocuments();
+    }
     if (name === "expire-unpaid-courier-orders") {
       const { UNPAID_PARCEL_EXPIRY_ELIGIBLE_WHERE } = await import(
         "../lib/services/parcel-unpaid-expiry.service"

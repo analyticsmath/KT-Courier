@@ -88,27 +88,49 @@ export function evaluateRequiredNotificationGovernance(input: NotificationGovern
     return !!latest && isApproved(latest.status, latest.approvedAt);
   };
 
-  const isCurrentRouteActive = (domain: NotificationDomain): boolean => {
+  const routeBlocker = (domain: NotificationDomain): string | null => {
     const matchingRoutes = input.routes.filter(
       (route) => route.sourceAuthority === domain.sourceAuthority && route.sourceEventType === domain.eventType,
     );
-    if (matchingRoutes.length !== 1) return false;
+    if (matchingRoutes.length === 0) return "No event route";
+    if (matchingRoutes.length > 1) return "Duplicate event routes";
     const matchingVersions = input.routeVersions.filter(
       (version) => version.routeId === matchingRoutes[0]!.id && version.status === "ACTIVE",
     );
-    if (matchingVersions.length !== 1) return false;
+    if (matchingVersions.length === 0) return "No active route version";
+    if (matchingVersions.length > 1) return "Duplicate active route versions";
     const version = matchingVersions[0]!;
-    if (!version.approvedAt || !version.activatedAt || version.templateKey !== domain.templateKey) return false;
+    if (!version.approvedAt || !version.activatedAt) return "Route approval or activation missing";
+    if (version.templateKey !== domain.templateKey) return "Incorrect template key";
 
     const roots = templateRootsByKey.get(domain.templateKey) ?? [];
     const latestTemplate = roots.length === 1
       ? latestByVersion(input.templateVersions.filter((candidate) => candidate.templateId === roots[0]!.id))
       : null;
     const policy = currentPolicy(domain);
-    return !!latestTemplate && latestTemplate.status === "PUBLISHED" && latestTemplate.approvedAt !== null &&
-      version.templateVersionId === latestTemplate.id &&
-      !!policy && isApproved(policy.status, policy.approvedAt) && version.recipientPolicyVersionId === policy.id;
+    if (!latestTemplate || latestTemplate.status !== "PUBLISHED" || latestTemplate.approvedAt === null) return "Current template not published";
+    if (version.templateVersionId !== latestTemplate.id) return "Stale template version";
+    if (!policy || !isApproved(policy.status, policy.approvedAt)) return "Current recipient policy not approved";
+    if (version.recipientPolicyVersionId !== policy.id) return "Stale recipient policy version";
+    return null;
   };
+  const isCurrentRouteActive = (domain: NotificationDomain) => routeBlocker(domain) === null;
+
+  // Safe, read-only per-event repair evidence; no recipient addresses or template bodies.
+  const templateDifferences = input.required.filter((domain) => !isCurrentTemplatePublished(domain)).map((domain) => {
+    const roots = templateRootsByKey.get(domain.templateKey) ?? [];
+    const latest = roots.length === 1 ? latestByVersion(input.templateVersions.filter((v) => v.templateId === roots[0]!.id)) : null;
+    const state = roots.length > 1 ? "duplicate template roots" : latest ? `v${latest.versionNumber} ${latest.status}${latest.approvedAt ? "" : " (approval missing)"}` : "missing";
+    return `${domain.sourceAuthority}:${domain.eventType} — ${domain.templateKey}: ${state}`;
+  });
+  const recipientPolicyDifferences = input.required.filter((domain) => !isCurrentRecipientPolicyApproved(domain)).map((domain) => {
+    const latest = currentPolicy(domain);
+    return `${domain.sourceAuthority}:${domain.eventType} — ${domain.recipientPolicyKey}: ${latest ? `v${latest.versionNumber} ${latest.status}${latest.approvedAt ? "" : " (approval missing)"}` : "missing"}`;
+  });
+  const routeDifferences = input.required.flatMap((domain) => {
+    const reason = routeBlocker(domain);
+    return reason ? [`${domain.sourceAuthority}:${domain.eventType} — ${reason}`] : [];
+  });
 
   const missingTemplates = input.required
     .filter((domain) => !isCurrentTemplatePublished(domain))
@@ -127,5 +149,5 @@ export function evaluateRequiredNotificationGovernance(input: NotificationGovern
     )
     .map((domain) => `${domain.sourceAuthority}:${domain.eventType}`);
 
-  return { missingTemplates, missingRecipientPolicies, missingRoutes, missingDomains } as const;
+  return { missingTemplates, missingRecipientPolicies, missingRoutes, missingDomains, templateDifferences, recipientPolicyDifferences, routeDifferences } as const;
 }

@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   checkIpRateLimit: vi.fn(),
   createOrder: vi.fn(),
   resolveQaAcceptanceSessionContext: vi.fn(),
+  activation: vi.fn(),
 }));
 
 vi.mock("@/lib/security/request-origin", () => ({
@@ -34,6 +35,10 @@ vi.mock("@/lib/services/orders.service", () => ({
 
 vi.mock("@/lib/qa-acceptance/access", () => ({
   resolveQaAcceptanceSessionContext: mocks.resolveQaAcceptanceSessionContext,
+}));
+
+vi.mock("@/lib/runtime/commercial-release-authority.server", () => ({
+  evaluateLiveCommerceActivation: mocks.activation,
 }));
 
 import { POST } from "@/app/api/orders/route";
@@ -73,6 +78,10 @@ describe("POST /api/orders Issue #40 QA lane wiring", () => {
     vi.clearAllMocks();
     mocks.enforceSameOriginRequest.mockResolvedValue(null);
     mocks.checkIpRateLimit.mockResolvedValue({ ok: true, remaining: 10, retryAfterSeconds: 60 });
+    mocks.activation.mockResolvedValue({
+      runtime: "production", publicCheckoutExposed: true, globalRequested: true,
+      localValidationBypassActive: false, launchScopeVersion: 7,
+    });
     mocks.getCurrentUser.mockResolvedValue({
       id: "usr_qa_cust",
       email: "qa.cust@ktcouriers.com",
@@ -104,10 +113,11 @@ describe("POST /api/orders Issue #40 QA lane wiring", () => {
       undefined,
       undefined,
       { isQaAcceptance: true, qaAcceptanceRunId: "qarun_123" },
+      { launchScopeVersion: null },
     );
   });
 
-  it("leaves qaAcceptance undefined for ordinary customer orders", async () => {
+  it("leaves qaAcceptance undefined and forwards the verified scope version for ordinary orders", async () => {
     mocks.resolveQaAcceptanceSessionContext.mockResolvedValueOnce(null);
 
     const req = new NextRequest("https://www.ktcouriers.com/api/orders", {
@@ -124,6 +134,7 @@ describe("POST /api/orders Issue #40 QA lane wiring", () => {
       undefined,
       undefined,
       undefined,
+      { launchScopeVersion: 7 },
     );
   });
 });

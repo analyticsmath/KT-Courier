@@ -741,6 +741,10 @@ export const PROCESSOR_HANDLERS: Record<ImplementedProcessorName, ProcessorHandl
     };
   },
 
+  "recover-missing-parcel-documents": async ({ mode, batchSize }) => {
+    const { recoverMissingParcelDocumentsBatch } = await import("@/lib/shipment-documents/recovery");
+    return recoverMissingParcelDocumentsBatch({ mode, batchSize });
+  },
   "expire-unpaid-courier-orders": async ({ mode, batchSize }) => {
     const { expireUnpaidCourierOrdersBatch } = await import(
       "@/lib/services/parcel-unpaid-expiry.service"

@@ -23,6 +23,12 @@ describe("foreground driver GPS request contract", () => {
     expect(client).not.toMatch(/driver-gps-/);
   });
 
+  it("aborts the previous foreground request on stop or unmount without clearing a newer request", () => {
+    expect(client.match(/inFlight\.current\?\.abort\(\)/g)).toHaveLength(2);
+    expect(client).toContain("signal: controller.signal");
+    expect(client).toContain("if (inFlight.current === controller) inFlight.current = null");
+  });
+
   it("accepts an ordinary device location sample with a UUID operation ID", () => {
     expect(DriverLocationSampleSchema.safeParse(valid).success).toBe(true);
   });

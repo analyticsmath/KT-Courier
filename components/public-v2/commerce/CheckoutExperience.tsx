@@ -104,6 +104,7 @@ function CheckoutSession({ checkoutRef, eftAvailable }: { checkoutRef: string | 
   const [paymentChannel, setPaymentChannel] = useState<"CARD" | "EFT">("CARD");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [deliveryReviewRequired, setDeliveryReviewRequired] = useState(false);
+  const [storePickupReviewRequired, setStorePickupReviewRequired] = useState(false);
   const [deliveryQuotePreviews, setDeliveryQuotePreviews] = useState<StoreDeliveryQuotePreview[]>([]);
   const [courierServices, setCourierServices] = useState<Array<{ key: string; name: string; turnaround: string }>>([]);
   const [courierServiceKey, setCourierServiceKey] = useState<string | undefined>();
@@ -232,6 +233,7 @@ function CheckoutSession({ checkoutRef, eftAvailable }: { checkoutRef: string | 
     setSubmitting(true);
     setErrorMessage(null);
     setDeliveryReviewRequired(false);
+    setStorePickupReviewRequired(false);
     setDeliveryQuotePreviews([]);
 
     const activeRef = checkoutRef || checkout.reference;
@@ -285,6 +287,7 @@ function CheckoutSession({ checkoutRef, eftAvailable }: { checkoutRef: string | 
     setSubmitting(true);
     setErrorMessage(null);
     setDeliveryReviewRequired(false);
+    setStorePickupReviewRequired(false);
     setDeliveryQuotePreviews([]);
 
     const activeRef = checkoutRef || checkout.reference;
@@ -322,7 +325,11 @@ function CheckoutSession({ checkoutRef, eftAvailable }: { checkoutRef: string | 
 
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        if (err.code === "CHECKOUT_REVIEW_REQUIRED" && err.reason !== "PACKAGING_REVIEW_REQUIRED") setDeliveryReviewRequired(true);
+        if (err.code === "CHECKOUT_REVIEW_REQUIRED") {
+          const pickupBlocked = ["STORE_PICKUP_INCOMPLETE", "STORE_PICKUP_UNVERIFIED"].includes(err.reason);
+          setStorePickupReviewRequired(pickupBlocked);
+          setDeliveryReviewRequired(!pickupBlocked && err.reason !== "PACKAGING_REVIEW_REQUIRED");
+        }
         throw new Error(err.error || err.message || "Failed to save delivery address.");
       }
 
@@ -356,6 +363,8 @@ function CheckoutSession({ checkoutRef, eftAvailable }: { checkoutRef: string | 
     if (!checkout) return;
     setSubmitting(true);
     const activeRef = checkoutRef || checkout.reference;
+    setStorePickupReviewRequired(false);
+    setDeliveryReviewRequired(false);
     try {
       const opId = `qte-${crypto.randomUUID()}`;
       const hash = await computeHash(`quotes:${activeRef}:${version}:${courierServiceKey ?? "matrix"}:${opId}`);
@@ -372,7 +381,11 @@ function CheckoutSession({ checkoutRef, eftAvailable }: { checkoutRef: string | 
 
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        if (err.code === "CHECKOUT_REVIEW_REQUIRED" && err.reason !== "PACKAGING_REVIEW_REQUIRED") setDeliveryReviewRequired(true);
+        if (err.code === "CHECKOUT_REVIEW_REQUIRED") {
+          const pickupBlocked = ["STORE_PICKUP_INCOMPLETE", "STORE_PICKUP_UNVERIFIED"].includes(err.reason);
+          setStorePickupReviewRequired(pickupBlocked);
+          setDeliveryReviewRequired(!pickupBlocked && err.reason !== "PACKAGING_REVIEW_REQUIRED");
+        }
         throw new Error(err.error || err.message || "Failed to calculate delivery quotes.");
       }
 
@@ -687,7 +700,12 @@ function CheckoutSession({ checkoutRef, eftAvailable }: { checkoutRef: string | 
           }}
         >
           {errorMessage}
-          {deliveryReviewRequired ? (
+          {storePickupReviewRequired && (
+            <p className="mt-2 text-sm">
+              The store needs to correct its collection details. <Link className="underline" href="/cart">Return to your bag</Link>, <Link className="underline" href="/shop/stores">choose another store</Link> or <Link className="underline" href="/contact">contact support</Link>.
+            </p>
+          )}
+          {!storePickupReviewRequired && deliveryReviewRequired ? (
             <p className="mt-2 text-sm">
               Delivery availability must be confirmed for this address, active service, and route. Check <Link className="underline" href="/coverage-areas">current coverage</Link> or <Link className="underline" href="/contact">contact operations</Link> to verify it.
             </p>

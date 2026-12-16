@@ -426,6 +426,16 @@ export const PROCESSOR_EXECUTION_MATRIX: Readonly<Record<ProcessorName, Processo
       positiveTest: "tests/processors/finance-reconciliation-scan-bounds.test.ts",
       negativeTest: "tests/services/payment-reconciliation.service.test.ts",
     }),
+    "recover-missing-parcel-documents": buildEntry("recover-missing-parcel-documents", {
+      engineeringStatus: "IMPLEMENTED",
+      handlerSymbol: "lib/shipment-documents/recovery.ts#recoverMissingParcelDocumentsBatch",
+      scanEnforcement: "prisma.order.findMany({ where: MISSING_PARCEL_DOCUMENT_WHERE, take: limit })",
+      schedulerRegistration: "PRODUCTION_LOOP_AUTOMATIC",
+      productionActivationGate: "AUTOMATIC_CANONICAL_QUEUE (300s cadence; canonical payment/proof and issuer checks)",
+      queueHealthIndicator: "scripts/production-processors.ts#hasWork(recover-missing-parcel-documents)",
+      positiveTest: "tests/integration/p0-shipment-documents-and-tracking-postgres.integration.test.ts",
+      negativeTest: "tests/integration/p0-shipment-documents-and-tracking-postgres.integration.test.ts",
+    }),
     "expire-unpaid-courier-orders": buildEntry("expire-unpaid-courier-orders", {
       engineeringStatus: "IMPLEMENTED",
       handlerSymbol: "lib/services/parcel-unpaid-expiry.service.ts#expireUnpaidCourierOrdersBatch",

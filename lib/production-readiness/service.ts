@@ -363,12 +363,12 @@ export async function getProductionReadiness() {
       recipientPolicyVersions: policies,
     });
     const notificationGateSpecs = [
-      ["notification_templates", governance.missingTemplates, "NOTIFICATION_TEMPLATE_PUBLICATION_REQUIRED", "Every required notification domain needs a current approved and published template."],
-      ["notification_recipient_policy", governance.missingRecipientPolicies, "NOTIFICATION_RECIPIENT_POLICY_APPROVAL_REQUIRED", "Every required notification domain needs a current independently governed recipient policy."],
-      ["notification_routes", governance.missingRoutes, "NOTIFICATION_ROUTE_ACTIVATION_REQUIRED", "Every required notification domain needs one active route referencing its current approved template and recipient policy."],
+      ["notification_templates", governance.missingTemplates, governance.templateDifferences, "NOTIFICATION_TEMPLATE_PUBLICATION_REQUIRED", "Every required notification domain needs a current approved and published template."],
+      ["notification_recipient_policy", governance.missingRecipientPolicies, governance.recipientPolicyDifferences, "NOTIFICATION_RECIPIENT_POLICY_APPROVAL_REQUIRED", "Every required notification domain needs a current independently governed recipient policy."],
+      ["notification_routes", governance.missingRoutes, governance.routeDifferences, "NOTIFICATION_ROUTE_ACTIVATION_REQUIRED", "Every required notification domain needs one active route referencing its current approved template and recipient policy."],
     ] as const;
-    for (const [key, missing, reasonCode, summary] of notificationGateSpecs) {
-      entries.push(capability(key, missing.length ? "BLOCKED_HUMAN_APPROVAL" : "READY", missing.length ? reasonCode : "ACTIVE_DOMAIN_GOVERNANCE", summary, "ADMIN_REVIEW", { missingDomains: missing }));
+    for (const [key, missing, differences, reasonCode, summary] of notificationGateSpecs) {
+      entries.push(capability(key, missing.length ? "BLOCKED_HUMAN_APPROVAL" : "READY", missing.length ? reasonCode : "ACTIVE_DOMAIN_GOVERNANCE", summary, "ADMIN_REVIEW", { missingDomains: missing, perEventRepairDetails: differences }));
     }
 
     // Precise checks for payment, refund, and marketplace notification routes and delivery adapters

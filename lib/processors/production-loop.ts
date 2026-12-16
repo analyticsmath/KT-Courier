@@ -19,6 +19,7 @@ export const productionProcessors = [
   "reconcile-expired-dispatch",
   "escalate-unassigned-courier-orders",
   "expire-unpaid-courier-orders",
+  "recover-missing-parcel-documents",
   "monitor-overdue-driver-cash",
   "dispatch-marketplace-orders",
   // Live operations must scan unresolved money movements, not merely
@@ -172,6 +173,7 @@ export const DEFAULT_PRODUCTION_PROCESSOR_CADENCE_MS: Readonly<Partial<Record<Pr
   "reconcile-expired-dispatch": 60_000,
   "escalate-unassigned-courier-orders": 300_000,
   "expire-unpaid-courier-orders": 300_000,
+  "recover-missing-parcel-documents": 300_000,
   "monitor-overdue-driver-cash": 900_000,
   "dispatch-marketplace-orders": 60_000,
   "scan-payment-reconciliation": 900_000,
