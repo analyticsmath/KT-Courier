@@ -815,6 +815,29 @@ describe("P1: Merchant pickup country-code parity & negative controls on real Po
   });
 
   describe("Negative controls, boundary inputs, history fallback, and drift invalidation", () => {
+    it("hides only the store with invalidated or QA-only source evidence even while its cached document is active", async () => {
+      const first = await createEligibleStoreBase({ country: "ZA" });
+      const unrelated = await createEligibleStoreBase({ country: "ZA" });
+      await persistEngineProofCertificationSnapshot(first);
+      await persistEngineProofCertificationSnapshot(unrelated);
+      await assertPublicStorefrontVisibility(first, true);
+      await assertPublicStorefrontVisibility(unrelated, true);
+      const original = await prisma.storeCheckoutCertification.findUniqueOrThrow({ where: { storeId: first.storeId } });
+      await prisma.storeCheckoutCertification.update({
+        where: { storeId: first.storeId },
+        data: { proofMetadata: { qaAcceptanceOnly: true }, revision: { increment: 1 } },
+      });
+      await assertPublicStorefrontVisibility(first, false);
+      await assertPublicStorefrontVisibility(unrelated, true);
+      await prisma.storeCheckoutCertification.update({
+        where: { storeId: first.storeId },
+        data: { proofMetadata: original.proofMetadata === null ? Prisma.DbNull : original.proofMetadata as Prisma.InputJsonValue,
+          approvedAt: new Date(Date.now() + 3_600_000), revision: { increment: 1 } },
+      });
+      await assertPublicStorefrontVisibility(first, false);
+      await assertPublicStorefrontVisibility(unrelated, true);
+    }, 120_000);
+
     it(
       "excludes non-South-African country US",
       async () => {

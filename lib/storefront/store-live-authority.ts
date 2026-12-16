@@ -20,11 +20,61 @@ type StoreLiveCheckDb = Pick<
   | "systemSetting"
 >;
 
+/**
+ * A hold may keep the owner's already accepted checkout alive after the last
+ * unit was reserved. This is not a public listing entitlement and must never
+ * be constructed from request fields or used for a fresh cart review.
+ */
+export type AcceptedStoreInventoryHold = Readonly<{
+  checkoutId: string;
+  commercialFingerprint: string;
+  offerReferences: readonly string[];
+}>;
+
+export function sellableStoreOfferWhere(storeId: string, at: Date, hold?: AcceptedStoreInventoryHold): Prisma.StoreCatalogOfferWhereInput {
+  const inventory: Prisma.StoreCatalogOfferWhereInput[] = [
+    { inventoryTrackingMode: "UNTRACKED" },
+    { inventoryItem: { levels: { some: { available: { gte: 1 }, location: { status: "ACTIVE" } } } } },
+  ];
+  if (hold?.checkoutId && hold.commercialFingerprint && hold.offerReferences.length) {
+    inventory.push({
+      publicReference: { in: [...hold.offerReferences] },
+      inventoryItem: { levels: { some: {
+        reserved: { gt: 0 },
+        location: { status: "ACTIVE" },
+        marketplaceReservationItems: { some: {
+          quantity: { gt: 0 },
+          reservation: {
+            checkoutId: hold.checkoutId,
+            commercialFingerprint: hold.commercialFingerprint,
+            status: "ACTIVE",
+            expiresAt: { gt: at },
+            paymentId: null,
+          },
+        } },
+      } } },
+    });
+  }
+  return {
+    storeId,
+    status: "ACTIVE",
+    publicationStatus: "PUBLISHED",
+    currentPriceVersionId: { not: null },
+    priceVersions: { some: {
+      status: "ACTIVE",
+      effectiveFrom: { lte: at },
+      OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: at } }],
+    } },
+    OR: inventory,
+  };
+}
+
 export async function assertStoreCurrentlySellingLive(
   db: StoreLiveCheckDb,
   storeId: string,
   at = new Date(),
   code: "CHECKOUT_REVIEW_REQUIRED" | "PAYMENT_PREPARATION_BLOCKED" = "CHECKOUT_REVIEW_REQUIRED",
+  hold?: AcceptedStoreInventoryHold,
 ): Promise<void> {
   const [store, sellerIdentity, operationalPolicy, commissionPlan, globalPolicyRevision, sellableOfferCount] =
     await Promise.all([
@@ -62,34 +112,7 @@ export async function assertStoreCurrentlySellingLive(
       }),
       getStoreCommissionReadiness(storeId, db, at),
       getGlobalCommercePolicyRevision(db as unknown as Prisma.TransactionClient),
-      db.storeCatalogOffer.count({
-        where: {
-          storeId,
-          status: "ACTIVE",
-          publicationStatus: "PUBLISHED",
-          currentPriceVersionId: { not: null },
-          priceVersions: {
-            some: {
-              status: "ACTIVE",
-              effectiveFrom: { lte: at },
-              OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: at } }],
-            },
-          },
-          OR: [
-            { inventoryTrackingMode: "UNTRACKED" },
-            {
-              inventoryItem: {
-                levels: {
-                  some: {
-                    available: { gte: 1 },
-                    location: { status: "ACTIVE" },
-                  },
-                },
-              },
-            },
-          ],
-        },
-      }),
+      db.storeCatalogOffer.count({ where: sellableStoreOfferWhere(storeId, at, hold) }),
     ]);
 
   const pickup = store

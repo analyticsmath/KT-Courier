@@ -123,6 +123,7 @@ export function isStorePubliclyCheckoutReady(input: Readonly<{
       certification.approvedByUserId === certification.preparedByUserId ||
       !(certification.approvedAt instanceof Date) ||
       !Number.isFinite(certification.approvedAt.getTime()) ||
+      certification.approvedAt.getTime() > (input.now ?? new Date()).getTime() ||
       !(certification.expiresAt instanceof Date) ||
       !Number.isFinite(certification.expiresAt.getTime()) ||
       certification.expiresAt.getTime() <= (input.now ?? new Date()).getTime() ||

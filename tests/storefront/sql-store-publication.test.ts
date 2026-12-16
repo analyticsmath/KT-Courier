@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activePublicProductDocumentSql, activePublicStoreDocumentSql } from "@/lib/storefront/sql-store-publication";
+import { activePublicProductDocumentSql, activePublicStoreDocumentSql, activeQaProductDocumentSql, activeQaStoreDocumentSql } from "@/lib/storefront/sql-store-publication";
 
 function sqlString(fragment: { sql: string }) {
   return fragment.sql.replace(/\\s+/g, " ");
@@ -57,4 +57,28 @@ describe("public catalogue reflects current reviewed store checkout authority", 
     expect(sql).toContain('"placeId":');
     expect(sql).toContain("FM990.0000000");
   });
+});
+
+it("rejects ambiguous, future-dated, self-approved or unrelated commission authority on public queries", () => {
+  for (const fragment of [activePublicStoreDocumentSql, activePublicProductDocumentSql]) {
+    const sql = fragment.sql;
+    expect(sql).toContain("AND 1 = (");
+    expect(sql).toContain("SELECT COUNT(*)");
+    expect(sql).toContain('plan."scopeKey" = \'STORE:\' || store."id"');
+    expect(sql).toContain('plan."basisType" = \'ORDER_SUBTOTAL\'');
+    expect(sql).toContain('plan."approvedAt" <= CURRENT_TIMESTAMP');
+    expect(sql).toContain('plan."approvedByUserId" <> plan."createdByUserId"');
+  }
+});
+
+it("excludes QA-only certificates from both public SQL reads without suppressing the isolated QA lane", () => {
+  for (const fragment of [activePublicStoreDocumentSql, activePublicProductDocumentSql]) {
+    expect(fragment.sql).toContain(`cert."proofMetadata"->'qaAcceptanceOnly'`);
+    expect(fragment.sql).toContain('cert."approvedAt" <= CURRENT_TIMESTAMP');
+    expect(fragment.sql).toContain('FROM "CommissionPolicyRule" rule');
+  }
+  for (const fragment of [activeQaStoreDocumentSql, activeQaProductDocumentSql]) {
+    expect(fragment.sql).not.toContain("qaAcceptanceOnly");
+    expect(fragment.sql).toContain('store."isQaAcceptance" = true');
+  }
 });

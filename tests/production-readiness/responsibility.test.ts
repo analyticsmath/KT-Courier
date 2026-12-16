@@ -17,3 +17,18 @@ it("does not treat seller paperwork, notification publication and business polic
   expect(summary.BUSINESS_OPERATIONS.map(r => r.key)).toEqual(["marketplace_commission_plan_coverage", "notification_domain_engineering"]);
   expect(rows[2].status).toBe("BLOCKED_HUMAN_APPROVAL");
 });
+
+it("routes failed probes and stale sandbox evidence to technical owners while keeping genuine review separate", () => {
+  const rows = [
+    capability("marketplace_commission_plan_coverage", "BLOCKED_CONFIGURATION", "READINESS_PROBE_FAILED", "Read failed", "ENGINEERING"),
+    capability("payment_integration_acceptance", "BLOCKED_LIVE_ACCEPTANCE", "EVIDENCE_RELEASE_SHA_MISMATCH", "Stale release", "FINANCE"),
+    capability("payment_integration_acceptance", "BLOCKED_HUMAN_APPROVAL", "INDEPENDENT_REVIEW_REQUIRED", "Review", "FINANCE"),
+    capability("commercial_launch_profile", "BLOCKED_CONFIGURATION", "RELEASE_AUTHORIZATION_SCOPE_MISMATCH", "Wrong profile", "ADMIN_REVIEW"),
+    capability("unexpected_engineering_probe", "BLOCKED_CONFIGURATION", "UNKNOWN_ERROR", "Read failed", "ENGINEERING"),
+    capability("cod_remittance", "BLOCKED_EXTERNAL_INPUT", "COD_REMITTANCE_APPROVAL_REQUIRED", "Bank details", "FINANCE"),
+  ];
+  const summary = summarizeReadinessResponsibility(rows);
+  expect(summary.DEVELOPMENT.map(r => r.key)).toEqual(["marketplace_commission_plan_coverage", "unexpected_engineering_probe"]);
+  expect(summary.DEPLOYMENT.map(r => r.key)).toEqual(["payment_integration_acceptance", "commercial_launch_profile"]);
+  expect(summary.BUSINESS_OPERATIONS.map(r => r.key)).toEqual(["payment_integration_acceptance", "cod_remittance"]);
+});

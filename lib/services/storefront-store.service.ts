@@ -1,3 +1,4 @@
+import { sellableStoreOfferWhere } from "@/lib/storefront/store-live-authority";
 import { getStoreCommissionReadiness } from "@/lib/admin/store-commission-readiness";
 import { prisma } from "@/lib/db/prisma";
 import { Prisma } from "@prisma/client";
@@ -81,34 +82,7 @@ export async function rebuildStorefrontStoreDocument(storeId: string, transactio
         ? getGlobalCommercePolicyRevision(tx)
         : Promise.resolve(0),
       typeof txWithOptional.storeCatalogOffer?.count === "function"
-        ? txWithOptional.storeCatalogOffer.count({
-            where: {
-              storeId: store.id,
-              status: "ACTIVE",
-              publicationStatus: "PUBLISHED",
-              currentPriceVersionId: { not: null },
-              priceVersions: {
-                some: {
-                  status: "ACTIVE",
-                  effectiveFrom: { lte: now },
-                  OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: now } }],
-                },
-              },
-              OR: [
-                { inventoryTrackingMode: "UNTRACKED" },
-                {
-                  inventoryItem: {
-                    levels: {
-                      some: {
-                        available: { gte: 1 },
-                        location: { status: "ACTIVE" },
-                      },
-                    },
-                  },
-                },
-              ],
-            },
-          })
+        ? txWithOptional.storeCatalogOffer.count({ where: sellableStoreOfferWhere(store.id, now) })
         : Promise.resolve(null),
     ]);
 

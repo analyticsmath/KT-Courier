@@ -3,7 +3,7 @@ import { PrismaClient } from "@prisma/client";
 import { AddressType, DeliveryType, DriverAvailability, DriverOnboardingStatus, DriverStatus, OrderSource, OrderStatus, PermissionEffect, StoreStatus, UserRole, UserStatus, VehicleType } from "@/types/db";
 import { postLedgerJournal } from "@/lib/services/ledger-posting.service";
 import { reverseLedgerJournal } from "@/lib/services/ledger-reversal.service";
-import { createDisposableCheckoutAuthorities } from "./e2e-checkout-authorities";
+import { createDisposableCheckoutAuthorities, assertDisposableCheckoutFixturesPublic } from "./e2e-checkout-authorities";
 import { createDisposableResidualCatalog } from "./e2e-paystack-residual-fixtures";
 import { createDisposableHandoffActors } from "./e2e-handoff-actors";
 import { createDisposableDriverSettlement } from "./e2e-driver-settlement-fixture";
@@ -619,6 +619,7 @@ async function main() {
   await seedPhase2Fixtures(passwordHash);
   await createDisposableCheckoutAuthorities();
   await createDisposableResidualCatalog();
+  await assertDisposableCheckoutFixturesPublic();
   await createDisposableHandoffActors(passwordHash, region.id);
   for (const suffix of ["1440", "390", "other"]) {
     for (const amount of ["100.25", "25.40"]) {

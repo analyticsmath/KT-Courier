@@ -1,4 +1,9 @@
 import { createHash } from "node:crypto";
+import { Prisma } from "@prisma/client";
+import { isDisposableBrowserValidationAllowed, isLocalStorefrontValidationAllowed } from "@/lib/testing/safe-postgres-validator";
+import { isActualProductionInstance } from "@/lib/promotions/production-lock";
+import { assertStoreCurrentlySellingLive } from "@/lib/storefront/store-live-authority";
+import { activePublicStoreDocumentSql } from "@/lib/storefront/sql-store-publication";
 import { pickupCertificationFingerprint } from "@/lib/admin/store-checkout-certification.service";
 import { prisma } from "@/lib/db/prisma";
 import { REAL_CHECKOUT_PROOF_EVIDENCE_TYPE } from "@/lib/admin/store-checkout-proof-constants";
@@ -32,10 +37,45 @@ export async function createDisposableNewVendorCommission(storeId: string) {
   await createSyntheticStoreCommission(store.id, store.slug, maker.id, checker.id);
 }
 
+/** Check both environment and actual PostgreSQL identity before privileged fixture writes. */
+async function assertDisposableCheckoutFixtureIdentity() {
+  if (process.env.NODE_ENV !== "test" || !isDisposableBrowserValidationAllowed()
+    || !isLocalStorefrontValidationAllowed() || isActualProductionInstance()) {
+    throw new Error("Checkout fixtures require the isolated browser database and both validation lanes.");
+  }
+  const url = new URL(process.env.DATABASE_URL!);
+  if (!["localhost", "127.0.0.1", "db"].includes(url.hostname) || url.username !== "kt_phase75_e2e") {
+    throw new Error("Checkout fixtures require the isolated browser database role.");
+  }
+  const rows = await prisma.$queryRaw<Array<{ database: string; role: string }>>`SELECT current_database() AS database, current_user AS role`;
+  if (rows[0]?.database !== "kt_phase75_e2e" || rows[0]?.role !== "kt_phase75_e2e") {
+    throw new Error("Checkout fixtures require the isolated browser database identity.");
+  }
+}
+
+/** Run after all catalog fixtures are present, before starting browsers. Check
+ * both canonical checkout and the exact public SQL exposure path. */
+export async function assertDisposableCheckoutFixturesPublic() {
+  await assertDisposableCheckoutFixtureIdentity();
+  for (const slug of ["e2e-store", "e2e-other-store"]) {
+    const store = await prisma.store.findUniqueOrThrow({ where: { slug } });
+    await assertStoreCurrentlySellingLive(prisma, store.id);
+    // The residual-arithmetic store deliberately has no searchable product
+    // documents; do not expose its synthetic cent/large prices in listings.
+    if (slug === "e2e-other-store") continue;
+    const rows = await prisma.$queryRaw<Array<{ storeId: string }>>(Prisma.sql`
+      SELECT "StorefrontStoreDocument"."storeId" FROM "StorefrontStoreDocument"
+      WHERE "StorefrontStoreDocument"."storeId" = ${store.id}
+        AND "StorefrontStoreDocument"."publicStatus" = 'ACTIVE'
+        AND ${activePublicStoreDocumentSql}
+    `);
+    if (rows.length !== 1) throw new Error(`Disposable store ${slug} is not publicly projected; fix fixture evidence before browser testing.`);
+  }
+}
+
 /** Synthetic browser authority, never a production business approval or provider proof. */
 export async function createDisposableCheckoutAuthorities() {
-  const url = new URL(process.env.DATABASE_URL ?? "postgres://localhost/absent");
-  if (process.env.KT_RUNTIME_ENV !== "e2e" || process.env.NODE_ENV === "production" || !["localhost", "127.0.0.1", "db"].includes(url.hostname) || url.pathname !== "/kt_phase75_e2e") throw new Error("Checkout fixtures require the isolated browser database.");
+  await assertDisposableCheckoutFixtureIdentity();
   const maker = await prisma.user.findUniqueOrThrow({ where: { email: "superadmin@ktcouriers.local" } });
   const checker = await prisma.user.create({ data: { email: "disposable-checkout-reviewer@example.test", name: "Disposable checkout reviewer", role: "SUPER_ADMIN", status: "ACTIVE" } });
   // Payment preparation requires an effective vendor policy before any charge.

@@ -10,6 +10,7 @@ const approvedCheckoutEvidence = Prisma.sql`
   AND cert."status" = 'APPROVED'
   AND cert."expiresAt" > CURRENT_TIMESTAMP
   AND cert."approvedAt" IS NOT NULL
+  AND cert."approvedAt" <= CURRENT_TIMESTAMP
   AND cert."approvedByUserId" IS NOT NULL
   AND cert."approvedByUserId" <> cert."preparedByUserId"
   AND cert."routeEvidenceDigest" ~ '^[a-f0-9]{64}$'
@@ -27,14 +28,20 @@ const approvedCheckoutEvidence = Prisma.sql`
     ),
     1
   )
-  AND EXISTS (
-    SELECT 1
+  AND 1 = (
+    SELECT COUNT(*)
     FROM "CommissionPlan" plan
     WHERE plan."subjectType" = 'MARKETPLACE_STORE_ORDER'
       AND plan."scopeKey" = 'STORE:' || store."id"
       AND plan."currency" = 'ZAR'
+      AND plan."basisType" = 'ORDER_SUBTOTAL'
       AND plan."status" = 'ACTIVE'
       AND plan."approvedAt" IS NOT NULL
+      AND plan."approvedAt" <= CURRENT_TIMESTAMP
+      AND plan."approvedByUserId" IS NOT NULL
+      AND plan."approvedByUserId" <> plan."createdByUserId"
+      AND BTRIM(plan."calculationVersion") <> ''
+      AND EXISTS (SELECT 1 FROM "CommissionPolicyRule" rule WHERE rule."planId" = plan."id")
       AND plan."effectiveFrom" <= CURRENT_TIMESTAMP
       AND (plan."effectiveUntil" IS NULL OR plan."effectiveUntil" > CURRENT_TIMESTAMP)
   )
@@ -136,6 +143,7 @@ export const activePublicStoreDocumentSql = Prisma.sql`
     WHERE store."id" = "StorefrontStoreDocument"."storeId"
       AND store."status" = 'ACTIVE'
       AND store."isQaAcceptance" = false
+      AND COALESCE(cert."proofMetadata"->'qaAcceptanceOnly', 'false'::jsonb) <> 'true'::jsonb
       AND ${approvedCheckoutEvidence}
   )
 `;
@@ -150,6 +158,7 @@ export const activePublicProductDocumentSql = Prisma.sql`
       AND public_store."publicStatus" = 'ACTIVE'
       AND store."status" = 'ACTIVE'
       AND store."isQaAcceptance" = false
+      AND COALESCE(cert."proofMetadata"->'qaAcceptanceOnly', 'false'::jsonb) <> 'true'::jsonb
       AND ${approvedCheckoutEvidence}
   )
 `;

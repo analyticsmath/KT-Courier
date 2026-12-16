@@ -72,7 +72,15 @@ export async function assertAcceptedCheckoutEvidence(checkoutId: string, at = ne
       typeof db.storeCatalogOffer?.count === "function" &&
       typeof db.storeOrderOperationalPolicy?.findFirst === "function"
     ) {
-      await assertStoreCurrentlySellingLive(db, group.storeId, at, "CHECKOUT_REVIEW_REQUIRED");
+      // Reservation reduces public stock, but must not make this buyer's
+      // own accepted checkout unpayable. The authority query verifies the
+      // hold in the database; the payment transaction independently locks and
+      // rechecks it. A fresh review gets no reservation privilege.
+      const hold = checkout.status === "RESERVED" || checkout.status === "PAYMENT_PREPARING"
+        ? { checkoutId: checkout.id, commercialFingerprint: accepted.commercialFingerprint,
+          offerReferences: group.lines.filter((line: any) => line.reviewVersion === checkout.reviewVersion).map((line: any) => line.offerReference) }
+        : undefined;
+      await assertStoreCurrentlySellingLive(db, group.storeId, at, "CHECKOUT_REVIEW_REQUIRED", hold);
     }
     if (!group.deliveryQuoteReference || !group.deliveryQuoteExpiresAt || group.deliveryQuoteExpiresAt <= at || !group.deliveryQuoteVersion) fail();
     const quote = await db.pricingQuote.findUnique({ where: { id: group.deliveryQuoteReference! } });

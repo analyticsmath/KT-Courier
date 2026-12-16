@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 const f = vi.hoisted(() => ({ create: vi.fn(), submit: vi.fn(), approve: vi.fn(), activate: vi.fn(), certify: vi.fn() }));
 vi.mock("@/lib/db/prisma", () => ({ prisma: {
+  $queryRaw: async () => [{ database: "kt_phase75_e2e", role: "kt_phase75_e2e" }],
   user: { findUniqueOrThrow: async () => ({ id: "maker" }), create: async () => ({ id: "checker" }) },
   deliveryRegion: { findUniqueOrThrow: async () => ({ id: "region" }) },
   deliveryServiceDefinition: { findFirst: async () => null }, parcelProfileVersion: { findFirst: async () => null },
@@ -26,6 +27,11 @@ describe("browser checkout fulfilment prerequisite", () => {
   it("finishes normal independent policy approval and activation during isolated bootstrap", async () => {
     vi.stubEnv("KT_RUNTIME_ENV", "e2e"); vi.stubEnv("NODE_ENV", "test");
     vi.stubEnv("DATABASE_URL", "postgresql://kt_phase75_e2e:disposable@localhost/kt_phase75_e2e");
+    vi.stubEnv("KT_NETWORK_DISABLED", "true");
+    vi.stubEnv("KT_LOCAL_CHECKOUT_VALIDATION", "true");
+    vi.stubEnv("KT_LOCAL_STOREFRONT_VALIDATION", "true");
+    vi.stubEnv("PAYSTACK_MODE", "test");
+    vi.stubEnv("PAYSTACK_SECRET_KEY", "sk_test_disposable");
     f.create.mockResolvedValue({ publicReference: "disposable-fulfilment" });
     await createDisposableCheckoutAuthorities();
     // A fixture must meet the same pickup-backed certification shape that

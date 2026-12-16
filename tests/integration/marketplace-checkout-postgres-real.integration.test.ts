@@ -4,6 +4,7 @@ import { clearCart } from "@/lib/marketplace-checkout/cart-mutation.service";
 import { createPrismaMarketplaceCartRepository } from "@/lib/marketplace-checkout/prisma-cart-repository";
 import { createPrismaMarketplaceReservationRepository } from "@/lib/marketplace-checkout/prisma-marketplace-reservation.repository";
 import { reserveMarketplaceCheckoutInventory, releaseMarketplaceCheckoutReservation } from "@/lib/marketplace-checkout/inventory-reservation.service";
+import { sellableStoreOfferWhere } from "@/lib/storefront/store-live-authority";
 import { createGate4Store, createGate4ActiveProductScenario } from "./gate4/fixtures";
 import { validateGate4DatabaseSafety } from "./gate4/harness-safety";
 
@@ -173,6 +174,19 @@ describeReal("Marketplace Checkout Real PostgreSQL & Concurrency Integration", (
     expect(await prisma.catalogInventoryMovement.count({ where: { inventoryItemId: source.inventoryItem!.id, type: "RESERVATION" } })).toBe(1);
     expect(await prisma.catalogInventoryMovement.findFirst({ where: { inventoryItemId: source.inventoryItem!.id, type: "RESERVATION" } })).toMatchObject({ quantityDelta: 0, resultingOnHand: 1 });
     const winner = results.find(r => r.status === "fulfilled") as PromiseFulfilledResult<Awaited<ReturnType<typeof reserveMarketplaceCheckoutInventory>>>;
+    // Last-unit checkout admission must recognise the winning buyer's real
+    // canonical hold, without returning the stock to public availability.
+    const at = new Date();
+    const offerReferences = [source.offer.publicReference];
+    const winnerHold = { checkoutId: winner.value.checkoutId, commercialFingerprint: fingerprint, offerReferences };
+    const other = checkouts.find(checkout => checkout.id !== winner.value.checkoutId)!;
+    const count = (hold?: typeof winnerHold, now = at) => prisma.storeCatalogOffer.count({ where: sellableStoreOfferWhere(store.id, now, hold) });
+    expect(await count()).toBe(0);
+    expect(await count(winnerHold)).toBe(1);
+    expect(await count({ ...winnerHold, checkoutId: other.id })).toBe(0);
+    expect(await count({ ...winnerHold, commercialFingerprint: "f".repeat(64) })).toBe(0);
+    expect(await count({ ...winnerHold, offerReferences: ["unrelated-offer"] })).toBe(0);
+    expect(await count(winnerHold, new Date(winner.value.expiresAt.getTime() + 1))).toBe(0);
     await releaseMarketplaceCheckoutReservation(repository, { reservation: winner.value, operationId: `release-${nonce}`, reason: "CHECKOUT_CANCELLED", paymentOutcomeKnown: true });
     expect(await prisma.catalogInventoryLevel.findUniqueOrThrow({ where: { id: level.id } })).toMatchObject({ onHand: 1, reserved: 0, available: 1 });
     expect(await prisma.catalogInventoryMovement.count({ where: { inventoryItemId: source.inventoryItem!.id, type: "RESERVATION_RELEASE" } })).toBe(1);
