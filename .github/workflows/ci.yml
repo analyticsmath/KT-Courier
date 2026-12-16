@@ -31,7 +31,7 @@ jobs:
     timeout-minutes: 40
     services:
       postgres:
-        image: postgres:16-alpine
+        image: public.ecr.aws/docker/library/postgres:16-alpine
         env:
           POSTGRES_USER: kt_courier_test
           POSTGRES_PASSWORD: test_password
@@ -330,7 +330,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:16-alpine
+        image: public.ecr.aws/docker/library/postgres:16-alpine
         env:
           POSTGRES_USER: kt_courier_test
           POSTGRES_PASSWORD: test_password
@@ -385,7 +385,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:16-alpine
+        image: public.ecr.aws/docker/library/postgres:16-alpine
         env:
           POSTGRES_USER: kt_courier_test
           POSTGRES_PASSWORD: test_password
@@ -438,7 +438,7 @@ jobs:
       - run: npm ci
       - name: Disposable PostgreSQL 16 payment foundation baseline
         env:
-          POSTGRES_IMAGE: postgres:16-alpine
+          POSTGRES_IMAGE: public.ecr.aws/docker/library/postgres:16-alpine
           POSTGRES_DATA_VOLUME_TARGET: /var/lib/postgresql/data
           KT_EXPECTED_POSTGRES_MAJOR: '16'
           KT_VITEST_JSON_REPORT_PATH: output/production-closure/pg16-payment-foundation-vitest.json
@@ -459,7 +459,7 @@ jobs:
           retention-days: 30
       - name: Disposable PostgreSQL 18 payment compatibility suite
         env:
-          POSTGRES_IMAGE: postgres:18-alpine
+          POSTGRES_IMAGE: public.ecr.aws/docker/library/postgres:18-alpine
           POSTGRES_DATA_VOLUME_TARGET: /var/lib/postgresql
           KT_EXPECTED_POSTGRES_MAJOR: '18'
           KT_PG18_COMPATIBILITY_APPROVED: 'true'
@@ -888,7 +888,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:16-alpine
+        image: public.ecr.aws/docker/library/postgres:16-alpine
         env:
           POSTGRES_USER: disposable
           POSTGRES_PASSWORD: disposable_only
@@ -898,7 +898,7 @@ jobs:
           --health-cmd "pg_isready -U disposable -d kt_launch_test"
           --health-interval 5s --health-timeout 5s --health-retries 10
       postgres18:
-        image: postgres:18-alpine
+        image: public.ecr.aws/docker/library/postgres:18-alpine
         env:
           POSTGRES_USER: disposable
           POSTGRES_PASSWORD: disposable_only

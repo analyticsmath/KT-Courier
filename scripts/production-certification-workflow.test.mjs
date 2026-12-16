@@ -514,7 +514,7 @@ test("strict CI receipt verification rejects missing, narrowed, skipped, flaky, 
 test("storefront integration stays on a strict disposable PostgreSQL service and fails receipt validation on unsafe config", () => {
   const job = ciWorkflow.jobs["storefront-integration"];
   const postgres = job.services.postgres;
-  assert.equal(postgres.image, "postgres:16-alpine");
+  assert.equal(postgres.image, "public.ecr.aws/docker/library/postgres:16-alpine");
   assert.deepEqual(postgres.env, {
     POSTGRES_USER: "disposable",
     POSTGRES_PASSWORD: "disposable_only",
@@ -596,7 +596,7 @@ test("PostgreSQL 18 payment and storefront evidence runs inside the modernized C
   const paymentBaselineArtifact = paymentJob.steps.findIndex((step) => step.with?.name === "ci-postgres16-payment-foundation-receipt");
   const paymentPg18 = paymentJob.steps.find((step) => step.name === "Disposable PostgreSQL 18 payment compatibility suite");
   const paymentPg18Verify = paymentJob.steps.findIndex((step) => step.run === "node scripts/verify-ci-stage-receipt.mjs postgres18PaymentFoundation");
-  assert.equal(paymentBaseline?.env.POSTGRES_IMAGE, "postgres:16-alpine");
+  assert.equal(paymentBaseline?.env.POSTGRES_IMAGE, "public.ecr.aws/docker/library/postgres:16-alpine");
   assert.equal(paymentJob.env.KT_ALLOW_ISOLATED_POSTGRES_TESTS, "1");
   assert.equal(paymentBaseline?.env.POSTGRES_DATA_VOLUME_TARGET, "/var/lib/postgresql/data");
   assert.equal(paymentBaseline?.env.KT_EXPECTED_POSTGRES_MAJOR, "16");
@@ -604,7 +604,7 @@ test("PostgreSQL 18 payment and storefront evidence runs inside the modernized C
   assert.ok(paymentBaseline?.run === "node scripts/certification-command.mjs test:integration:payment-foundation");
   assert.ok(paymentBaselineVerify > 0 && paymentBaselineVerify < paymentBaselineArtifact);
   assert.ok(paymentBaselineArtifact < paymentJob.steps.findIndex((step) => step === paymentPg18));
-  assert.equal(paymentPg18?.env.POSTGRES_IMAGE, "postgres:18-alpine");
+  assert.equal(paymentPg18?.env.POSTGRES_IMAGE, "public.ecr.aws/docker/library/postgres:18-alpine");
   assert.equal(paymentPg18?.env.POSTGRES_DATA_VOLUME_TARGET, "/var/lib/postgresql");
   assert.equal(paymentPg18?.env.KT_EXPECTED_POSTGRES_MAJOR, "18");
   assert.equal(paymentPg18?.env.KT_PG18_COMPATIBILITY_APPROVED, "true");
@@ -616,12 +616,12 @@ test("PostgreSQL 18 payment and storefront evidence runs inside the modernized C
   assert.ok(paymentJob.steps.some((step) => step.uses === UPLOAD_ARTIFACT_PIN && String(step.with?.path).includes("pg18-payment-foundation-compatibility.json")));
 
   const compose = readFileSync(new URL("../compose.yml", import.meta.url), "utf8");
-  assert.match(compose, /image: \$\{POSTGRES_IMAGE:-postgres:16-alpine\}/);
+  assert.match(compose, /image: \$\{POSTGRES_IMAGE:-public\.ecr\.aws\/docker\/library\/postgres:16-alpine\}/);
   assert.match(compose, /kt_couriers_postgres_baselined_clean:\$\{POSTGRES_DATA_VOLUME_TARGET:-\/var\/lib\/postgresql\/data\}/);
 
   const storefrontJob = ciWorkflow.jobs["storefront-integration"];
-  assert.equal(storefrontJob.services.postgres.image, "postgres:16-alpine");
-  assert.equal(storefrontJob.services.postgres18.image, "postgres:18-alpine");
+  assert.equal(storefrontJob.services.postgres.image, "public.ecr.aws/docker/library/postgres:16-alpine");
+  assert.equal(storefrontJob.services.postgres18.image, "public.ecr.aws/docker/library/postgres:18-alpine");
   assert.deepEqual(storefrontJob.services.postgres18.ports, ["5433:5432"]);
   assert.equal(storefrontJob.services.postgres18.env.POSTGRES_DB, "kt_launch_test_pg18");
   const pg18Migrate = storefrontJob.steps.findIndex((step) => step.name === "Migrate isolated PostgreSQL 18 storefront database");
@@ -803,4 +803,21 @@ test("QA E2E verification stub matches the required certification job count", ()
   const match = stubSource.match(/jobsPassed:\s*(\d+)/);
   assert.ok(match, "qa-e2e-paystack-stub.mjs must declare jobsPassed");
   assert.equal(Number(match[1]), requiredChecks.workflows.certification.requiredJobs.length);
+});
+
+test("all mandatory integration container pulls use the Docker Official Images public ECR mirror", () => {
+  const paths = [
+    ".github/workflows/ci.yml", ".github/workflows/production-certification.yml",
+    "Dockerfile", "Dockerfile.operations", "services/release-authority/Dockerfile",
+    "compose.yml", "compose.phase-b-runtime.yml", "scripts/run-strict-redis-integration.mjs",
+    "tests/security/real-redis-rate-limit.integration.test.ts",
+  ];
+  const image = /(?:[\w][\w.-]*\/)*\b(?:node:(?:24-bookworm-slim|22-alpine)|postgres:(?:16|18)-alpine|redis:7-alpine)\b/g;
+  for (const relativePath of paths) {
+    const source = readFileSync(path.join(repositoryRoot, relativePath), "utf8");
+    const refs = source.match(image) ?? [];
+    assert.ok(refs.length > 0, `Expected container reference in ${relativePath}`);
+    assert.ok(refs.every(ref => ref.startsWith("public.ecr.aws/docker/library/")),
+      `Unqualified or Docker Hub container reference in ${relativePath}`);
+  }
 });

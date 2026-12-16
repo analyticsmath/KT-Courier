@@ -26,7 +26,7 @@ describe("P1R-001 & P1R-002: Real Redis Distributed Rate Limiting & Same-Millise
       if (!process.env.REDIS_URL) {
         // Start a disposable, isolated Redis test container if not already provided by runner
         try {
-          execSync(`docker run --rm -d --name ${REDIS_CONTAINER_NAME} -p ${REDIS_PORT}:6379 redis:7-alpine`, {
+          execSync(`docker run --rm -d --name ${REDIS_CONTAINER_NAME} -p ${REDIS_PORT}:6379 public.ecr.aws/docker/library/redis:7-alpine`, {
             stdio: "ignore",
           });
           containerStarted = true;

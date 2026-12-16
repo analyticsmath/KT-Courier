@@ -466,6 +466,32 @@ export function evaluatePaystackCheckoutReadiness(
   });
 }
 
+/**
+ * A store capability proof is a rolled-back, offline checkout exercise. It must
+ * be preparable before the commercial release grant, which itself requires
+ * certified stores. This predicate accepts only a fully configured production
+ * runtime whose sole impediment is the commercial authorization lock.
+ *
+ * It never creates an adapter, authorizes a charge, or replaces the canonical
+ * customer checkout readiness predicate.
+ */
+export function evaluatePaystackOfflineStoreProofReadiness(
+  providerState: PaystackCheckoutReadinessStateInput | null | undefined,
+): boolean {
+  if (!providerState || (providerState.code && providerState.code !== "PAYSTACK")) return false;
+  if (evaluatePaystackCheckoutReadiness(providerState).ready) return true;
+  return providerState.configured === true
+    && providerState.active === false
+    && providerState.environment === "production"
+    && providerState.errorCategory === "NONE"
+    && providerState.blockReason === "CONSOLIDATED_VALIDATION_NOT_APPROVED"
+    && providerState.productionValidationApproved === false
+    && providerState.credentialVersionConfigured === true
+    && providerState.sourceAddressTrustConfigured === true
+    && providerState.itnVerificationImplemented === true
+    && providerState.temporarySandboxExpired !== true;
+}
+
 export function evaluatePaystackEftReadiness(
   source: EnvironmentSource = process.env,
 ): PaystackCheckoutReadinessResult {

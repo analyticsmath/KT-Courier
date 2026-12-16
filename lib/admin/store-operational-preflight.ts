@@ -169,7 +169,7 @@ export const CHECKOUT_CAPABILITY_BLOCKER_MESSAGES: Readonly<
   NO_SELLABLE_OFFER:
     "Create, approve, media-ready, stock, package, price in ZAR, and publish at least one eligible product offer before certifying live checkout capability.",
   PAYMENT_PROVIDER_NOT_READY:
-    "Paystack payment provider configuration is not ready or has configuration issues.",
+    "Paystack configuration must support the offline checkout proof. Public payment authorization is a separate release gate.",
   CERTIFICATION_STALE:
     "The store's collection address, coverage region, active service, or commercial policy changed since the last certification; prepare and approve a fresh certification.",
 });

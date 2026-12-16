@@ -23,7 +23,7 @@ import { getPricingConfiguration } from "@/lib/pricing/config";
 import { activePersonalizedDeliveryRate } from "@/lib/pricing/personalized-delivery-rates";
 import { zarToSubunitCents } from "@/lib/payments/providers/paystack/paystack-client";
 import { createProductionPaymentProviderRegistry } from "@/lib/payments/providers/payment-provider-registry";
-import { evaluatePaystackCheckoutReadiness } from "@/lib/payments/providers/paystack/paystack-config";
+import { evaluatePaystackCheckoutReadiness, evaluatePaystackOfflineStoreProofReadiness, type PaystackCheckoutReadinessStateInput } from "@/lib/payments/providers/paystack/paystack-config";
 import {
   computePaystackHmacSha512,
   verifyPaystackSignature,
@@ -107,13 +107,7 @@ export interface StoreCheckoutEngineProofInput {
   readonly operationalPolicyReference?: string | null;
   readonly commissionPlanReference?: string | null;
   readonly serviceCatalog?: readonly ProofServiceCatalogEntry[];
-  readonly paymentProviderReadiness?: ReadonlyArray<{
-    code: string;
-    configured: boolean;
-    active: boolean;
-    environment: string;
-    errorCategory: string;
-  }>;
+  readonly paymentProviderReadiness?: ReadonlyArray<PaystackCheckoutReadinessStateInput & { code: string }>;
   readonly trustedPackageVersions?: TrustedPackageVersion[];
   readonly activeParcelProfiles?: ParcelLimits[];
   readonly now?: Date;
@@ -928,11 +922,10 @@ export async function runDisposableStoreCheckoutEngineProof(
                 ? (await import("@/lib/qa-acceptance/config")).buildQaSandboxProviderReadiness()
                 : createProductionPaymentProviderRegistry().readiness());
             const paystackState = providerList.find((item) => item.code === "PAYSTACK") ?? null;
-            const readiness = evaluatePaystackCheckoutReadiness(paystackState);
-            if (!readiness.ready) {
+            if (!evaluatePaystackOfflineStoreProofReadiness(paystackState)) {
               throw new StoreCheckoutProofError(
                 "PAYMENT_PROVIDER_NOT_READY",
-                `Paystack checkout readiness is blocked (${readiness.reasonCode}).`,
+                `Paystack configuration is not eligible for offline checkout capability proof.`,
                 ["PAYMENT_PROVIDER_NOT_READY"],
               );
             }
@@ -958,7 +951,7 @@ export async function runDisposableStoreCheckoutEngineProof(
               throw new Error("HMAC helper verification failed.");
             }
             return {
-              summary: `Paystack config ready (${paystackState?.environment ?? "configured"}), subunit parity=${expectedCents}c, VAT(${sellerVatStatus}, mktVat=${String(marketplaceVatEnabled)}) verified (non-live schema check).`,
+              summary: `Paystack offline proof configuration eligible (${paystackState?.environment ?? "configured"}; no live authorization asserted), subunit parity=${expectedCents}c, VAT(${sellerVatStatus}, mktVat=${String(marketplaceVatEnabled)}) verified (non-live schema check).`,
               data: true,
             };
           });

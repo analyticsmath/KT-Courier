@@ -28,7 +28,7 @@ import { calculateRoute } from "@/lib/maps/routes.service";
 import type { DeliveryZoneCheckResult, RouteCalculationResult } from "@/lib/maps/google-maps.types";
 import { deliveryCatalog } from "@/lib/client-platform/delivery.service";
 import { createProductionPaymentProviderRegistry } from "@/lib/payments/providers/payment-provider-registry";
-import { evaluatePaystackCheckoutReadiness } from "@/lib/payments/providers/paystack/paystack-config";
+import { evaluatePaystackOfflineStoreProofReadiness, type PaystackCheckoutReadinessStateInput } from "@/lib/payments/providers/paystack/paystack-config";
 import { getStorePickupOperationalPreflight } from "./store-pickup-preflight.service";
 import {
   REAL_CHECKOUT_PROOF_EVIDENCE_TYPE,
@@ -422,13 +422,7 @@ export type CheckoutCapabilityPreflightOptions = Readonly<{
   ) => Promise<RouteCalculationResult>;
   serviceCatalogLoader?: () => Promise<ReadonlyArray<ProofServiceCatalogEntry>>;
   commissionChecker?: (storeId: string, now: Date) => Promise<StoreCommissionReadiness>;
-  paymentProviderReadiness?: ReadonlyArray<{
-    code: string;
-    configured: boolean;
-    active: boolean;
-    environment: string;
-    errorCategory: string;
-  }>;
+  paymentProviderReadiness?: ReadonlyArray<PaystackCheckoutReadinessStateInput & { code: string }>;
   now?: Date;
 }>;
 
@@ -719,8 +713,7 @@ export async function evaluateStoreCheckoutCapabilityPreflight(
       ? (await import("@/lib/qa-acceptance/config")).buildQaSandboxProviderReadiness()
       : createProductionPaymentProviderRegistry().readiness());
   const paystackState = providerList.find((item) => item.code === "PAYSTACK") ?? null;
-  const paystackReadiness = evaluatePaystackCheckoutReadiness(paystackState);
-  const paymentProviderReady = paystackReadiness.ready;
+  const paymentProviderReady = evaluatePaystackOfflineStoreProofReadiness(paystackState);
 
   const policyFingerprint = computeStorePolicyFingerprint({
     pickupAddressId: pickup?.id ?? null,

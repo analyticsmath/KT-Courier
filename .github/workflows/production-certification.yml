@@ -67,7 +67,7 @@ jobs:
     timeout-minutes: 60
     services:
       postgres:
-        image: postgres:16-alpine
+        image: public.ecr.aws/docker/library/postgres:16-alpine
         env:
           POSTGRES_USER: disposable
           POSTGRES_PASSWORD: disposable_only

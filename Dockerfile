@@ -1,4 +1,4 @@
-FROM node:24-bookworm-slim AS base
+FROM public.ecr.aws/docker/library/node:24-bookworm-slim AS base
 WORKDIR /app
 
 ARG HTTP_PROXY

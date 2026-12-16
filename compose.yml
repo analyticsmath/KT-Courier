@@ -5,7 +5,7 @@ x-shadow-db-url: &container_shadow_database_url postgresql://${POSTGRES_USER:-kt
 
 services:
   db:
-    image: ${POSTGRES_IMAGE:-postgres:16-alpine}
+    image: ${POSTGRES_IMAGE:-public.ecr.aws/docker/library/postgres:16-alpine}
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-kt_courier_dev}
@@ -27,7 +27,7 @@ services:
       - kt_couriers_internal
 
   redis:
-    image: redis:7-alpine
+    image: public.ecr.aws/docker/library/redis:7-alpine
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
     healthcheck:

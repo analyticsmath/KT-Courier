@@ -65,7 +65,7 @@ async function startRedisWithPortRetry(maxAttempts = 3) {
       containerName,
       "-p",
       `127.0.0.1:${port}:6379`,
-      "redis:7-alpine",
+      "public.ecr.aws/docker/library/redis:7-alpine",
     ]);
 
     if (launch.status === 0) {

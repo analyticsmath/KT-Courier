@@ -19,8 +19,8 @@ describe("Compose configuration consistency", () => {
   it("supports the PostgreSQL 18 volume mount while preserving PostgreSQL 16 defaults", () => {
     expect(compose).toContain("${POSTGRES_DATA_VOLUME_TARGET:-/var/lib/postgresql/data}");
     const ci = readFileSync(path.join(root, ".github", "workflows", "ci.yml"), "utf8").replaceAll("\r\n", "\n");
-    expect(ci).toContain("POSTGRES_IMAGE: postgres:16-alpine\n          POSTGRES_DATA_VOLUME_TARGET: /var/lib/postgresql/data");
-    expect(ci).toContain("POSTGRES_IMAGE: postgres:18-alpine\n          POSTGRES_DATA_VOLUME_TARGET: /var/lib/postgresql");
+    expect(ci).toContain("POSTGRES_IMAGE: public.ecr.aws/docker/library/postgres:16-alpine\n          POSTGRES_DATA_VOLUME_TARGET: /var/lib/postgresql/data");
+    expect(ci).toContain("POSTGRES_IMAGE: public.ecr.aws/docker/library/postgres:18-alpine\n          POSTGRES_DATA_VOLUME_TARGET: /var/lib/postgresql");
   });
 
   it("keeps the legacy filename as a non-conflicting compatibility include", () => {
