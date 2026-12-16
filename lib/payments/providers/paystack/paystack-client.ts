@@ -9,6 +9,7 @@ const SENSITIVE_MESSAGE_PATTERNS: readonly RegExp[] = [
   /\bsk_(?:live|test)_[A-Za-z0-9_]+\b/gi,
   /\bpk_(?:live|test)_[A-Za-z0-9_]+\b/gi,
   /\bwhsec_[A-Za-z0-9_]+\b/gi,
+  /\bAUTH_[A-Za-z0-9_]+\b/gi,
   /\bBearer\s+[A-Za-z0-9._-]+\b/gi,
   /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,
 ];
@@ -153,6 +154,22 @@ export type PaystackVerifyData = Readonly<{
     email: string;
     customer_code?: string;
   };
+}>;
+
+/** Sensitive authorization material is supplied only by a trusted server-side
+ * vault lookup. This transport never stores, logs, or returns the token. */
+export type PaystackRecurringChargeInput = Readonly<{
+  authorizationCode: string;
+  email: string;
+  amountCents: number;
+  reference: string;
+  expectedEnvironment: "PRODUCTION" | "SANDBOX";
+}>;
+
+export type PaystackRecurringChargeResult = Readonly<{
+  // Even a successful provider charge is pending canonical verification.
+  status: "PENDING" | "FAILED" | "UNKNOWN";
+  safeEvidence: Readonly<Record<string, string>>;
 }>;
 
 export type PaystackRefundInput = Readonly<{
@@ -465,6 +482,43 @@ export class PaystackClient {
     }
 
     return response.data;
+  }
+
+  /** One provider request only. The calling renewal processor must durably
+   * reserve its merchant reference and never resubmit an uncertain debit. */
+  async chargeReusableAuthorization(
+    input: PaystackRecurringChargeInput,
+    signal?: AbortSignal,
+  ): Promise<PaystackRecurringChargeResult> {
+    assertValidPaystackTransactionAmount(input.amountCents);
+    if (!/^AUTH_[A-Za-z0-9]+$/.test(input.authorizationCode) ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email) ||
+        !/^[a-zA-Z0-9.=-]{12,160}$/.test(input.reference) ||
+        this.credentialEnvironment !== input.expectedEnvironment) {
+      throw new PaymentError("PAYMENT_PROVIDER_REQUEST_INVALID", "Recurring authorization request does not match its expected payment environment or reference.");
+    }
+    // Do not pass provider errors back to the customer: they may contain
+    // authorization material. A failed HTTP call is never proof of no debit.
+    let response: { status: boolean; message: string; data: PaystackVerifyData };
+    try {
+      response = await this.request<PaystackVerifyData>("/transaction/charge_authorization", {
+        method: "POST",
+        body: { authorization_code: input.authorizationCode, email: input.email, amount: input.amountCents, currency: "ZAR", reference: input.reference, queue: true },
+        signal,
+      });
+    } catch {
+      return { status: "UNKNOWN", safeEvidence: { reason: "RECURRING_PROVIDER_OUTCOME_UNKNOWN", reference: input.reference } };
+    }
+    const data = response.data;
+    const expectedDomain = input.expectedEnvironment === "PRODUCTION" ? "live" : "test";
+    if (response.status !== true || !isPlainObject(data) || data.reference !== input.reference || data.amount !== input.amountCents || data.currency !== "ZAR" || data.domain !== expectedDomain || data.customer?.email?.trim().toLowerCase() !== input.email.trim().toLowerCase()) {
+      return { status: "UNKNOWN", safeEvidence: { reason: "RECURRING_PROVIDER_EVIDENCE_MISMATCH", reference: input.reference } };
+    }
+    if (data.status === "failed") return { status: "FAILED", safeEvidence: { reason: "RECURRING_PROVIDER_FAILED", reference: input.reference } };
+    if (["success", "pending", "processing", "ongoing", "queued"].includes(data.status)) {
+      return { status: "PENDING", safeEvidence: { reason: "RECURRING_VERIFICATION_REQUIRED", reference: input.reference } };
+    }
+    return { status: "UNKNOWN", safeEvidence: { reason: "RECURRING_PROVIDER_STATUS_UNKNOWN", reference: input.reference } };
   }
 
   async createRefund(

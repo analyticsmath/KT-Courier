@@ -376,7 +376,7 @@ export async function getProductionReadiness() {
     }
 
     // Precise checks for payment, refund, and marketplace notification routes and delivery adapters
-    const coreDomains = ["PAYMENT", "REFUND", "MARKETPLACE", "STORE_ORDERS"];
+    const coreDomains = ["COURIER_ORDER", "DISPATCH", "PAYMENT", "REFUND", "MARKETPLACE", "STORE_ORDERS"];
     const missingCoreDomainRoutes = required
       .filter((e) => coreDomains.includes(e.sourceAuthority) && governance.missingDomains.includes(`${e.sourceAuthority}:${e.eventType}`))
       .map((e) => `${e.sourceAuthority}:${e.eventType}`);
@@ -411,7 +411,7 @@ export async function getProductionReadiness() {
         "notification_domain_engineering",
         "BLOCKED_LIVE_ACCEPTANCE",
         "NOTIFICATION_PRODUCTION_VALIDATION_REQUIRED",
-        "Payment, refund, and marketplace notification adapters and route governance are complete. An authorized administrator can test their own verified email from the email diagnostics page while business-event delivery stays locked. Enable delivery only after genuine provider acceptance and authorization.",
+        "Courier, payment, refund, and marketplace notification adapters and route governance are complete. An authorized administrator can test their own verified email from the email diagnostics page while business-event delivery stays locked. Enable delivery only after genuine provider acceptance and authorization.",
         "ENGINEERING",
         { emailProviderReady: true, missingCoreDomainsCount: 0 }
       );
@@ -421,7 +421,7 @@ export async function getProductionReadiness() {
       "notification_domain_engineering",
       "READY",
       "NOTIFICATION_DOMAINS_ACTIVE",
-      "Payment, refund, and marketplace notification routes, templates, and delivery adapters are active.",
+      "Core courier, payment, refund, and marketplace notification routes, templates, and delivery adapters are active.",
       "ENGINEERING",
       { emailProviderReady: true, missingCoreDomainsCount: 0 }
     );

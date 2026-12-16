@@ -11,34 +11,10 @@ import { AdvertisingFundingService } from "./funding.service";
 import { AdvertisingBillingService } from "./billing.service";
 import { AdvertisingClickService } from "./click.service";
 import { AdvertisingAggregationService } from "./aggregation.service";
-import * as fs from "node:fs";
-import * as path from "node:path";
+import { AdvertisingDurableOutbox } from "./durable-outbox";
+import { createAdvertisingPublicationAuthorities } from "./publication-authorities";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
-
-export class AdvertisingDurableOutbox {
-  private logPath = path.resolve(process.cwd(), "lib/advertising/durable-outbox.log");
-
-  constructor() {
-    // Ensure the outbox log file exists or construct it safely
-    try {
-      if (!fs.existsSync(this.logPath)) {
-        fs.writeFileSync(this.logPath, "", "utf-8");
-      }
-    } catch {
-      // safe fallback if filesystem is read-only
-    }
-  }
-
-  async append(eventType: string, payload: unknown): Promise<void> {
-    const entry = JSON.stringify({ eventType, payload, timestamp: new Date().toISOString() }) + "\n";
-    try {
-      fs.appendFileSync(this.logPath, entry, "utf-8");
-    } catch {
-      // safe fallback
-    }
-  }
-}
 
 export function resolveAdvertisingProductionComposition() {
   // 1. Construct concrete advertising Prisma repositories
@@ -102,10 +78,7 @@ export function resolveAdvertisingProductionComposition() {
   };
 
   // 5. Construct Phase 18 and Phase 19 adapters
-  const mediaAndStorefrontAdapters = {
-    mediaAdapter: "Phase 18 media adapter",
-    storefrontAdapter: "Phase 19 storefront adapter"
-  };
+  const mediaAndStorefrontAdapters = createAdvertisingPublicationAuthorities(prisma);
 
   // 6. Construct advertising services
   const measurementService = new AdvertisingMeasurementService();

@@ -139,7 +139,8 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
   });
   const eftChannelFlagged = isPaystackEftChannelApproved(env) && isCommercialOperationIncluded("PARCEL_EFT_CHECKOUT", env);
   const paystackLiveConfigured = inputs.paystack.configured && inputs.paystack.active;
-  const paystackLiveProd = paystackLiveConfigured && inputs.paystack.environment === "production";
+  const paystackProductionMode = inputs.paystack.configured && inputs.paystack.environment === "production";
+  const paystackLiveProd = paystackLiveConfigured && paystackProductionMode;
   const checkoutGate = activation.parcelCardAllowed
     ? { enabled: true, blockReason: null as string | null }
     : {
@@ -221,7 +222,7 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
     ? (refundExternalReadiness.blockReason ?? inputs.paystack.blockReason ?? "REFUND_PROVIDER_NOT_CONFIGURED")
     : !payoutTransferReadiness.productionActive
       ? (payoutTransferReadiness.blockReason ?? "WITHDRAWAL_PAYOUT_DISABLED")
-      : !paystackLiveProd
+      : !paystackProductionMode
         ? "PAYSTACK_NOT_IN_PRODUCTION_MODE"
         : !(refundEngineeringReady && payoutEngineeringReady)
           ? "REFUND_AND_PAYOUT_ENGINEERING_CERTIFICATION_REQUIRED"
@@ -324,11 +325,12 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
       label: "Paystack Refunds & Transfers",
       sourceImplemented: true,
       isolatedTestPassSha: isolatedSha,
-      runtimeConfigured: paystackLiveConfigured && refundExternalReadiness.externalRefundsActive,
+      // Public checkout can be paused while existing liabilities must still be serviced.
+      runtimeConfigured: paystackProductionMode && refundExternalReadiness.externalRefundsActive,
       externalEntitlementApproved:
         refundExternalReadiness.productionValidationApproved &&
         payoutTransferReadiness.productionActive &&
-        paystackLiveProd &&
+        paystackProductionMode &&
         refundEngineeringReady &&
         payoutEngineeringReady,
       adminPolicyEffective: payoutTransferReadiness.payoutEnabled,

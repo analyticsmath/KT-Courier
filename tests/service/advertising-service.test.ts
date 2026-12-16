@@ -33,6 +33,15 @@ vi.mock("@/lib/db/prisma", () => {
       count: vi.fn(),
       findMany: vi.fn(),
     },
+    notificationEventIntent: {
+      upsert: vi.fn(async ({ create }) => create),
+    },
+    storefrontStoreDocument: {
+      findFirst: vi.fn(),
+    },
+    catalogMediaAsset: {
+      findFirst: vi.fn(),
+    },
     product: {
       findUnique: vi.fn(),
     },
@@ -234,9 +243,16 @@ describe("Phase 24: Advertising Service Tests (10 Service Flows)", () => {
   it("Service 5: activateCampaign changes campaign and version status to ACTIVE", async () => {
     m(prisma.advertisingCampaign.findUnique).mockResolvedValueOnce({
       id: "camp-1",
+      storeId: "store-1",
       status: "APPROVED",
-      versions: [{ id: "ver-1" }]
+      versions: [{
+        id: "ver-1", sponsoredObjectType: "STORE", sponsoredStoreId: "store-1",
+        approvedByUserId: "admin-1", approvedAt: new Date(), endsAt: new Date(Date.now() + 60_000),
+        creativeSnapshots: [{ storeId: "store-1", creativeType: "CANONICAL_STORE_CARD", imageAssetReference: "media-1", destinationReference: "/shop/stores/test-store", storeDisplayName: "Test Store", disclosureLabel: "Sponsored" }]
+      }]
     });
+    m(prisma.storefrontStoreDocument.findFirst).mockResolvedValueOnce({ slug: "test-store", name: "Test Store" });
+    m(prisma.catalogMediaAsset.findFirst).mockResolvedValueOnce({ publicReference: "media-1" });
     m(prisma.advertisingFundingAllocation.findFirst).mockResolvedValueOnce({ id: "alloc-1", status: "FUNDED" });
     m(prisma.advertisingCampaignVersion.update).mockResolvedValueOnce({ id: "ver-1", status: "ACTIVE" });
     m(prisma.advertisingCampaign.update).mockResolvedValueOnce({ id: "camp-1", status: "ACTIVE" });

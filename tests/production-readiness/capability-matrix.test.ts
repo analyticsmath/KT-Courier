@@ -412,3 +412,22 @@ it("does not mistake a tested onboarding workflow for certification of actual st
   expect(buildCapabilityMatrix({ ...input, storefrontCertificationReady: false }).find(row => row.key === "STORE_GO_LIVE_CERTIFICATION")).toMatchObject({ eligibleForLiveUse: false, lastBlockerCode: "STOREFRONT_CERTIFICATION_REQUIRED" });
   expect(buildCapabilityMatrix({ ...input, storefrontCertificationReady: true }).find(row => row.key === "STORE_GO_LIVE_CERTIFICATION")?.eligibleForLiveUse).toBe(true);
 });
+
+it("does not conflate a paused public checkout with unavailable existing-liability operations", () => {
+  const now = new Date("2026-11-15T10:00:00Z");
+  const matrix = buildCapabilityMatrix({
+    now, releaseSha: SHA, verifiedEngineeringSha: SHA,
+    capabilities: [
+      capability("refund_workflow_engineering", "READY", "VERIFIED", "Refund engineering", "ENGINEERING"),
+      capability("payout_workflow_engineering", "READY", "VERIFIED", "Payout engineering", "ENGINEERING"),
+    ],
+    acceptanceRecords: [],
+    paystack: paystackState({ configured: true, active: false, environment: "production", errorCategory: "NONE", blockReason: "CONSOLIDATED_VALIDATION_NOT_APPROVED" }),
+    env: { NODE_ENV: "production", KT_DATABASE_CLASSIFICATION: "production", KT_COMMERCE_ENABLED: "false", PAYSTACK_MODE: "live", PAYSTACK_SECRET_KEY: "sk_live_test_fixture_only", PAYMENT_APP_ORIGIN: "https://ktcouriers.com", WITHDRAWAL_PAYOUT_ENABLED: "true" },
+    heartbeat: { observedAt: now.toISOString(), healthy: true, processors: productionProcessors.map(name => ({ name, status: "IDLE", itemsRetried: 0 })) },
+  });
+  expect(matrix.find(row => row.key === "PAYSTACK_CARD")?.eligibleForLiveUse).toBe(false);
+  expect(matrix.find(row => row.key === "PAYSTACK_REFUNDS_AND_TRANSFERS")).toMatchObject({
+    runtimeConfigured: true, externalEntitlementApproved: true, eligibleForLiveUse: true, lastBlockerCode: null,
+  });
+});

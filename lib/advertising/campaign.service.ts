@@ -1,3 +1,5 @@
+import { createAdvertisingPublicationAuthorities } from "./publication-authorities";
+import { AdvertisingDurableOutbox } from "./durable-outbox";
 import { prisma } from "@/lib/db/prisma";
 import { Prisma, StoreStatus, ProductStatus, AdvertisingCampaignStatus, AdvertisingCampaignVersionStatus, AdvertisingPlacementStatus, AdvertisingRateCardStatus } from "@prisma/client";
 import { enforceGovernedModuleOrFallback } from "@/lib/governance/module-activation";
@@ -188,7 +190,7 @@ export class AdvertisingCampaignService {
     }
 
     // Validate budgets
-    if (input.dailyBudget <= 0 || input.totalBudget <= 0) {
+    if (!Number.isFinite(input.dailyBudget) || !Number.isFinite(input.totalBudget) || input.dailyBudget <= 0 || input.totalBudget <= 0) {
       throw new AdvertisingCampaignError("INVALID_BUDGET", "Budgets must be positive.");
     }
     if (input.dailyBudget > input.totalBudget) {
@@ -196,7 +198,7 @@ export class AdvertisingCampaignService {
     }
 
     // Validate dates
-    if (input.startsAt >= input.endsAt) {
+    if (!Number.isFinite(input.startsAt.getTime()) || !Number.isFinite(input.endsAt.getTime()) || input.startsAt >= input.endsAt) {
       throw new AdvertisingCampaignError("INVALID_DATES", "Campaign start date must be before end date.");
     }
 
@@ -210,66 +212,69 @@ export class AdvertisingCampaignService {
 
     const publicRef = `AD-VER-${Math.random().toString(36).substr(2, 9).toUpperCase()}`;
 
-    // Create version & targets & creatives inside database
-    const createdVersion = await this.db.advertisingCampaignVersion.create({
-      data: {
-        publicReference: publicRef,
-        campaignId: campaign.id,
-        versionNumber,
-        status: AdvertisingCampaignVersionStatus.DRAFT,
-        sponsoredObjectType: input.sponsoredObjectType,
-        sponsoredProductId: input.sponsoredProductId,
-        sponsoredStoreId: input.sponsoredStoreId,
-        placementDefinitionId: placement.id,
-        rateCardVersionId: rateCard.id,
-        startsAt: input.startsAt,
-        endsAt: input.endsAt,
-        dailyBudget: new Prisma.Decimal(input.dailyBudget),
-        totalBudget: new Prisma.Decimal(input.totalBudget),
-        attributionWindowDays: input.attributionWindowDays ?? 14,
-        frequencyCapPerSession: input.frequencyCapPerSession,
-        frequencyCapPerDay: input.frequencyCapPerDay,
-        targetingPolicyVersion: input.targetingPolicyVersion,
-        measurementPolicyVersion: input.measurementPolicyVersion,
-        invalidTrafficPolicyVersion: input.invalidTrafficPolicyVersion,
-        attributionPolicyVersion: input.attributionPolicyVersion,
-        legalTermsVersion: input.legalTermsVersion,
-        creativeSnapshots: {
-          create: {
-            publicReference: `AD-CRT-${Math.random().toString(36).substr(2, 9).toUpperCase()}`,
-            creativeType: input.creative.creativeType,
-            productId: input.creative.productId,
-            productVersionReference: input.creative.productVersionReference,
-            offerReference: input.creative.offerReference,
-            storeId: input.creative.storeId,
-            title: input.creative.title,
-            imageAssetReference: input.creative.imageAssetReference,
-            safePriceSnapshot: input.creative.safePriceSnapshot ? new Prisma.Decimal(input.creative.safePriceSnapshot) : null,
-            storeDisplayName: input.creative.storeDisplayName,
-            disclosureLabel: input.creative.disclosureLabel ?? "Sponsored",
-            destinationType: input.creative.destinationType,
-            destinationReference: input.creative.destinationReference
+    // Version, targeting, and durable evidence commit or roll back together.
+    return this.transaction(async (tx) => {
+      const createdVersion = await tx.advertisingCampaignVersion.create({
+        data: {
+          publicReference: publicRef,
+          campaignId: campaign.id,
+          versionNumber,
+          status: AdvertisingCampaignVersionStatus.DRAFT,
+          sponsoredObjectType: input.sponsoredObjectType,
+          sponsoredProductId: input.sponsoredProductId,
+          sponsoredStoreId: input.sponsoredStoreId,
+          placementDefinitionId: placement.id,
+          rateCardVersionId: rateCard.id,
+          startsAt: input.startsAt,
+          endsAt: input.endsAt,
+          dailyBudget: new Prisma.Decimal(input.dailyBudget),
+          totalBudget: new Prisma.Decimal(input.totalBudget),
+          attributionWindowDays: input.attributionWindowDays ?? 14,
+          frequencyCapPerSession: input.frequencyCapPerSession,
+          frequencyCapPerDay: input.frequencyCapPerDay,
+          targetingPolicyVersion: input.targetingPolicyVersion,
+          measurementPolicyVersion: input.measurementPolicyVersion,
+          invalidTrafficPolicyVersion: input.invalidTrafficPolicyVersion,
+          attributionPolicyVersion: input.attributionPolicyVersion,
+          legalTermsVersion: input.legalTermsVersion,
+          creativeSnapshots: {
+            create: {
+              publicReference: `AD-CRT-${Math.random().toString(36).substr(2, 9).toUpperCase()}`,
+              creativeType: input.creative.creativeType,
+              productId: input.creative.productId,
+              productVersionReference: input.creative.productVersionReference,
+              offerReference: input.creative.offerReference,
+              storeId: input.creative.storeId,
+              title: input.creative.title,
+              imageAssetReference: input.creative.imageAssetReference,
+              safePriceSnapshot: input.creative.safePriceSnapshot ? new Prisma.Decimal(input.creative.safePriceSnapshot) : null,
+              storeDisplayName: input.creative.storeDisplayName,
+              disclosureLabel: input.creative.disclosureLabel ?? "Sponsored",
+              destinationType: input.creative.destinationType,
+              destinationReference: input.creative.destinationReference
+            }
           }
+        },
+        include: {
+          creativeSnapshots: true
         }
-      },
-      include: {
-        creativeSnapshots: true
-      }
-    });
-
-    // Create targets
-    if (input.targets && input.targets.length > 0) {
-      await this.db.advertisingTarget.createMany({
-        data: input.targets.map(target => ({
-          campaignVersionId: createdVersion.id,
-          targetType: target.targetType,
-          value: target.value,
-          effect: target.effect
-        }))
       });
-    }
 
-    return createdVersion;
+      // Create targets
+      if (input.targets && input.targets.length > 0) {
+        await tx.advertisingTarget.createMany({
+          data: input.targets.map(target => ({
+            campaignVersionId: createdVersion.id,
+            targetType: target.targetType,
+            value: target.value,
+            effect: target.effect
+          }))
+        });
+      }
+
+      await new AdvertisingDurableOutbox(tx).append({ eventType: "ADVERTISING_CAMPAIGN_VERSION_CREATED", aggregateReference: campaignPublicReference, operationId: `version:${createdVersion.id}`, campaignVersionId: createdVersion.id });
+      return createdVersion;
+    });
   }
 
   async submitCampaignForReview(storeId: string, campaignPublicReference: string) {
@@ -364,57 +369,78 @@ export class AdvertisingCampaignService {
       () => assertAdvertisingProductionReady("CAMPAIGN_ACTIVATE"),
     );
 
-    const campaign = await this.db.advertisingCampaign.findUnique({
-      where: { publicReference: campaignPublicReference },
-      include: {
-        versions: {
-          orderBy: { versionNumber: "desc" },
-          take: 1
+    return this.transaction(async (tx) => {
+      const campaign = await tx.advertisingCampaign.findUnique({
+        where: { publicReference: campaignPublicReference },
+        include: {
+          versions: {
+            orderBy: { versionNumber: "desc" },
+            take: 1,
+            include: { creativeSnapshots: { orderBy: { createdAt: "desc" }, take: 1 } }
+          }
+        }
+      });
+      if (!campaign) {
+        throw new AdvertisingCampaignError("CAMPAIGN_NOT_FOUND", "Campaign was not found.");
+      }
+
+      // Must be APPROVED or FUNDED or SCHEDULED or PAUSED
+      const allowed: readonly AdvertisingCampaignStatus[] = [
+        AdvertisingCampaignStatus.APPROVED,
+        AdvertisingCampaignStatus.FUNDED,
+        AdvertisingCampaignStatus.SCHEDULED,
+        AdvertisingCampaignStatus.PAUSED
+      ];
+      if (!allowed.includes(campaign.status)) {
+        throw new AdvertisingCampaignError("INVALID_STATUS", "Campaign cannot be activated in its current state.");
+      }
+
+      const version = campaign.versions[0];
+      if (!version) {
+        throw new AdvertisingCampaignError("VERSION_REQUIRED", "No campaign version found to activate.");
+      }
+
+      // Check if there is funding allocated
+      const funding = await tx.advertisingFundingAllocation.findFirst({
+        where: { campaignVersionId: version.id, status: "FUNDED" }
+      });
+      if (!funding) {
+        throw new AdvertisingCampaignError("FUNDING_REQUIRED", "Campaign must have funding allocated before activation.");
+      }
+
+      const authorities = createAdvertisingPublicationAuthorities(tx);
+      const storefront = await authorities.storefrontAdapter.findPublicStore(campaign.storeId);
+      const creative = version.creativeSnapshots[0];
+      if (!storefront || !creative || !version.approvedAt || !version.approvedByUserId || version.endsAt <= new Date()) {
+        throw new AdvertisingCampaignError("PUBLICATION_EVIDENCE_REQUIRED", "Current public storefront, approved creative and campaign validity are required.");
+      }
+      const media = await authorities.mediaAdapter.findReadyStoreMedia(campaign.storeId, creative.imageAssetReference);
+      if (!media) throw new AdvertisingCampaignError("CREATIVE_MEDIA_NOT_READY", "Creative media must be owned by the store and pass publication inspection.");
+      if (version.sponsoredObjectType === "STORE") {
+        if (version.sponsoredStoreId !== campaign.storeId || creative.storeId !== campaign.storeId || creative.creativeType !== "CANONICAL_STORE_CARD" || creative.destinationReference !== `/shop/stores/${encodeURIComponent(storefront.slug)}` || creative.storeDisplayName !== storefront.name || creative.disclosureLabel !== "Sponsored") {
+          throw new AdvertisingCampaignError("CREATIVE_PUBLICATION_MISMATCH", "Store creative must reference its own public storefront.");
+        }
+      } else {
+        const offer = creative.offerReference ? await authorities.storefrontAdapter.findPublicOffer(campaign.storeId, creative.offerReference) : null;
+        if (!offer || creative.creativeType !== "CANONICAL_PRODUCT_CARD" || creative.productId !== offer.productId || creative.productVersionReference !== offer.publicationVersion || creative.imageAssetReference !== offer.primaryMediaPublicReference || creative.destinationReference !== `/shop/products/${encodeURIComponent(offer.productSlug)}` || !creative.safePriceSnapshot?.equals(offer.priceAmount) || creative.title !== offer.title || creative.disclosureLabel !== "Sponsored") {
+          throw new AdvertisingCampaignError("CREATIVE_PUBLICATION_MISMATCH", "Product creative must match the current published offer and price.");
         }
       }
-    });
-    if (!campaign) {
-      throw new AdvertisingCampaignError("CAMPAIGN_NOT_FOUND", "Campaign was not found.");
-    }
-
-    // Must be APPROVED or FUNDED or SCHEDULED or PAUSED
-    const allowed: readonly AdvertisingCampaignStatus[] = [
-      AdvertisingCampaignStatus.APPROVED,
-      AdvertisingCampaignStatus.FUNDED,
-      AdvertisingCampaignStatus.SCHEDULED,
-      AdvertisingCampaignStatus.PAUSED
-    ];
-    if (!allowed.includes(campaign.status)) {
-      throw new AdvertisingCampaignError("INVALID_STATUS", "Campaign cannot be activated in its current state.");
-    }
-
-    const version = campaign.versions[0];
-    if (!version) {
-      throw new AdvertisingCampaignError("VERSION_REQUIRED", "No campaign version found to activate.");
-    }
-
-    // Check if there is funding allocated
-    const funding = await this.db.advertisingFundingAllocation.findFirst({
-      where: { campaignVersionId: version.id, status: "FUNDED" }
-    });
-    if (!funding) {
-      throw new AdvertisingCampaignError("FUNDING_REQUIRED", "Campaign must have funding allocated before activation.");
-    }
-
-    return this.transaction(async (tx) => {
       await tx.advertisingCampaignVersion.update({
-        where: { id: version.id },
+        where: { id: version.id, status: version.status, approvedAt: version.approvedAt, approvedByUserId: version.approvedByUserId },
         data: {
           status: AdvertisingCampaignVersionStatus.ACTIVE,
           activatedAt: new Date()
         }
       });
-      return tx.advertisingCampaign.update({
-        where: { id: campaign.id },
+      const activated = await tx.advertisingCampaign.update({
+        where: { id: campaign.id, status: campaign.status },
         data: {
           status: AdvertisingCampaignStatus.ACTIVE
         }
       });
+      await new AdvertisingDurableOutbox(tx).append({ eventType: "ADVERTISING_CAMPAIGN_ACTIVATED", aggregateReference: campaignPublicReference, operationId: `activation:${version.id}`, campaignVersionId: version.id });
+      return activated;
     });
   }
 

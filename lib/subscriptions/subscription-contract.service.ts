@@ -1,3 +1,4 @@
+import { nextMonthlyBillingBoundary } from "./billing-calendar";
 import { createHash, randomBytes } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { assertContractTransition, assertSubscriptionSubject, rollingCancellationEffectiveAt, type SubscriptionContractStatus, type SubscriptionSubjectType } from "@/lib/subscriptions/contract-policy";
@@ -41,7 +42,7 @@ export async function prepareInitialSubscriptionPayment(repository: Subscription
   assertSubscriptionSubject({ subjectType: review.subjectType, customerUserId: review.customerUserId, storeId: review.storeId, payerUserId: input.payerUserId, storePayerAuthorised: authorised });
   if (await repository.hasNonTerminalContract({ programId: review.programId, customerUserId: review.customerUserId, storeId: review.storeId })) throw new SubscriptionError("SUBSCRIPTION_CONTRACT_CONFLICT", "A current membership already exists in this program.");
   if (review.snapshot.plan.contractTermType !== "ROLLING_MONTH_TO_MONTH") throw new SubscriptionError("SUBSCRIPTION_REVIEW_STALE", "Fixed-term activation is source-locked.");
-  const now = new Date(); const periodEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, now.getUTCDate(), now.getUTCHours(), now.getUTCMinutes(), now.getUTCSeconds()));
+  const now = new Date(); const periodEnd = nextMonthlyBillingBoundary(now);
   const taxAmount = review.snapshot.plan.includedTaxAmount ?? "0.00";
   const subtotal = new Prisma.Decimal(review.snapshot.plan.priceAmount).minus(taxAmount).toFixed(2);
   const requestHash = hash({ review: review.publicReference, fingerprint: review.commercialFingerprint, payer: input.payerUserId, operation: input.operationId });

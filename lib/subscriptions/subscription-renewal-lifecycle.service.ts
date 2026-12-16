@@ -1,3 +1,4 @@
+import { nextMonthlyBillingBoundary } from "./billing-calendar";
 import { SubscriptionError } from "@/lib/subscriptions/errors";
 import { assertSubscriptionsProductionReady } from "@/lib/subscriptions/production-lock";
 import type { RecurringPaymentProvider } from "@/lib/subscriptions/providers/recurring-payment-provider";
@@ -42,7 +43,6 @@ export async function requestPlatformScheduledTokenRenewal(provider: RecurringPa
 /* eslint-disable @typescript-eslint/no-explicit-any -- generated Phase 22 client validation is deferred. */
 const db = prisma as any;
 const ref = (prefix: string) => `${prefix}_${randomBytes(12).toString("base64url")}`;
-const monthLater = (start: Date) => new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, start.getUTCDate(), start.getUTCHours(), start.getUTCMinutes(), start.getUTCSeconds()));
 
 /** Concrete repository for the provider-managed renewal path. It prepares the exact invoice and Phase 12 attempt before any ITN can apply it. */
 export function createPrismaSubscriptionRenewalLifecycleRepository(database: any = db): SubscriptionRenewalLifecycleRepository {
@@ -58,7 +58,9 @@ export function createPrismaSubscriptionRenewalLifecycleRepository(database: any
         if (prior.periodStart > input.at) return { outcome: "NOT_DUE" as const };
         const existing = await tx.subscriptionBillingCycle.findUnique({ where: { contractId_cycleNumber: { contractId: contract.id, cycleNumber: prior.cycleNumber + 1 } }, include: { invoice: true } });
         if (existing?.invoice) return { outcome: "REPLAY" as const, billingCycleReference: existing.publicReference, invoiceReference: existing.invoice.publicReference };
-        const periodStart = prior.periodEnd; const periodEnd = monthLater(periodStart);
+        const firstCycle = prior.cycleNumber === 1 ? prior : await tx.subscriptionBillingCycle.findUnique({ where: { contractId_cycleNumber: { contractId: contract.id, cycleNumber: 1 } }, select: { periodStart: true } });
+        if (!firstCycle) return { outcome: "RECONCILIATION_REQUIRED" as const };
+        const periodStart = prior.periodEnd; const periodEnd = nextMonthlyBillingBoundary(periodStart, firstCycle.periodStart.getUTCDate());
         const cycle = await tx.subscriptionBillingCycle.create({ data: { publicReference: ref("subcyc"), contractId: contract.id, cycleNumber: prior.cycleNumber + 1, periodStart, periodEnd, billingDate: periodStart, status: "SCHEDULED", currency: "ZAR", amountDue: contract.contractedPrice, amountPaid: "0.00" } });
         const invoice = await tx.subscriptionInvoice.create({ data: { publicReference: ref("subinv"), invoiceNumber: ref("INV"), contractId: contract.id, billingCycleId: cycle.id, payerUserId: contract.payerUserId, status: "ISSUED", currency: "ZAR", subtotal: prior.invoice.subtotal, taxAmount: prior.invoice.taxAmount, total: prior.invoice.total, planSnapshot: prior.invoice.planSnapshot, benefitSnapshot: prior.invoice.benefitSnapshot, supplierSnapshot: prior.invoice.supplierSnapshot, legalDocumentVersion: prior.invoice.legalDocumentVersion, dueAt: periodStart } });
         return { outcome: "CREATED" as const, billingCycleReference: cycle.publicReference, invoiceReference: invoice.publicReference };
