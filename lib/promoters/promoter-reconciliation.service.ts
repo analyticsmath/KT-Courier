@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Phase 25 delegates are source-locked pending generated client validation. */
 import { createHash, randomUUID } from "node:crypto";
 import { PromoterError } from "./errors";
-import { assertPromotersProductionReady } from "./production-readiness";
+import { assertPromotersProductionReady, resolvePromotersGovernedReady } from "./production-readiness";
 
 type Db = any;
 export const PROMOTER_RECONCILIATION_REASONS = ["ATTRIBUTION_WITHOUT_VALID_TOUCH", "DUPLICATE_ATTRIBUTION", "ATTRIBUTION_SUBJECT_MISMATCH", "ATTRIBUTION_AFTER_SUBJECT_CREATION", "QUALIFICATION_WITHOUT_ATTRIBUTION", "DUPLICATE_QUALIFICATION", "QUALIFYING_EVENT_MISMATCH", "QUALIFICATION_AFTER_REFUND", "COMMISSION_ACCRUAL_MISSING", "DUPLICATE_COMMISSION_ACCRUAL", "EARNING_AMOUNT_MISMATCH", "RELEASE_BEFORE_HOLD_END", "PAYABLE_WITHOUT_COMPLIANCE", "REVERSAL_MISSING", "WALLET_LEDGER_MISMATCH", "WITHDRAWAL_EVIDENCE_MISMATCH", "SELF_REFERRAL_SUSPECTED", "REFERRAL_RING_SUSPECTED", "APPLICATION_FAILURE"] as const;
@@ -36,7 +36,7 @@ export function derivePromoterReconciliationFindings(input: Record<string, any>)
 }
 
 export async function scanPromoterReconciliation(db: Db, input: any) {
-  assertPromotersProductionReady();
+  if (!await resolvePromotersGovernedReady({ db: db }).catch(() => false)) assertPromotersProductionReady();
   const findings = derivePromoterReconciliationFindings(input.comparison ?? {});
   return db.$transaction(async (tx: Db) => Promise.all(findings.map(async (finding) => {
     const existing = await tx.promoterReconciliationCase.findFirst({ where: { reason: finding.reason, attributionId: input.attributionId ?? null, qualificationId: input.qualificationId ?? null, earningId: input.earningId ?? null, status: { in: ["OPEN", "MONITORING"] } } });
@@ -49,7 +49,7 @@ export async function scanPromoterReconciliation(db: Db, input: any) {
 
 /** A case resolves only when a new canonical scan reports no remaining finding. */
 export async function rescanPromoterReconciliationCase(db: Db, input: any) {
-  assertPromotersProductionReady();
+  if (!await resolvePromotersGovernedReady({ db: db }).catch(() => false)) assertPromotersProductionReady();
   const caseRow = await db.promoterReconciliationCase.findUnique({ where: { publicReference: input.reference } });
   if (!caseRow) throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "Reconciliation case not found.");
   const findings = derivePromoterReconciliationFindings(input.comparison ?? {});
@@ -58,7 +58,7 @@ export async function rescanPromoterReconciliationCase(db: Db, input: any) {
 }
 
 async function retry(db: Db, input: any, kind: string) {
-  assertPromotersProductionReady();
+  if (!await resolvePromotersGovernedReady({ db: db }).catch(() => false)) assertPromotersProductionReady();
   if (!input.recover || !input.operationId) throw new PromoterError("PROMOTER_INVALID_COMMAND", "Canonical recovery callback and operation ID are required.");
   const caseRow = await db.promoterReconciliationCase.findUnique({ where: { publicReference: input.reference } });
   if (!caseRow) throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "Reconciliation case not found.");

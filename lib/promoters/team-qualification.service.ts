@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- generated Prisma delegates are validated at build time. */
 import { createHash, randomUUID } from "node:crypto";
 import { PromoterError } from "./errors";
-import { assertPromotersProductionReady } from "./production-readiness";
+import { assertPromotersProductionReady, resolvePromotersGovernedReady } from "./production-readiness";
 
 type Db = any; type Input = Record<string, any>;
 const op = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,119}$/;
@@ -27,7 +27,7 @@ export class PromoterTeamQualificationService {
   constructor(private readonly db: Db) {}
 
   async reparent(input: Input) {
-    assertPromotersProductionReady(); command(input);
+    if (!await resolvePromotersGovernedReady({ db: this.db }).catch(() => false)) assertPromotersProductionReady(); command(input);
     if (!input.parentPromoterAccountId || !input.childPromoterAccountId || input.parentPromoterAccountId === input.childPromoterAccountId) throw new PromoterError("PROMOTER_INVALID_COMMAND", "A promoter cannot parent itself.");
     const requestHash = input.requestHash ?? fingerprint(input);
     return this.db.$transaction(async (tx: Db) => {
@@ -47,14 +47,14 @@ export class PromoterTeamQualificationService {
   }
 
   async team(programVersionId: string, promoterAccountId: string, maxDepth = 6) {
-    assertPromotersProductionReady(); const depth = Math.max(1, Math.min(12, Number(maxDepth) || 6));
+    if (!await resolvePromotersGovernedReady({ db: this.db }).catch(() => false)) assertPromotersProductionReady(); const depth = Math.max(1, Math.min(12, Number(maxDepth) || 6));
     const ids = await descendants(this.db, programVersionId, promoterAccountId, depth);
     const accounts = ids.length ? await this.db.promoterAccount.findMany({ where: { id: { in: ids } }, select: { publicReference: true, displayName: true, status: true } }) : [];
     return { maxDepth: depth, members: accounts };
   }
 
   async evaluatePeriod(input: Input) {
-    assertPromotersProductionReady(); command(input); const range = bounds(input.periodKey); const requestHash = input.requestHash ?? fingerprint(input);
+    if (!await resolvePromotersGovernedReady({ db: this.db }).catch(() => false)) assertPromotersProductionReady(); command(input); const range = bounds(input.periodKey); const requestHash = input.requestHash ?? fingerprint(input);
     try { return await this.db.$transaction(async (tx: Db) => {
       const replay = await tx.promoterQualificationEvaluation.findUnique({ where: { operationId: input.operationId } });
       if (replay) { if (replay.requestHash !== requestHash) throw new PromoterError("PROMOTER_INVALID_COMMAND", "Operation request conflict."); return replay; }

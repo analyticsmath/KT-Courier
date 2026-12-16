@@ -1,4 +1,4 @@
-import { assertAdvertisingProductionReady, AdvertisingProductionLockedError } from "./production-lock";
+import { assertAdvertisingProductionReady, resolveAdvertisingGovernedReady, AdvertisingProductionLockedError } from "./production-lock";
 import * as repos from "./repositories";
 import { ensureWalletForOwner, ensureLedgerAccount, getWalletAccount } from "@/lib/services/wallet-account.service";
 import { postLedgerJournalWithinTransaction, postLedgerJournal } from "@/lib/services/ledger-posting.service";
@@ -16,7 +16,7 @@ import { createAdvertisingPublicationAuthorities } from "./publication-authoriti
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 
-export function resolveAdvertisingProductionComposition() {
+export async function resolveAdvertisingProductionComposition() {
   // 1. Construct concrete advertising Prisma repositories
   const prismaRepositories = {
     account: repos.createPrismaAdvertisingAccountRepository(),
@@ -109,7 +109,7 @@ export function resolveAdvertisingProductionComposition() {
 
   // 8. Assert advertising production readiness
   try {
-    assertAdvertisingProductionReady("CAMPAIGN_ACTIVATE");
+    if (!await resolveAdvertisingGovernedReady().catch(() => false)) assertAdvertisingProductionReady("CAMPAIGN_ACTIVATE");
   } catch (error) {
     if (error instanceof AdvertisingProductionLockedError) {
       // 9. Execute or return CONSOLIDATED_VALIDATION_NOT_APPROVED

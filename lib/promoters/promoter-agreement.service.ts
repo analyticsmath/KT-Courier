@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Phase 25 delegates are validated during deferred runtime validation. */
 import { randomUUID } from "node:crypto";
 import { PromoterError } from "./errors";
-import { assertPromotersProductionReady } from "./production-readiness";
+import { assertPromotersProductionReady, resolvePromotersGovernedReady } from "./production-readiness";
 
 type Db = any;
 const reference = () => `PAG-${randomUUID().replaceAll("-", "").toUpperCase()}`;
@@ -16,7 +16,7 @@ function validateTerms(input: any) {
 
 /** Agreement versions are append-only commercial records; active and approved versions are never edited. */
 export async function createPromoterAgreementVersion(db: Db, input: any) {
-  assertPromotersProductionReady(); if (!operation(input.operationId)) throw new PromoterError("PROMOTER_INVALID_COMMAND", "A stable operation ID is required.");
+  if (!await resolvePromotersGovernedReady({ db: db }).catch(() => false)) assertPromotersProductionReady(); if (!operation(input.operationId)) throw new PromoterError("PROMOTER_INVALID_COMMAND", "A stable operation ID is required.");
   validateTerms(input);
   return db.$transaction(async (tx: Db) => {
     const receipt = await tx.promoterEventIntent.findUnique({ where: { operationId: `agreement:${input.operationId}` } });
@@ -27,7 +27,7 @@ export async function createPromoterAgreementVersion(db: Db, input: any) {
     return row;
   });
 }
-export async function submitPromoterAgreementVersion(db: Db, input: any) { assertPromotersProductionReady(); if (!operation(input.operationId)) throw new PromoterError("PROMOTER_INVALID_COMMAND", "A stable operation ID is required."); const row = await db.promoterAgreementVersion.findUnique({ where: { publicReference: input.reference } }); if (!row || row.status !== "DRAFT") throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "Only a draft agreement version may be submitted."); return row; }
-export async function approvePromoterAgreementVersion(db: Db, input: any) { assertPromotersProductionReady(); if (!operation(input.operationId)) throw new PromoterError("PROMOTER_INVALID_COMMAND", "A stable operation ID is required."); return db.promoterAgreementVersion.updateMany({ where: { publicReference: input.reference, status: "DRAFT" }, data: { status: "APPROVED", approvedAt: new Date(), approvedByUserId: input.approvedByUserId } }); }
-export async function activatePromoterAgreementVersion(db: Db, input: any) { assertPromotersProductionReady(); if (!operation(input.operationId)) throw new PromoterError("PROMOTER_INVALID_COMMAND", "A stable operation ID is required."); return db.promoterAgreementVersion.updateMany({ where: { publicReference: input.reference, status: "APPROVED", effectiveFrom: { lte: new Date() }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: new Date() } }] }, data: { status: "ACTIVE", activatedAt: new Date() } }); }
-export async function retirePromoterAgreementVersion(db: Db, input: any) { assertPromotersProductionReady(); if (!operation(input.operationId)) throw new PromoterError("PROMOTER_INVALID_COMMAND", "A stable operation ID is required."); return db.promoterAgreementVersion.updateMany({ where: { publicReference: input.reference, status: "ACTIVE" }, data: { status: "RETIRED", retiredAt: new Date() } }); }
+export async function submitPromoterAgreementVersion(db: Db, input: any) { if (!await resolvePromotersGovernedReady({ db: db }).catch(() => false)) assertPromotersProductionReady(); if (!operation(input.operationId)) throw new PromoterError("PROMOTER_INVALID_COMMAND", "A stable operation ID is required."); const row = await db.promoterAgreementVersion.findUnique({ where: { publicReference: input.reference } }); if (!row || row.status !== "DRAFT") throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "Only a draft agreement version may be submitted."); return row; }
+export async function approvePromoterAgreementVersion(db: Db, input: any) { if (!await resolvePromotersGovernedReady({ db: db }).catch(() => false)) assertPromotersProductionReady(); if (!operation(input.operationId)) throw new PromoterError("PROMOTER_INVALID_COMMAND", "A stable operation ID is required."); return db.promoterAgreementVersion.updateMany({ where: { publicReference: input.reference, status: "DRAFT" }, data: { status: "APPROVED", approvedAt: new Date(), approvedByUserId: input.approvedByUserId } }); }
+export async function activatePromoterAgreementVersion(db: Db, input: any) { if (!await resolvePromotersGovernedReady({ db: db }).catch(() => false)) assertPromotersProductionReady(); if (!operation(input.operationId)) throw new PromoterError("PROMOTER_INVALID_COMMAND", "A stable operation ID is required."); return db.promoterAgreementVersion.updateMany({ where: { publicReference: input.reference, status: "APPROVED", effectiveFrom: { lte: new Date() }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: new Date() } }] }, data: { status: "ACTIVE", activatedAt: new Date() } }); }
+export async function retirePromoterAgreementVersion(db: Db, input: any) { if (!await resolvePromotersGovernedReady({ db: db }).catch(() => false)) assertPromotersProductionReady(); if (!operation(input.operationId)) throw new PromoterError("PROMOTER_INVALID_COMMAND", "A stable operation ID is required."); return db.promoterAgreementVersion.updateMany({ where: { publicReference: input.reference, status: "ACTIVE" }, data: { status: "RETIRED", retiredAt: new Date() } }); }

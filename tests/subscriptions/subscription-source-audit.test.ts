@@ -12,6 +12,8 @@ describe("subscription-source-audit / subscription-customer-ui-contract / subscr
     expect(read("lib/subscriptions/subscription-payment-success-hook.service.ts")).toContain("onVerifiedSubscriptionPaymentSucceeded");
     expect(read("app/(public)/membership/page.tsx")).toContain("membership");
     expect(read("app/(store)/store/subscription/page.tsx")).not.toContain("providerToken");
-    expect(read("app/(admin)/admin/subscriptions/contracts/page.tsx")).toContain("ProgrammeAdministrationLockedPage");
+    expect(read("app/(admin)/admin/subscriptions/contracts/page.tsx")).toContain("requireAdminPagePermission(PERMISSIONS.SUBSCRIPTION_CONTRACTS_READ)");
+    expect(read("app/(admin)/admin/subscriptions/contracts/page.tsx")).toContain("SubscriptionRecoveryAction");
+    expect(read("app/(admin)/admin/subscriptions/contracts/page.tsx")).not.toContain("providerToken");
   });
 });

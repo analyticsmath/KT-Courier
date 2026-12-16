@@ -24,8 +24,8 @@ describe("Phase 1: Promoter Production Safety Gate Invariant", () => {
     );
   });
 
-  it("composition root reports LOCKED status and does not activate services", () => {
-    const root = resolvePromoterProductionComposition();
+  it("composition root reports LOCKED status and does not activate services", async () => {
+    const root = await resolvePromoterProductionComposition();
     expect(root.status).toBe("LOCKED");
     if (root.status === "LOCKED") {
       expect(root.code).toBe("CONSOLIDATED_VALIDATION_NOT_APPROVED");

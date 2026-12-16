@@ -1,3 +1,4 @@
+import { subscriptionAuthorizationVaultConfigured } from "@/lib/subscriptions/providers/paystack-authorization-vault";
 import { Prisma } from "@prisma/client";
 import { PARCEL_DIGITAL_EXCLUDED_CAPABILITIES, digitalProfileDefinition, isScopedDigitalProfile } from "@/services/release-authority/src/launch-profiles.mjs";
 import { z } from "zod";
@@ -161,12 +162,12 @@ function resolveOptionalModuleRuntime(
             active: Boolean(env.PAYSTACK_SECRET_KEY && env.PAYSTACK_MODE === "live"),
             blockReason: "PAYSTACK_DISABLED",
           };
-    if (!paystack.configured || !paystack.active) {
+    if (!paystack.configured || !subscriptionAuthorizationVaultConfigured(env)) {
       return Object.freeze({
         configured: false,
         blockerCode: paystack.blockReason ?? "PAYSTACK_DISABLED",
         summary:
-          "Merchant subscriptions require active Paystack runtime configuration before activation.",
+          "Merchant subscriptions require configured Paystack credentials and the encrypted authorization vault before activation.",
       });
     }
     return Object.freeze({

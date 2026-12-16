@@ -317,6 +317,7 @@ describe("P3-FIX-04 & §8 Convergence DTO, Storefront Eligibility Diagnostics, a
           KT_DATABASE_CLASSIFICATION: "test",
           PAYSTACK_MODE: "test",
           PAYSTACK_SECRET_KEY: "sk_test_fixture_only",
+          NOTIFICATION_SECURITY_PAYLOAD_ENCRYPTION_KEY: Buffer.alloc(32, 1).toString("base64"),
           PAYMENT_APP_ORIGIN: "https://example.test",
         },
         now,

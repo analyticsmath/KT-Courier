@@ -1,7 +1,6 @@
 import { subscriptionPaystackAttemptIdentity } from "./paystack-attempt-identity";
 import { nextMonthlyBillingBoundary } from "./billing-calendar";
-import { SubscriptionError } from "@/lib/subscriptions/errors";
-import { assertSubscriptionsProductionReady } from "@/lib/subscriptions/production-lock";
+import { assertSubscriptionsProductionReady, resolveSubscriptionsGovernedReady } from "@/lib/subscriptions/production-lock";
 import type { RecurringPaymentProvider } from "@/lib/subscriptions/providers/recurring-payment-provider";
 import { Prisma } from "@prisma/client";
 import { createHash, randomBytes } from "node:crypto";
@@ -11,7 +10,7 @@ import { createPrismaSubscriptionPaymentSuccessHookRepository } from "@/lib/subs
 
 export type SubscriptionRenewalLifecycleRepository = Readonly<{
   createNextCycle(input: Readonly<{ contractReference: string; operationId: string; at: Date }>): Promise<Readonly<{ outcome: "CREATED" | "REPLAY" | "NOT_DUE" | "CANCELLED" | "RECONCILIATION_REQUIRED"; billingCycleReference?: string; invoiceReference?: string }>>;
-  prepareRenewal(input: Readonly<{ billingCycleReference: string; operationId: string }>): Promise<Readonly<{ outcome: "PREPARED" | "REPLAY" | "CANCELLED" | "RECONCILIATION_REQUIRED"; authorityReference?: string; invoiceReference?: string; paymentReference?: string; amount?: string }>>;
+  prepareRenewal(input: Readonly<{ billingCycleReference: string; operationId: string }>): Promise<Readonly<{ outcome: "PREPARED" | "REPLAY" | "CANCELLED" | "RECONCILIATION_REQUIRED"; authorityReference?: string; invoiceReference?: string; paymentReference?: string; amount?: string; authorityMode?: "PROVIDER_MANAGED_SUBSCRIPTION" | "PLATFORM_SCHEDULED_TOKEN" }>>;
   applyVerifiedRenewal(input: Readonly<{ paymentId: string; invoiceReference: string; operationId: string }>): Promise<Readonly<{ outcome: "APPLIED" | "REPLAY" | "RECONCILIATION_REQUIRED" }>>;
 }>;
 
@@ -31,14 +30,12 @@ export async function applyVerifiedSubscriptionRenewal(repository: SubscriptionR
 }
 
 /**
- * A platform charge is deliberately impossible until the complete token model
- * has provider validation. This protects an UNKNOWN provider outcome from
- * causing a blind second debit.
+ * A platform charge uses the concrete provider’s durable dispatch fence.
+ * UNKNOWN outcomes must be verified without repeating the charge.
  */
 export async function requestPlatformScheduledTokenRenewal(provider: RecurringPaymentProvider, input: Readonly<{ authorityReference: string; invoiceReference: string; paymentReference: string; amount: string; operationId: string; testApproval?: { approved: true } }>) {
-  assertSubscriptionsProductionReady("RECURRING_CHARGE", input.testApproval);
-  void provider;
-  throw new SubscriptionError("CONSOLIDATED_VALIDATION_NOT_APPROVED", "PLATFORM_SCHEDULED_TOKEN is source-locked pending complete provider token validation.");
+  if (input.testApproval || !await resolveSubscriptionsGovernedReady().catch(() => false)) assertSubscriptionsProductionReady("RECURRING_CHARGE", input.testApproval);
+  return provider.chargeBillingCycle({ authorityReference: input.authorityReference, invoiceReference: input.invoiceReference, paymentReference: input.paymentReference, amount: input.amount, currency: "ZAR", operationId: input.operationId });
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- generated Phase 22 client validation is deferred. */
@@ -89,10 +86,11 @@ export function createPrismaSubscriptionRenewalLifecycleRepository(database: any
         if (!cycle?.invoice || !cycle.contract.paymentAuthority) return { outcome: "RECONCILIATION_REQUIRED" as const };
         if (cycle.contract.status === "CANCELLATION_SCHEDULED" || cycle.contract.status === "CANCELLED") return { outcome: "CANCELLED" as const };
         const authority = cycle.contract.paymentAuthority;
-        if (authority.status !== "ACTIVE" || !authority.authorisedAt || authority.provider !== "PAYSTACK" || authority.mode !== "PROVIDER_MANAGED_SUBSCRIPTION") return { outcome: "RECONCILIATION_REQUIRED" as const };
+        if (authority.status !== "ACTIVE" || !authority.authorisedAt || authority.provider !== "PAYSTACK" || (authority.mode !== "PROVIDER_MANAGED_SUBSCRIPTION" && (authority.mode !== "PLATFORM_SCHEDULED_TOKEN" || !authority.providerTokenReferenceEncrypted || !authority.providerTokenFingerprint))) return { outcome: "RECONCILIATION_REQUIRED" as const };
         if (!["ACTIVE", "GRACE", "PAST_DUE"].includes(cycle.contract.status) || !["SCHEDULED", "INVOICE_CREATED", "PAYMENT_PENDING"].includes(cycle.status)) return { outcome: "RECONCILIATION_REQUIRED" as const };
+        if (authority.mode === "PLATFORM_SCHEDULED_TOKEN" && (cycle.billingDate > new Date() || cycle.cycleNumber < 2)) return { outcome: "RECONCILIATION_REQUIRED" as const };
         const priorPayment = await tx.payment.findUnique({ where: { subscriptionInvoiceId: cycle.invoice.id } });
-        if (priorPayment) return { outcome: "REPLAY" as const, authorityReference: cycle.contract.paymentAuthority.publicReference, invoiceReference: cycle.invoice.publicReference, paymentReference: priorPayment.publicReference, amount: priorPayment.amount.toFixed(2) };
+        if (priorPayment) return { outcome: "REPLAY" as const, authorityMode: authority.mode, authorityReference: cycle.contract.paymentAuthority.publicReference, invoiceReference: cycle.invoice.publicReference, paymentReference: priorPayment.publicReference, amount: priorPayment.amount.toFixed(2) };
         // Resolve before writing any new payment. Missing/mismatched runtime
         // evidence goes to reconciliation rather than inventing test metadata.
         let identity;
@@ -102,7 +100,7 @@ export function createPrismaSubscriptionRenewalLifecycleRepository(database: any
         await tx.paymentAttempt.create({ data: { paymentId: payment.id, publicReference: ref("pat"), attemptNumber: 1, provider: "PAYSTACK", idempotencyKey: `subscription-renewal-attempt:${cycle.invoice.id}`, requestHash: createHash("sha256").update(`subscription-renewal-attempt:${cycle.invoice.id}`).digest("hex"), ...identity, status: "REQUESTING", amount: cycle.invoice.total, currency: "ZAR", startedAt: new Date(), version: 0 } });
         await tx.subscriptionBillingCycle.update({ where: { id: cycle.id }, data: { status: "PAYMENT_PENDING" } });
         await tx.subscriptionRenewalJob.upsert({ where: { billingCycleId: cycle.id }, create: { publicReference: ref("subrenew"), contractId: cycle.contractId, billingCycleId: cycle.id, status: "PAYMENT_PENDING", operationId: `subscription-renewal:${cycle.id}`, requestHash: `cycle:${cycle.id}`, attemptCount: 0, nextAttemptAt: new Date() }, update: { status: "PAYMENT_PENDING" } });
-        return { outcome: "PREPARED" as const, authorityReference: cycle.contract.paymentAuthority.publicReference, invoiceReference: cycle.invoice.publicReference, paymentReference: payment.publicReference, amount: payment.amount.toFixed(2) };
+        return { outcome: "PREPARED" as const, authorityMode: authority.mode, authorityReference: cycle.contract.paymentAuthority.publicReference, invoiceReference: cycle.invoice.publicReference, paymentReference: payment.publicReference, amount: payment.amount.toFixed(2) };
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     },
     async applyVerifiedRenewal(input) {

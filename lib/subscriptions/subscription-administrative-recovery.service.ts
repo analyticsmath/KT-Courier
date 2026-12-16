@@ -59,7 +59,7 @@ async function recordAdministrativeRecoveryReceipt(reference: string, operation:
  */
 export async function runSubscriptionAdministrativeRecoveryInProduction(input: Readonly<{ contractReference: string; operation: SubscriptionAdministrativeRecoveryOperation; operationId: string }>) {
   if (!input.operationId.trim()) throw new SubscriptionError("SUBSCRIPTION_INVALID_INPUT", "An administrative operation ID is required.");
-  const composition = resolveAndAssertSubscriptionOperation("ADMIN_RECOVERY");
+  const composition = await resolveAndAssertSubscriptionOperation("ADMIN_RECOVERY");
   let result: unknown;
   switch (input.operation) {
     case "retry-activation":

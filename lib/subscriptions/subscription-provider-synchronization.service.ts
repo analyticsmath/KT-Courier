@@ -1,5 +1,5 @@
 import { SubscriptionError } from "@/lib/subscriptions/errors";
-import { assertSubscriptionsProductionReady } from "@/lib/subscriptions/production-lock";
+import { assertSubscriptionsProductionReady, resolveSubscriptionsGovernedReady } from "@/lib/subscriptions/production-lock";
 import type { PayfastRecurringProtocol, RecurringProviderAuthority, SubscriptionProviderStatus } from "@/lib/subscriptions/providers/recurring-payment-provider";
 
 export type SubscriptionProviderSynchronizationRepository = Readonly<{
@@ -33,7 +33,7 @@ export async function synchronizeSubscriptionProviderAuthority(
     await repository.openSynchronizationReconciliation({ ...input, reason: "PROVIDER_AUTHORITY_MISSING" });
     return Object.freeze({ outcome: "RECONCILIATION_REQUIRED" as const });
   }
-  assertSubscriptionsProductionReady("PROVIDER_SYNCHRONIZATION", input.testApproval);
+  if (input.testApproval || !await resolveSubscriptionsGovernedReady().catch(() => false)) assertSubscriptionsProductionReady("PROVIDER_SYNCHRONIZATION", input.testApproval);
   let observed: Readonly<{ status: SubscriptionProviderStatus; safeEvidence: Record<string, string> }>;
   try {
     observed = await provider.synchronizeRecurringAuthority(prepared.providerAuthority);

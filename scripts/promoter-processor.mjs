@@ -21,7 +21,7 @@ export async function runPromoterProcessor({ name, selectCandidates, process: pr
   try {
     const [database, { resolvePromoterProductionComposition }] = await Promise.all([import("../lib/db/prisma.ts"), import("../lib/promoters/composition-root.ts")]);
     prisma = database.prisma;
-    const root = resolvePromoterProductionComposition();
+    const root = await resolvePromoterProductionComposition();
     const candidates = await selectCandidates(prisma, options.limit);
     if (!options.apply) { console.log(`${name}: selected ${candidates.length} bounded candidate(s); no state was changed.`); return; }
     if (root.status === "LOCKED") throw new Error(`${name}: production lock ${root.code} prevented mutation.`);

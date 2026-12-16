@@ -5,7 +5,7 @@ import { getSupportingPageMedia } from "@/lib/public-assets/supporting-page-medi
 import { KtIconArrowRight } from "@/components/public-v2/graphics/KtIcons";
 import styles from "./membership-page.module.css";
 
-export function MembershipPage() {
+export function MembershipPage({ canStart = false }: { canStart?: boolean }) {
   const media = getSupportingPageMedia("membership-planning");
 
   return (
@@ -35,7 +35,7 @@ export function MembershipPage() {
             Account & Membership Information.
           </h1>
           <p className={styles.membershipLead}>
-            Information only. KT Couriers provides dedicated account access for frequent senders and merchant storefronts. No public plan activation or purchase route is offered.
+            {canStart ? "Explore optional recurring membership plans for frequent senders and merchant storefronts." : "Information only. KT Couriers provides dedicated account access for frequent senders and merchant storefronts. No public plan activation or purchase route is offered."}
           </p>
         </section>
 
@@ -49,10 +49,11 @@ export function MembershipPage() {
                 Delivery requests operate through standard authenticated customer and business accounts without requiring a recurring membership subscription.
               </p>
               <p className={styles.statusText}>
-                Information only: when membership tiers or commercial volume programs are formally published, their terms, billing cycles, and feature sets will appear directly in this section. No public plan activation or purchase route is offered on this surface.
+                {canStart ? "Published plans include their full pricing, billing cycles and benefits for review before payment." : "Information only: when membership tiers or commercial volume programs are formally published, their terms, billing cycles, and feature sets will appear directly in this section. No public plan activation or purchase route is offered on this surface."}
               </p>
 
               <div className={styles.actionRow}>
+                {canStart && <Link className={styles.primaryAction} href="/membership/checkout"><span>Review membership plans</span><KtIconArrowRight size={16} /></Link>}
                 <Link className={styles.primaryAction} href="/services/pricing">
                   <span>View Delivery Pricing Factors</span>
                   <KtIconArrowRight size={16} />

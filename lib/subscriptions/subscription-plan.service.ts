@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { assertOfferablePlan, assertPlanTransition, type SubscriptionPlanStatus } from "@/lib/subscriptions/plan-policy";
-import { assertSubscriptionsProductionReady } from "@/lib/subscriptions/production-lock";
+import { assertSubscriptionsProductionReady, resolveSubscriptionsGovernedReady } from "@/lib/subscriptions/production-lock";
 import { SubscriptionError } from "@/lib/subscriptions/errors";
 
 export type SubscriptionPlanLifecycleRepository = Readonly<{
@@ -14,7 +14,7 @@ export async function transitionSubscriptionPlanVersion(repository: Subscription
   assertPlanTransition(plan.status, input.to);
   if (input.to === "ACTIVE") {
     assertOfferablePlan({ ...plan, status: "ACTIVE", at: new Date() });
-    assertSubscriptionsProductionReady("PLAN_ACTIVATION", input.testApproval);
+    if (input.testApproval || !await resolveSubscriptionsGovernedReady().catch(() => false)) assertSubscriptionsProductionReady("PLAN_ACTIVATION", input.testApproval);
   }
   if (input.to === "REJECTED" && !input.rejectionReason?.trim()) throw new SubscriptionError("SUBSCRIPTION_INVALID_INPUT", "Rejected plan versions require a safe reason.");
   await repository.transitionPlan({ id: plan.id, from: plan.status, to: input.to, actorUserId: input.actorUserId, operationId: input.operationId, rejectionReason: input.rejectionReason });

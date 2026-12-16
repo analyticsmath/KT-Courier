@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 
 const mock = vi.hoisted(() => ({ select: vi.fn(), gate: vi.fn(), confirm: vi.fn() }));
 vi.mock("@/lib/db/prisma", () => ({ prisma: { promoterQualification: { findMany: mock.select } } }));
-vi.mock("@/lib/promoters/production-readiness", () => ({ assertPromotersProductionReady: mock.gate }));
+vi.mock("@/lib/promoters/production-readiness", () => ({ resolvePromotersGovernedReady: async () => false, assertPromotersProductionReady: mock.gate }));
 vi.mock("@/lib/promoters/qualification-earning.service", () => ({ confirmPromoterQualification: mock.confirm }));
 import { PROCESSOR_HANDLERS } from "@/lib/processors/processor-service";
 

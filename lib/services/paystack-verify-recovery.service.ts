@@ -1,3 +1,4 @@
+import { onVerifiedSubscriptionPaymentSucceededInProduction } from "@/lib/subscriptions/subscription-payment-success-hook.service";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { PaymentError } from "@/lib/payments/errors";
@@ -338,6 +339,7 @@ export async function recoverPaystackAttemptViaVerify(input: {
   }
 
   if (attempt.status === "SUCCEEDED" && payment.status === "SUCCEEDED" && payment.successLedgerJournalId) {
+    if (payment.subjectType === "SUBSCRIPTION_INVOICE") await onVerifiedSubscriptionPaymentSucceededInProduction(payment.id).catch(() => undefined);
     return Object.freeze({
       recovered: true,
       outcome: "ALREADY_SETTLED",
@@ -997,6 +999,8 @@ export async function recoverPaystackAttemptViaVerify(input: {
       await onVerifiedMarketplacePaymentSucceededInProduction(payment.id).catch(() => undefined);
     }
   }
+
+  if ((txResult.outcome === "SETTLED_VIA_VERIFY" || txResult.outcome === "ALREADY_SETTLED") && payment.subjectType === "SUBSCRIPTION_INVOICE") await onVerifiedSubscriptionPaymentSucceededInProduction(payment.id).catch(() => undefined);
 
   return Object.freeze({
     recovered: txResult.outcome === "SETTLED_VIA_VERIFY" || txResult.outcome === "ALREADY_SETTLED",

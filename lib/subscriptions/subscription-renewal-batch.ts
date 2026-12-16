@@ -1,3 +1,7 @@
+import { applySubscriptionCancellation } from "./subscription-cancellation.service";
+import { createPrismaSubscriptionCancellationRepository } from "./prisma-subscription-lifecycle.repository";
+import { canStartSubscriptionCheckout } from "./production-lock";
+import { createPaystackRecurringProvider } from "./providers/paystack-recurring-provider";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/db/prisma";
 import { enforceGovernedModuleOrFallback } from "@/lib/governance/module-activation";
@@ -5,20 +9,29 @@ import { assertSubscriptionsProductionReady, resolveSubscriptionsGovernedReady }
 import { withSerializableRetry } from "@/lib/db/serializable-retry";
 import { createPrismaSubscriptionRenewalLifecycleRepository, prepareSubscriptionRenewalPayment } from "./subscription-renewal-lifecycle.service";
 
-/** Prepares due provider-managed renewals; it never sends a provider charge. */
+/** Prepares due immutable invoices and dispatches only newly fenced platform-scheduled debits. */
 export async function runSubscriptionRenewalBatch({ limit = 50, now = new Date() }: { limit?: number; now?: Date } = {}) {
   await enforceGovernedModuleOrFallback(
     () => resolveSubscriptionsGovernedReady(),
     () => assertSubscriptionsProductionReady("RECURRING_CHARGE"),
   );
   if (!Number.isInteger(limit) || limit < 1 || limit > 200 || !Number.isFinite(now.getTime())) throw new Error("Invalid subscription renewal batch parameters.");
-  const rows = await prisma.subscriptionBillingCycle.findMany({ where: { status: "SCHEDULED", billingDate: { lte: now }, contract: { status: { in: ["ACTIVE", "GRACE", "PAST_DUE"] } } }, select: { id: true, publicReference: true, contractId: true }, orderBy: [{ billingDate: "asc" }, { id: "asc" }], take: limit });
+  const cancellations = await prisma.subscriptionContract.findMany({ where: { status: "CANCELLATION_SCHEDULED", cancellationEffectiveAt: { lte: now }, paymentAuthority: { mode: "PLATFORM_SCHEDULED_TOKEN" } }, select: { id: true, publicReference: true }, take: limit });
+  for (const row of cancellations) await applySubscriptionCancellation(createPrismaSubscriptionCancellationRepository(), { contractReference: row.publicReference, operationId: `subscription-effective-cancel:${row.id}`, at: now });
+  const liveReady = await canStartSubscriptionCheckout();
+  const rows = await prisma.subscriptionBillingCycle.findMany({ where: { billingDate: { lte: now }, contract: { status: { in: ["ACTIVE", "GRACE", "PAST_DUE"] }, ...(!liveReady ? { OR: [{ paymentAuthority: null }, { paymentAuthority: { mode: "PROVIDER_MANAGED_SUBSCRIPTION" as const } }] } : {}) }, OR: [{ status: "SCHEDULED" }, { status: "PAYMENT_PENDING", renewalJob: { status: "PAYMENT_PENDING", attemptCount: 0 }, contract: { paymentAuthority: { mode: "PLATFORM_SCHEDULED_TOKEN" } } }] }, select: { id: true, publicReference: true, contractId: true }, orderBy: [{ billingDate: "asc" }, { id: "asc" }], take: limit });
   const repository = createPrismaSubscriptionRenewalLifecycleRepository();
   const result = { examined: rows.length, prepared: 0, skipped: 0, reconciled: 0, failed: 0 };
   for (const row of rows) {
     try {
       const outcome = await withSerializableRetry(() => prepareSubscriptionRenewalPayment(repository, { billingCycleReference: row.publicReference, operationId: `subscription-renewal:${row.id}` }));
-      if (outcome.outcome === "PREPARED") result.prepared++;
+      if (outcome.outcome === "PREPARED" || (outcome.outcome === "REPLAY" && outcome.authorityMode === "PLATFORM_SCHEDULED_TOKEN")) {
+        if (outcome.authorityMode === "PLATFORM_SCHEDULED_TOKEN") {
+          if (!outcome.authorityReference || !outcome.invoiceReference || !outcome.paymentReference || !outcome.amount) throw new Error("Incomplete prepared renewal");
+          const charged = await createPaystackRecurringProvider().chargeBillingCycle({ authorityReference: outcome.authorityReference, invoiceReference: outcome.invoiceReference, paymentReference: outcome.paymentReference, amount: outcome.amount, currency: "ZAR", operationId: `subscription-renewal:${row.id}` });
+          if (charged.status !== "PENDING") result.reconciled++; else result.prepared++;
+        } else result.prepared++;
+      }
       else if (outcome.outcome === "RECONCILIATION_REQUIRED") {
         const changed = await prisma.$transaction(async (tx) => {
           const fenced = await tx.subscriptionBillingCycle.updateMany({ where: { id: row.id, status: "SCHEDULED" }, data: { status: "RECONCILIATION_REQUIRED" } });

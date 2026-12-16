@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- generated Prisma delegates are validated at build time. */
 import { createHash, randomUUID } from "node:crypto";
 import { PromoterError } from "./errors";
-import { assertPromotersProductionReady } from "./production-readiness";
+import { assertPromotersProductionReady, resolvePromotersGovernedReady } from "./production-readiness";
 
 type Db = any;
 type Input = Record<string, any>;
@@ -30,7 +30,7 @@ export class PromoterProgrammeConfigService {
   constructor(private readonly db: Db) {}
 
   async createVersion(input: Input) {
-    assertPromotersProductionReady(); command(input); definitions(input);
+    if (!await resolvePromotersGovernedReady({ db: this.db }).catch(() => false)) assertPromotersProductionReady(); command(input); definitions(input);
     const requestHash = input.requestHash ?? hash(input);
     return this.db.$transaction(async (tx: Db) => {
       const intent = await tx.promoterEventIntent.findUnique({ where: { operationId: `event:${input.operationId}` } });
@@ -58,7 +58,7 @@ export class PromoterProgrammeConfigService {
   }
 
   async activateVersion(input: Input) {
-    assertPromotersProductionReady(); command(input);
+    if (!await resolvePromotersGovernedReady({ db: this.db }).catch(() => false)) assertPromotersProductionReady(); command(input);
     return this.db.$transaction(async (tx: Db) => {
       const version = await tx.promoterProgramVersion.findFirst({ where: { publicReference: input.versionReference }, include: { rankDefinitions: true, qualificationRules: true } });
       if (!version || version.status !== "APPROVED" || !version.rankDefinitions.length || !version.qualificationRules.length) throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "Only an approved complete programme version may activate.");
@@ -72,7 +72,7 @@ export class PromoterProgrammeConfigService {
   }
 
   async getVersion(referenceValue: string) {
-    assertPromotersProductionReady();
+    if (!await resolvePromotersGovernedReady({ db: this.db }).catch(() => false)) assertPromotersProductionReady();
     return this.db.promoterProgramVersion.findFirst({ where: { publicReference: referenceValue }, include: { program: true, rankDefinitions: { orderBy: { rankOrder: "asc" } }, qualificationRules: { orderBy: { code: "asc" } } } });
   }
 }

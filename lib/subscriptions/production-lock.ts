@@ -49,3 +49,16 @@ export async function assertSubscriptionsGovernedReady(
     `${SUBSCRIPTIONS_PRODUCTION_BLOCK_REASON}: ${operation} is unavailable until consolidated validation is approved.`,
   );
 }
+
+/** Fresh subscription purchases require both module approval and the exact
+ * public release grant for a scope that explicitly includes subscriptions. */
+export async function canStartSubscriptionCheckout(): Promise<boolean> {
+  try {
+    if (!await resolveSubscriptionsGovernedReady()) return false;
+    const { readGovernedCommercialLaunchScope } = await import("@/lib/governance/commercial-scope");
+    const { evaluateLiveCommerceActivation } = await import("@/lib/runtime/commercial-release-authority.server");
+    const [scope, activation] = await Promise.all([readGovernedCommercialLaunchScope(), evaluateLiveCommerceActivation()]);
+    return scope.readAvailable === true && scope.approved && !scope.excludedCapabilities.includes("SUBSCRIPTIONS") &&
+      activation.publicCheckoutExposed && activation.launchScopeVersion === scope.version;
+  } catch { return false; }
+}

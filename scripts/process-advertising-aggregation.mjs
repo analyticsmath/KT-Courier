@@ -23,7 +23,7 @@ void limit;
 
   if (apply) {
     console.log("Initializing production composition root for daily aggregation...");
-    const comp = resolveAdvertisingProductionComposition();
+    const comp = await resolveAdvertisingProductionComposition();
     if (comp.status === "LOCKED") {
       console.error(`❌ Processor Composition Locked: ${comp.code} - ${comp.message}`);
       process.exit(1);

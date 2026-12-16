@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- focused service fixtures model deferred Prisma delegates. */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/promoters/production-readiness", () => ({ assertPromotersProductionReady: vi.fn() }));
+vi.mock("@/lib/promoters/production-readiness", () => ({ resolvePromotersGovernedReady: async () => false, assertPromotersProductionReady: vi.fn() }));
 
 import { PromoterLifecycleService } from "@/lib/promoters/lifecycle.service";
 import { PromoterAttributionService } from "@/lib/promoters/promoter-attribution.service";

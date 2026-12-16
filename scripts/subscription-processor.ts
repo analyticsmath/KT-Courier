@@ -29,7 +29,7 @@ async function candidates(processor: ProcessorName) {
 }
 
 async function apply(processor: ProcessorName, rows: readonly any[]) {
-  const composition = resolveAndAssertSubscriptionOperation("ADMIN_RECOVERY");
+  const composition = await resolveAndAssertSubscriptionOperation("ADMIN_RECOVERY");
   const renewal = createPrismaSubscriptionRenewalLifecycleRepository();
   for (const [index, row] of rows.entries()) {
     const operationId = `subscription-processor:${processor}:${row.publicReference}:${index}`;

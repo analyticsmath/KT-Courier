@@ -294,10 +294,10 @@ async function main() {
       return hasEnabledCommercialProcessorWork({
         enabled: process.env.KT_SUBSCRIPTION_RENEWAL_WORKER_ENABLED !== "false",
         approved: await resolveSubscriptionsGovernedReady({ db: prisma }),
-        hasPending: async () => !!await prisma.subscriptionBillingCycle.findFirst({
-          where: { status: "SCHEDULED", billingDate: { lte: new Date() }, contract: { status: { in: ["ACTIVE", "GRACE", "PAST_DUE"] } } },
+        hasPending: async () => !!(await prisma.subscriptionBillingCycle.findFirst({
+          where: { billingDate: { lte: new Date() }, contract: { status: { in: ["ACTIVE", "GRACE", "PAST_DUE"] } }, OR: [{ status: "SCHEDULED" }, { status: "PAYMENT_PENDING", renewalJob: { status: "PAYMENT_PENDING", attemptCount: 0 }, contract: { paymentAuthority: { mode: "PLATFORM_SCHEDULED_TOKEN" } } }] },
           select: { id: true },
-        }),
+        }) ?? await prisma.subscriptionContract.findFirst({ where: { status: "CANCELLATION_SCHEDULED", cancellationEffectiveAt: { lte: new Date() }, paymentAuthority: { mode: "PLATFORM_SCHEDULED_TOKEN" } }, select: { id: true } })),
       });
     }
     if (name === "process-promoter-qualifications") {

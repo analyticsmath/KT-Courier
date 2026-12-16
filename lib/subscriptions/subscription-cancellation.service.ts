@@ -1,5 +1,5 @@
 import { SubscriptionError } from "@/lib/subscriptions/errors";
-import { assertSubscriptionsProductionReady } from "@/lib/subscriptions/production-lock";
+import { assertSubscriptionsProductionReady, resolveSubscriptionsGovernedReady } from "@/lib/subscriptions/production-lock";
 import type { PayfastRecurringProtocol, RecurringProviderAuthority, SubscriptionProviderStatus } from "@/lib/subscriptions/providers/recurring-payment-provider";
 
 export type SubscriptionCancellationRepository = Readonly<{
@@ -42,7 +42,7 @@ export async function synchronizeProviderCancellation(
   const prepared = await repository.loadProviderCancellation(input);
   if (prepared.outcome !== "READY") return Object.freeze({ outcome: prepared.outcome });
   if (!prepared.providerAuthority) throw new SubscriptionError("SUBSCRIPTION_RECONCILIATION_REQUIRED", "Cancellation has no provider authority.");
-  assertSubscriptionsProductionReady("CANCELLATION_PROVIDER_MUTATION", input.testApproval);
+  if (input.testApproval || !await resolveSubscriptionsGovernedReady().catch(() => false)) assertSubscriptionsProductionReady("CANCELLATION_PROVIDER_MUTATION", input.testApproval);
   let result: Readonly<{ status: SubscriptionProviderStatus; safeEvidence: Record<string, string> }>;
   try {
     result = await provider.cancelRecurringAuthority({ ...prepared.providerAuthority, operationId: input.operationId });

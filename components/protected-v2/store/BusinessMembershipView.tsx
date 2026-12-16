@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { SubscriptionCancelButton } from "@/components/public-v2/membership/SubscriptionCancelButton";
+import { SubscriptionCheckoutForm } from "@/components/public-v2/membership/SubscriptionCheckoutForm";
 import { requireBusinessPage } from "@/lib/client-platform/business-auth";
 import { businessMembershipView } from "@/lib/client-platform/membership-view.service";
 import {
@@ -78,6 +80,7 @@ export async function BusinessMembershipView({
                   </p>
                 )}
                 <p className="text-sm">{c.publicReference}</p>
+                {["ACTIVE", "GRACE", "PAST_DUE", "SUSPENDED"].includes(c.status) && <SubscriptionCancelButton reference={c.publicReference} storeId={data.storeId}/>}
               </article>
             ))
           )}
@@ -105,6 +108,7 @@ export async function BusinessMembershipView({
                     </li>
                   ))}
                 </ul>
+                {data.canStartMembership && <SubscriptionCheckoutForm planReference={p.publicReference} storeId={data.storeId} />}
               </article>
             ))
           )}

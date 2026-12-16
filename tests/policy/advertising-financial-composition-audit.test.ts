@@ -25,8 +25,8 @@ describe("Phase 24: Advertising Financial Composition & Source Audits", () => {
     return results;
   }
 
-  it("Audit 1: The production root resolves real Phase 9 ledger and wallet authorities", () => {
-    const comp = resolveAdvertisingProductionComposition();
+  it("Audit 1: The production root resolves real Phase 9 ledger and wallet authorities", async () => {
+    const comp = await resolveAdvertisingProductionComposition();
     expect(comp.ledger).toBeDefined();
     expect(comp.ledger.ensureLedgerAccount).toBeDefined();
     expect(comp.ledger.ensureWalletForOwner).toBeDefined();
@@ -107,8 +107,8 @@ describe("Phase 24: Advertising Financial Composition & Source Audits", () => {
     expect(walletIndex).toBeLessThan(lockIndex);
   });
 
-  it("Audit 8: The production root returns CONSOLIDATED_VALIDATION_NOT_APPROVED when locked", () => {
-    const comp = resolveAdvertisingProductionComposition();
+  it("Audit 8: The production root returns CONSOLIDATED_VALIDATION_NOT_APPROVED when locked", async () => {
+    const comp = await resolveAdvertisingProductionComposition();
     expect(comp.status).toBe("LOCKED");
     expect(comp.code).toBe("CONSOLIDATED_VALIDATION_NOT_APPROVED");
   });

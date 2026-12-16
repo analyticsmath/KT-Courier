@@ -149,6 +149,7 @@ export type PaystackVerifyData = Readonly<{
   currency: string;
   ip_address: string | null;
   metadata?: Record<string, unknown>;
+  authorization?: { authorization_code?: string; reusable?: boolean; signature?: string; channel?: string };
   customer?: {
     id: number;
     email: string;

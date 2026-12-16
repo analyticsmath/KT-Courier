@@ -9,13 +9,14 @@ import { prisma } from "@/lib/db/prisma";
 import { runSubscriptionAdministrativeRecoveryInProduction, type SubscriptionAdministrativeRecoveryOperation } from "@/lib/subscriptions/subscription-administrative-recovery.service";
 
 export async function transitionPlanRoute(request: NextRequest, reference: string, permission: string, to: SubscriptionPlanStatus) {
+  const limited = await enforceSubscriptionMutation(request); if (limited) return limited;
   const auth = await requireAdminApiPermission(permission, { request }); if (auth.response) return auth.response;
   try {
-    const body: unknown = await request.json();
+    const body: unknown = await readSubscriptionJson(request, 2048);
     if (!body || typeof body !== "object" || Array.isArray(body)) return subscriptionJson({ error: "Invalid plan lifecycle request." }, 422);
     const data = body as Record<string, unknown>;
     if (Object.keys(data).some((key) => key !== "operationId" && key !== "rejectionReason") || typeof data.operationId !== "string" || !data.operationId.trim()) return subscriptionJson({ error: "Invalid plan lifecycle request." }, 422);
-    const result = await transitionSubscriptionPlanVersion(createPrismaSubscriptionPlanLifecycleRepository(), { reference, to, actorUserId: auth.user.id, operationId: data.operationId.trim(), rejectionReason: typeof data.rejectionReason === "string" ? data.rejectionReason.trim() : undefined });
+    const result = await transitionSubscriptionPlanVersion(createPrismaSubscriptionPlanLifecycleRepository(), { reference, to, actorUserId: auth.user.id, operationId: requiredSubscriptionOperationId(data), rejectionReason: typeof data.rejectionReason === "string" ? data.rejectionReason.trim() : undefined });
     return subscriptionJson({ plan: result });
   } catch (error) { return subscriptionApiError(error); }
 }

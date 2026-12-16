@@ -4,8 +4,8 @@ import { resolvePromoterProductionComposition } from "@/lib/promoters/compositio
 import { PROMOTERS_PRODUCTION_BLOCK_REASON, PROMOTERS_PRODUCTION_VALIDATION_APPROVED } from "@/lib/promoters/production-readiness";
 
 describe("Phase 25 production composition", () => {
-  it("constructs a complete locked composition with concrete authorities", () => {
-    const composition = resolvePromoterProductionComposition();
+  it("constructs a complete locked composition with concrete authorities", async () => {
+    const composition = await resolvePromoterProductionComposition();
     expect(PROMOTERS_PRODUCTION_VALIDATION_APPROVED).toBe(false);
     expect(composition).toMatchObject({ status: "LOCKED", code: PROMOTERS_PRODUCTION_BLOCK_REASON });
     expect(composition.repositories).toMatchObject({ account: expect.any(Object), qualification: expect.any(Object), earning: expect.any(Object), operation: expect.any(Object) });

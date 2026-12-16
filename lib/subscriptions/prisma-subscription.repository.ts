@@ -1,3 +1,5 @@
+import { Prisma } from "@prisma/client";
+import { SubscriptionError } from "./errors";
 import { subscriptionPaystackAttemptIdentity } from "./paystack-attempt-identity";
 /* eslint-disable @typescript-eslint/no-explicit-any -- Prisma generation is intentionally deferred to Phase 26.5. */
 import { prisma } from "@/lib/db/prisma";
@@ -75,8 +77,21 @@ export function createPrismaSubscriptionContractRepository(database: any = db): 
           if (!authority) throw new Error("SUBSCRIPTION_AUTHORITY_MISSING");
           return { contractReference: prior.subscriptionInvoice.contract.publicReference, authorityReference: authority.publicReference, invoiceReference: prior.subscriptionInvoice.publicReference, paymentReference: prior.publicReference, replayed: true };
         }
+        const currentReview = await tx.subscriptionReview.findUnique({ where: { id: input.acknowledgement.reviewId }, include: { acknowledgements: true } });
+        const currentPlan = currentReview ? await tx.subscriptionPlanVersion.findUnique({ where: { id: currentReview.planVersionId }, include: { program: true } }) : null;
+        if (!currentReview || currentReview.payerUserId !== input.contract.payerUserId || currentReview.commercialFingerprint !== input.contract.commercialFingerprint ||
+          !["CURRENT", "ACKNOWLEDGED"].includes(currentReview.status) || currentReview.subscriptionContractId || currentReview.expiresAt <= new Date() || currentPlan?.status !== "ACTIVE" || currentPlan.program.status !== "ACTIVE") {
+          throw new SubscriptionError("SUBSCRIPTION_REVIEW_STALE", "The membership review or plan has changed.");
+        }
+        const existing = await tx.subscriptionContract.findFirst({ where: { programId: input.contract.programId, customerUserId: input.contract.customerUserId, storeId: input.contract.storeId, status: { notIn: ["CANCELLED", "EXPIRED"] } }, select: { id: true } });
+        if (existing) throw new SubscriptionError("SUBSCRIPTION_CONTRACT_CONFLICT", "A current membership already exists in this program.");
         const contract = await tx.subscriptionContract.create({ data: input.contract });
-        const acknowledgement = await tx.subscriptionAcknowledgement.create({ data: { ...input.acknowledgement, contractId: contract.id } });
+        const priorAcknowledgement = currentReview.acknowledgements.find((row: any) => row.reviewVersion === currentReview.reviewVersion);
+        if (priorAcknowledgement && (priorAcknowledgement.contractId || priorAcknowledgement.actorUserId !== contract.payerUserId || priorAcknowledgement.commercialFingerprint !== currentReview.commercialFingerprint || priorAcknowledgement.serviceStartConsent !== true)) throw new SubscriptionError("SUBSCRIPTION_ACKNOWLEDGEMENT_STALE", "The recorded acknowledgement is not valid for this recurring payment.");
+        const acknowledgement = priorAcknowledgement
+          ? await tx.subscriptionAcknowledgement.update({ where: { id: priorAcknowledgement.id }, data: { contractId: contract.id } })
+          : await tx.subscriptionAcknowledgement.create({ data: { ...input.acknowledgement, contractId: contract.id } });
+        await tx.subscriptionReview.update({ where: { id: currentReview.id }, data: { status: "ACKNOWLEDGED", subscriptionContractId: contract.id } });
         const authority = await tx.subscriptionPaymentAuthority.create({ data: { ...input.authority, contractId: contract.id } });
         const cycle = await tx.subscriptionBillingCycle.create({ data: { ...input.billingCycle, contractId: contract.id } });
         const invoice = await tx.subscriptionInvoice.create({ data: { ...input.invoice, contractId: contract.id, billingCycleId: cycle.id, payerUserId: contract.payerUserId } });
@@ -94,7 +109,7 @@ export function createPrismaSubscriptionContractRepository(database: any = db): 
         await tx.subscriptionContractStatusHistory.create({ data: { contractId: contract.id, fromStatus: "DRAFT", toStatus: "PENDING_INITIAL_PAYMENT", actorType: "PAYER", actorUserId: contract.payerUserId, operationId: input.operationId, safeMetadata: { acknowledgementReference: acknowledgement.publicReference, authorityReference: authority.publicReference } } });
         await tx.subscriptionEventIntent.create({ data: { publicReference: `subevt_${input.operationId}`, contractId: contract.id, type: "SUBSCRIPTION_AUTHORIZATION_REQUIRED", operationId: input.operationId, safePayload: { invoiceReference: invoice.publicReference } } });
         return { contractReference: contract.publicReference, authorityReference: authority.publicReference, invoiceReference: invoice.publicReference, paymentReference: payment.publicReference, replayed: false };
-      });
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     },
     async markAuthorizationAction({ contractReference, authorityReference, operationId, safeEvidence }) {
       await database.$transaction(async (tx: any) => {

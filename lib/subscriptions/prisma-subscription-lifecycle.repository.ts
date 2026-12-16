@@ -53,6 +53,11 @@ export function createPrismaSubscriptionCancellationRepository(database: any = d
         if (authority) await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "SubscriptionPaymentAuthority" WHERE "id" = ${authority.id} FOR UPDATE`);
         if (!authority || authority.status === "RECONCILIATION_REQUIRED") return { outcome: "RECONCILIATION_REQUIRED" as const };
         if (authority.status === "CANCELLED") return { outcome: "REPLAY" as const };
+        if (authority.mode === "PLATFORM_SCHEDULED_TOKEN") {
+          await tx.subscriptionPaymentAuthority.update({ where: { id: authority.id }, data: { status: "CANCELLED", cancelledAt: new Date(), providerTokenReferenceEncrypted: null, version: { increment: 1 } } });
+          await receipt(tx, contract.id, input.operationId, "CANCELLATION_PROVIDER", "APPLIED", { source: "LOCAL_SCHEDULED_AUTHORITY" });
+          return { outcome: "NOT_REQUIRED" as const };
+        }
         const resolved = providerAuthority(authority, contract);
         return resolved ? { outcome: "READY" as const, providerAuthority: resolved } : { outcome: "RECONCILIATION_REQUIRED" as const };
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
@@ -83,6 +88,7 @@ export function createPrismaSubscriptionCancellationRepository(database: any = d
         if (contract.status === "CANCELLED") return { outcome: "REPLAY" as const };
         if (contract.status !== "CANCELLATION_SCHEDULED" || !contract.cancellationEffectiveAt) return { outcome: "NOT_DUE" as const };
         if (contract.cancellationEffectiveAt > input.at) return { outcome: "NOT_DUE" as const };
+        await tx.subscriptionPaymentAuthority.updateMany({ where: { contractId: contract.id, mode: "PLATFORM_SCHEDULED_TOKEN", status: { not: "CANCELLED" } }, data: { status: "CANCELLED", cancelledAt: input.at, providerTokenReferenceEncrypted: null, version: { increment: 1 } } });
         const grants = await tx.subscriptionEntitlementGrant.findMany({ where: { contractId: contract.id, status: { in: ["ACTIVE", "EXHAUSTED"] } }, select: { id: true } });
         for (const grant of grants) {
           await tx.subscriptionEntitlementUsage.upsert({ where: { grantId_operationId_action: { grantId: grant.id, operationId: `${input.operationId}:${grant.id}`, action: "EXPIRE" } }, create: { publicReference: reference("subuse", `${input.operationId}_${grant.id}`), grantId: grant.id, operationId: `${input.operationId}:${grant.id}`, requestHash: `cancellation:${input.operationId}`, action: "EXPIRE", amount: null, quantity: null, sourceType: "SYSTEM", sourceReference: contract.publicReference }, update: {} });

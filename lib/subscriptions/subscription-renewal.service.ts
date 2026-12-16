@@ -1,5 +1,5 @@
 import { SubscriptionError } from "@/lib/subscriptions/errors";
-import { assertSubscriptionsProductionReady } from "@/lib/subscriptions/production-lock";
+import { assertSubscriptionsProductionReady, resolveSubscriptionsGovernedReady } from "@/lib/subscriptions/production-lock";
 import type { RecurringPaymentProvider } from "@/lib/subscriptions/providers/recurring-payment-provider";
 
 export type SubscriptionRenewalRepository = Readonly<{
@@ -11,7 +11,7 @@ export type SubscriptionRenewalRepository = Readonly<{
 
 /** Provider work begins only after the repository locks and commits durable invoice/payment evidence. */
 export async function processSubscriptionRenewal(repository: SubscriptionRenewalRepository, provider: RecurringPaymentProvider, input: Readonly<{ operationId: string; testApproval?: { approved: true } }>) {
-  assertSubscriptionsProductionReady("RECURRING_CHARGE", input.testApproval);
+  if (input.testApproval || !await resolveSubscriptionsGovernedReady().catch(() => false)) assertSubscriptionsProductionReady("RECURRING_CHARGE", input.testApproval);
   const job = await repository.lockRenewalJob(input.operationId);
   if (!job) throw new SubscriptionError("SUBSCRIPTION_INVALID_INPUT", "Renewal work was not found.");
   if (job.status === "COMPLETED" || job.status === "CANCELLED") return Object.freeze({ outcome: "REPLAY" as const });

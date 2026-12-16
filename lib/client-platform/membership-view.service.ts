@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db/prisma";
 import { storeAccess } from "./store-access";
-import { subscriptionsProductionReady } from "@/lib/subscriptions/production-lock";
+import { canStartSubscriptionCheckout } from "@/lib/subscriptions/production-lock";
 export async function businessMembershipView(userId: string) {
   const a = await storeAccess(userId, "finance"),
     storeId = a.store.id,
@@ -95,7 +95,7 @@ export async function businessMembershipView(userId: string) {
   ]);
   return {
     storeId,
-    canStartMembership: subscriptionsProductionReady(),
+    canStartMembership: await canStartSubscriptionCheckout(),
     contracts: contracts.map((c) => ({
       ...c,
       contractedPrice: c.contractedPrice.toFixed(2),

@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- delegates are generated during Phase 26.5 validation. */
 import { randomUUID } from "node:crypto";
 import { PromoterError } from "./errors";
-import { assertPromotersProductionReady } from "./production-readiness";
+import { assertPromotersProductionReady, resolvePromotersGovernedReady } from "./production-readiness";
 import { invalidatePromoterQualification, reversePromoterEarning } from "./qualification-earning.service";
 
 type Db = any;
@@ -43,7 +43,7 @@ export function evaluatePromoterReleaseRisk(input: RiskInput): PromoterRiskDecis
 async function event(tx: Db, eventType: string, aggregateReference: string, operationId: string, safePayload: object) { return tx.promoterEventIntent.create({ data: { eventType, aggregateReference, operationId, safePayload } }); }
 
 export async function openPromoterFraudCase(db: Db, input: any) {
-  assertPromotersProductionReady();
+  if (!await resolvePromotersGovernedReady({ db: db }).catch(() => false)) assertPromotersProductionReady();
   if (!input.decision || input.decision.outcome === "PASS" || !input.operationId) throw new PromoterError("PROMOTER_INVALID_COMMAND", "A non-pass deterministic decision and operation ID are required.");
   return db.$transaction(async (tx: Db) => {
     const existing = await tx.promoterFraudCase.findFirst({ where: { promoterAccountId: input.promoterAccountId ?? null, attributionId: input.attributionId ?? null, qualificationId: input.qualificationId ?? null, reason: input.reason ?? "OTHER", status: { in: ["OPEN", "UNDER_REVIEW", "ACTION_REQUIRED"] } } });
@@ -54,10 +54,10 @@ export async function openPromoterFraudCase(db: Db, input: any) {
   });
 }
 
-export async function reviewPromoterFraudCase(db: Db, input: any) { assertPromotersProductionReady(); return db.promoterFraudCase.update({ where: { publicReference: input.reference }, data: { status: "UNDER_REVIEW", lastObservedAt: new Date() } }); }
+export async function reviewPromoterFraudCase(db: Db, input: any) { if (!await resolvePromotersGovernedReady({ db: db }).catch(() => false)) assertPromotersProductionReady(); return db.promoterFraudCase.update({ where: { publicReference: input.reference }, data: { status: "UNDER_REVIEW", lastObservedAt: new Date() } }); }
 export const startPromoterFraudReview = reviewPromoterFraudCase;
 export async function requestPromoterFraudEvidence(db: Db, input: any) {
-  assertPromotersProductionReady();
+  if (!await resolvePromotersGovernedReady({ db: db }).catch(() => false)) assertPromotersProductionReady();
   if (!input.operationId || !/^[A-Za-z0-9][A-Za-z0-9._:-]{7,119}$/.test(input.operationId)) throw new PromoterError("PROMOTER_INVALID_COMMAND", "A stable operation ID is required.");
   return db.$transaction(async (tx: Db) => {
     const row = await tx.promoterFraudCase.findUnique({ where: { publicReference: input.reference } });
@@ -67,9 +67,9 @@ export async function requestPromoterFraudEvidence(db: Db, input: any) {
     return updated;
   });
 }
-export async function clearPromoterFraudCase(db: Db, input: any) { assertPromotersProductionReady(); return db.$transaction(async (tx: Db) => { const row = await tx.promoterFraudCase.findUnique({ where: { publicReference: input.reference } }); if (!row || !input.evidenceSupportsClearance) throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "Clearance requires supporting evidence."); return tx.promoterFraudCase.update({ where: { id: row.id }, data: { status: "CLEARED", resolvedAt: new Date(), resolutionCode: "EVIDENCE_CLEARED" } }); }); }
+export async function clearPromoterFraudCase(db: Db, input: any) { if (!await resolvePromotersGovernedReady({ db: db }).catch(() => false)) assertPromotersProductionReady(); return db.$transaction(async (tx: Db) => { const row = await tx.promoterFraudCase.findUnique({ where: { publicReference: input.reference } }); if (!row || !input.evidenceSupportsClearance) throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "Clearance requires supporting evidence."); return tx.promoterFraudCase.update({ where: { id: row.id }, data: { status: "CLEARED", resolvedAt: new Date(), resolutionCode: "EVIDENCE_CLEARED" } }); }); }
 export async function confirmPromoterFraud(db: Db, input: any) {
-  assertPromotersProductionReady();
+  if (!await resolvePromotersGovernedReady({ db: db }).catch(() => false)) assertPromotersProductionReady();
   return db.$transaction(async (tx: Db) => {
     const row = await tx.promoterFraudCase.findUnique({ where: { publicReference: input.reference } });
     if (!row) throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "Fraud case not found.");
@@ -82,7 +82,7 @@ export async function confirmPromoterFraud(db: Db, input: any) {
   });
 }
 export async function rescanPromoterFraudCase(db: Db, input: any) {
-  assertPromotersProductionReady();
+  if (!await resolvePromotersGovernedReady({ db: db }).catch(() => false)) assertPromotersProductionReady();
   if (!input.decision || !input.operationId) throw new PromoterError("PROMOTER_INVALID_COMMAND", "A deterministic decision and stable operation ID are required.");
   const row = await db.promoterFraudCase.findUnique({ where: { publicReference: input.reference } });
   if (!row) throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "Fraud case not found.");

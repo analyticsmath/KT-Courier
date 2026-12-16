@@ -1,6 +1,6 @@
 import { requireBusinessApi } from "@/lib/client-platform/business-auth";
 import type { NextRequest } from "next/server";
-import { assertSubscriptionsProductionReady } from "@/lib/subscriptions/production-lock";
+import { assertSubscriptionsGovernedReady, canStartSubscriptionCheckout } from "@/lib/subscriptions/production-lock";
 import { prepareInitialSubscriptionPayment } from "@/lib/subscriptions/subscription-contract.service";
 import { resolveSubscriptionProductionComposition } from "@/lib/subscriptions/composition-root";
 import {
@@ -38,8 +38,9 @@ export async function POST(request: NextRequest) {
     if (auth.response) return auth.response;
     if (typeof body.serviceStartConsent !== "boolean")
       return subscriptionJson({ error: "Invalid membership request." }, 422);
-    assertSubscriptionsProductionReady("INITIAL_PAYMENT");
-    const composition = resolveSubscriptionProductionComposition();
+    await assertSubscriptionsGovernedReady("INITIAL_PAYMENT");
+    if (!await canStartSubscriptionCheckout()) return subscriptionJson({ error: "Membership checkout is not currently available." }, 503);
+    const composition = await resolveSubscriptionProductionComposition();
     const action = await prepareInitialSubscriptionPayment(
       composition.contracts,
       composition.recurringProvider,

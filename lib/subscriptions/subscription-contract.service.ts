@@ -4,7 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { assertContractTransition, assertSubscriptionSubject, rollingCancellationEffectiveAt, type SubscriptionContractStatus, type SubscriptionSubjectType } from "@/lib/subscriptions/contract-policy";
 import { SubscriptionError } from "@/lib/subscriptions/errors";
-import { assertSubscriptionsProductionReady } from "@/lib/subscriptions/production-lock";
+import { assertSubscriptionsProductionReady, resolveSubscriptionsGovernedReady } from "@/lib/subscriptions/production-lock";
 import type { RecurringPaymentProvider } from "@/lib/subscriptions/providers/recurring-payment-provider";
 
 const ref = (prefix: string) => `${prefix}_${randomBytes(12).toString("base64url")}`;
@@ -36,32 +36,33 @@ export async function acknowledgeSubscriptionReview(repository: SubscriptionCont
 }
 
 export async function prepareInitialSubscriptionPayment(repository: SubscriptionContractRepository, provider: RecurringPaymentProvider, input: Readonly<{ reviewReference: string; payerUserId: string; commercialFingerprint: string; payerEmail: string; returnUrl: string; cancelUrl: string; notificationUrl: string; operationId: string; serviceStartConsent: boolean; testApproval?: { approved: true } }>) {
-  assertSubscriptionsProductionReady("PROVIDER_AUTHORIZATION", input.testApproval);
+  if (input.testApproval || !await resolveSubscriptionsGovernedReady().catch(() => false)) assertSubscriptionsProductionReady("PROVIDER_AUTHORIZATION", input.testApproval);
+  if (!input.serviceStartConsent) throw new SubscriptionError("SUBSCRIPTION_INVALID_INPUT", "Explicit recurring payment and service-start consent is required.");
   const review = await repository.getReview(input.reviewReference, input.payerUserId);
-  if (!review || review.status !== "CURRENT" || review.expiresAt <= new Date() || review.commercialFingerprint !== input.commercialFingerprint) throw new SubscriptionError("SUBSCRIPTION_REVIEW_STALE", "Membership review has changed or expired.");
+  if (!review || !["CURRENT", "ACKNOWLEDGED"].includes(review.status) || (review.status === "CURRENT" && review.expiresAt <= new Date()) || review.commercialFingerprint !== input.commercialFingerprint) throw new SubscriptionError("SUBSCRIPTION_REVIEW_STALE", "Membership review has changed or expired.");
   const authorised = review.storeId ? await repository.storePayerAuthorised({ storeId: review.storeId, payerUserId: input.payerUserId }) : undefined;
   assertSubscriptionSubject({ subjectType: review.subjectType, customerUserId: review.customerUserId, storeId: review.storeId, payerUserId: input.payerUserId, storePayerAuthorised: authorised });
-  if (await repository.hasNonTerminalContract({ programId: review.programId, customerUserId: review.customerUserId, storeId: review.storeId })) throw new SubscriptionError("SUBSCRIPTION_CONTRACT_CONFLICT", "A current membership already exists in this program.");
+  if (input.testApproval && await repository.hasNonTerminalContract({ programId: review.programId, customerUserId: review.customerUserId, storeId: review.storeId })) throw new SubscriptionError("SUBSCRIPTION_CONTRACT_CONFLICT", "A current membership already exists in this program.");
   if (review.snapshot.plan.contractTermType !== "ROLLING_MONTH_TO_MONTH") throw new SubscriptionError("SUBSCRIPTION_REVIEW_STALE", "Fixed-term activation is source-locked.");
   const now = new Date(); const periodEnd = nextMonthlyBillingBoundary(now);
   const taxAmount = review.snapshot.plan.includedTaxAmount ?? "0.00";
   const subtotal = new Prisma.Decimal(review.snapshot.plan.priceAmount).minus(taxAmount).toFixed(2);
-  const requestHash = hash({ review: review.publicReference, fingerprint: review.commercialFingerprint, payer: input.payerUserId, operation: input.operationId });
+  const requestHash = hash({ review: review.publicReference, fingerprint: review.commercialFingerprint, payer: input.payerUserId, consent: input.serviceStartConsent, operation: input.operationId });
   const prepared = await repository.prepareInitialAggregate({
     contract: { publicReference: ref("subcon"), programId: review.programId, planVersionId: review.planVersionId, subjectType: review.subjectType, customerUserId: review.customerUserId, storeId: review.storeId, payerUserId: review.payerUserId, status: "PENDING_PROVIDER_AUTHORIZATION", contractTermType: review.snapshot.plan.contractTermType, currency: "ZAR", contractedPrice: review.snapshot.plan.priceAmount, taxTreatment: review.snapshot.plan.taxTreatment, includedTaxAmount: review.snapshot.plan.includedTaxAmount, billingInterval: "MONTH", billingIntervalCount: 1, commercialFingerprint: review.commercialFingerprint, termSnapshot: review.snapshot },
     acknowledgement: { publicReference: ref("suback"), reviewId: review.id, actorUserId: input.payerUserId, reviewVersion: review.reviewVersion, commercialFingerprint: review.commercialFingerprint, serviceStartConsent: input.serviceStartConsent },
-    authority: { publicReference: ref("subauth"), provider: "PAYSTACK", mode: "PROVIDER_MANAGED_SUBSCRIPTION", status: "PENDING" },
+    authority: { publicReference: ref("subauth"), provider: "PAYSTACK", mode: "PLATFORM_SCHEDULED_TOKEN", status: "PENDING" },
     billingCycle: { publicReference: ref("subcyc"), cycleNumber: 1, periodStart: now, periodEnd, billingDate: now, status: "PAYMENT_PENDING", currency: "ZAR", amountDue: review.snapshot.plan.priceAmount, amountPaid: "0.00" },
     invoice: { publicReference: ref("subinv"), invoiceNumber: ref("INV"), status: "ISSUED", currency: "ZAR", subtotal, taxAmount, total: review.snapshot.plan.priceAmount, planSnapshot: review.snapshot.plan, benefitSnapshot: review.snapshot.benefits, supplierSnapshot: review.snapshot.supplierIdentity, legalDocumentVersion: review.snapshot.policies.legal, issuedAt: now, dueAt: now },
     payment: { publicReference: ref("pay"), subjectType: "SUBSCRIPTION_INVOICE", payerUserId: review.payerUserId, amount: review.snapshot.plan.priceAmount, currency: "ZAR" }, operationId: input.operationId, requestHash,
   });
-  if (prepared.replayed) return Object.freeze({ ...prepared, action: null, replayed: true });
+  if (prepared.replayed && input.testApproval) return Object.freeze({ ...prepared, action: null, replayed: true });
   // Paystack's merchant reference is derived from the immutable invoice, not a
   // generic one-off payment/session reference. Phase 12 resolves it back to
   // its prepared Payment through the subscription invoice boundary.
   const authorization = await provider.createAuthorization({ contractReference: prepared.contractReference, paymentReference: subscriptionPaystackMerchantReference(prepared.invoiceReference), amount: review.snapshot.plan.priceAmount, currency: "ZAR", payerReference: review.payerUserId, payerEmail: input.payerEmail, returnUrl: input.returnUrl, cancelUrl: input.cancelUrl, notificationUrl: input.notificationUrl, operationId: input.operationId });
   await repository.markAuthorizationAction({ contractReference: prepared.contractReference, authorityReference: prepared.authorityReference, operationId: input.operationId, safeEvidence: authorization.safeEvidence });
-  return Object.freeze({ ...prepared, action: authorization.action, replayed: false });
+  return Object.freeze({ ...prepared, action: authorization.action, replayed: prepared.replayed });
 }
 
 export async function requestSubscriptionCancellation(repository: SubscriptionContractRepository, input: Readonly<{ reference: string; payerUserId: string; storePayerAuthorised: boolean; operationId: string; legalPolicyVersion: string }>) {

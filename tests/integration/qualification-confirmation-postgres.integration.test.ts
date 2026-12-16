@@ -5,7 +5,7 @@ import { prisma } from "@/lib/db/prisma";
 import { requireDisposableStoreSettlementDatabase } from "@/scripts/disposable-store-settlement-guard";
 
 // Isolated database test of the transition; the real production gate remains unchanged.
-vi.mock("@/lib/promoters/production-readiness", () => ({ assertPromotersProductionReady: vi.fn() }));
+vi.mock("@/lib/promoters/production-readiness", () => ({ resolvePromotersGovernedReady: async () => false, assertPromotersProductionReady: vi.fn() }));
 import { confirmPromoterQualification } from "@/lib/promoters/qualification-earning.service";
 import { PROCESSOR_HANDLERS } from "@/lib/processors/processor-service";
 

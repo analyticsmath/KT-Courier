@@ -11,7 +11,7 @@ export default async function ReferralLanding({ params }: { params: Promise<{ op
   let destination = "/signup";
   try {
     const normalized = normalizePromoterCode(opaqueCode);
-    const root = resolvePromoterProductionComposition();
+    const root = await resolvePromoterProductionComposition();
     if (root.status !== "LOCKED") {
       const requestHeaders = await headers();
       const resolved = await root.services.lifecycle.resolvePromoterReferralCode({ code: normalized });

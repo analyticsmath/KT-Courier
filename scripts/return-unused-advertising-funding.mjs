@@ -29,7 +29,7 @@ async function main() {
 
   if (mode === "apply") {
     console.log(`[${SCRIPT_NAME}] Initializing production composition root...`);
-    const comp = resolveAdvertisingProductionComposition();
+    const comp = await resolveAdvertisingProductionComposition();
     if (comp.status === "LOCKED") {
       console.error(`❌ Processor Composition Locked: ${comp.code} - ${comp.message}`);
       process.exit(1);
