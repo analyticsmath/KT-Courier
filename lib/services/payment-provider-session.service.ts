@@ -35,6 +35,7 @@ import { buildServerMarketplacePaymentCallbackUrls, buildServerPaymentCallbackUr
 import { withPaymentDatabaseRetry } from "@/lib/payments/retry";
 import { PAYMENT_SESSION_POLICY_VERSION, type PaymentAttemptState, type PaymentProviderCode, type PaymentState } from "@/lib/payments/types";
 import { CreateProviderSessionSchema, type CreateProviderSessionInput } from "@/lib/validation/payments";
+import { membershipAllows } from "@/lib/client-platform/store-permissions";
 import { assertPaymentSubjectIntegrity } from "@/lib/payments/payment-subject-policy";
 import { openPaymentReconciliationCaseWithinTransaction } from "@/lib/services/payment-reconciliation.service";
 import { resolveParcelWalletFundingAuthorityInTx } from "@/lib/services/wallet-spending.service";
@@ -187,6 +188,35 @@ function sessionDto(args: {
   });
 }
 
+async function assertManagedMarketingPaymentPayable(tx: Prisma.TransactionClient, payment: {
+  subjectType: string; userId: string | null; orderId: string | null; marketplaceCheckoutId: string | null; marketplaceOrderId: string | null; purpose: string;
+  subscriptionInvoiceId: string | null; managedMarketingRequestId: string | null; amount: Prisma.Decimal; currency: string;
+}, payerId: string, explicitStoreId?: string | null) {
+  if (payment.subjectType !== "MANAGED_MARKETING_REQUEST") return null;
+  if (!payment.managedMarketingRequestId || payment.userId !== payerId || payment.purpose !== "AD_PURCHASE") throw new PaymentError("PAYMENT_PAYER_NOT_AUTHORIZED", "Campaign payment is not available for this payer.");
+  const request = await tx.managedMarketingRequest.findUnique({
+    where: { id: payment.managedMarketingRequestId },
+    select: { publicReference: true, requesterUserId: true, storeId: true, status: true, priceSnapshot: true, taxSnapshot: true, currency: true },
+  });
+  const store = request ? await tx.store.findUnique({
+    where: { id: request.storeId },
+    select: { ownerUserId: true, status: true, employeeMemberships: { where: { userId: payerId, status: "ACTIVE" }, select: { permissions: true } } },
+  }) : null;
+  if (!request || !store || request.requesterUserId !== payerId || (explicitStoreId && explicitStoreId !== request.storeId) ||
+    ["SUSPENDED", "DISABLED"].includes(store.status) ||
+    (store.ownerUserId !== payerId && !store.employeeMemberships.some(m => membershipAllows(m.permissions, "finance")))) {
+    throw new PaymentError("PAYMENT_PAYER_NOT_AUTHORIZED", "Campaign payment is not available in this store workspace.");
+  }
+  assertPaymentSubjectIntegrity({ subjectType: "MANAGED_MARKETING_REQUEST", userId: payment.userId, orderId: payment.orderId, marketplaceCheckoutId: payment.marketplaceCheckoutId, marketplaceOrderId: payment.marketplaceOrderId, subscriptionInvoiceId: payment.subscriptionInvoiceId, managedMarketingRequestId: payment.managedMarketingRequestId, managedMarketingRequesterUserId: request.requesterUserId });
+  const base = new Prisma.Decimal(request.priceSnapshot);
+  const gross = base.add(base.mul(request.taxSnapshot).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP));
+  if (!["APPROVED", "SCHEDULED", "RUNNING", "PAUSED", "ENDED", "COMPLETED"].includes(request.status) ||
+      request.currency !== "ZAR" || payment.currency !== request.currency || !gross.equals(payment.amount) || gross.lte(0)) {
+    throw new PaymentError("PAYMENT_ORDER_NOT_PAYABLE", "Campaign approval or committed payment amount is no longer valid.");
+  }
+  return request.publicReference;
+}
+
 async function reserveAttempt(
   payerId: string,
   input: CreateProviderSessionInput,
@@ -205,6 +235,7 @@ async function reserveAttempt(
     });
     if (!paymentBeforeLock) throw new PaymentError("PAYMENT_NOT_FOUND", "Payment was not found.");
 
+    const managedMarketingReference = await assertManagedMarketingPaymentPayable(tx, paymentBeforeLock, payerId, input.storeContextId);
     const isStoreOrder = Boolean(paymentBeforeLock.orderId && paymentBeforeLock.order?.storeId);
     if (isStoreOrder && paymentBeforeLock.orderId && typeof tx.store?.findMany === "function") {
       await resolveParcelWalletFundingAuthorityInTx(tx, {
@@ -213,7 +244,7 @@ async function reserveAttempt(
         explicitStoreId: input.storeContextId,
       });
     } else {
-      if (input.storeContextId?.trim()) {
+      if (input.storeContextId?.trim() && !managedMarketingReference) {
         throw new PaymentError(
           "PAYMENT_PAYER_NOT_AUTHORIZED",
           "Customer parcel payment does not belong to a store workspace.",
@@ -240,7 +271,7 @@ async function reserveAttempt(
     }
 
     const callbackUrls = callbackUrlFactory(paymentBeforeLock.publicReference);
-    const description = `KT Couriers order ${paymentBeforeLock.order?.orderNumber ?? paymentBeforeLock.publicReference}`.slice(0, 160);
+    const description = managedMarketingReference ? `KT Couriers marketing ${managedMarketingReference}`.slice(0, 160) : `KT Couriers order ${paymentBeforeLock.order?.orderNumber ?? paymentBeforeLock.publicReference}`.slice(0, 160);
     const paymentChannel: PaymentChannel = input.channel ?? "CARD";
     const requestHash = attemptHash({
       paymentId: paymentBeforeLock.id,
@@ -265,7 +296,7 @@ async function reserveAttempt(
         payerUserId: payerId,
         payerEmail: (effectiveUser.email ?? "").trim().toLowerCase(),
         payerName: effectiveUser.name ?? null,
-        orderReference: paymentBeforeLock.order?.orderNumber ?? paymentBeforeLock.publicReference,
+        orderReference: managedMarketingReference ?? paymentBeforeLock.order?.orderNumber ?? paymentBeforeLock.publicReference,
         amount: paymentBeforeLock.amount.toFixed(2),
         currency: "ZAR" as const,
         description,
@@ -286,6 +317,7 @@ async function reserveAttempt(
       },
     });
     if (!payment) throw new PaymentError("PAYMENT_NOT_FOUND", "Payment was not found.");
+    await assertManagedMarketingPaymentPayable(tx, payment, payerId, input.storeContextId);
     if (payment.order?.status && ["CANCELLED", "DELIVERED", "RETURNED", "FAILED"].includes(payment.order.status)) {
       throw new PaymentError("PAYMENT_ORDER_NOT_PAYABLE", "Order is no longer payable.");
     }
@@ -307,7 +339,8 @@ async function reserveAttempt(
       throw new PaymentError("PAYMENT_CONCURRENCY_CONFLICT", "Payment financial identity changed during reservation.");
     }
     const admissionBlock = await newCommerceAdmissionBlockReason(
-      payment.order?.cashOnDelivery?.cashObligation?.gt(0) ? "COD"
+      payment.subjectType === "MANAGED_MARKETING_REQUEST" ? "ADVERTISING_CHECKOUT"
+        : payment.order?.cashOnDelivery?.cashObligation?.gt(0) ? "COD"
         : payment.subjectType !== "COURIER_ORDER" || !payment.orderId ? "MARKETPLACE_CHECKOUT"
           : paymentChannel === "EFT" ? "PARCEL_EFT_CHECKOUT" : "PARCEL_CARD_CHECKOUT",
       {
@@ -386,7 +419,7 @@ async function reserveAttempt(
       payerUserId: payerId,
       payerEmail: (effectiveUser.email ?? "").trim().toLowerCase(),
       payerName: effectiveUser.name ?? null,
-      orderReference: payment.order?.orderNumber ?? payment.publicReference,
+      orderReference: managedMarketingReference ?? payment.order?.orderNumber ?? payment.publicReference,
       amount: payment.amount.toFixed(2),
       currency: "ZAR" as const,
       description,

@@ -96,8 +96,17 @@ export async function getCustomerPaymentStatus(
   if (!normalizedExplicit) {
     const payment = await prisma.payment.findFirst({
       where: { publicReference, userId: payerId },
-      include: { order: { select: { id: true, orderNumber: true, storeId: true } } },
+      include: { order: { select: { id: true, orderNumber: true, storeId: true } }, managedMarketingRequest: { select: { publicReference: true, requesterUserId: true, storeId: true } } },
     });
+    if (payment?.subjectType === "MANAGED_MARKETING_REQUEST" && payment.managedMarketingRequest?.requesterUserId === payerId) {
+      return Object.freeze({
+        subjectType: "MANAGED_MARKETING_REQUEST" as const,
+        publicReference: payment.publicReference, orderReference: payment.managedMarketingRequest.publicReference,
+        amount: payment.amount.toFixed(2), currency: "ZAR" as const,
+        provider: payment.provider === "PAYSTACK" ? "PAYSTACK" as const : null,
+        status: payment.status as CustomerPaymentStatusDto["status"], updatedAt: payment.updatedAt.toISOString(),
+      });
+    }
     if (!payment?.order) return null;
     if (payment.order.storeId) {
       await assertStoreOrderPaymentVisibility(payerId, payment.order.storeId, null);
@@ -147,6 +156,8 @@ export async function getOwnedPaymentIdentity(
   id: string;
   publicReference: string;
   status: string;
+  subjectType?: "MANAGED_MARKETING_REQUEST";
+  campaignPayable?: boolean;
   currentAttemptReference: string | null;
   currentActionType: string | null;
   currentRedirectUrl: string | null;
@@ -179,6 +190,8 @@ export async function getOwnedPaymentIdentity(
       publicReference: true,
       status: true,
       order: { select: { storeId: true } },
+      subjectType: true, userId: true,
+      managedMarketingRequest: { select: { requesterUserId: true, storeId: true, status: true } },
       attempts: {
         orderBy: { attemptNumber: "desc" },
         take: 1,
@@ -191,7 +204,13 @@ export async function getOwnedPaymentIdentity(
     },
   });
   if (!payment) return null;
-  if (payment.order?.storeId) {
+  if (payment.subjectType === "MANAGED_MARKETING_REQUEST") {
+    if (!payment.managedMarketingRequest || payment.managedMarketingRequest.requesterUserId !== payerId || payment.userId !== payerId ||
+        (explicitStoreId && explicitStoreId !== payment.managedMarketingRequest.storeId)) {
+      throw new PaymentError("PAYMENT_PAYER_NOT_AUTHORIZED", "Campaign payment is not available in this workspace.");
+    }
+    await assertStoreOrderPaymentVisibility(payerId, payment.managedMarketingRequest.storeId, explicitStoreId ?? payment.managedMarketingRequest.storeId);
+  } else if (payment.order?.storeId) {
     await assertStoreOrderPaymentVisibility(payerId, payment.order.storeId, explicitStoreId);
   } else if (explicitStoreId?.trim()) {
     throw new PaymentError(
@@ -203,6 +222,7 @@ export async function getOwnedPaymentIdentity(
     id: payment.id,
     publicReference: payment.publicReference,
     status: payment.status,
+    ...(payment.subjectType === "MANAGED_MARKETING_REQUEST" ? { subjectType: "MANAGED_MARKETING_REQUEST" as const, campaignPayable: !!payment.managedMarketingRequest && ["APPROVED", "SCHEDULED", "RUNNING", "PAUSED", "ENDED", "COMPLETED"].includes(payment.managedMarketingRequest.status) } : {}),
     currentAttemptReference: payment.attempts[0]?.publicReference ?? null,
     currentActionType: payment.attempts[0]?.checkoutActionType ?? null,
     currentRedirectUrl: payment.attempts[0]?.redirectUrl ?? null,

@@ -50,6 +50,8 @@ function installTransactionMock() {
         return { count: 1 };
       }),
     },
+    managedMarketingRequest: { findUnique: vi.fn() },
+    store: { findUnique: vi.fn() },
     paymentStatusHistory: { create: historyCreate, createMany: historyCreateMany },
     paymentReconciliationCase: {
       findUnique: vi.fn(async () => null),
@@ -107,6 +109,42 @@ describe("payment provider session service", () => {
     expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
   });
 
+
+  function campaignPayment() {
+    payment = { ...payment, subjectType: "MANAGED_MARKETING_REQUEST", orderId: null, order: null,
+      marketplaceCheckoutId: null, marketplaceOrderId: null, purpose: "AD_PURCHASE", subscriptionInvoiceId: null, managedMarketingRequestId: "campaign-1" };
+    const request = { publicReference: "MM-CAMPAIGN-1", requesterUserId: "payer-1", storeId: "store-1",
+      status: "APPROVED", priceSnapshot: new Prisma.Decimal("12.50"), taxSnapshot: new Prisma.Decimal(0), currency: "ZAR",
+      store: { ownerUserId: "payer-1", status: "ACTIVE", employeeMemberships: [] } };
+    const table = mocks.tx.managedMarketingRequest as { findUnique: ReturnType<typeof vi.fn> };
+    table.findUnique.mockResolvedValue(request);
+    (mocks.tx.store as { findUnique: ReturnType<typeof vi.fn> }).findUnique.mockResolvedValue(request.store);
+    return { request, table };
+  }
+
+  it("opens hosted checkout for the approved campaign's committed amount", async () => {
+    campaignPayment();
+    const fake = new FakePaymentProvider("requires-action", "PAYSTACK");
+    const result = await createProviderCheckoutSession({ id: "payer-1" },
+      { paymentId: "payment-1", provider: "PAYSTACK", idempotencyKey: "attempt:campaign", storeContextId: "store-1" },
+      { registry: new PaymentProviderRegistry({ adapters: [fake] }), callbackUrls });
+    expect(result.attempt.checkoutActionType).toBe("REDIRECT_GET");
+    expect(fake.calls).toBe(1);
+  });
+
+  it.each(["amount", "requester", "store", "approval"] as const)("rejects an invalid campaign %s before gateway calls", async (kind) => {
+    const { request } = campaignPayment();
+    if (kind === "amount") payment.amount = new Prisma.Decimal("1.00");
+    if (kind === "requester") request.requesterUserId = "other";
+    if (kind === "approval") request.status = "DRAFT";
+    const fake = new FakePaymentProvider("requires-action", "PAYSTACK");
+    await expect(createProviderCheckoutSession({ id: "payer-1" },
+      { paymentId: "payment-1", provider: "PAYSTACK", idempotencyKey: "attempt:campaign-invalid", storeContextId: kind === "store" ? "store-other" : "store-1" },
+      { registry: new PaymentProviderRegistry({ adapters: [fake] }), callbackUrls })).rejects.toMatchObject({
+        code: kind === "amount" || kind === "approval" ? "PAYMENT_ORDER_NOT_PAYABLE" : "PAYMENT_PAYER_NOT_AUTHORIZED"
+      });
+    expect(fake.calls).toBe(0);
+  });
 
   it("does not start a provider charge from a prepared but expired parcel payment", async () => {
     payment.subjectType = "COURIER_ORDER";

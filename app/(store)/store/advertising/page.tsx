@@ -145,6 +145,8 @@ export default async function StoreAdvertisingPage() {
         message: string;
         instructions?: string | null;
         status: string;
+        requesterUserId: string;
+        payment?: { publicReference: string; status: string } | null;
         executionMode: string;
         commercial?: {
           baseAmount: string;
@@ -192,6 +194,8 @@ export default async function StoreAdvertisingPage() {
           message: r.message,
           instructions: r.instructions ?? null,
           status: r.status,
+          payment: r.payment ?? null,
+          canPay: r.requesterUserId === user.id,
           executionMode: r.executionMode,
           priceAmount: baseAmount,
           taxAmount: taxAmount,

@@ -3,7 +3,7 @@ import { PAYMENT_ATTEMPT_STATES, PAYMENT_STATES } from "@/lib/payments/types";
 
 const boundedKey = z.string().trim().min(8).max(128).regex(/^[a-zA-Z0-9_.:-]+$/);
 const boundedId = z.string().trim().min(1).max(160);
-const paymentPublicReference = z.string().regex(/^pay_[a-zA-Z0-9_-]{12,80}$/);
+const paymentPublicReference = z.string().regex(/^(?:pay_[a-zA-Z0-9_-]{12,80}|PAY-[A-F0-9]{32})$/);
 const operationId = z.string().uuid();
 const positiveInteger = (maximum: number) => z.preprocess(
   (value) => typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value,

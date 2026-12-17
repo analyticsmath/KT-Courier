@@ -1,5 +1,8 @@
 import { type NextRequest } from "next/server";
 import { getCurrentUser } from "@/lib/auth/current-user";
+import { hasPermission } from "@/lib/auth/permissions";
+import { PERMISSIONS } from "@/lib/auth/permission-keys";
+import { newCommerceAdmissionBlockReason } from "@/lib/runtime/new-commerce-admission.server";
 import { noStoreJson, paymentApiError, readBoundedPaymentJsonRequest, resolveExplicitStoreContextId } from "@/lib/payments/customer-api-policy";
 import {
   createAuthorizedProductionPaymentProviderRegistry,
@@ -79,6 +82,14 @@ export async function POST(
       );
     }
     registry.getAdapter("PAYSTACK");
+    if (payment.subjectType === "MANAGED_MARKETING_REQUEST") {
+      if (payment.campaignPayable === false) throw new PaymentError("PAYMENT_ORDER_NOT_PAYABLE", "Campaign is no longer payable.");
+      if (!await hasPermission({ userId: user.id, role: user.role, permissionKey: PERMISSIONS.MANAGED_MARKETING_REQUESTS_PAY_OWN })) {
+        return noStoreJson({ error: "Campaign payment permission required." }, 403);
+      }
+      const blocker = await newCommerceAdmissionBlockReason("ADVERTISING_CHECKOUT", { db: prisma, expectedScopeVersion: registry.launchScopeVersion });
+      if (blocker) throw new PaymentError("PAYMENT_PROVIDER_PRODUCTION_NOT_READY", blocker);
+    }
     const channel = parsed.data.channel ?? "CARD";
     if (channel === "EFT" && !isPaystackEftChannelApproved()) {
       throw new PaymentError("EFT_UNAVAILABLE", "Paystack EFT channel is not enabled on this merchant account.");

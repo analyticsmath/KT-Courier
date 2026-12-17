@@ -19,7 +19,7 @@ describe("promoter marketing asset access", () => {
     const result = await getPromoterAssets("promoter-a", now);
     const query = findMany.mock.calls[0][0];
     expect(query.where).toMatchObject({
-      status: { in: ["APPROVED", "ACTIVE"] },
+      status: "APPROVED",
       approvedAt: { not: null, lte: now },
       OR: [
         { programVersionId: null },
@@ -34,12 +34,14 @@ describe("promoter marketing asset access", () => {
     findMany.mockResolvedValue([asset]);
     const response = await GET(new Request("https://ktcouriers.com/api/promoter/assets?accountId=promoter-a") as NextRequest);
     expect(findMany.mock.calls[0][0].where.OR[1].programVersion.enrollments.some.promoterAccountId).toBe("promoter-b");
+    if (!response) throw new Error("Expected a response");
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(JSON.stringify(await response.json())).not.toContain("private-storage-key");
   });
   it("does not query assets after the permission guard rejects access", async () => {
     auth.mockResolvedValue({ response: new Response(null, { status: 403 }) });
     const response = await GET(new Request("https://ktcouriers.com/api/promoter/assets") as NextRequest);
+    if (!response) throw new Error("Expected a response");
     expect(response.status).toBe(403);
     expect(findMany).not.toHaveBeenCalled();
   });

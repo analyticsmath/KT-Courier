@@ -1,5 +1,5 @@
 import { isScopedDigitalProfile } from "@/services/release-authority/src/launch-profiles.mjs";
-import { GOVERNED_COMMERCE_CONTROL_KEY, GOVERNED_COMMERCIAL_LAUNCH_SCOPE_KEY, readGovernedCommerceControlState, readGovernedCommercialLaunchScope } from "@/lib/governance/commercial-scope";
+import { GOVERNED_COMMERCE_CONTROL_KEY, GOVERNED_COMMERCIAL_LAUNCH_SCOPE_KEY, readGovernedCommerceControlState, readGovernedCommercialLaunchScope, readOptionalModuleActivation } from "@/lib/governance/commercial-scope";
 import type { ActivationDbClient } from "@/lib/governance/module-activation";
 import type { Prisma } from "@prisma/client";
 import { classifyRuntimeEnvironment } from "@/lib/runtime/deployment-classification";
@@ -74,6 +74,13 @@ export async function newCommerceAdmissionBlockReason(
   }
   const scope = await readGovernedCommercialLaunchScope({ db: options.db });
   if (scope.readAvailable === false) return "RELEASE_AUTHORIZATION_SCOPE_UNAVAILABLE";
+  if (operation === "ADVERTISING_CHECKOUT") {
+    if (!scope.approved || scope.excludedCapabilities.includes("ADVERTISING")) return "ADVERTISING_OUTSIDE_RELEASE_SCOPE";
+    const expectedVersion = options.admission?.launchScopeVersion ?? options.expectedScopeVersion;
+    if (expectedVersion !== scope.version) return "RELEASE_AUTHORIZATION_SCOPE_MISMATCH";
+    const activation = await readOptionalModuleActivation("ADVERTISING", { db: options.db, env });
+    if (!activation.active) return activation.blockerCode ?? "ADVERTISING_MODULE_NOT_ACTIVE";
+  }
   if (profile === "CORE_PLATFORM" && isScopedDigitalProfile(scope.mode)) {
     return "RELEASE_AUTHORIZATION_SCOPE_MISMATCH";
   }

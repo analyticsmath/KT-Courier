@@ -62,6 +62,8 @@ export interface MarketingRequestItem {
   message: string;
   instructions: string | null;
   status: string;
+  payment?: { publicReference: string; status: string } | null;
+  canPay?: boolean;
   executionMode: string;
   priceAmount: string;
   taxAmount: string;
@@ -138,6 +140,7 @@ export function StoreAdvertisingWorkbench({
   const [startsAt, setStartsAt] = useState("");
   const [endsAt, setEndsAt] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [payingReference, setPayingReference] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   // Creative Management State per draft
@@ -333,6 +336,39 @@ export function StoreAdvertisingWorkbench({
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Failed to remove creative.";
       setFeedback({ type: "error", text: msg });
+    }
+  };
+
+  const handleCampaignPayment = async (request: MarketingRequestItem) => {
+    if (payingReference) return;
+    setPayingReference(request.publicReference);
+    setFeedback(null);
+    try {
+      const prepareResponse = await fetch(`/api/store/managed-marketing/requests/${encodeURIComponent(request.publicReference)}/payment`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ operationId: crypto.randomUUID() }),
+      });
+      const prepared = await prepareResponse.json();
+      if (!prepareResponse.ok || !prepared.payment?.publicReference) throw new Error(prepared.error ?? "Campaign payment could not be prepared.");
+      const payment = prepared.payment as { publicReference: string; status: string };
+      setRequests(previous => previous.map(row => row.publicReference === request.publicReference ? { ...row, payment } : row));
+      if (payment.status === "SUCCEEDED") {
+        setFeedback({ type: "success", text: "Payment is already verified. View the campaign report for billing evidence." });
+        return;
+      }
+      const checkoutResponse = await fetch(`/api/payments/${encodeURIComponent(payment.publicReference)}/checkout-session`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ operationId: crypto.randomUUID(), channel: "CARD" }),
+      });
+      const checkout = await checkoutResponse.json();
+      if (!checkoutResponse.ok || typeof checkout.checkoutUrl !== "string") throw new Error(checkout.error ?? "Paystack checkout is currently unavailable.");
+      const destination = new URL(checkout.checkoutUrl);
+      if (destination.protocol !== "https:" || !["checkout.paystack.com", "standard.paystack.co"].includes(destination.hostname) || destination.username || destination.password || (destination.port !== "" && destination.port !== "443")) throw new Error("The payment gateway returned an invalid checkout address.");
+      window.location.assign(destination.toString());
+    } catch (error) {
+      setFeedback({ type: "error", text: error instanceof Error ? error.message : "Campaign payment could not be initialized." });
+    } finally {
+      setPayingReference(null);
     }
   };
 
@@ -847,6 +883,13 @@ export function StoreAdvertisingWorkbench({
                               Submit
                             </button>
                           )}
+                          {req.payment?.status === "SUCCEEDED" ? <span className="text-xs font-semibold text-green-700">Payment verified</span> :
+                            req.canPay && ["APPROVED", "SCHEDULED", "RUNNING", "PAUSED", "ENDED", "COMPLETED"].includes(req.status) ? (
+                              <button type="button" disabled={payingReference !== null} onClick={() => handleCampaignPayment(req)}
+                                className="rounded border border-blue-700 bg-blue-700 px-3 py-1 text-xs font-semibold text-white disabled:opacity-60">
+                                {payingReference === req.publicReference ? "Opening checkout…" : req.payment ? "Continue payment" : "Pay by card"}
+                              </button>
+                            ) : null}
                           <button
                             type="button"
                             onClick={() => handleOpenReport(req)}

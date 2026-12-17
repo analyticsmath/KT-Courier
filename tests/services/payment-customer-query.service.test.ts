@@ -50,6 +50,15 @@ describe("customer payment query service", () => {
       status: "REQUIRES_ACTION",
       updatedAt: "2026-07-17T00:00:00.000Z",
     }));
+  it("returns the campaign receipt to its original payer without requiring a courier order", async () => {
+    const campaign = { ...payment, provider: "PAYSTACK", subjectType: "MANAGED_MARKETING_REQUEST",
+      order: null, managedMarketingRequest: { publicReference: "MM-CAMPAIGN-1", requesterUserId: "payer", storeId: "store-1" } };
+    mocks.paymentFindFirst.mockResolvedValue(campaign);
+    expect(await getCustomerPaymentStatus("payer", payment.publicReference)).toMatchObject({
+      subjectType: "MANAGED_MARKETING_REQUEST", orderReference: "MM-CAMPAIGN-1", provider: "PAYSTACK", amount: "10.00"
+    });
+    expect(await getCustomerPaymentStatus("other", payment.publicReference)).toBeNull();
+  });
   it("returns no visibility when ownership lookup misses", async () => {
     mocks.paymentFindFirst.mockResolvedValueOnce(null);
     expect(

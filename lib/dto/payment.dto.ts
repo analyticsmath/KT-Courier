@@ -107,6 +107,7 @@ export type ProviderSessionDto = Readonly<{
 }>;
 
 export type CustomerPaymentStatusDto = Readonly<{
+  subjectType?: "MANAGED_MARKETING_REQUEST";
   publicReference: string;
   orderReference: string;
   amount: string;

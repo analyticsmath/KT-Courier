@@ -18,14 +18,15 @@ export function PaystackReturnContent({ initialPayment, cancelledInBrowser }: {
     <OperationalPanel className="space-y-4">
       <p className="font-semibold text-[var(--kt-ink-navy)]" role="status" aria-live="polite">{view.description}</p>
       <p className="text-sm text-[var(--kt-text-muted)]">
-        A browser return is not proof of payment. Order fulfilment and accounting records are updated only after verified provider confirmation.
+        A browser return is not proof of payment. {payment.subjectType === "MANAGED_MARKETING_REQUEST" ? "Campaign billing" : "Order fulfilment"} and accounting records are updated only after verified provider confirmation.
       </p>
       <p className="text-sm text-[var(--kt-text-muted)]" aria-live="polite">Current payment state: <strong>{getCustomerPaymentStatusPresentation(payment.status).label}</strong></p>
       <div className="flex flex-wrap gap-4 pt-2">
+        {payment.subjectType === "MANAGED_MARKETING_REQUEST" ? <Link href="/store/advertising" className="eo-text-link text-sm font-semibold">Return to advertising campaigns</Link> : <>
         <Link href={`/orders/${encodeURIComponent(payment.orderReference)}/payment`} className="eo-text-link text-sm font-semibold">Payment details</Link>
         <Link href={`/track?reference=${encodeURIComponent(payment.orderReference)}`} className="eo-text-link text-sm font-semibold">
           {payment.status === "SUCCEEDED" ? "Track your delivery" : "View order status"}
-        </Link>
+        </Link></>}
       </div>
     </OperationalPanel>
   </>;

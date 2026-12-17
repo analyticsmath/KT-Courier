@@ -237,7 +237,7 @@ export async function getPromoterProgramRecord(accountId: string, reference: str
 export async function getPromoterAssets(accountId: string, now = new Date()): Promise<Array<{ id: string; publicReference: string; title: string; description: string | null; status: string; requiredDisclosure: string; approvedAt: Date | null }>> {
   const rows = await prisma.promoterMarketingAsset.findMany({
     where: {
-      status: { in: ["APPROVED", "ACTIVE"] },
+      status: "APPROVED",
       approvedAt: { not: null, lte: now },
       OR: [
         { programVersionId: null },

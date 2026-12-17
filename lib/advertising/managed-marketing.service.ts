@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomUUID, randomBytes } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { hasPermission } from "@/lib/auth/permissions";
@@ -9,6 +9,7 @@ import { recordAdminActivity } from "@/lib/services/admin-activity.service";
 import { postLedgerJournalWithinTransaction } from "@/lib/services/ledger-posting.service";
 import { ensureLedgerAccount, ensureWalletForOwner } from "@/lib/services/wallet-account.service";
 import { AdvertisingFundingService } from "@/lib/advertising/funding.service";
+import { resolveManagedMarketingReceiptHoldingAccount } from "./managed-marketing-receipt";
 import { assertPaymentSubjectIntegrity } from "@/lib/payments/payment-subject-policy";
 import { runSerializableTransaction } from "@/lib/db/transaction-runner";
 import { AdminActionType, UserRole } from "@/types/db";
@@ -426,6 +427,7 @@ export class ManagedMarketingService {
     return (await (prisma as any).managedMarketingRequest.findMany({
       where: { storeId: store.id },
       include: {
+        payment: { select: { publicReference: true, status: true } },
         packageVersion: {
           include: {
             channels: {
@@ -706,19 +708,29 @@ export class ManagedMarketingService {
     const amounts = this.committedCommercialAmounts(request);
     assertPaymentSubjectIntegrity({ subjectType: "MANAGED_MARKETING_REQUEST", userId: actor.actorUserId, orderId: null, marketplaceCheckoutId: null, managedMarketingRequestId: request.id, managedMarketingRequesterUserId: request.requesterUserId });
     const requestHash = digest({ requestId: request.id, packageVersionId: request.packageVersionId, gross: amounts.gross.toFixed(2), currency: request.currency });
-    const payment = await prisma.$transaction(async (tx: any) => {
+    const payment = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "ManagedMarketingRequest" WHERE "id" = ${request.id} FOR UPDATE`);
+      const current = await tx.managedMarketingRequest.findUnique({ where: { id: request.id } });
+      if (!current || current.requesterUserId !== actor.actorUserId || current.packageVersionId !== request.packageVersionId ||
+          !["APPROVED", "SCHEDULED", "RUNNING", "PAUSED", "ENDED", "COMPLETED"].includes(current.status) ||
+          current.currency !== request.currency || !this.committedCommercialAmounts(current).gross.equals(amounts.gross)) {
+        throw new ManagedMarketingRequestError("MANAGED_MARKETING_PAYMENT_NOT_ELIGIBLE", "Campaign approval or committed payment evidence changed.");
+      }
       const replay = await tx.payment.findUnique({ where: { creationIdempotencyKey: operationId } });
       if (replay) {
-        if (replay.managedMarketingRequestId !== request.id || replay.creationRequestHash !== requestHash) throw new ManagedMarketingRequestError("MANAGED_MARKETING_PAYMENT_CONFLICT", "Payment operation identifier is already associated with different commercial evidence.");
+        if (replay.managedMarketingRequestId !== request.id || replay.creationRequestHash !== requestHash || replay.userId !== actor.actorUserId || !replay.amount.equals(amounts.gross) || replay.currency !== request.currency) throw new ManagedMarketingRequestError("MANAGED_MARKETING_PAYMENT_CONFLICT", "Payment operation identifier is already associated with different commercial evidence.");
         return replay;
       }
       const existing = await tx.payment.findUnique({ where: { managedMarketingRequestId: request.id } });
-      if (existing) throw new ManagedMarketingRequestError("MANAGED_MARKETING_PAYMENT_CONFLICT", "This managed marketing request already has canonical payment evidence.");
-      const created = await tx.payment.create({ data: { publicReference: ref("PAY"), user: actor.actorUserId ? { connect: { id: actor.actorUserId } } : undefined, subjectType: "MANAGED_MARKETING_REQUEST", managedMarketingRequest: { connect: { id: request.id } }, purpose: "AD_PURCHASE", provider: "PAYSTACK", status: "CREATED", amount: amounts.gross, currency: request.currency, creationIdempotencyKey: operationId, creationRequestHash: requestHash, metadata: { managedMarketingRequestReference: request.publicReference, packageVersionReference: request.packageVersion.publicReference, baseAmount: amounts.revenue.toFixed(2), taxAmount: amounts.tax.toFixed(2), policyVersion: "managed-marketing-commercial-v1" } } });
+      if (existing) {
+        if (existing.userId !== actor.actorUserId || existing.creationRequestHash !== requestHash || !existing.amount.equals(amounts.gross) || existing.currency !== request.currency) throw new ManagedMarketingRequestError("MANAGED_MARKETING_PAYMENT_CONFLICT", "This managed marketing request already has different canonical payment evidence.");
+        return existing;
+      }
+      const created = await tx.payment.create({ data: { publicReference: `pay_${randomBytes(18).toString("base64url")}`, user: actor.actorUserId ? { connect: { id: actor.actorUserId } } : undefined, subjectType: "MANAGED_MARKETING_REQUEST", managedMarketingRequest: { connect: { id: request.id } }, purpose: "AD_PURCHASE", provider: "PAYSTACK", status: "CREATED", amount: amounts.gross, currency: request.currency, creationIdempotencyKey: operationId, creationRequestHash: requestHash, metadata: { managedMarketingRequestReference: request.publicReference, packageVersionReference: request.packageVersion.publicReference, baseAmount: amounts.revenue.toFixed(2), taxAmount: amounts.tax.toFixed(2), policyVersion: "managed-marketing-commercial-v1" } } });
       await tx.paymentStatusHistory.create({ data: { paymentId: created.id, fromStatus: null, toStatus: "CREATED", reasonCode: "MANAGED_MARKETING_PAYMENT_PREPARED", actorType: "PAYER", actorId: actor.actorUserId, metadata: { managedMarketingRequestReference: request.publicReference, packageVersionReference: request.packageVersion.publicReference } } });
       await tx.managedMarketingRequestEvent.create({ data: { managedMarketingRequestId: request.id, operationId: `payment-prepared:${operationId}`, eventType: "PAYMENT_PREPARED", actorUserId: actor.actorUserId, safeEvidence: { paymentReference: created.publicReference, grossAmount: amounts.gross.toFixed(2), currency: request.currency } } });
       return created;
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
     await this.audit(actor.actorUserId, AdminActionType.STATUS_CHANGE, "ManagedMarketingRequest", request.id, "Managed marketing payment prepared.", { requestReference: request.publicReference, paymentReference: payment.publicReference, grossAmount: amounts.gross.toFixed(2), currency: request.currency });
     return { publicReference: payment.publicReference, status: payment.status, amount: payment.amount.toFixed(2), currency: payment.currency };
   }
@@ -766,17 +778,24 @@ export class ManagedMarketingService {
   async recognizeVerifiedPayment(paymentId: string) {
     const platform = await ensureWalletForOwner({ ownerType: "PLATFORM", ownerId: "platform", currency: "ZAR" });
     const taxPayable = await ensureLedgerAccount({ walletId: platform.id, code: "PLATFORM-MANAGED-MARKETING-TAX-PAYABLE-ZAR", purpose: "MANAGED_MARKETING_TAX_PAYABLE", category: "LIABILITY", currency: "ZAR" });
-    const { held, revenue } = await AdvertisingFundingService.getPlatformAccounts();
+    const { revenue } = await AdvertisingFundingService.getPlatformAccounts();
     return runSerializableTransaction(async (tx: any) => {
-      const payment = await tx.payment.findUnique({ where: { id: paymentId }, include: { managedMarketingRequest: true, successLedgerJournal: true, successfulAttempt: true, successWebhookEvent: true } });
+      const payment = await tx.payment.findUnique({ where: { id: paymentId }, include: { managedMarketingRequest: true, successLedgerJournal: { include: { entries: { include: { account: true } } } }, successfulAttempt: true, successWebhookEvent: true } });
       if (!payment?.managedMarketingRequest || payment.subjectType !== "MANAGED_MARKETING_REQUEST" || payment.purpose !== "AD_PURCHASE" || payment.status !== "SUCCEEDED" || payment.currency !== "ZAR" || !payment.successLedgerJournal || payment.successfulAttempt?.status !== "SUCCEEDED" || payment.successWebhookEvent?.processingStatus !== "APPLIED" || !payment.successWebhookEvent.signatureVerified || !payment.successWebhookEvent.merchantVerified || !payment.successWebhookEvent.amountVerified || !payment.successWebhookEvent.providerDataVerified) throw new ManagedMarketingRequestError("MANAGED_MARKETING_BILLING_EVIDENCE_INVALID", "Verified managed marketing payment evidence is incomplete.");
       const existing = await tx.managedMarketingBillingEvidence.findUnique({ where: { paymentId } });
       if (existing) return existing;
+      const attempt = payment.successfulAttempt;
+      const event = payment.successWebhookEvent;
+      if (attempt.paymentId !== payment.id || event.paymentId !== payment.id || event.attemptId !== attempt.id ||
+        event.ledgerJournalId !== payment.successLedgerJournal.id || event.merchantReference !== attempt.merchantReference ||
+        event.provider !== attempt.provider || !attempt.amount.equals(payment.amount) || attempt.currency !== payment.currency) {
+        throw new ManagedMarketingRequestError("MANAGED_MARKETING_BILLING_EVIDENCE_INVALID", "Verified attempt, webhook and receipt do not describe the same campaign payment.");
+      }
       const request = payment.managedMarketingRequest;
       const amounts = this.committedCommercialAmounts(request);
       if (!payment.amount.equals(amounts.gross)) throw new ManagedMarketingRequestError("MANAGED_MARKETING_BILLING_EVIDENCE_INVALID", "Verified payment amount does not match committed managed marketing commercial evidence.");
-      const heldAccount = await tx.ledgerAccount.findFirst({ where: { id: held.id, status: "ACTIVE" }, select: { id: true } });
-      if (!heldAccount) throw new ManagedMarketingRequestError("MANAGED_MARKETING_BILLING_EVIDENCE_INVALID", "Canonical verified payment holding account is unavailable.");
+      const heldAccount = resolveManagedMarketingReceiptHoldingAccount(payment.successLedgerJournal, platform.id, amounts.gross);
+      if (!heldAccount) throw new ManagedMarketingRequestError("MANAGED_MARKETING_BILLING_EVIDENCE_INVALID", "The verified receipt does not credit an eligible platform holding account for the committed gross amount.");
       const entries: Array<{ accountId: string; direction: "DEBIT" | "CREDIT"; amount: string; lineCode: string }> = [{ accountId: heldAccount.id, direction: "DEBIT", amount: amounts.gross.toFixed(2), lineCode: "MM_REVENUE_HELD_DEBIT" }, { accountId: revenue.id, direction: "CREDIT", amount: amounts.revenue.toFixed(2), lineCode: "MM_REVENUE_CREDIT" }];
       if (amounts.tax.greaterThan(0)) entries.push({ accountId: taxPayable.id, direction: "CREDIT", amount: amounts.tax.toFixed(2), lineCode: "MM_TAX_PAYABLE_CREDIT" });
       const revenueJournal = await postLedgerJournalWithinTransaction(tx, { idempotencyKey: `MM-REVENUE-${payment.id}`, type: "ACCOUNT_TRANSFER", currency: "ZAR", sourceReference: `mm_revenue:${request.publicReference}`, correlationId: payment.publicReference, memo: `Managed marketing revenue recognition ${request.publicReference}`, actor: { kind: "SYSTEM" }, entries });

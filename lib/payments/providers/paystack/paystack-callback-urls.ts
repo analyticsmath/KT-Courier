@@ -1,6 +1,6 @@
 import { PaymentError } from "../../errors";
 
-const PAYMENT_REFERENCE = /^pay_[A-Za-z0-9_-]{12,80}$/;
+const PAYMENT_REFERENCE = /^(?:pay_[A-Za-z0-9_-]{12,80}|PAY-[A-F0-9]{32})$/;
 
 export type PaystackCallbackUrls = Readonly<{
   returnUrl: string;
