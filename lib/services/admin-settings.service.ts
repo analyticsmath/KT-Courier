@@ -9,6 +9,7 @@ import {
 import {
   validateSettingValue,
   isForbiddenKey,
+  isVatSetting,
 } from "@/lib/validation/admin-settings";
 import { recordAdminActivity } from "./admin-activity.service";
 import { AdminActionType } from "@/types/db";
@@ -68,7 +69,8 @@ function valueDigest(value: unknown): string {
 export async function updateSettingValue(
   actorUserId: string,
   key: string,
-  rawValue: unknown
+  rawValue: unknown,
+  reason?: string,
 ): Promise<{ setting: SystemSettingDto } | { error: string }> {
   // Refuse forbidden keys
   if (isForbiddenKey(key)) {
@@ -97,6 +99,10 @@ export async function updateSettingValue(
         select: { id: true, role: true },
       });
       if (!actor) return { error: "An active authorized administrator is required." };
+      if (isVatSetting(key)) {
+        if (actor.role !== "SUPER_ADMIN") return { error: "Only the superuser may change VAT settings." };
+        if (!reason || reason.trim().length < 5 || reason.trim().length > 500) return { error: "A VAT change reason of 5–500 characters is required." };
+      }
       if (key === "notifications.admin_alert_recipients") {
         const permitted = await hasPermission({
           userId: actor.id,
@@ -133,7 +139,7 @@ export async function updateSettingValue(
       if (requiresCommercePolicyRevisionBump(key)) {
         await bumpGlobalCommercePolicyRevision(tx, {
           actorUserId,
-          reason: `Updated commerce policy setting ${key}`,
+          reason: isVatSetting(key) ? reason!.trim() : `Updated commerce policy setting ${key}`,
         });
       }
       await tx.adminActivityLog.create({
@@ -145,6 +151,7 @@ export async function updateSettingValue(
           message: `Updated governed policy setting ${key}.`,
           metadata: {
             key,
+            ...(isVatSetting(key) ? { reason: reason!.trim() } : {}),
             previousValueDigest: valueDigest(stored.value),
             newValueDigest: valueDigest(currentValue.value),
           },

@@ -7,6 +7,7 @@ import {
   ok,
   unprocessable,
   badRequest,
+  forbidden,
 } from "@/lib/api/response";
 import { AdminDriverStatusChangeSchema } from "@/lib/validation/driver";
 import { formatZodErrors } from "@/lib/validation/auth";
@@ -37,6 +38,8 @@ export async function PATCH(
   if (!parsed.success) {
     return unprocessable("Validation failed.", formatZodErrors(parsed.error.issues));
   }
+
+  if (parsed.data.status === "ACTIVE" && session.role !== "SUPER_ADMIN") return forbidden("Only the superuser may approve or reactivate a driver.");
 
   try {
     const updated = await transitionDriverStatus(session.id, id, parsed.data);

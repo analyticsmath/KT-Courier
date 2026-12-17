@@ -20,7 +20,7 @@ describe("independent VAT administrative controls and effective pricing", () => 
   beforeAll(async () => {
     requireDisposableStoreSettlementDatabase();
     const actor = await prisma.user.create({
-      data: { email: "vat-test-" + randomUUID() + "@example.test", role: "ADMIN", status: "ACTIVE" },
+      data: { email: "vat-test-" + randomUUID() + "@example.test", role: "SUPER_ADMIN", status: "ACTIVE" },
     });
     actorId = actor.id;
     const rows = await prisma.systemSetting.findMany({ where: { key: { in: [...keys] } } });
@@ -40,9 +40,9 @@ describe("independent VAT administrative controls and effective pricing", () => 
 
   it("changes only the newly selected commercial domain, then can disable it again", async () => {
     // The parcel switch stays OFF even while a merchant checkout fee is taxable.
-    expect("error" in await updateSettingValue(actorId, "pricing.vat.enabled", false)).toBe(false);
-    expect("error" in await updateSettingValue(actorId, "pricing.marketplace_vat.enabled", true)).toBe(false);
-    expect("error" in await updateSettingValue(actorId, "pricing.marketplace_vat.rate", 0.18)).toBe(false);
+    expect("error" in await updateSettingValue(actorId, "pricing.vat.enabled", false, "Verified VAT configuration test")).toBe(false);
+    expect("error" in await updateSettingValue(actorId, "pricing.marketplace_vat.enabled", true, "Verified VAT configuration test")).toBe(false);
+    expect("error" in await updateSettingValue(actorId, "pricing.marketplace_vat.rate", 0.18, "Verified VAT configuration test")).toBe(false);
     const [parcel, marketplace] = await Promise.all([
       getPricingConfiguration("PARCEL"), getPricingConfiguration("MARKETPLACE"),
     ]);
@@ -51,13 +51,23 @@ describe("independent VAT administrative controls and effective pricing", () => 
     expect(marketplace.tax.rate.toFixed(2)).toBe("0.18");
     expect(marketplace.tax.source).toBe("system_setting:pricing.marketplace_vat");
 
-    expect("error" in await updateSettingValue(actorId, "pricing.marketplace_vat.enabled", false)).toBe(false);
+    expect("error" in await updateSettingValue(actorId, "pricing.marketplace_vat.enabled", false, "Verified VAT configuration test")).toBe(false);
     expect((await getPricingConfiguration("MARKETPLACE")).tax.enabled).toBe(false);
     expect((await getPricingConfiguration("PARCEL")).tax.enabled).toBe(false);
   });
 
+  it("requires an owner and a meaningful reason", async () => {
+    const delegate = await prisma.user.create({ data: { email: "vat-delegate-" + randomUUID() + "@example.test", role: "ADMIN", status: "ACTIVE" } });
+    try {
+      expect(await updateSettingValue(delegate.id, "pricing.vat.enabled", true, "Delegated VAT change")).toMatchObject({ error: expect.stringContaining("superuser") });
+      expect(await updateSettingValue(actorId, "pricing.vat.enabled", true)).toMatchObject({ error: expect.stringContaining("reason") });
+      const audit = await prisma.adminActivityLog.findFirst({ where: { actorUserId: actorId, entityType: "SystemSetting" }, orderBy: { createdAt: "desc" } });
+      expect(audit?.metadata).toMatchObject({ reason: "Verified VAT configuration test" });
+    } finally { await prisma.user.delete({ where: { id: delegate.id } }); }
+  });
+
   it("refuses malformed rates through the same permission-governed writer", async () => {
-    const result = await updateSettingValue(actorId, "pricing.marketplace_vat.rate", 1.25);
+    const result = await updateSettingValue(actorId, "pricing.marketplace_vat.rate", 1.25, "Verified VAT configuration test");
     expect(result).toMatchObject({ error: expect.any(String) });
     expect((await getPricingConfiguration("MARKETPLACE")).tax.rate.toFixed(2)).toBe("0.18");
   });

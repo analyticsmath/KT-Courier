@@ -37,15 +37,16 @@ describe("Admin customer directory connected workflows", () => {
     expect(html).toContain("Available points");
   });
   it("renders customer marketplace history and an authorised adjustment form", async () => {
+    mock.authorize.mockResolvedValueOnce({ id: "owner-a", role: "SUPER_ADMIN" });
     const html = renderToStaticMarkup(await CustomerDetailPage({ params: Promise.resolve({ id: "customer-a" }), searchParams: Promise.resolve({ kind: "marketplace" }) }));
     expect(mock.authorize).toHaveBeenCalledWith(PERMISSIONS.CUSTOMERS_READ);
     expect(mock.history).toHaveBeenCalledWith({ customerUserId: "customer-a", kind: "marketplace", page: 1 });
     expect(html).toContain("SHOP-A");
     expect(html).toContain("Confirm points adjustment");
-    expect(html).not.toContain("Credit wallet");
+    expect(html).toContain("Credit wallet");
   });
   it("does not render point mutation controls to a read-only administrator", async () => {
-    mock.permission.mockResolvedValue(false);
+    // Even a delegated administrator with customers.update remains read-only for points.
     const html = renderToStaticMarkup(await CustomerDetailPage({ params: Promise.resolve({ id: "customer-a" }), searchParams: Promise.resolve({}) }));
     expect(html).not.toContain("Confirm points adjustment");
   });

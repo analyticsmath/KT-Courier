@@ -1,3 +1,4 @@
+import { forbidden } from "@/lib/api/response";
 import type { NextRequest } from "next/server";
 import { requireAdminApiPermission } from "@/lib/auth/admin-api";
 import { PERMISSIONS } from "@/lib/auth/permission-keys";
@@ -8,6 +9,7 @@ import { withdrawalApiError, withdrawalNoStoreJson } from "@/lib/withdrawals/api
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requireAdminApiPermission(PERMISSIONS.WITHDRAWALS_APPROVE, { request }); if (auth.response) return auth.response;
+  if (auth.user.role !== "SUPER_ADMIN") return forbidden("Only the superuser may approve a withdrawal.");
   const prepared = await prepareAdminWithdrawalMutation(request, params, "/api/admin/withdrawals/[id]/approve", auth.user.id); if ("response" in prepared) return prepared.response;
   const payload = await readAdminWithdrawalMutationBody(request); if ("response" in payload) return payload.response;
   const parsed = WithdrawalActionSchema.safeParse(payload.body); if (!parsed.success) return withdrawalNoStoreJson({ error: "A valid operation ID is required." }, 422);

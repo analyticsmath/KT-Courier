@@ -37,8 +37,13 @@ export async function getStorefrontCategory(path: string) {
 }
 
 export async function listStorefrontStores(input: { query?: string; category?: string; fulfilment?: string; limit?: number }) {
-  const rows = await prisma.$queryRaw<StoreRow[]>(Prisma.sql`SELECT "storePublicReference", "slug", "name", "shortDescription", "logoMediaReference", "heroMediaReference", "publicCategoryCodes", "fulfilmentModes", "serviceAreaReferences", "publishedOfferCount", "sourceUpdatedAt", (SELECT store."operatingHours" FROM "Store" store WHERE store."id" = "StorefrontStoreDocument"."storeId" LIMIT 1) AS "operatingHours" FROM "StorefrontStoreDocument" WHERE "publicStatus" = 'ACTIVE' AND ${activePublicStoreDocumentSql} ORDER BY "name" ASC, "slug" ASC LIMIT ${Math.max(1, Math.min(input.limit ?? 48, 100))}`);
-  const query = input.query?.toLocaleLowerCase("en-ZA").slice(0, 80);
+  const query = input.query?.trim().toLocaleLowerCase("en-ZA").slice(0, 80);
+  const queryFilter = query ? Prisma.sql`AND position(${query} in lower("name")) > 0` : Prisma.empty;
+  const categoryFilter = input.category ? Prisma.sql`AND jsonb_exists("publicCategoryCodes", ${input.category})` : Prisma.empty;
+  const fulfilmentFilter = input.fulfilment ? Prisma.sql`AND jsonb_exists("fulfilmentModes", ${input.fulfilment})` : Prisma.empty;
+  const rows = await prisma.$queryRaw<StoreRow[]>(Prisma.sql`SELECT "storePublicReference", "slug", "name", "shortDescription", "logoMediaReference", "heroMediaReference", "publicCategoryCodes", "fulfilmentModes", "serviceAreaReferences", "publishedOfferCount", "sourceUpdatedAt", (SELECT store."operatingHours" FROM "Store" store WHERE store."id" = "StorefrontStoreDocument"."storeId" LIMIT 1) AS "operatingHours" FROM "StorefrontStoreDocument" WHERE "publicStatus" = 'ACTIVE' AND ${activePublicStoreDocumentSql}
+    ${queryFilter} ${categoryFilter} ${fulfilmentFilter}
+    ORDER BY (SELECT store."recommendedRank" FROM "Store" store WHERE store."id" = "StorefrontStoreDocument"."storeId") ASC NULLS LAST, "name" ASC, "slug" ASC LIMIT ${Math.max(1, Math.min(input.limit ?? 48, 100))}`);
   return rows
     .filter((row) => !query || row.name.toLocaleLowerCase("en-ZA").includes(query))
     .filter((row) => !input.category || publicArray(row.publicCategoryCodes).includes(input.category))

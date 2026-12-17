@@ -17,8 +17,9 @@ import {
 } from "@/lib/retention/privacy-retention.service";
 import { expenseCsv, storeExpenses } from "@/lib/client-platform/expenses.service";
 import { getStoreOperationsSnapshot } from "@/lib/services/admin-store-operations.service";
-import { setStoreFeatured } from "@/lib/services/admin-stores.service";
+import { setStoreFeatured, setStoreRecommendation } from "@/lib/services/admin-stores.service";
 import { PromoterProgrammeConfigService } from "@/lib/promoters/programme-config.service";
+import { submitProductReview } from "@/lib/client-platform/product-reviews.service";
 import { AdvertisingProductionLockedError } from "@/lib/advertising/production-lock";
 
 const tag = randomUUID().slice(0, 8);
@@ -288,12 +289,33 @@ describe("Section 4 functional gaps verified against isolated PostgreSQL", () =>
     const ordB = await prisma.marketplaceOrder.create({
       data: { publicReference: `rord-b-${tag}`, checkoutId: chkB.id, paymentId: payB.id, customerUserId: buyer.id, merchandiseSubtotal: 9999, modifierSubtotal: 0, deliveryFeeTotal: 0, grandTotal: 9999, commercialFingerprint: `fpb-${tag}`, status: "CANCELLED" },
     });
-    await prisma.marketplaceStoreOrder.create({
-      data: { publicReference: `rso-a-${tag}`, marketplaceOrderId: ordA.id, checkoutStoreGroupId: grpA.id, storeId: storeA.id, status: "SETTLED", merchandiseSubtotal: 450, modifierSubtotal: 0, deliveryFee: 0, groupTotal: 450 },
+    const deliveredStoreOrder = await prisma.marketplaceStoreOrder.create({
+      data: { derivedStatus: "DELIVERED", publicReference: `rso-a-${tag}`, marketplaceOrderId: ordA.id, checkoutStoreGroupId: grpA.id, storeId: storeA.id, status: "SETTLED", merchandiseSubtotal: 450, modifierSubtotal: 0, deliveryFee: 0, groupTotal: 450 },
     });
     await prisma.marketplaceStoreOrder.create({
       data: { publicReference: `rso-b-${tag}`, marketplaceOrderId: ordB.id, checkoutStoreGroupId: grpB.id, storeId: storeB.id, status: "CANCELLED", merchandiseSubtotal: 9999, modifierSubtotal: 0, deliveryFee: 0, groupTotal: 9999 },
     });
+
+    const reviewedCheckoutLine = await prisma.marketplaceCheckoutLineSnapshot.create({ data: {
+      checkoutId: chkA.id, storeGroupId: grpA.id, productReference: `review-product-${tag}`, variantReference: `review-variant-${tag}`,
+      offerReference: `review-offer-${tag}`, storeReference: storeA.id, productTitle: "Verified item", variantTitle: "Default", quantity: 3,
+      sellingUnit: "EACH", publicationVersion: "1", priceVersion: "1", baseUnitPrice: 150, modifierUnitTotal: 0,
+      effectiveUnitPrice: 150, lineTotal: 450, taxTreatment: "INCLUDED",
+    } });
+    const reviewedOrderLine = await prisma.marketplaceOrderLine.create({ data: {
+      marketplaceStoreOrderId: deliveredStoreOrder.id, checkoutLineSnapshotId: reviewedCheckoutLine.id,
+      productReference: reviewedCheckoutLine.productReference, variantReference: reviewedCheckoutLine.variantReference,
+      offerReference: reviewedCheckoutLine.offerReference, title: "Verified item", variantTitle: "Default", quantity: 3,
+      baseUnitPrice: 150, modifierUnitTotal: 0, effectiveUnitPrice: 150, lineTotal: 450, taxTreatment: "INCLUDED",
+    } });
+    await prisma.marketplaceStoreOrderLineFulfilment.create({ data: {
+      publicReference: `review-fulfilment-${tag}`, marketplaceStoreOrderId: deliveredStoreOrder.id, marketplaceOrderLineId: reviewedOrderLine.id,
+      orderedQuantity: 3, confirmedAvailableQuantity: 3, resolvedFulfilmentQuantity: 3, handedOffQuantity: 3, status: "HANDED_OFF",
+    } });
+    const reviewInput = { type: "PRODUCT" as const, orderLineId: reviewedOrderLine.id, rating: 5, body: "Verified delivered product." };
+    await expect(submitProductReview(sellerB.id, reviewInput)).rejects.toMatchObject({ status: 403 });
+    await expect(submitProductReview(buyer.id, reviewInput)).resolves.toMatchObject({ rating: 5 });
+    await expect(submitProductReview(buyer.id, reviewInput)).rejects.toMatchObject({ status: 409 });
 
     const snapshot = await getStoreOperationsSnapshot(
       { id: admin.id, email: admin.email, name: "Super Admin", role: "SUPER_ADMIN", status: "ACTIVE" },
@@ -302,6 +324,11 @@ describe("Section 4 functional gaps verified against isolated PostgreSQL", () =>
     expect(snapshot.paidTopStores.some((s) => s.id === storeA.id && s.merchandise === "450.00")).toBe(true);
     expect(snapshot.paidTopStores.some((s) => s.id === storeB.id)).toBe(false);
 
+    expect(snapshot.topRatedItems).toContainEqual(expect.objectContaining({ reference: reviewedOrderLine.productReference, storeId: storeA.id, rating: "5.00", reviewCount: 1 }));
+    expect(snapshot.paidTopItems).toContainEqual(expect.objectContaining({ reference: reviewedOrderLine.productReference, storeId: storeA.id, units: 3 }));
+    // Organic placement is editable independently; paid advertising still requires its own gate.
+    await expect(setStoreRecommendation(admin.id, storeA.id, 1)).resolves.toMatchObject({ recommendedRank: 1 });
+    await expect(setStoreRecommendation(admin.id, storeA.id, null)).resolves.toMatchObject({ recommendedRank: null });
     // Gated featured override must fail closed under default advertising lock
     await expect(setStoreFeatured(storeA.id, true)).rejects.toBeInstanceOf(AdvertisingProductionLockedError);
   });

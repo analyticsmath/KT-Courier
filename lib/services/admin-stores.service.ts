@@ -184,6 +184,7 @@ export async function getStoreDetail(id: string) {
     slug: store.slug,
     status: store.status,
     featured: store.featured,
+    recommendedRank: store.recommendedRank,
     commerceReadinessRevision: store.commerceReadinessRevision,
     contactName: store.contactName,
     contactEmail: store.contactEmail,
@@ -348,6 +349,26 @@ export async function setStoreStatus(
         },
       });
     }
+    return updated;
+  });
+}
+
+/** Organic editorial recommendations are not a paid advertising placement, nor
+ * a publication bypass. The storefront read still requires current certification. */
+export async function setStoreRecommendation(actorUserId: string, id: string, rank: number | null) {
+  if (rank !== null && (!Number.isInteger(rank) || rank < 1 || rank > 10000)) throw new Error("Recommendation rank must be 1–10000.");
+  return prisma.$transaction(async tx => {
+    await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "Store" WHERE "id" = ${id} FOR UPDATE`);
+    const existing = await tx.store.findUnique({ where: { id }, select: { id: true, status: true, isQaAcceptance: true, recommendedRank: true } });
+    if (!existing || existing.isQaAcceptance || (rank !== null && existing.status !== "ACTIVE")) {
+      throw new Error("Only an active, non-QA store can receive a recommendation.");
+    }
+    const updated = await tx.store.update({ where: { id }, data: { recommendedRank: rank }, select: { id: true, recommendedRank: true } });
+    await tx.adminActivityLog.create({ data: {
+      actorUserId, action: "UPDATE", entityType: "Store", entityId: id,
+      message: "Updated organic storefront recommendation.",
+      metadata: { previousRank: existing.recommendedRank, recommendedRank: rank },
+    } });
     return updated;
   });
 }

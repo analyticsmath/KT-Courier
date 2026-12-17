@@ -13,6 +13,7 @@ import { StoreAccountApproval } from "@/components/admin/StoreAccountApproval";
 import { StoreAccountStatusActions } from "@/components/admin/StoreAccountStatusActions";
 import { StoreCheckoutCertificationPanel } from "@/components/admin/StoreCheckoutCertificationPanel";
 import { StorePickupAddressManager } from "@/components/store/StorePickupAddressManager";
+import { StoreRecommendationEditor } from "@/components/admin/StoreRecommendationEditor";
 import { StoreRepairCockpit, type StoreRepairGateItem } from "@/components/admin/StoreRepairCockpit";
 import { ProtectedPageFrame } from "@/components/protected-v2/surfaces/ProtectedPageFrame";
 import { ProtectedPageHeader } from "@/components/protected-v2/surfaces/ProtectedPageHeader";
@@ -37,7 +38,7 @@ function date(value: Date | null | undefined) {
 export default async function AdminStoreDossier({ params }: { params: Promise<{ id: string }> }) {
   const admin = await requireAdminPagePermission(PERMISSIONS.STORES_READ);
   const { id } = await params;
-  const [store, canApprove, canReadOrders, canUpdate, canReviewSeller, canManagePricing, canReadCommission] = await Promise.all([
+  const [store, canApprove, canReadOrders, canUpdate, canReviewSeller, canManagePricing, canReadCommission, canRecommend] = await Promise.all([
     getStoreDetail(id),
     hasPermission({ userId: admin.id, role: admin.role, permissionKey: PERMISSIONS.STORES_APPROVE }),
     hasPermission({ userId: admin.id, role: admin.role, permissionKey: PERMISSIONS.ORDERS_READ }),
@@ -45,6 +46,7 @@ export default async function AdminStoreDossier({ params }: { params: Promise<{ 
     hasPermission({ userId: admin.id, role: admin.role, permissionKey: PERMISSIONS.LEGAL_DOCUMENTS_READ }),
     hasPermission({ userId: admin.id, role: admin.role, permissionKey: PERMISSIONS.PRICING_MANAGE }),
     hasPermission({ userId: admin.id, role: admin.role, permissionKey: PERMISSIONS.COMMISSION_PLANS_READ }),
+    hasPermission({ userId: admin.id, role: admin.role, permissionKey: PERMISSIONS.STORES_FEATURE }),
   ]);
   if (!store) notFound();
   const canOperateCertification = canApprove && canReadOrders;
@@ -210,6 +212,9 @@ export default async function AdminStoreDossier({ params }: { params: Promise<{ 
       />
     ) : null}
     <Link href="/admin/stores" className="inline-flex min-h-11 items-center text-sm font-semibold underline underline-offset-4">Back to stores</Link>
+    {canRecommend && !qaStoreFlag?.isQaAcceptance && <OperationalPanel title="Recommended store" description="Set organic placement order. This does not activate checkout or purchase advertising. Only independently certified stores appear publicly.">
+      <StoreRecommendationEditor storeId={store.id} initialRank={store.recommendedRank} active={store.status === "ACTIVE"} />
+    </OperationalPanel>}
     <StoreRepairCockpit storeId={store.id} storeName={store.name} isPubliclyVisible={isPubliclyVisible} blockers={blockers} gates={gates} />
     <OperationalPanel title="Review before business account approval" description="Business account approval verifies owner registration, verified email, and reachable business contact so the vendor can prepare onboarding. Public shop listing stays closed until seller identity, collection readiness, catalog moderation, and real-source checkout capability certification pass.">
       <div className="grid gap-3 sm:grid-cols-2">

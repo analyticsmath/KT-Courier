@@ -29,6 +29,12 @@ export async function POST(request: NextRequest) {
   if (!parsed.success) return json({ error: "Select 1–5 stars and a review of 3–2000 characters." }, 422);
   try {
     const review = await submitDriverReview(user.id, parsed.data);
+    await emitAdminAlertNonBlocking({
+      eventType: "NEW_REVIEW", aggregateReference: `driver-review:${review.id}`,
+      title: `New driver review (${review.rating}/5)`,
+      summary: "A customer reviewed the completing courier.", adminPath: "/admin/driver-reviews",
+      relatedOrderId: parsed.data.orderId, metadata: { rating: review.rating },
+    });
     if (review.rating <= 2) {
       await emitAdminAlertNonBlocking({
         eventType: "LOW_RATED_REVIEW",

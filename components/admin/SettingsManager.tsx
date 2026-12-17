@@ -7,13 +7,18 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Textarea } from "@/components/ui/Textarea";
 import type { SystemSettingDto } from "@/lib/dto/settings.dto";
+import { isVatSetting } from "@/lib/settings/vat-setting-keys";
 import { HighRiskAreasEditor } from "./HighRiskAreasEditor";
 
 interface SettingRowProps {
   setting: SystemSettingDto;
+  canChangeVat: boolean;
 }
 
-function SettingRow({ setting }: SettingRowProps) {
+function SettingRow({ setting, canChangeVat }: SettingRowProps) {
+  const vat = isVatSetting(setting.key);
+  const readOnly = vat && !canChangeVat;
+  const [reason, setReason] = useState("");
   const [rawValue, setRawValue] = useState(() => {
     if (setting.type === SystemSettingType.JSON) {
       return JSON.stringify(setting.value, null, 2);
@@ -28,6 +33,7 @@ function SettingRow({ setting }: SettingRowProps) {
   const [success, setSuccess] = useState(false);
 
   async function saveSettingValue(value: unknown) {
+    if (readOnly || (vat && reason.trim().length < 5)) return;
     setLoading(true);
     setError(null);
     setSuccess(false);
@@ -36,7 +42,7 @@ function SettingRow({ setting }: SettingRowProps) {
       const res = await fetch(`/api/admin/settings/${encodeURIComponent(setting.key)}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ value }),
+        body: JSON.stringify({ value, ...(vat ? { reason: reason.trim() } : {}) }),
       });
 
       const data = (await res.json()) as { error?: string };
@@ -47,6 +53,7 @@ function SettingRow({ setting }: SettingRowProps) {
       }
 
       setSuccess(true);
+      setReason("");
       setTimeout(() => setSuccess(false), 3000);
     } catch {
       setError("An unexpected error occurred. Please try again.");
@@ -105,6 +112,7 @@ function SettingRow({ setting }: SettingRowProps) {
             <button
               key={v}
               type="button"
+              disabled={readOnly || loading}
               onClick={() => setRawValue(v)}
               className={`px-3 py-1.5 rounded-lg text-sm font-semibold border transition-colors ${
                 rawValue === v
@@ -127,11 +135,17 @@ function SettingRow({ setting }: SettingRowProps) {
       ) : (
         <Input
           id={inputId}
+          disabled={readOnly || loading}
           type={setting.type === SystemSettingType.NUMBER ? "number" : "text"}
           value={rawValue}
           onChange={(e) => setRawValue(e.target.value)}
         />
       )}
+
+      {vat && (readOnly ? <p className="text-xs">Only the superuser can change VAT.</p> : <div>
+        <label htmlFor={inputId + "-reason"} className="block text-sm font-semibold">Reason for VAT change</label>
+        <Textarea id={inputId + "-reason"} value={reason} onChange={e => setReason(e.target.value)} maxLength={500} rows={2} disabled={loading} />
+      </div>)}
 
       {error && (
         <p className="text-xs text-[--kt-red]">{error}</p>
@@ -141,9 +155,9 @@ function SettingRow({ setting }: SettingRowProps) {
         <p className="text-xs text-green-600">Saved.</p>
       )}
 
-      {!isHighRiskAreas && (
+      {!isHighRiskAreas && !readOnly && (
         <div className="flex justify-end">
-          <Button variant="primary" size="sm" onClick={handleSave} disabled={loading}>
+          <Button variant="primary" size="sm" onClick={handleSave} disabled={loading || (vat && reason.trim().length < 5)}>
             {loading ? "Saving…" : "Save"}
           </Button>
         </div>
@@ -154,9 +168,10 @@ function SettingRow({ setting }: SettingRowProps) {
 
 interface SettingsManagerProps {
   settings: SystemSettingDto[];
+  canChangeVat: boolean;
 }
 
-export function SettingsManager({ settings }: SettingsManagerProps) {
+export function SettingsManager({ settings, canChangeVat }: SettingsManagerProps) {
   const companyBanner = (
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50/70 p-4">
       <div>
@@ -189,7 +204,7 @@ export function SettingsManager({ settings }: SettingsManagerProps) {
     <div className="space-y-4">
       {companyBanner}
       {settings.map((setting) => (
-        <SettingRow key={setting.key} setting={setting} />
+        <SettingRow key={setting.key} setting={setting} canChangeVat={canChangeVat} />
       ))}
     </div>
   );

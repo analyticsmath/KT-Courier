@@ -44,7 +44,7 @@ describe("administrator document review", () => {
     } });
     expect(driver?.vehicles?.[0].documents[0]).toMatchObject({ privateMediaObject: { publicReference: "registration-ref" } });
     expect(JSON.stringify(driver)).not.toContain("must-remain-private");
-    const html = renderToStaticMarkup(createElement(DriverDetailsConsole, { initialDriver: driver!, allRegions: [], activityLogs: [] }));
+    const html = renderToStaticMarkup(createElement(DriverDetailsConsole, { canApproveDriver: true, initialDriver: driver!, allRegions: [], activityLogs: [] }));
     for (const reference of ["identity-ref", "licence-ref", "registration-ref", "disc-ref", "insurance-ref"]) {
       expect(html).toContain(`href="/api/private-media/${reference}"`);
     }
@@ -54,7 +54,7 @@ describe("administrator document review", () => {
     const row = driverRow();
     const old = { ...document("old", "REGISTRATION", "superseded-ref"), status: "REJECTED", rejectionReason: "SUPERSEDED_BY_NEW_UPLOAD" };
     row.vehicles[0].documents.unshift(old);
-    const html = renderToStaticMarkup(createElement(DriverDetailsConsole, { initialDriver: row as unknown as DriverDetailDto, allRegions: [], activityLogs: [] }));
+    const html = renderToStaticMarkup(createElement(DriverDetailsConsole, { canApproveDriver: true, initialDriver: row as unknown as DriverDetailDto, allRegions: [], activityLogs: [] }));
     expect(html).toContain('href="/api/private-media/registration-ref"');
     expect(html).not.toContain('href="/api/private-media/superseded-ref"');
   });
@@ -62,7 +62,7 @@ describe("administrator document review", () => {
   it("retains review controls for legacy documents without uploaded private media", () => {
     const row = driverRow();
     row.documents[0].privateMediaObject = null;
-    const html = renderToStaticMarkup(createElement(DriverDetailsConsole, { initialDriver: row as unknown as DriverDetailDto, allRegions: [], activityLogs: [] }));
+    const html = renderToStaticMarkup(createElement(DriverDetailsConsole, { canApproveDriver: true, initialDriver: row as unknown as DriverDetailDto, allRegions: [], activityLogs: [] }));
     expect(html).toContain("No uploaded document available");
     expect(html).not.toContain('/api/private-media/undefined');
     expect(html).toContain("Approve");

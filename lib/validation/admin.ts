@@ -58,4 +58,6 @@ export const StoreFeaturedUpdateSchema = z.object({
   featured: z.boolean(),
 });
 
+export const StoreRecommendationUpdateSchema = z.object({ recommendedRank: z.number().int().min(1).max(10000).nullable() }).strict();
+
 export type StoreFeaturedUpdateInput = z.infer<typeof StoreFeaturedUpdateSchema>;

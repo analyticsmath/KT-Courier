@@ -95,8 +95,11 @@ export function validateSettingValue(
   }
 }
 
+export { isVatSetting } from "@/lib/settings/vat-setting-keys";
+
 export const SettingValueUpdateSchema = z.object({
   value: z.unknown(),
+  reason: z.string().trim().min(5).max(500).optional(),
 });
 
 export type SettingValueUpdateInput = z.infer<typeof SettingValueUpdateSchema>;

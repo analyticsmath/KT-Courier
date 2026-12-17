@@ -130,6 +130,7 @@ describe("P1-03 parcel/marketplace surcharge parity, Jhb/Pta seed coverage, and 
     const { SettingsManager } = await import("@/components/admin/SettingsManager");
     const html = renderToStaticMarkup(
       createElement(SettingsManager, {
+        canChangeVat: true,
         settings: [
           {
             id: "set_high_risk",

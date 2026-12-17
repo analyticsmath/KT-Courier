@@ -2,7 +2,7 @@ import { type NextRequest } from "next/server";
 import { z } from "zod";
 import { PERMISSIONS } from "@/lib/auth/permission-keys";
 import { requireAdminApiPermission } from "@/lib/auth/admin-api";
-import { ok, badRequest, conflict, serverError, unprocessable } from "@/lib/api/response";
+import { ok, badRequest, conflict, forbidden, serverError, unprocessable } from "@/lib/api/response";
 import { adjustCustomerLoyaltyPoints } from "@/lib/rewards/customer-loyalty-admin.service";
 
 import { enforceSameOriginRequest } from "@/lib/security/request-origin";
@@ -19,6 +19,7 @@ export async function POST(request: NextRequest) {
   if (originFailure) return originFailure;
   const auth = await requireAdminApiPermission(PERMISSIONS.CUSTOMERS_UPDATE, { request });
   if (auth.response) return auth.response;
+  if (auth.user.role !== "SUPER_ADMIN") return forbidden("Only the superuser may adjust loyalty points.");
 
   let body: unknown;
   try {

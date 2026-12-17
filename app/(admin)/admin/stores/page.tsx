@@ -15,7 +15,7 @@ import { getStoreStatusConfig } from "@/lib/constants/statuses";
 import { listStores } from "@/lib/services/admin-stores.service";
 import { StoreCheckoutBatchPreparation } from "@/components/admin/StoreCheckoutBatchPreparation";
 import { StoreAccountStatusActions } from "@/components/admin/StoreAccountStatusActions";
-import { getStoreOperationsSnapshot } from "@/lib/services/admin-store-operations.service";
+import { getStoreOperationsSnapshot, parseStoreReportingRange } from "@/lib/services/admin-store-operations.service";
 import { StoreOperationsPanel } from "@/components/admin/StoreOperationsPanel";
 import { parseDashboardPeriod } from "@/lib/dashboard-insights/dashboard-period";
 import type { StoreStatus } from "@/types/db";
@@ -35,21 +35,24 @@ function filterHref(filter: StoreFilter, page = 1) {
   return query ? `/admin/stores?${query}` : "/admin/stores";
 }
 
-export default async function AdminStoresPage({ searchParams }: { searchParams: Promise<{ status?: string; page?: string; period?: string }> }) {
+export default async function AdminStoresPage({ searchParams }: { searchParams: Promise<{ status?: string; page?: string; period?: string; from?: string; to?: string; bucket?: string; orderPage?: string; search?: string }> }) {
   const user = await requireAdminPagePermission(PERMISSIONS.STORES_READ);
   const filters = await searchParams;
+  const search = typeof filters.search === "string" ? filters.search.trim().slice(0, 100) : "";
   const selectedFilter: StoreFilter = STORE_FILTERS.includes(filters.status as StoreFilter) ? filters.status as StoreFilter : "PENDING";
   const requestedPage = Number(filters.page);
   const page = Number.isSafeInteger(requestedPage) && requestedPage >= 1 && (requestedPage - 1) * PAGE_SIZE <= 2_147_483_647 ? requestedPage : 1;
   const status = selectedFilter === "ALL" || selectedFilter === "NO_DEFAULT_PICKUP" || selectedFilter === "CHECKOUT_BLOCKED" ? undefined : selectedFilter as StoreStatus;
   const [{ data: stores, total }, canApprove, canReviewSellerIdentity, canManageRates, canReadOrderReports] = await Promise.all([
-    listStores({ status, missingDefaultPickup: selectedFilter === "NO_DEFAULT_PICKUP", checkoutBlocked: selectedFilter === "CHECKOUT_BLOCKED", page, pageSize: PAGE_SIZE }),
+    listStores({ status, missingDefaultPickup: selectedFilter === "NO_DEFAULT_PICKUP", checkoutBlocked: selectedFilter === "CHECKOUT_BLOCKED", search: search || undefined, page, pageSize: PAGE_SIZE }),
     hasPermission({ userId: user.id, role: user.role, permissionKey: PERMISSIONS.STORES_APPROVE }),
     hasPermission({ userId: user.id, role: user.role, permissionKey: PERMISSIONS.LEGAL_DOCUMENTS_READ }),
     hasPermission({ userId: user.id, role: user.role, permissionKey: PERMISSIONS.PRICING_MANAGE }),
     hasPermission({ userId: user.id, role: user.role, permissionKey: PERMISSIONS.ORDERS_READ }),
   ]);
-  const metrics = canReadOrderReports ? await getStoreOperationsSnapshot(user, parseDashboardPeriod(filters.period)) : null;
+  const now = new Date();
+  const customRange = parseStoreReportingRange(filters.from, filters.to, now);
+  const metrics = canReadOrderReports ? await getStoreOperationsSnapshot(user, parseDashboardPeriod(filters.period), now, customRange, { bucket: filters.bucket, page: filters.orderPage }) : null;
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
   if (page > pageCount) redirect(filterHref(selectedFilter, pageCount));
   return <ProtectedPageFrame className="eo-store-directory">
@@ -58,7 +61,13 @@ export default async function AdminStoresPage({ searchParams }: { searchParams: 
     <nav aria-label="Store account status filters" className="eo-filter-chips">
       {STORE_FILTERS.map((filter) => <Link aria-current={selectedFilter === filter ? "page" : undefined} className={selectedFilter === filter ? "is-active" : undefined} href={filterHref(filter)} key={filter}>{filter === "PENDING" ? "Pending approval" : filter === "NO_DEFAULT_PICKUP" ? "Incomplete collection" : filter === "CHECKOUT_BLOCKED" ? "Checkout blocked" : filter === "ALL" ? "All stores" : filter.toLowerCase()}</Link>)}
     </nav>
+    <form action="/admin/stores" method="get" className="flex flex-wrap gap-2 items-end">
+      <input type="hidden" name="status" value={selectedFilter} />
+      <label className="text-sm flex flex-col gap-1">Find store<input type="search" name="search" defaultValue={search} maxLength={100} className="rounded border p-2" placeholder="Store name, slug or contact" /></label>
+      <button type="submit" className="eo-filter-submit">Search</button>
+    </form>
     {metrics && <OperationalPanel title="Store operations report">
+      {(filters.from || filters.to) && !customRange && <p role="alert" className="text-sm">Invalid reporting dates. Select a range no longer than 366 days, starting on or before today. Showing the default period instead.</p>}
       <StoreOperationsPanel snapshot={metrics} statusFilter={selectedFilter} />
     </OperationalPanel>}
     {selectedFilter === "CHECKOUT_BLOCKED" && canApprove && canReadOrderReports && <OperationalPanel title="Prepare checkout certifications">
@@ -78,6 +87,6 @@ export default async function AdminStoresPage({ searchParams }: { searchParams: 
       {canApprove ? store.status === "PENDING" ? <Link href={`/admin/stores/${encodeURIComponent(store.id)}`}>Review before approval</Link> : <StoreAccountStatusActions storeId={store.id} status={store.status} summaryLabel="Account status controls" /> : null}
     </div></details> },
   ]} /></OperationalPanel>
-    <ProtectedPagination currentPage={page} pageCount={pageCount} hrefForPage={(nextPage) => filterHref(selectedFilter, nextPage)} />
+    <ProtectedPagination currentPage={page} pageCount={pageCount} hrefForPage={(nextPage) => { const base = filterHref(selectedFilter, nextPage); return search ? base + (base.includes("?") ? "&" : "?") + "search=" + encodeURIComponent(search) : base; }} />
   </ProtectedPageFrame>;
 }

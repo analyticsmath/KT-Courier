@@ -31,7 +31,7 @@ export default async function CustomerDetailPage({ params, searchParams }: {
   const [summaries, history, canAdjust, canReadOrders] = await Promise.all([
     getAdminCustomerSummariesForUserIds([id]),
     listAdminCustomerHistory({ customerUserId: id, kind, page }),
-    hasPermission({ userId: actor.id, role: actor.role, permissionKey: PERMISSIONS.CUSTOMERS_UPDATE }),
+    actor.role === "SUPER_ADMIN" && hasPermission({ userId: actor.id, role: actor.role, permissionKey: PERMISSIONS.CUSTOMERS_UPDATE }),
     hasPermission({ userId: actor.id, role: actor.role, permissionKey: PERMISSIONS.ORDERS_READ }),
   ]);
   const summary = summaries.get(id);

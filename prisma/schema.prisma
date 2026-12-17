@@ -589,6 +589,7 @@ model Store {
   postalCode                     String?
   country                        String                              @default("South Africa")
   featured                       Boolean                             @default(false)
+  recommendedRank                Int?
   createdAt                      DateTime                            @default(now())
   updatedAt                      DateTime                            @updatedAt
   defaultPickupAddressId         String?
@@ -10082,8 +10083,22 @@ model MarketplaceOrderLine {
   financialAllocations  MarketplaceOrderLineFinancialAllocation[]
   fulfilment            MarketplaceStoreOrderLineFulfilment?
   issues                MarketplaceStoreOrderIssue[]
+  productReview         MarketplaceProductReview?
 
   @@index([marketplaceStoreOrderId])
+}
+
+/// Verified review of an original purchased item. Ownership and seller identity
+/// are derived from the immutable order line, not supplied by the reviewer.
+model MarketplaceProductReview {
+  id          String               @id @default(cuid())
+  orderLineId String               @unique
+  rating      Int
+  body        String
+  createdAt   DateTime             @default(now())
+  orderLine   MarketplaceOrderLine @relation(fields: [orderLineId], references: [id], onDelete: Restrict)
+
+  @@index([createdAt])
 }
 
 model MarketplaceOrderLineModifier {

@@ -2,13 +2,14 @@ import { type NextRequest } from "next/server";
 import { requireAdminApiPermission } from "@/lib/auth/admin-api";
 import { PERMISSIONS } from "@/lib/auth/permission-keys";
 import { updateSettingValue } from "@/lib/services/admin-settings.service";
-import { SettingValueUpdateSchema } from "@/lib/validation/admin-settings";
+import { SettingValueUpdateSchema, isVatSetting } from "@/lib/validation/admin-settings";
 import { formatZodErrors } from "@/lib/validation/auth";
 import {
   ok,
   notFound,
   unprocessable,
   badRequest,
+  forbidden,
   serverError,
 } from "@/lib/api/response";
 import { enforceSameOriginRequest } from "@/lib/security/request-origin";
@@ -27,6 +28,7 @@ export async function PATCH(
   const user = auth.user;
 
   const { key } = await params;
+  if (isVatSetting(key) && user.role !== "SUPER_ADMIN") return forbidden("Only the superuser may change VAT settings.");
 
   let body: unknown;
   try {
@@ -41,7 +43,7 @@ export async function PATCH(
   }
 
   try {
-    const result = await updateSettingValue(user.id, key, parsed.data.value);
+    const result = await updateSettingValue(user.id, key, parsed.data.value, parsed.data.reason);
 
     if ("error" in result) {
       if (result.error === "Setting not found.") return notFound(result.error);

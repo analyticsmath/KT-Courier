@@ -1,7 +1,7 @@
 import { type NextRequest } from "next/server";
 import { requireAdminApiPermission } from "@/lib/auth/admin-api";
 import { PERMISSIONS } from "@/lib/auth/permission-keys";
-import { getStoreDetail, setStoreFeatured } from "@/lib/services/admin-stores.service";
+import { getStoreDetail, setStoreFeatured, setStoreRecommendation } from "@/lib/services/admin-stores.service";
 import { recordAdminActivity } from "@/lib/services/admin-activity.service";
 import {
   ok,
@@ -9,7 +9,7 @@ import {
   unprocessable,
   conflict,
 } from "@/lib/api/response";
-import { StoreFeaturedUpdateSchema } from "@/lib/validation/admin";
+import { StoreFeaturedUpdateSchema, StoreRecommendationUpdateSchema } from "@/lib/validation/admin";
 import { formatZodErrors } from "@/lib/validation/auth";
 import { enforceSameOriginRequest } from "@/lib/security/request-origin";
 
@@ -37,6 +37,12 @@ export async function PATCH(
     return unprocessable("Invalid request body.");
   }
 
+  if (body && typeof body === "object" && "recommendedRank" in body) {
+    const recommendation = StoreRecommendationUpdateSchema.safeParse(body);
+    if (!recommendation.success) return unprocessable("Enter a recommendation rank from 1 to 10000, or remove the recommendation.");
+    try { return ok(await setStoreRecommendation(session.id, id, recommendation.data.recommendedRank)); }
+    catch (error) { return conflict(error instanceof Error ? error.message : "Recommendation could not be updated."); }
+  }
   const parsed = StoreFeaturedUpdateSchema.safeParse(body);
   if (!parsed.success) {
     return unprocessable("Validation failed.", formatZodErrors(parsed.error.issues));

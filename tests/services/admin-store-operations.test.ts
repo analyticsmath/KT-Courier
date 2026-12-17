@@ -3,14 +3,16 @@ import { Prisma } from "@prisma/client";
 
 const mocks = vi.hoisted(() => ({
   hasPermission: vi.fn(),
-  marketplaceStoreOrder: { groupBy: vi.fn() },
-  marketplaceOrderLine: { groupBy: vi.fn() },
-  paymentAttempt: { count: vi.fn() },
+  marketplaceStoreOrder: { groupBy: vi.fn(), count: vi.fn(), findMany: vi.fn() },
+  $queryRaw: vi.fn(),
+  catalogProduct: { count: vi.fn() },
+  marketplaceProductReview: { findMany: vi.fn() },
+  paymentAttempt: { count: vi.fn(), findMany: vi.fn() },
   store: { count: vi.fn(), findMany: vi.fn() },
 }));
 vi.mock("@/lib/db/prisma", () => ({ prisma: mocks }));
 vi.mock("@/lib/auth/permissions", () => ({ hasPermission: mocks.hasPermission }));
-import { classifyLiveStoreOrder, getStoreOperationsSnapshot } from "@/lib/services/admin-store-operations.service";
+import { classifyLiveStoreOrder, getStoreOperationsSnapshot, parseStoreReportingRange } from "@/lib/services/admin-store-operations.service";
 
 const actor = { id: "admin", role: "ADMIN", status: "ACTIVE" } as const;
 describe("admin store operations are rooted in canonical LIVE orders and verified money", () => {
@@ -26,9 +28,14 @@ describe("admin store operations are rooted in canonical LIVE orders and verifie
       .mockResolvedValueOnce([
         { storeId: "s1", _count: { _all: 3 }, _sum: { merchandiseSubtotal: new Prisma.Decimal("99.95"), modifierSubtotal: new Prisma.Decimal("1.05") } },
       ]);
-    mocks.marketplaceOrderLine.groupBy.mockResolvedValue([
-      { productReference: "item1", title: "Item One", _sum: { quantity: 9, lineTotal: new Prisma.Decimal("20.50") } },
+    mocks.$queryRaw.mockResolvedValueOnce([
+      { productReference: "item1", storeId: "s1", title: "Item One", units: 9n, sales: new Prisma.Decimal("20.50") },
+    ]).mockResolvedValueOnce([
+      { productReference: "item1", storeId: "s1", title: "Item One", reviewCount: 3n, rating: new Prisma.Decimal("4.5") },
     ]);
+    mocks.catalogProduct.count.mockResolvedValue(12);
+    mocks.marketplaceProductReview.findMany.mockResolvedValue([]);
+    mocks.marketplaceStoreOrder.count.mockResolvedValueOnce(2).mockResolvedValueOnce(1);
     mocks.paymentAttempt.count.mockResolvedValue(2);
     mocks.store.count.mockResolvedValueOnce(10).mockResolvedValueOnce(4).mockResolvedValueOnce(6);
     mocks.store.findMany.mockResolvedValue([{ id: "s1", name: "Approved store", slug: "approved" }]);
@@ -39,11 +46,26 @@ describe("admin store operations are rooted in canonical LIVE orders and verifie
     expect(result.totalStoreOrders).toBe(7);
     expect(result.failedMarketplacePaymentAttempts).toBe(2);
     expect(result.paidTopStores[0]).toMatchObject({ name: "Approved store", merchandise: "101.00", paidStoreOrders: 3 });
-    expect(result.paidTopItems[0]).toMatchObject({ units: 9, sales: "20.50" });
+    expect(result.paidTopItems[0]).toMatchObject({ units: 9, sales: "20.50", storeName: "Approved store" });
+    expect(result.topRatedItems[0]).toMatchObject({ rating: "4.50", reviewCount: 3, storeName: "Approved store" });
+    expect(result.totalProducts).toBe(12);
     const storeQuery = mocks.marketplaceStoreOrder.groupBy.mock.calls[0][0];
     expect(storeQuery.where.operationalScope).toBe("LIVE");
     const rankings = mocks.marketplaceStoreOrder.groupBy.mock.calls[1][0];
     expect(rankings.where.marketplaceOrder.payment.status).toBe("SUCCEEDED");
+    expect(rankings.orderBy[0]).toEqual({ _count: { storeId: "desc" } });
+  });
+  it("validates real calendar dates and drill-downs against the same canonical status groups", async () => {
+    const now = new Date("2026-11-08T12:00:00Z");
+    expect(parseStoreReportingRange("2026-02-30", "2026-11-08", now)).toBeNull();
+    expect(parseStoreReportingRange("2026-11-07", "2026-11-08", now)).toEqual({ from: "2026-11-07", to: "2026-11-08" });
+    mocks.marketplaceStoreOrder.findMany.mockResolvedValue([]);
+    const result = await getStoreOperationsSnapshot(actor as never, "7_DAYS", now,
+      { from: "2026-11-07", to: "2026-11-08" }, { bucket: "PACKING", page: "1" });
+    expect(result.drilldown).toMatchObject({ bucket: "PACKING", total: 4 });
+    const filter = mocks.marketplaceStoreOrder.findMany.mock.calls[0][0].where;
+    expect(filter.createdAt.gte.toISOString()).toBe("2026-11-06T22:00:00.000Z");
+    expect(filter.OR).toEqual([{ status: "SETTLED", derivedStatus: "PREPARING", financialResolutionStatus: "UNCHANGED" }]);
   });
   it("prevents reading commercial order reports without BOTH store and order permission", async () => {
     mocks.hasPermission.mockResolvedValueOnce(true).mockResolvedValueOnce(false);

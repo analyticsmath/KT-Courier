@@ -16,7 +16,7 @@ describe("Admin points adjustment API", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     mock.origin.mockResolvedValue(null);
-    mock.authorize.mockResolvedValue({ user: { id: "admin-a" } });
+    mock.authorize.mockResolvedValue({ user: { id: "admin-a", role: "SUPER_ADMIN" } });
     mock.adjust.mockResolvedValue({ customerUserId: "customer-a", availablePoints: "80", debtPoints: "0", version: 2 });
   });
   it("enforces origin and permission before any adjustment", async () => {
@@ -26,6 +26,11 @@ describe("Admin points adjustment API", () => {
     mock.authorize.mockResolvedValueOnce({ response: new Response(null, { status: 403 }) });
     expect((await POST(request(payload))).status).toBe(403);
     expect(mock.authorize).toHaveBeenCalledWith(PERMISSIONS.CUSTOMERS_UPDATE, { request: expect.any(NextRequest) });
+    expect(mock.adjust).not.toHaveBeenCalled();
+  });
+  it("refuses a delegated normal administrator even with the update permission", async () => {
+    mock.authorize.mockResolvedValueOnce({ user: { id: "admin-a", role: "ADMIN" } });
+    expect((await POST(request(payload))).status).toBe(403);
     expect(mock.adjust).not.toHaveBeenCalled();
   });
   it("binds the authenticated actor and operation ID and returns a private receipt", async () => {

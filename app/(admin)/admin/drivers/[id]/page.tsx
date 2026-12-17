@@ -99,6 +99,7 @@ export default async function AdminDriverDetailPage({ params }: { params: Promis
             />
           ) : null}
           <DriverDetailsConsole
+            canApproveDriver={user.role === "SUPER_ADMIN"}
             initialDriver={driver}
             allRegions={allRegions.map((region) => ({ id: region.id, name: region.name, slug: region.slug }))}
             activityLogs={rawLogs.map((log) => ({ id: log.id, action: log.action, message: log.message, createdAt: log.createdAt.toISOString(), actorUser: log.actorUser }))}

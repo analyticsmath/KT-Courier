@@ -20,7 +20,7 @@ export default async function FinanceWithdrawalDetailPage({ params }: { params: 
   const current = withdrawal.payoutAttempts.at(-1)?.publicReference ?? null;
   const [canReview, canApprove, canProcess] = await Promise.all([
     hasPermission({ userId: user.id, role: user.role, permissionKey: PERMISSIONS.WITHDRAWALS_REVIEW }),
-    hasPermission({ userId: user.id, role: user.role, permissionKey: PERMISSIONS.WITHDRAWALS_APPROVE }),
+    user.role === "SUPER_ADMIN" && hasPermission({ userId: user.id, role: user.role, permissionKey: PERMISSIONS.WITHDRAWALS_APPROVE }),
     hasPermission({ userId: user.id, role: user.role, permissionKey: PERMISSIONS.WITHDRAWALS_PROCESS }),
   ]);
   const status = presentR21Status(withdrawal.status);

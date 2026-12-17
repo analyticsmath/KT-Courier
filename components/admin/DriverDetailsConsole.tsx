@@ -68,6 +68,7 @@ interface DriverReadinessSummary {
 
 interface DriverDetailsConsoleProps {
   initialDriver: DriverDetailDto;
+  canApproveDriver: boolean;
   allRegions: Region[];
   activityLogs: ActivityLog[];
   readiness?: DriverReadinessSummary | null;
@@ -93,6 +94,7 @@ function DocumentDownload({ media, label }: { media?: DriverDocumentMediaDto | n
 
 export function DriverDetailsConsole({
   initialDriver,
+  canApproveDriver,
   allRegions,
   activityLogs,
   readiness,
@@ -630,7 +632,7 @@ export function DriverDetailsConsole({
               <div className="flex flex-wrap gap-2 pt-2 border-t border-[var(--kt-soft-border)]">
                 {driver.status === "PENDING_REVIEW" && (
                   <>
-                    <Button onClick={() => handleStatusTransition("ACTIVE")} variant="primary" size="sm" loading={statusLoading} disabled={statusLoading}>
+                    <Button onClick={() => handleStatusTransition("ACTIVE")} variant="primary" size="sm" loading={statusLoading} disabled={statusLoading || !canApproveDriver} title={canApproveDriver ? undefined : "Only the superuser may approve or reactivate a driver."}>
                       Approve & Active
                     </Button>
                     <Button onClick={() => handleStatusTransition("REJECTED")} className="bg-[var(--kt-signal-red)] text-white " size="sm" loading={statusLoading} disabled={statusLoading}>
@@ -652,7 +654,7 @@ export function DriverDetailsConsole({
 
                 {driver.status === "INACTIVE" && (
                   <>
-                    <Button onClick={() => handleStatusTransition("ACTIVE")} variant="primary" size="sm" loading={statusLoading} disabled={statusLoading}>
+                    <Button onClick={() => handleStatusTransition("ACTIVE")} variant="primary" size="sm" loading={statusLoading} disabled={statusLoading || !canApproveDriver} title={canApproveDriver ? undefined : "Only the superuser may approve or reactivate a driver."}>
                       Reactivate Active
                     </Button>
                     <Button onClick={() => handleStatusTransition("SUSPENDED")} className="bg-[var(--kt-signal-red)] text-white " size="sm" loading={statusLoading} disabled={statusLoading}>
@@ -663,7 +665,7 @@ export function DriverDetailsConsole({
 
                 {driver.status === "SUSPENDED" && (
                   <>
-                    <Button onClick={() => handleStatusTransition("ACTIVE")} variant="primary" size="sm" loading={statusLoading} disabled={statusLoading}>
+                    <Button onClick={() => handleStatusTransition("ACTIVE")} variant="primary" size="sm" loading={statusLoading} disabled={statusLoading || !canApproveDriver} title={canApproveDriver ? undefined : "Only the superuser may approve or reactivate a driver."}>
                       Reactivate Active
                     </Button>
                     <Button onClick={() => handleStatusTransition("INACTIVE")} variant="secondary" size="sm" loading={statusLoading} disabled={statusLoading}>
