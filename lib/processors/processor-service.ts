@@ -107,8 +107,10 @@ export const PROCESSOR_HANDLERS: Record<ImplementedProcessorName, ProcessorHandl
     }
     const { runSubscriptionRenewalBatch } = await import("@/lib/subscriptions/subscription-renewal-batch");
     const result = await runSubscriptionRenewalBatch({ limit: batchSize });
-    if (result.failed) throw new Error(`Subscription renewal preparation failed for ${result.failed} cycle(s).`);
-    return { itemsExamined: result.examined, itemsClaimed: result.prepared + result.reconciled, itemsCompleted: result.prepared, itemsSkipped: result.skipped, itemsRetried: 0, itemsReconciled: result.reconciled, safeSummary: `Prepared ${result.prepared} renewals; ${result.reconciled} require review.` };
+    if (result.failed || result.cancellationFailures) throw new Error(`Subscription renewal preparation failed for ${result.failed} cycle(s); ${result.cancellationFailures ?? 0} cancellation case(s) could not be recorded.`);
+    const cancellations = result.cancellationsExamined ?? 0;
+    const cancellationCases = result.cancellationReconciliations ?? 0;
+    return { itemsExamined: result.examined + cancellations, itemsClaimed: result.prepared + result.reconciled + cancellations, itemsCompleted: result.prepared + cancellations - cancellationCases, itemsSkipped: result.skipped, itemsRetried: 0, itemsReconciled: result.reconciled + cancellationCases, safeSummary: `Prepared ${result.prepared} renewals; ${result.reconciled} renewals require review; examined ${cancellations} cancellations (${cancellationCases} require review).` };
   },
   "deliver-developer-webhooks": async ({ mode, batchSize }) => {
     if (mode === "DRY_RUN") {

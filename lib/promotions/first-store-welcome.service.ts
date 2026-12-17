@@ -59,7 +59,7 @@ export async function checkFirstStoreWelcomeEligibility(
 
   const customer = await db.user.findUnique({
     where: { id: customerUserId },
-    select: { id: true, role: true, status: true, createdAt: true },
+    select: { id: true, role: true, status: true, createdAt: true, isQaAcceptance: true },
   });
 
   if (!customer || customer.role !== "CUSTOMER" || customer.status !== "ACTIVE") {
@@ -96,6 +96,7 @@ export async function checkFirstStoreWelcomeEligibility(
   const successfulStoreOrdersBefore = await db.marketplaceOrder.count({
     where: {
       customerUserId,
+      isQaAcceptance: Boolean(customer.isQaAcceptance),
       status: { notIn: ["CANCELLED"] },
     },
   });
@@ -119,16 +120,28 @@ export async function checkFirstStoreWelcomeEligibility(
     },
   });
 
-  const priorWelcomeCheckouts = db.marketplaceCheckout
-    ? await db.marketplaceCheckout.count({
-        where: {
-          customerUserId,
-          status: { in: ["RESERVED", "PAYMENT_PENDING", "PAYMENT_CONFIRMED", "COMPLETING", "COMPLETED"] },
-          promotionDiscount: { gt: 0 },
-          ...(checkoutId ? { id: { not: checkoutId } } : {}),
-        },
-      })
-    : 0;
+  // Only the welcome entitlement is exclusive. An unrelated coupon or an
+  // expired, never-funded stock hold must not consume this customer's offer.
+  // Missing historical review evidence is conservatively held until released.
+  const otherDiscountedCheckouts = await db.marketplaceCheckout.findMany({
+    where: {
+      customerUserId, isQaAcceptance: Boolean(customer.isQaAcceptance),
+      promotionDiscount: { gt: 0 },
+      status: { in: ["RESERVED", "PAYMENT_PREPARING", "PAYMENT_PENDING", "PAYMENT_CONFIRMED", "COMPLETING", "COMPLETED", "RECONCILIATION_REQUIRED"] },
+      ...(checkoutId ? { id: { not: checkoutId } } : {}),
+      NOT: { status: "RESERVED", reservationExpiresAt: { lte: now }, payment: { is: null } },
+    },
+    select: {
+      commercialFingerprint: true, reviewVersion: true,
+      operations: { where: { type: "REVIEW" }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 1, select: { response: true } },
+    },
+  });
+  const priorWelcomeCheckouts = otherDiscountedCheckouts.filter(row => {
+    const review = row.operations[0]?.response as Record<string, unknown> | null;
+    if (!review || review.commercialFingerprint !== row.commercialFingerprint || review.reviewVersion !== row.reviewVersion) return true;
+    const evidence = review.promotionEvidence as Record<string, unknown> | null;
+    return !evidence || evidence.type === "FIRST_STORE_WELCOME";
+  }).length;
 
   if (priorWelcomeCheckouts > 0) {
     return {

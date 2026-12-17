@@ -128,9 +128,11 @@ export const REQUIRED_CI_BROWSER_SELECTIONS = Object.freeze({
   }),
 });
 
+export const STOREFRONT_INTEGRATION_TEST_COUNT = 38;
+
 export const REQUIRED_CI_STOREFRONT_INTEGRATION = Object.freeze({
   command: "test:integration:storefront",
-  expectedTests: 37,
+  expectedTests: STOREFRONT_INTEGRATION_TEST_COUNT,
   expectedFiles: 11,
   receiptFile: "ci-storefront-integration.json",
 });

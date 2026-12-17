@@ -768,6 +768,7 @@ describe("Phase 24: Advertising Policy Tests (25 Constraints)", () => {
 
     const cases = await reconciliationService.scanForReconciliationDiscrepancies();
     expect(cases.length).toBe(1);
+    expect(mockDb.advertisingMeasurementEvent.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ safeEvidence: { path: ["classification"], equals: "VALID_BILLABLE" } }) }));
     expect(mockDb.advertisingReconciliationCase.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({
         reason: "VALID_CLICK_WITHOUT_CHARGE"

@@ -1,3 +1,5 @@
+import { verifiedSplitWalletReceipt } from "@/lib/payments/verified-split-wallet-receipt";
+import { assertMarketplaceDigitalFunding, marketplaceDigitalReceiptInclude } from "@/lib/marketplace-checkout/payment-funding";
 import { isHighRiskCashPolicyEvidence } from "@/lib/settings/high-risk-region-policy";
 import { assertDriverCashCapacityForCollection } from "@/lib/services/driver-cash-capacity.service";
 import { computeDriverCashRemittanceDueAt } from "@/lib/services/driver-cash-overdue-policy";
@@ -149,14 +151,38 @@ export async function activateDepositCashOnDeliveryWithinTransaction(
     amount: Prisma.Decimal;
     verifiedEventReference: string;
     walletReceipt?: { amount: string; journalId: string };
+    marketplaceStoreOrderId?: string;
   },
 ) {
   if (!input.orderId) return null;
   const cod = await tx.cashOnDelivery.findUnique({ where: { orderId: input.orderId } });
   if (!cod || cod.policyMode !== "DEPOSIT_PLUS_COD") return null;
-  const walletAmount = await verifiedWalletDepositContribution(tx, {
-    paymentId: input.paymentId, orderId: input.orderId, walletReceipt: input.walletReceipt,
-  });
+  let walletReceipt = input.walletReceipt;
+  let walletAmount: Prisma.Decimal;
+  if (input.marketplaceStoreOrderId) {
+    // The bridge is created in this transaction; bind the new courier order's
+    // immutable source snapshot to the exact parent checkout and payment.
+    const payment = await tx.payment.findUnique({ where: { id: input.paymentId }, include: marketplaceDigitalReceiptInclude });
+    const source = await tx.marketplaceStoreOrder.findUnique({ where: { id: input.marketplaceStoreOrderId }, include: { marketplaceOrder: true } });
+    const order = await tx.order.findUnique({ where: { id: input.orderId }, select: { source: true, storeId: true, pricingSnapshot: true, isQaAcceptance: true } });
+    const snapshot = order?.pricingSnapshot as Record<string, unknown> | null;
+    if (!payment || !source || !order || order.source !== "STORE" || order.storeId !== source.storeId ||
+        snapshot?.marketplaceStoreOrderReference !== source.publicReference ||
+        source.marketplaceOrder.paymentId !== payment.id || payment.marketplaceOrderId !== source.marketplaceOrderId ||
+        payment.marketplaceCheckoutId !== source.marketplaceOrder.checkoutId ||
+        !payment.amount.equals(input.amount) || !source.groupTotal.equals(cod.authoritativePayable) ||
+        Boolean(payment.isQaAcceptance) !== Boolean(order.isQaAcceptance) || cod.paymentId !== payment.id) {
+      throw new CashOnDeliveryError("COD_DEPOSIT_NOT_SATISFIED", "Marketplace deposit is not bound to the courier order.");
+    }
+    await assertMarketplaceDigitalFunding(tx, payment, cod.digitalRequired.toFixed(2));
+    const split = await verifiedSplitWalletReceipt(tx, payment);
+    walletAmount = split?.amount ?? new Prisma.Decimal(0);
+    walletReceipt = split ? { amount: split.amount.toFixed(2), journalId: split.journalId } : undefined;
+  } else {
+    walletAmount = await verifiedWalletDepositContribution(tx, {
+      paymentId: input.paymentId, orderId: input.orderId, walletReceipt,
+    });
+  }
   const digitallyFunded = input.amount.add(walletAmount);
   if (cod.status === "READY_FOR_COLLECTION" && cod.paymentId === input.paymentId && cod.digitalPaid.equals(cod.digitalRequired) && digitallyFunded.equals(cod.digitalRequired)) return cod;
   if (cod.status !== "PENDING" || !digitallyFunded.equals(cod.digitalRequired)) throw new CashOnDeliveryError("COD_DEPOSIT_NOT_SATISFIED", "Verified provider and wallet contributions do not satisfy the committed COD deposit.");
@@ -175,14 +201,14 @@ export async function activateDepositCashOnDeliveryWithinTransaction(
             event: input.verifiedEventReference,
             providerAmount: input.amount.toFixed(2),
             walletAmount: walletAmount.toFixed(2),
-            walletJournalId: input.walletReceipt?.journalId ?? null,
+            walletJournalId: walletReceipt?.journalId ?? null,
           }),
           eventType: "DEPOSIT_VERIFIED",
           safeEvidence: {
             verifiedEventReference: input.verifiedEventReference,
             providerAmount: input.amount.toFixed(2),
             walletAmount: walletAmount.toFixed(2),
-            walletJournalId: input.walletReceipt?.journalId ?? null,
+            walletJournalId: walletReceipt?.journalId ?? null,
           },
         },
       },
@@ -478,12 +504,15 @@ export async function adjustCashOnDelivery(input: {
   adjustmentNotes?: string;
   adjustmentType: "FORGIVE_SHORTAGE" | "RECOVER_FROM_DRIVER";
   operationId: string;
+  expectedAmount?: string;
+  evidenceReference?: string;
 }) {
   const requestHash = hash({
     orderId: input.orderId,
     reason: input.adjustmentReason,
     type: input.adjustmentType,
     notes: input.adjustmentNotes ?? null,
+    ...(input.expectedAmount ? { expectedAmount: money(input.expectedAmount).toFixed(2), evidenceReference: input.evidenceReference ?? null } : {}),
   });
 
   const run = () => prisma.$transaction(async (tx) => {
@@ -508,6 +537,12 @@ export async function adjustCashOnDelivery(input: {
 
     const accounts = await custodyAccounts(cod.collectorDriverId, tx, Boolean(cod.isQaAcceptance));
     const amount = cod.remittanceDiscrepancy;
+    if (input.expectedAmount && (!amount.equals(money(input.expectedAmount)) || !input.evidenceReference ||
+        !cod.suspenseJournalId || !cod.cashCollected.equals(cod.cashObligation) ||
+        !cod.cashCollected.sub(cod.cashReconciled).equals(amount) ||
+        cod.reconciliationStatus !== "UNDER_RECONCILIATION")) {
+      throw new CashOnDeliveryError("COD_NOT_ADJUSTABLE", "Verified recovery must match the outstanding bank remittance shortage.");
+    }
 
     const debitAccount = input.adjustmentType === "FORGIVE_SHORTAGE"
       ? accounts.platformAdjustment
@@ -535,6 +570,11 @@ export async function adjustCashOnDelivery(input: {
         status: "RECONCILED",
         reconciliationStatus: "RECONCILED",
         adjustmentJournalId: journal.id,
+        ...(input.adjustmentType === "RECOVER_FROM_DRIVER" ? {
+          cashReconciled: { increment: amount },
+          remittanceDiscrepancy: new Prisma.Decimal(0),
+          reconciliationJournalId: journal.id,
+        } : {}),
         adminAdjustmentReason: input.adjustmentReason,
         adminAdjustmentNotes: input.adjustmentNotes ?? null,
         adminAdjustedByUserId: input.actorUserId,
@@ -548,6 +588,7 @@ export async function adjustCashOnDelivery(input: {
             actorUserId: input.actorUserId,
             safeEvidence: {
               adjustmentType: input.adjustmentType,
+              ...(input.evidenceReference ? { evidenceReference: input.evidenceReference } : {}),
               adjustmentReason: input.adjustmentReason,
               amount: amount.toFixed(2),
               journalId: journal.id,

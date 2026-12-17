@@ -14,16 +14,19 @@ const db = vi.hoisted(() => ({
   cashOnDelivery: { findUnique: vi.fn() },
   privateMediaObject: { findUnique: vi.fn() },
   cashOnDeliveryReconciliation: { findUnique: vi.fn() },
+  cashOnDeliveryEvent: { findUnique: vi.fn() },
   adminActivityLog: { create: vi.fn() },
   $transaction: vi.fn(),
   $executeRaw: vi.fn(),
 }));
 const permissions = vi.hoisted(() => vi.fn());
 const reconcile = vi.hoisted(() => vi.fn());
+const adjust = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/db/prisma", () => ({ prisma: db }));
 vi.mock("@/lib/auth/permissions", () => ({ hasPermission: permissions }));
 vi.mock("@/lib/services/cash-on-delivery.service", () => ({
   reconcileCashCollection: reconcile,
+  adjustCashOnDelivery: adjust,
 }));
 import {
   BankInstructionsSchema,
@@ -160,6 +163,29 @@ describe("driver cash deposit verification", () => {
     expect(db.adminActivityLog.create.mock.calls[0][0].data.actorUserId).toBe(
       "driver-user",
     );
+  });
+  it("accepts a genuine outstanding bank shortage and confirms it through the recovery journal", async () => {
+    const shortage = {
+      collectorDriverId: "driver-1", status: "UNDER_RECONCILIATION",
+      reconciliationStatus: "UNDER_RECONCILIATION", suspenseJournalId: "suspense-1",
+      cashObligation: new Prisma.Decimal(100), cashCollected: new Prisma.Decimal(100),
+      cashReconciled: new Prisma.Decimal(60), remittanceDiscrepancy: new Prisma.Decimal(40),
+    };
+    db.cashOnDelivery.findUnique.mockResolvedValue(shortage);
+    await expect(submitDriverDeposit("driver-user", { ...input, amount: "40.00" })).resolves.toMatchObject({ status: "PENDING" });
+    db.driverCashDeposit.findUnique.mockResolvedValue({ ...deposit, amount: new Prisma.Decimal(40) });
+    db.driverCashDeposit.update.mockImplementation(({ data }: { data: object }) => ({ ...deposit, amount: new Prisma.Decimal(40), ...data }));
+    db.cashOnDeliveryReconciliation.findUnique.mockResolvedValue(null);
+    db.cashOnDeliveryEvent.findUnique.mockResolvedValueOnce(null).mockResolvedValue({
+      eventType: "ADMIN_ADJUSTED", actorUserId: "admin",
+      cashOnDelivery: { orderId: input.orderId, collectorDriverId: "driver-1", adjustmentJournalId: "recovered-1" },
+      safeEvidence: { adjustmentType: "RECOVER_FROM_DRIVER", amount: "40.00", journalId: "recovered-1", evidenceReference: `BANK:${input.bankReference}` },
+    });
+    await expect(reviewDriverDeposit(actor, deposit.id, {
+      decision: "CONFIRM", note: "Verified remaining cash receipt against the bank", bankReceiptVerified: true,
+    })).resolves.toMatchObject({ status: "CONFIRMED" });
+    expect(adjust).toHaveBeenCalledWith(expect.objectContaining({ adjustmentType: "RECOVER_FROM_DRIVER", expectedAmount: "40.00", operationId: `cash-deposit:${deposit.id}` }));
+    expect(reconcile).not.toHaveBeenCalled();
   });
   it("rejects another collector's cash", async () => {
     db.cashOnDelivery.findUnique.mockResolvedValue({

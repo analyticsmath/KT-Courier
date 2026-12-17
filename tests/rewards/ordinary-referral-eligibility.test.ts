@@ -68,7 +68,11 @@ describe("read-only ordinary referral payout eligibility preflight", () => {
     expect(m.firstPayment).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
         userId: "customer-2", status: "SUCCEEDED",
-        subjectType: { in: ["COURIER_ORDER", "MARKETPLACE_CHECKOUT"] },
+        subjectType: { in: ["COURIER_ORDER", "MARKETPLACE_CHECKOUT"] }, isQaAcceptance: false, qaAcceptanceRunId: null,
+        NOT: [
+          { order: { is: { OR: [{ status: "CANCELLED" }, { isQaAcceptance: true }] } } },
+          { marketplaceOrder: { is: { OR: [{ status: "CANCELLED" }, { isQaAcceptance: true }] } } },
+        ],
       }),
       orderBy: [{ succeededAt: { sort: "asc", nulls: "first" } }, { id: "asc" }],
     }));

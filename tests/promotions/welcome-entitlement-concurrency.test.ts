@@ -36,7 +36,7 @@ describe("Atomic First-Store Entitlement & Subsidy Conservation", () => {
       },
       marketplaceOrder: { count: vi.fn().mockResolvedValue(0) },
       promotionRedemption: { count: vi.fn().mockResolvedValue(0) },
-      marketplaceCheckout: { count: vi.fn().mockResolvedValue(0) },
+      marketplaceCheckout: { findMany: vi.fn().mockResolvedValue([]) },
     } as unknown as Prisma.TransactionClient;
 
     // Basket 1 evaluates eligibility
@@ -52,13 +52,15 @@ describe("Atomic First-Store Entitlement & Subsidy Conservation", () => {
       },
       marketplaceOrder: { count: vi.fn().mockResolvedValue(0) },
       promotionRedemption: { count: vi.fn().mockResolvedValue(0) },
-      marketplaceCheckout: { count: vi.fn().mockResolvedValue(1) }, // 1 active checkout with promotionDiscount > 0
+      marketplaceCheckout: { findMany: vi.fn().mockResolvedValue([{ commercialFingerprint: "held", reviewVersion: 1, operations: [{ response: { commercialFingerprint: "held", reviewVersion: 1, promotionEvidence: { type: "FIRST_STORE_WELCOME" } } }] }]) }, // 1 active checkout with promotionDiscount > 0
     } as unknown as Prisma.TransactionClient;
 
     const result2 = await checkFirstStoreWelcomeEligibility(customerId, "300.00", now, dbBasket2, "checkout-basket-2", { policy });
     expect(result2.eligible).toBe(false);
     expect(result2.discountAmountZar).toBe("0.00");
     expect(result2.reason).toBe("WELCOME_OFFER_ALREADY_RESERVED");
+    vi.mocked(dbBasket2.marketplaceCheckout.findMany).mockResolvedValueOnce([{ commercialFingerprint: "coupon", reviewVersion: 1, operations: [{ response: { commercialFingerprint: "coupon", reviewVersion: 1, promotionEvidence: { type: "COUPON" } } }] }] as never);
+    expect((await checkFirstStoreWelcomeEligibility(customerId, "300.00", now, dbBasket2, "checkout-basket-2", { policy })).eligible).toBe(true);
   });
 
   it("fails closed with WelcomeEligibilityLockUnavailableError if customer row lock fails", async () => {
@@ -85,7 +87,7 @@ describe("Atomic First-Store Entitlement & Subsidy Conservation", () => {
       },
       marketplaceOrder: { count: vi.fn().mockResolvedValue(0) },
       promotionRedemption: { count: vi.fn().mockResolvedValue(0) },
-      marketplaceCheckout: { count: vi.fn().mockResolvedValue(0) },
+      marketplaceCheckout: { findMany: vi.fn().mockResolvedValue([]) },
     } as unknown as Prisma.TransactionClient;
 
     const result = await checkFirstStoreWelcomeEligibility(customerId, "250.00", now, db, undefined, {

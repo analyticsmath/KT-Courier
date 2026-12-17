@@ -1,3 +1,4 @@
+import { checkFirstStoreWelcomeEligibility } from "@/lib/promotions/first-store-welcome.service";
 /* eslint-disable @typescript-eslint/no-explicit-any -- Prisma generation is deferred to Phase 26.5. */
 import { lockAndCheckStoreQuota } from "@/lib/subscriptions/store-quota.service";
 import { marketplaceFreshAdmissionReason } from "./fresh-commerce-admission";
@@ -67,6 +68,20 @@ export function createPrismaMarketplaceReservationRepository(database: any = pri
     createReservation: async (input) => {
       const tx = transactions.getStore();
       if (!tx) throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "Reservation requires an active transaction.");
+      // Multiple checkout reviews can be prepared before stock reservation.
+      // Recheck the exclusive welcome offer under the customer lock inside
+      // this Serializable transaction, not only while constructing the quote.
+      const checkout = await tx.marketplaceCheckout.findUnique({ where: { id: input.checkoutId }, select: { customerUserId: true, merchandiseSubtotal: true, promotionDiscount: true, commercialFingerprint: true, reviewVersion: true } });
+      if (checkout?.promotionDiscount?.gt(0)) {
+        const operation = await tx.marketplaceCheckoutOperation.findFirst({ where: { checkoutId: input.checkoutId, type: "REVIEW" }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { response: true } });
+        const review = operation?.response as { commercialFingerprint?: string; reviewVersion?: number; promotionEvidence?: { type?: string; discountAmount?: string } } | null;
+        if (!review || review.commercialFingerprint !== input.commercialFingerprint || review.reviewVersion !== checkout.reviewVersion || !review.promotionEvidence) throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "Discount evidence changed. Review checkout again.");
+        if (review.promotionEvidence.type === "FIRST_STORE_WELCOME") {
+          const result = await checkFirstStoreWelcomeEligibility(checkout.customerUserId ?? "", checkout.merchandiseSubtotal.toFixed(2), new Date(), tx, input.checkoutId);
+          if (!result.eligible || !checkout.promotionDiscount.equals(result.discountAmountZar) ||
+              review.promotionEvidence.discountAmount !== result.discountAmountZar) throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "Your first-store offer is no longer available. Review the updated total before paying.");
+        }
+      }
       const groups: { storeId: string }[] = await tx.marketplaceCheckoutStoreGroup.findMany({ where: { checkoutId: input.checkoutId }, select: { storeId: true }, orderBy: { storeId: "asc" } });
       const at = new Date();
       for (const group of groups) {

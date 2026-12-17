@@ -204,7 +204,7 @@ export function DriverCash({ summary }: { summary: Summary }) {
                     const data = new FormData(e.currentTarget);
                     void send(`deposit:${order.orderId}`, "/api/driver/cash", {
                       orderId: order.orderId,
-                      amount: order.cashCollected,
+                      amount: order.depositDue,
                       bankReference: String(data.get("bankReference") ?? ""),
                       remittanceMethod: remittanceChoice[order.orderId] ?? "BANK_DEPOSIT",
                     }, data.get("depositProof") instanceof File ? data.get("depositProof") as File : undefined);
@@ -240,7 +240,7 @@ export function DriverCash({ summary }: { summary: Summary }) {
                   )}
                   <p className="text-sm leading-6 text-[var(--kt-text-soft)]">{(remittanceChoice[order.orderId] ?? "BANK_DEPOSIT") === "IN_PERSON" ? "Enter an agreed handover reference. Your cash remains in custody until an authorised administrator physically receives and confirms it." : "Use the real bank transaction reference. Your cash remains in custody until KT Couriers verifies bank receipt."}</p>
                   <Button type="submit" disabled={busy !== null} loading={busy === `deposit:${order.orderId}`}>
-                    {(remittanceChoice[order.orderId] ?? "BANK_DEPOSIT") === "IN_PERSON" ? `Request handover of R ${order.cashCollected}` : `Submit R ${order.cashCollected} deposit`}
+                    {(remittanceChoice[order.orderId] ?? "BANK_DEPOSIT") === "IN_PERSON" ? `Request handover of R ${order.depositDue}` : `Submit R ${order.depositDue} deposit`}
                   </Button>
                 </form>
               )}

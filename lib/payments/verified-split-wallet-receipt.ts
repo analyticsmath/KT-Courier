@@ -17,9 +17,9 @@ function record(value: unknown): Record<string, unknown> {
 
 /** A wallet reservation or a metadata amount alone is not funding. Only the
  * immutable, unreversed consumption posting for this exact payment qualifies. */
-export async function verifiedSplitWalletAmount(tx: Pick<Prisma.TransactionClient, "ledgerJournal">, payment: SplitPayment): Promise<Prisma.Decimal> {
+export async function verifiedSplitWalletReceipt(tx: Pick<Prisma.TransactionClient, "ledgerJournal">, payment: SplitPayment): Promise<{ amount: Prisma.Decimal; journalId: string } | null> {
   const meta = record(payment.metadata);
-  if (meta.walletSplit !== true) return new Prisma.Decimal(0);
+  if (meta.walletSplit !== true) return null;
   const invalid = () => new Error("Split payment has no matching verified wallet consumption receipt.");
   const subjectId = payment.subjectType === "COURIER_ORDER" ? payment.orderId :
     payment.subjectType === "MARKETPLACE_CHECKOUT" ? payment.marketplaceCheckoutId : null;
@@ -47,5 +47,9 @@ export async function verifiedSplitWalletAmount(tx: Pick<Prisma.TransactionClien
     e.account.category === "LIABILITY" && e.account.currency === "ZAR" && e.account.wallet.isQaIsolated === qa);
   if (!matching.some(e => e.direction === "DEBIT" && e.account.wallet.ownerType === meta.walletOwnerType && e.account.wallet.ownerId === meta.walletOwnerId) ||
       !matching.some(e => e.direction === "CREDIT" && e.account.code === platformFundsHeldCodeForIsolation(qa))) throw invalid();
-  return amount;
+  return { amount, journalId: journal.id };
+}
+
+export async function verifiedSplitWalletAmount(tx: Pick<Prisma.TransactionClient, "ledgerJournal">, payment: SplitPayment): Promise<Prisma.Decimal> {
+  return (await verifiedSplitWalletReceipt(tx, payment))?.amount ?? new Prisma.Decimal(0);
 }

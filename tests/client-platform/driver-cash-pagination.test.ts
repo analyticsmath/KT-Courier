@@ -22,7 +22,7 @@ describe("driver cash deposit page boundaries",()=>{
   const summary=await driverCashSummary("driver-user");
   expect(summary.deposits).toEqual([]);
   expect(summary.orders[0]?.canDeposit).toBe(false);
-  expect(mocks.deposits).toHaveBeenCalledWith(expect.objectContaining({where:expect.objectContaining({orderId:{in:[orderId]},driverProfileId:"driver-id",status:{in:["PENDING","PROCESSING","CONFIRMED"]}})}));
+  expect(mocks.deposits).toHaveBeenCalledWith(expect.objectContaining({where:expect.objectContaining({orderId:{in:[orderId]},driverProfileId:"driver-id",status:{in:["PENDING","PROCESSING"]}})}));
  });
  it("allows a first deposit when there is no active remittance for an eligible order",async()=>{
   mocks.deposits.mockResolvedValue([]);

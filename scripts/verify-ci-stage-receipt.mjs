@@ -249,7 +249,7 @@ export function validatePostgres16PaymentFoundationReceipt(receipt, report, comm
 export function validatePostgres18CiStageReceipt(stageName, commandReceipt, compatibilityReceipt, expectedSha, expectedTree) {
   const expectations = {
     postgres18PaymentFoundation: { command: "test:integration:payment-foundation", stage: "paymentFoundation", tests: 12, files: 4 },
-    postgres18Storefront: { command: "test:integration:storefront", stage: "storefront", tests: 38, files: 11 },
+    postgres18Storefront: { command: "test:integration:storefront", stage: "storefront", tests: REQUIRED_CI_STOREFRONT_INTEGRATION.expectedTests, files: REQUIRED_CI_STOREFRONT_INTEGRATION.expectedFiles },
   }[stageName];
   requireCondition(Boolean(expectations), "Unknown required PostgreSQL 18 compatibility stage.");
   verifySource(commandReceipt, expectedSha, expectedTree);

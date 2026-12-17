@@ -74,13 +74,18 @@ export async function inspectOrdinaryReferralEligibility(
     return respond("INELIGIBLE_REFERRER");
   }
 
-  // Once the first paid source exists, a later order never qualifies in its
-  // place. A failed/forged original receipt is an investigation case, not an
-  // invitation to claim a payout against a newer payment.
+  // Exclude isolated test payments and definitively cancelled orders, which
+  // cannot be a completed purchase. An unresolved real payment continues to
+  // require investigation rather than allowing a payout against a later one.
   const payment = await db.payment.findFirst({
     where: {
       userId: event.targetUserId, status: "SUCCEEDED",
+      isQaAcceptance: false, qaAcceptanceRunId: null,
       subjectType: { in: ["COURIER_ORDER", "MARKETPLACE_CHECKOUT"] },
+      NOT: [
+        { order: { is: { OR: [{ status: "CANCELLED" }, { isQaAcceptance: true }] } } },
+        { marketplaceOrder: { is: { OR: [{ status: "CANCELLED" }, { isQaAcceptance: true }] } } },
+      ],
     },
     // Null-success timestamps fail closed as the first candidate rather
     // than allowing a later successful payment to mask historical drift.

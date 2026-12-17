@@ -12,11 +12,11 @@ function command(input: Input) { if (!op.test(input.operationId ?? "")) throw ne
 function bounds(periodKey: string) { if (!month.test(periodKey)) throw new PromoterError("PROMOTER_INVALID_COMMAND", "Period key must use YYYY-MM."); const [year, value] = periodKey.split("-").map(Number); return { start: new Date(Date.UTC(year, value - 1, 1)), end: new Date(Date.UTC(year, value, 1)) }; }
 function minimum(configuration: any) { const value = Number(configuration?.minimum); if (!Number.isFinite(value) || value < 0) throw new PromoterError("PROMOTER_INVALID_COMMAND", "Qualification rule configuration requires a non-negative minimum."); return value; }
 
-async function descendants(tx: Db, programVersionId: string, rootId: string, maxDepth: number) {
+async function descendants(tx: Db, programVersionId: string, rootId: string, maxDepth: number, before?: Date) {
   const seen = new Set<string>([rootId]); let frontier = [rootId]; const result: string[] = [];
   for (let depth = 0; depth < maxDepth && frontier.length; depth += 1) {
-    const edges = await tx.promoterTeamEdge.findMany({ where: { programVersionId, parentPromoterAccountId: { in: frontier }, effectiveUntil: null }, select: { childPromoterAccountId: true } });
-    frontier = edges.map((edge: any) => edge.childPromoterAccountId).filter((id: string) => !seen.has(id));
+    const edges = await tx.promoterTeamEdge.findMany({ where: { programVersionId, parentPromoterAccountId: { in: frontier }, ...(before ? { effectiveFrom: { lt: before }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gte: before } }] } : { effectiveUntil: null }) }, select: { childPromoterAccountId: true } });
+    frontier = [...new Set<string>(edges.map((edge: any) => edge.childPromoterAccountId))].filter(id => !seen.has(id));
     frontier.forEach((id: string) => seen.add(id)); result.push(...frontier);
   }
   return result;
@@ -54,7 +54,7 @@ export class PromoterTeamQualificationService {
   }
 
   async evaluatePeriod(input: Input) {
-    if (!await resolvePromotersGovernedReady({ db: this.db }).catch(() => false)) assertPromotersProductionReady(); command(input); const range = bounds(input.periodKey); const requestHash = input.requestHash ?? fingerprint(input);
+    if (!await resolvePromotersGovernedReady({ db: this.db }).catch(() => false)) assertPromotersProductionReady(); command(input); const range = bounds(input.periodKey); if (range.end > new Date()) throw new PromoterError("PROMOTER_INVALID_COMMAND", "Only a completed calendar month can be evaluated."); const requestHash = input.requestHash ?? fingerprint(input);
     try { return await this.db.$transaction(async (tx: Db) => {
       const replay = await tx.promoterQualificationEvaluation.findUnique({ where: { operationId: input.operationId } });
       if (replay) { if (replay.requestHash !== requestHash) throw new PromoterError("PROMOTER_INVALID_COMMAND", "Operation request conflict."); return replay; }
@@ -63,7 +63,7 @@ export class PromoterTeamQualificationService {
       const enrolment = await tx.promoterEnrollment.findFirst({ where: { promoterAccountId: input.promoterAccountId, programVersionId: input.programVersionId, status: "ACTIVE" } });
       const version = await tx.promoterProgramVersion.findFirst({ where: { id: input.programVersionId, status: { in: ["ACTIVE", "PAUSED"] } }, include: { qualificationRules: true, rankDefinitions: { orderBy: { rankOrder: "asc" } } } });
       if (!enrolment || !version) throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "An enrolled promoter and effective programme version are required.");
-      const teamIds = await descendants(tx, version.id, input.promoterAccountId, Math.max(1, Math.min(12, Number(input.maxTeamDepth) || 6)));
+      const teamIds = await descendants(tx, version.id, input.promoterAccountId, Math.max(1, Math.min(12, Number(input.maxTeamDepth) || 6)), range.end);
       const [direct, qualified, activity, qualifications] = await Promise.all([
         tx.promoterAttribution.count({ where: { promoterAccountId: input.promoterAccountId, programVersionId: version.id, attributedAt: { gte: range.start, lt: range.end } } }),
         tx.promoterAttribution.count({ where: { promoterAccountId: input.promoterAccountId, programVersionId: version.id, status: "QUALIFIED", attributedAt: { gte: range.start, lt: range.end } } }),

@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { platformCodShortageCodeForIsolation } from "@/lib/qa-acceptance/ledger";
 import { verifiedSplitWalletAmount } from "@/lib/payments/verified-split-wallet-receipt";
 import { MarketplaceCheckoutError } from "./errors";
 import { isCanonicalExternalPaymentReceipt } from "@/lib/payments/canonical-external-receipt";
@@ -64,11 +65,11 @@ export const marketplaceDigitalReceiptInclude = {
   successLedgerJournal: { include: { entries: { include: { account: true } } } },
 } as const;
 
-export type MarketplaceCashFunding = Readonly<{ publicReference: string; isQaAcceptance?: boolean; collectorDriverId: string | null; cashCollected: Prisma.Decimal; cashReconciled: Prisma.Decimal; collectionJournalId: string | null; reconciliationJournalId: string | null }>;
+export type MarketplaceCashFunding = Readonly<{ publicReference: string; isQaAcceptance?: boolean; collectorDriverId: string | null; cashCollected: Prisma.Decimal; cashReconciled: Prisma.Decimal; collectionJournalId: string | null; reconciliationJournalId: string | null; suspenseJournalId?: string | null; adjustmentJournalId?: string | null }>;
 /** Receipt pointers must identify the actual two custody postings, not merely
  * non-null IDs. Cash remains a separate funding source from provider receipts. */
 export async function assertMarketplaceCashJournals(tx: Pick<Prisma.TransactionClient, "ledgerJournal">, cod: MarketplaceCashFunding): Promise<void> {
-  const ids = [cod.collectionJournalId, cod.reconciliationJournalId].filter((id): id is string => Boolean(id));
+  const ids = [cod.collectionJournalId, cod.reconciliationJournalId, ...(cod.suspenseJournalId ? [cod.suspenseJournalId] : [])].filter((id): id is string => Boolean(id));
   const rows = await tx.ledgerJournal.findMany({ where: { id: { in: ids } }, include: { entries: { include: { account: true } } } });
   const collection = rows.find(r => r.id === cod.collectionJournalId), reconciliation = rows.find(r => r.id === cod.reconciliationJournalId);
   const driverCode = `DRIVER-COD-CASH-${cod.collectorDriverId?.replace(/[^a-zA-Z0-9]/g, "").toUpperCase()}`;
@@ -88,6 +89,39 @@ export async function assertMarketplaceCashJournals(tx: Pick<Prisma.TransactionC
     && j.totalDebits.gt(0) && j.totalDebits.equals(j.totalCredits)
     && (expectedSource === null || matchesRef(j.sourceReference, expectedSource))
     && entry(j, driverCode, "CREDIT", j.totalDebits) && entry(j, expectedCashCode, "DEBIT", j.totalDebits);
+  // A recovered shortage has two terminal journals: original custody-to-
+  // suspense (with any actual bank receipt), then verified suspense-to-bank.
+  // Write-offs cannot masquerade as actual remittance.
+  if (cod.suspenseJournalId) {
+    const suspense = rows.find(r => r.id === cod.suspenseJournalId);
+    const shortageCode = platformCodShortageCodeForIsolation(Boolean(cod.isQaAcceptance));
+    const recovery = reconciliation;
+    const invalid = () => new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "Recovered cash settlement requires matching bank and suspense journals.");
+    if (!validCollection || !suspense || !recovery || ids.length !== 3 || rows.length !== 3 ||
+        recovery.id !== cod.adjustmentJournalId || !cod.cashReconciled.equals(cod.cashCollected) ||
+        !matchesRef(suspense.sourceReference, `cod:${cod.publicReference}:reconciliation`) ||
+        !matchesRef(recovery.sourceReference, `cod:${cod.publicReference}:adjustment`) ||
+        suspense.type !== "GENERAL" || recovery.type !== "GENERAL" || suspense.currency !== "ZAR" || recovery.currency !== "ZAR" ||
+        !suspense.totalDebits.equals(suspense.totalCredits) || !recovery.totalDebits.equals(recovery.totalCredits) ||
+        suspense.reversalOfJournalId || recovery.reversalOfJournalId ||
+        !recovery.totalDebits.gt(0) || recovery.entries.length !== 2 ||
+        !entry(recovery, expectedCashCode, "DEBIT", recovery.totalDebits) ||
+        !entry(recovery, shortageCode, "CREDIT", recovery.totalDebits) ||
+        !entry(suspense, shortageCode, "DEBIT", recovery.totalDebits) ||
+        !entry(suspense, driverCode, "CREDIT", suspense.totalCredits)) throw invalid();
+    const initialCash = suspense.totalDebits.sub(recovery.totalDebits);
+    if (initialCash.isNegative() || suspense.entries.length !== (initialCash.isZero() ? 2 : 3) ||
+        (!initialCash.isZero() && !entry(suspense, expectedCashCode, "DEBIT", initialCash))) throw invalid();
+    const partials = await tx.ledgerJournal.findMany({
+      where: { correlationId: cod.publicReference, sourceReference: { startsWith: `COD:${cod.publicReference}:PARTIAL-RECONCILIATION:`, mode: "insensitive" }, id: { notIn: ids } },
+      include: { entries: { include: { account: true } } },
+    });
+    if (!partials.every(j => validTranche(j, null)) ||
+        !partials.reduce((sum, j) => sum.plus(j.totalDebits), suspense.totalDebits).equals(cod.cashCollected)) throw invalid();
+    const reversed = await tx.ledgerJournal.findFirst({ where: { reversalOfJournalId: { in: [...ids, ...partials.map(j => j.id)] } }, select: { id: true } });
+    if (reversed) throw invalid();
+    return;
+  }
   let validReconciliation = Boolean(
     reconciliation && cod.cashReconciled.equals(cod.cashCollected) && validTranche(reconciliation, `cod:${cod.publicReference}:reconciliation`),
   );

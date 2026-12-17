@@ -3,7 +3,7 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/db/prisma";
 import { hasPermission } from "@/lib/auth/permissions";
-import { reconcileCashCollection } from "@/lib/services/cash-on-delivery.service";
+import { adjustCashOnDelivery, reconcileCashCollection } from "@/lib/services/cash-on-delivery.service";
 import { PlatformError } from "./contracts";
 import type { AuthenticatedUser } from "@/types/domain";
 import { withLedgerRetry } from "@/lib/ledger/retry";
@@ -151,6 +151,18 @@ export async function saveBankInstructions(
     return { saved: true, version: version + 1 };
   });
 }
+/** Only a fully collected order with an outstanding bank-remittance suspense is
+ * eligible for a recovery deposit; physical-delivery exceptions are separate. */
+function recoverableRemittance(row: {
+  status: string; cashCollected: Prisma.Decimal; cashReconciled: Prisma.Decimal;
+  cashObligation?: Prisma.Decimal; remittanceDiscrepancy?: Prisma.Decimal;
+  suspenseJournalId?: string | null; reconciliationStatus?: string;
+}) {
+  return row.status === "UNDER_RECONCILIATION" && row.reconciliationStatus === "UNDER_RECONCILIATION" &&
+    Boolean(row.suspenseJournalId) && Boolean(row.cashObligation?.equals(row.cashCollected)) &&
+    Boolean(row.remittanceDiscrepancy?.gt(0) && row.cashCollected.sub(row.cashReconciled).equals(row.remittanceDiscrepancy));
+}
+
 export async function driverCashSummary(
   userId: string,
   now: Date = new Date(),
@@ -160,6 +172,7 @@ export async function driverCashSummary(
     orderId: true, collectorDriverId: true, authoritativePayable: true,
     digitalPaid: true, cashObligation: true, cashCollected: true,
     cashReconciled: true, collectedAt: true, remittanceDueAt: true, status: true,
+    suspenseJournalId: true, remittanceDiscrepancy: true, reconciliationStatus: true,
     order: { select: { orderNumber: true, status: true } },
   } as const;
   const driverOrderScope = {
@@ -195,7 +208,7 @@ export async function driverCashSummary(
       // oldest actionable work separately (101st record signals pagination).
       prisma.cashOnDelivery.findMany({
         where: {
-          AND: [driverOrderScope, { status: { in: ["READY_FOR_COLLECTION", "COLLECTED"] } }],
+          AND: [driverOrderScope, { OR: [{ status: { in: ["READY_FOR_COLLECTION", "COLLECTED"] } }, { status: "UNDER_RECONCILIATION", reconciliationStatus: "UNDER_RECONCILIATION", suspenseJournalId: { not: null }, remittanceDiscrepancy: { gt: 0 } }] }],
         },
         select: cashOrderSelect,
         orderBy: { createdAt: "asc" },
@@ -246,14 +259,14 @@ export async function driverCashSummary(
   // still disable a second submission for the same delivery; using only the
   // latest 100 deposits here produced an incorrect driver action.
   const collectibleOrderIds = visibleRows
-    .filter((r) => r.collectorDriverId === driver.id && r.status === "COLLECTED")
+    .filter((r) => r.collectorDriverId === driver.id && (r.status === "COLLECTED" || recoverableRemittance(r)))
     .map((r) => r.orderId);
   const activeRemittances = collectibleOrderIds.length
     ? await prisma.driverCashDeposit.findMany({
         where: {
           driverProfileId: driver.id,
           orderId: { in: collectibleOrderIds },
-          status: { in: ["PENDING", "PROCESSING", "CONFIRMED"] },
+          status: { in: ["PENDING", "PROCESSING"] },
         },
         select: { orderId: true },
       })
@@ -330,6 +343,7 @@ export async function driverCashSummary(
       cashRequired: r.cashObligation.toFixed(2),
       cashCollected: r.cashCollected.toFixed(2),
       cashDeposited: r.cashReconciled.toFixed(2),
+      depositDue: Prisma.Decimal.max(0, r.cashCollected.sub(r.cashReconciled)).toFixed(2),
       remittanceDueAt: r.remittanceDueAt ? r.remittanceDueAt.toISOString() : null,
       isOverdue: isCashOnDeliveryOverdue(
         {
@@ -347,7 +361,7 @@ export async function driverCashSummary(
         ),
       canDeposit:
         r.collectorDriverId === driver.id &&
-        r.status === "COLLECTED" &&
+        (r.status === "COLLECTED" || recoverableRemittance(r)) &&
         !remittedOrderIds.has(r.orderId) &&
         r.cashCollected.sub(r.cashReconciled).sub(pendingAllocatedByOrder.get(r.orderId) ?? new Prisma.Decimal(0)).gt(0),
     })),
@@ -430,7 +444,7 @@ export async function submitDriverDeposit(
       if (
         !cod ||
         cod.collectorDriverId !== driver.id ||
-        cod.status !== "COLLECTED"
+        (cod.status !== "COLLECTED" && !recoverableRemittance(cod))
       )
         throw new PlatformError(
           "CASH_DEPOSIT_NOT_ELIGIBLE",
@@ -443,7 +457,7 @@ export async function submitDriverDeposit(
           "Deposit the full outstanding collected cash for this delivery.",
           422,
         );
-      if (await tx.driverCashDeposit.findFirst({ where: { orderId: input.orderId, status: { in: ["PENDING", "PROCESSING", "CONFIRMED"] } } }))
+      if (await tx.driverCashDeposit.findFirst({ where: { orderId: input.orderId, status: { in: ["PENDING", "PROCESSING"] } } }))
         throw new PlatformError("CASH_DEPOSIT_ALREADY_SUBMITTED", "This delivery already has a deposit awaiting review or confirmed receipt.", 409);
       if (typeof tx.driverCashRemittanceAllocation?.findFirst === "function") {
         const activeAlloc = await tx.driverCashRemittanceAllocation.findFirst({
@@ -535,7 +549,22 @@ async function matchingReceipt(row: {
     where: { operationId: `cash-deposit:${row.id}` },
     include: { cashOnDelivery: { select: { orderId: true } } },
   });
-  if (!receipt) return null;
+  if (!receipt) {
+    const recovered = await prisma.cashOnDeliveryEvent.findUnique({
+      where: { operationId: `adjust:cash-deposit:${row.id}` },
+      include: { cashOnDelivery: { select: { orderId: true, collectorDriverId: true, adjustmentJournalId: true } } },
+    });
+    if (!recovered) return null;
+    const facts = recovered.safeEvidence as Record<string, unknown> | null;
+    if (recovered.eventType !== "ADMIN_ADJUSTED" || recovered.actorUserId !== row.reviewedByUserId ||
+        recovered.cashOnDelivery.orderId !== row.orderId || recovered.cashOnDelivery.collectorDriverId !== row.driverProfileId ||
+        facts?.adjustmentType !== "RECOVER_FROM_DRIVER" || facts?.amount !== row.amount.toFixed(2) ||
+        facts?.evidenceReference !== `${row.remittanceMethod === "IN_PERSON" ? "HANDOVER" : "BANK"}:${row.bankReference}` ||
+        !facts?.journalId || facts.journalId !== recovered.cashOnDelivery.adjustmentJournalId) {
+      throw new PlatformError("DEPOSIT_RECEIPT_CONFLICT", "The recovery receipt does not match this deposit.", 409);
+    }
+    return recovered;
+  }
   if (
     receipt.cashOnDelivery.orderId !== row.orderId ||
     receipt.collectorDriverId !== row.driverProfileId ||
@@ -647,13 +676,19 @@ export async function reviewDriverDeposit(
     return { id: row.id, status: row.status };
   if (!(await matchingReceipt(row))) {
     try {
-      await reconcileCashCollection({
-        orderId: row.orderId,
-        actorUserId: user.id,
-        receivedAmount: row.amount.toFixed(2),
-        operationId: `cash-deposit:${row.id}`,
-        evidenceReference: `${row.remittanceMethod === "IN_PERSON" ? "HANDOVER" : "BANK"}:${row.bankReference}`,
-      });
+      const evidenceReference = `${row.remittanceMethod === "IN_PERSON" ? "HANDOVER" : "BANK"}:${row.bankReference}`;
+      const cod = await prisma.cashOnDelivery.findUnique({ where: { orderId: row.orderId } });
+      if (cod && recoverableRemittance(cod)) {
+        await adjustCashOnDelivery({ orderId: row.orderId, actorUserId: user.id,
+          adjustmentType: "RECOVER_FROM_DRIVER", adjustmentReason: input.note,
+          expectedAmount: row.amount.toFixed(2), evidenceReference, operationId: `cash-deposit:${row.id}`,
+        });
+      } else {
+        await reconcileCashCollection({
+          orderId: row.orderId, actorUserId: user.id, receivedAmount: row.amount.toFixed(2),
+          operationId: `cash-deposit:${row.id}`, evidenceReference,
+        });
+      }
     } catch (e) {
       if (!(await matchingReceipt(row))) throw e;
     }

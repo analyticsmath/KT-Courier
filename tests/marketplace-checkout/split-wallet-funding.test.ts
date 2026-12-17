@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { describe, expect, it, vi } from "vitest";
 import { assertMarketplaceDigitalFunding } from "@/lib/marketplace-checkout/payment-funding";
+import { activateDepositCashOnDeliveryWithinTransaction } from "@/lib/services/cash-on-delivery.service";
 import { verifiedSplitWalletAmount } from "@/lib/payments/verified-split-wallet-receipt";
 
 const d = (value: string) => new Prisma.Decimal(value);
@@ -20,7 +21,7 @@ function fixture() {
     },
   };
   const journal = {
-    type: "ACCOUNT_TRANSFER", currency: "ZAR", sourceReference: "WALLET_CONSUME:PAY-SPLIT",
+    id: "wallet-journal", type: "ACCOUNT_TRANSFER", currency: "ZAR", sourceReference: "WALLET_CONSUME:PAY-SPLIT",
     totalDebits: d("40.00"), totalCredits: d("40.00"), reversalOfJournalId: null, reversalJournal: null as null | { id: string },
     metadata: { category: "WALLET_SPEND_CONSUMPTION", fromReserved: true, subjectType: payment.subjectType, subjectId: payment.marketplaceCheckoutId, subjectReference: payment.publicReference, amount: "40.00", ownerType: "CUSTOMER", ownerId: "customer-1" },
     entries: [
@@ -62,4 +63,23 @@ describe("verified split wallet digital funding", () => {
     await expect(assertMarketplaceDigitalFunding(tx, payment, "60.00")).resolves.toEqual(d("60.00"));
     expect(findUnique).not.toHaveBeenCalled();
   });
+});
+
+it("activates a source-bound marketplace COD split and rejects a foreign checkout", async () => {
+  const { payment, findUnique } = fixture();
+  const p = { ...payment, id: "payment-1", marketplaceOrderId: "parent-1" };
+  const parent = { checkoutId: "checkout-1", paymentId: p.id };
+  const update = vi.fn(args => args.data);
+  const source = { id: "store-order", storeId: "store-1", publicReference: "MSO-1", marketplaceOrderId: "parent-1", marketplaceOrder: parent, groupTotal: d("200.00") };
+  const tx = { ledgerJournal: { findUnique }, payment: { findUnique: vi.fn().mockResolvedValue(p) },
+    marketplaceStoreOrder: { findUnique: vi.fn().mockResolvedValue(source) },
+    order: { findUnique: vi.fn().mockResolvedValue({ source: "STORE", storeId: "store-1", pricingSnapshot: { marketplaceStoreOrderReference: "MSO-1" }, isQaAcceptance: false }) },
+    cashOnDelivery: { findUnique: vi.fn().mockResolvedValue({ id: "cod-1", policyMode: "DEPOSIT_PLUS_COD", status: "PENDING", paymentId: p.id, authoritativePayable: d("200.00"), digitalRequired: d("100.00") }), update },
+  };
+  const command = { orderId: "courier-1", paymentId: p.id, amount: p.amount, verifiedEventReference: "verified", marketplaceStoreOrderId: source.id };
+  await expect(activateDepositCashOnDeliveryWithinTransaction(tx as never, command)).resolves.toMatchObject({ status: "READY_FOR_COLLECTION", digitalPaid: d("100.00"), events: { create: { safeEvidence: { walletJournalId: "wallet-journal", walletAmount: "40.00", providerAmount: "60.00" } } } });
+  update.mockClear();
+  parent.checkoutId = "foreign-checkout";
+  await expect(activateDepositCashOnDeliveryWithinTransaction(tx as never, command)).rejects.toThrow();
+  expect(update).not.toHaveBeenCalled();
 });

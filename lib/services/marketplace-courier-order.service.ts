@@ -158,12 +158,12 @@ export async function createMarketplaceCourierOrderFromFrozenEvidence(input: Rea
       statusHistory: { create: { status: OrderStatus.CONFIRMED, note: "Prepaid marketplace courier order created from frozen Phase 20/6 evidence." } },
     } });
     if (isCod && payment && paymentPlan) {
-      await createCashOnDeliveryObligationWithinTransaction(tx, { orderId: courierOrder.id, paymentId: payment.id, policyMode: "DEPOSIT_PLUS_COD", authoritativePayable: paymentPlan.authoritativeTotal, digitalRequired: paymentPlan.digitalRequired, policyEvidence: paymentPlan });
+      await createCashOnDeliveryObligationWithinTransaction(tx, { orderId: courierOrder.id, paymentId: payment.id, policyMode: "DEPOSIT_PLUS_COD", authoritativePayable: paymentPlan.authoritativeTotal, digitalRequired: paymentPlan.digitalRequired, policyEvidence: paymentPlan, isQaAcceptance: Boolean(payment.isQaAcceptance) });
       const verifiedReference =
         payment.successWebhookEventId ??
         payment.successfulAttempt?.providerReference ??
         payment.publicReference;
-      await activateDepositCashOnDeliveryWithinTransaction(tx, { orderId: courierOrder.id, paymentId: payment.id, amount: payment.amount, verifiedEventReference: verifiedReference });
+      await activateDepositCashOnDeliveryWithinTransaction(tx, { orderId: courierOrder.id, paymentId: payment.id, amount: payment.amount, verifiedEventReference: verifiedReference, ...((payment.metadata as Record<string, unknown> | null)?.walletSplit === true ? { marketplaceStoreOrderId: storeOrder.id } : {}) });
     }
     return Object.freeze({ courierOrderId: courierOrder.id, courierOrderReference: courierOrder.orderNumber, replayed: false });
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));

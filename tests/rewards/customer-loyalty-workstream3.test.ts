@@ -182,9 +182,7 @@ describe("Workstream 3: Loyalty & Promotions Business Logic", () => {
         promotionRedemption: {
           count: vi.fn().mockResolvedValue(0),
         },
-        marketplaceCheckout: {
-          count: vi.fn().mockResolvedValue(0),
-        },
+        marketplaceCheckout: { findMany: vi.fn().mockResolvedValue([]) },
       } as unknown as Prisma.TransactionClient;
 
       const res = await checkFirstStoreWelcomeEligibility("user-new", "100.00", now, mockDb);
@@ -214,9 +212,7 @@ describe("Workstream 3: Loyalty & Promotions Business Logic", () => {
         promotionRedemption: {
           count: vi.fn().mockResolvedValue(0),
         },
-        marketplaceCheckout: {
-          count: vi.fn().mockResolvedValue(0),
-        },
+        marketplaceCheckout: { findMany: vi.fn().mockResolvedValue([]) },
       } as unknown as Prisma.TransactionClient;
 
       const res = await checkFirstStoreWelcomeEligibility("user-old", "100.00", now, mockDb);
@@ -246,9 +242,7 @@ describe("Workstream 3: Loyalty & Promotions Business Logic", () => {
         promotionRedemption: {
           count: vi.fn().mockResolvedValue(0),
         },
-        marketplaceCheckout: {
-          count: vi.fn().mockResolvedValue(0),
-        },
+        marketplaceCheckout: { findMany: vi.fn().mockResolvedValue([]) },
       } as unknown as Prisma.TransactionClient;
 
       const res = await checkFirstStoreWelcomeEligibility("user-repeat", "100.00", now, mockDb);
@@ -301,9 +295,7 @@ describe("Workstream 3: Loyalty & Promotions Business Logic", () => {
         promotionRedemption: {
           count: vi.fn().mockResolvedValue(0),
         },
-        marketplaceCheckout: {
-          count: vi.fn().mockResolvedValue(1),
-        },
+        marketplaceCheckout: { findMany: vi.fn().mockResolvedValue([{ commercialFingerprint: "held", reviewVersion: 1, operations: [{ response: { commercialFingerprint: "held", reviewVersion: 1, promotionEvidence: { type: "FIRST_STORE_WELCOME" } } }] }]) },
       } as unknown as Prisma.TransactionClient;
 
       const res = await checkFirstStoreWelcomeEligibility("user-held", "100.00", now, mockDb);
@@ -347,7 +339,7 @@ describe("Workstream 3: Loyalty & Promotions Business Logic", () => {
         },
         marketplaceOrder: { count: vi.fn().mockResolvedValue(0) },
         promotionRedemption: { count: vi.fn().mockResolvedValue(0) },
-        marketplaceCheckout: { count: vi.fn().mockResolvedValue(0) },
+        marketplaceCheckout: { findMany: vi.fn().mockResolvedValue([]) },
       } as unknown as Prisma.TransactionClient;
 
       const res = await checkFirstStoreWelcomeEligibility(

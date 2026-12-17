@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { STOREFRONT_INTEGRATION_TEST_COUNT } from "./e2e-runner-policy.mjs";
 import { Prisma, PrismaClient } from "@prisma/client";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -24,7 +25,7 @@ export const POSTGRES18_COMPATIBILITY_STAGES = Object.freeze({
   storefront: {
     reportPath: "output/production-closure/pg18-storefront-vitest.json",
     receiptPath: "output/production-closure/pg18-storefront-compatibility.json",
-    expectedTests: 38,
+    expectedTests: STOREFRONT_INTEGRATION_TEST_COUNT,
     expectedFiles: [
       "storefront-cache-events.integration.test.ts",
       "storefront-country-parity.integration.test.ts",

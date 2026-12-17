@@ -1,3 +1,4 @@
+import { assertMarketplaceCashJournals } from "@/lib/marketplace-checkout/payment-funding";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { prisma } from "@/lib/db/prisma";
@@ -49,7 +50,7 @@ describe("canonical offline 50/50 COD custody and shortage persistence", () => {
       await reconcileCashCollection(reconcile); expect(await codState(f.order.id)).toEqual(shortage);
       await expect(reconcileCashCollection({ ...reconcile, receivedAmount: collected.cod.cashCollected.toFixed(2) })).rejects.toMatchObject({ code: "COD_RECONCILIATION_CONFLICT" }); expect(await codState(f.order.id)).toEqual(shortage);
       const correction = { orderId: f.order.id, actorUserId: f.admin.id, adjustmentReason: "Synthetic independently reviewed disposable shortage", adjustmentType: "RECOVER_FROM_DRIVER" as const, operationId: randomUUID() };
-      await adjustCashOnDelivery(correction); const final = await codState(f.order.id); expect(final.cod.status).toBe("RECONCILED"); expect(final.journals).toHaveLength(partial.gt(0) ? 4 : 3); expect(final.cod.events.filter(row => row.eventType === "ADMIN_ADJUSTED")).toHaveLength(1);
+      await adjustCashOnDelivery(correction); const final = await codState(f.order.id); expect(final.cod.status).toBe("RECONCILED"); expect(final.cod.cashReconciled.equals(final.cod.cashCollected)).toBe(true); expect(final.cod.remittanceDiscrepancy.isZero()).toBe(true); await prisma.$transaction(tx => assertMarketplaceCashJournals(tx, final.cod)); expect(final.journals).toHaveLength(partial.gt(0) ? 4 : 3); expect(final.cod.events.filter(row => row.eventType === "ADMIN_ADJUSTED")).toHaveLength(1);
       await adjustCashOnDelivery(correction); expect(await codState(f.order.id)).toEqual(final);
       await expect(adjustCashOnDelivery({ ...correction, adjustmentType: "FORGIVE_SHORTAGE" })).rejects.toMatchObject({ code: "COD_ADJUSTMENT_CONFLICT" }); expect(await codState(f.order.id)).toEqual(final);
       await expect(adjustCashOnDelivery({ ...correction, operationId: randomUUID() })).rejects.toMatchObject({ code: "COD_ALREADY_ADJUSTED" }); expect(await codState(f.order.id)).toEqual(final);

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { apiRouteError } from "@/lib/api/route-error";
 import { type NextRequest } from "next/server";
 import { requireAdminApiPermission } from "@/lib/auth/admin-api";
@@ -42,21 +43,36 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     });
     if (!existing) return notFound("Reconciliation case not found.");
 
-    if (!body.measurementEventId) {
-      return unprocessable("measurementEventId is required.");
+    if (existing.reason !== "VALID_CLICK_WITHOUT_CHARGE" || !existing.measurementEventId) {
+      return unprocessable("This case is not a recoverable missing click charge.");
     }
-    if (!body.operationId) {
-      return unprocessable("operationId is required.");
+    // The case is the authority, not browser-submitted financial identifiers.
+    if (body?.measurementEventId && body.measurementEventId !== existing.measurementEventId) {
+      return unprocessable("Measurement event does not belong to this case.");
     }
-
+    const event = await prisma.advertisingMeasurementEvent.findUnique({
+      where: { id: existing.measurementEventId },
+      select: { id: true, campaignVersionId: true, sessionFingerprint: true },
+    });
+    if (!event || (existing.campaignVersionId && event.campaignVersionId !== existing.campaignVersionId)) {
+      return unprocessable("The case no longer matches its canonical campaign event.");
+    }
+    const operationId = `ad-click:${event.id}`;
+    const requestHash = createHash("sha256").update(operationId).digest("hex");
     const service = new AdvertisingBillingService();
     const result = await service.chargeValidAdvertisingClick({
-      measurementEventId: body.measurementEventId,
-      sessionFingerprint: body.sessionFingerprint || "unknown",
-      operationId: body.operationId,
-      requestHash: body.requestHash || `HASH-${body.operationId}`
+      measurementEventId: event.id,
+      sessionFingerprint: event.sessionFingerprint ?? "",
+      operationId, requestHash,
     });
-
+    if (result.status !== "CHARGED" || !result.ledgerJournalId || result.measurementEventId !== event.id ||
+        result.campaignVersionId !== event.campaignVersionId) {
+      return unprocessable("Charge is not ledger-confirmed. Reconciliation is still required.");
+    }
+    await prisma.advertisingReconciliationCase.updateMany({
+      where: { id: existing.id, measurementEventId: event.id, status: { in: ["OPEN", "MONITORING"] } },
+      data: { status: "RESOLVED", resolvedAt: new Date(), resolutionCode: "CANONICAL_CLICK_CHARGE_CONFIRMED", clickChargeId: result.id, ledgerJournalId: result.ledgerJournalId },
+    });
     return ok({ message: "Charge retry completed", result });
   } catch (error) {
     return apiRouteError(error, { fallbackMessage: "Failed to retry click charge.", domainErrorStatus: 422 });

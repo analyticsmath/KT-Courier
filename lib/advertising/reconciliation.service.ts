@@ -36,7 +36,7 @@ export class AdvertisingReconciliationService {
             status: "OPEN",
             priority: "HIGH",
             safeSummary: `Click charge ${c.publicReference} has been billed but its measurement event is status ${c.measurementEvent.validityStatus}`,
-            safeEvidence: { charge: c }
+            safeEvidence: { chargeReference: c.publicReference, eventValidity: c.measurementEvent.validityStatus }
           }
         });
         casesCreated.push(reconciliationCase);
@@ -48,6 +48,7 @@ export class AdvertisingReconciliationService {
       where: {
         eventType: "CLICK",
         validityStatus: "VALID",
+        safeEvidence: { path: ["classification"], equals: "VALID_BILLABLE" },
         clickCharges: { none: {} }
       },
       include: { campaignVersion: true }
@@ -73,11 +74,12 @@ export class AdvertisingReconciliationService {
           data: {
             publicReference: publicRef,
             measurementEventId: event.id,
+            campaignVersionId: event.campaignVersionId,
             reason: "VALID_CLICK_WITHOUT_CHARGE",
             status: "OPEN",
             priority: "MEDIUM",
             safeSummary: `Valid click event ${event.publicReference} was recorded but never charged to any campaign budget.`,
-            safeEvidence: { event }
+            safeEvidence: { measurementReference: event.publicReference, classification: "VALID_BILLABLE" }
           }
         });
         casesCreated.push(reconciliationCase);

@@ -14,7 +14,7 @@ describe("driver cash collections beyond recent history",()=>{
   const summary=await driverCashSummary("driver-user");
   expect(summary.orders.find(o=>o.orderId==="old-pending-remittance")).toMatchObject({canDeposit:true});
   expect(summary.totals.held).toBe("100.00");
-  expect(m.cash).toHaveBeenCalledWith(expect.objectContaining({where:expect.objectContaining({AND:expect.arrayContaining([expect.objectContaining({status:{in:["READY_FOR_COLLECTION","COLLECTED"]}})])}),take:101}));
+  expect(m.cash).toHaveBeenCalledWith(expect.objectContaining({where:expect.objectContaining({AND:expect.arrayContaining([expect.objectContaining({OR:expect.arrayContaining([{status:{in:["READY_FOR_COLLECTION","COLLECTED"]}},expect.objectContaining({status:"UNDER_RECONCILIATION",suspenseJournalId:{not:null}})])})])}),take:101}));
  });
  it("never duplicates the same order when actionable and recent windows overlap",async()=>{
   const open=row("one-open","COLLECTED");

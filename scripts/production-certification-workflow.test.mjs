@@ -540,6 +540,8 @@ test("storefront integration stays on a strict disposable PostgreSQL service and
   const sha = "d".repeat(40);
   const tree = "e".repeat(40);
   const storefrontConfig = POSTGRES18_COMPATIBILITY_STAGES.storefront;
+  assert.equal(REQUIRED_CI_STOREFRONT_INTEGRATION.expectedTests, storefrontConfig.expectedTests);
+  assert.equal(REQUIRED_CI_STOREFRONT_INTEGRATION.expectedFiles, storefrontConfig.expectedFiles.length);
   const report = {
     numTotalTests: storefrontConfig.expectedTests,
     numPassedTests: storefrontConfig.expectedTests,

@@ -52,7 +52,7 @@ for (const width of [1440, 390]) test(`native synthetic COD deposit, custody and
   // Named disposable PNG demonstrates private-media upload, NOT a genuine
   // bank transfer. Production still requires a real slip and bank verification.
   const proof1 = await sharp({ create: {
-    width: 40, height: 40, channels: 3, background: "#5b2546",
+    width: 40, height: width === 1440 ? 40 : 41, channels: 3, background: "#5b2546",
   } }).png().toBuffer();
   await page.getByLabel("Bank deposit slip (required)", { exact: true }).setInputFiles({
     name: "SYNTHETIC-NO-BANK-DEPOSIT-1.png", mimeType: "image/png", buffer: proof1,
@@ -105,13 +105,13 @@ for (const width of [1440, 390]) test(`native synthetic COD deposit, custody and
   await page.reload(); await page.getByLabel("Bank deposit reference", { exact: true }).fill(`SYNTHETIC-CORRECTED-${width}`);
   // A rejected slip cannot be recycled as another remittance proof.
   const proof2 = await sharp({ create: {
-    width: 40, height: 40, channels: 3, background: "#255b46",
+    width: 40, height: width === 1440 ? 40 : 41, channels: 3, background: "#255b46",
   } }).png().toBuffer();
   await page.getByLabel("Bank deposit slip (required)", { exact: true }).setInputFiles({
     name: "SYNTHETIC-NO-BANK-DEPOSIT-2.png", mimeType: "image/png", buffer: proof2,
   });
   const correctedResponse = page.waitForResponse(response => response.url().endsWith("/api/driver/cash") && response.request().method() === "POST");
-  await page.getByRole("button", { name: `Submit R ${collected.cod.cashCollected.toFixed(2)} deposit`, exact: true }).click(); expect((await correctedResponse).status()).toBe(201);
+  await page.getByRole("button", { name: `Submit R ${collected.cod.cashCollected.toFixed(2)} deposit`, exact: true }).click(); const corrected = await correctedResponse; expect(corrected.status(), await corrected.text()).toBe(201);
   const resubmitted = await codState(f.order.id); expect(resubmitted.deposits).toHaveLength(2); expect(resubmitted.journals).toEqual(pending.journals);
   const id = resubmitted.deposits.find(row => row.status === "PENDING")!.id;
   expect((await driverCashSummary(f.driver.userId)).totals.held).toBe(collected.cod.cashCollected.toFixed(2));

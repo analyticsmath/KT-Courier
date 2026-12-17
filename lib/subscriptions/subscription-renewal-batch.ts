@@ -16,12 +16,44 @@ export async function runSubscriptionRenewalBatch({ limit = 50, now = new Date()
     () => assertSubscriptionsProductionReady("RECURRING_CHARGE"),
   );
   if (!Number.isInteger(limit) || limit < 1 || limit > 200 || !Number.isFinite(now.getTime())) throw new Error("Invalid subscription renewal batch parameters.");
-  const cancellations = await prisma.subscriptionContract.findMany({ where: { status: "CANCELLATION_SCHEDULED", cancellationEffectiveAt: { lte: now }, paymentAuthority: { mode: "PLATFORM_SCHEDULED_TOKEN" } }, select: { id: true, publicReference: true }, take: limit });
-  for (const row of cancellations) await applySubscriptionCancellation(createPrismaSubscriptionCancellationRepository(), { contractReference: row.publicReference, operationId: `subscription-effective-cancel:${row.id}`, at: now });
+  const cancellations = await prisma.subscriptionContract.findMany({
+    where: { status: "CANCELLATION_SCHEDULED", cancellationEffectiveAt: { lte: now },
+      paymentAuthority: { mode: "PLATFORM_SCHEDULED_TOKEN" },
+      reconciliationCases: { none: { caseKey: { startsWith: "subscription-effective-cancel:" }, status: { in: ["OPEN", "MONITORING"] } } },
+    },
+    select: { id: true, publicReference: true }, orderBy: [{ cancellationEffectiveAt: "asc" }, { id: "asc" }], take: limit,
+  });
+  let cancellationFailures = 0;
+  let cancellationReconciliations = 0;
+  for (const row of cancellations) {
+    const operationId = `subscription-effective-cancel:${row.id}`;
+    try {
+      const outcome = await withSerializableRetry(() => applySubscriptionCancellation(createPrismaSubscriptionCancellationRepository(), { contractReference: row.publicReference, operationId, at: now }));
+      if (outcome.outcome !== "RECONCILIATION_REQUIRED") continue;
+      throw new Error("Effective cancellation requires reconciliation.");
+    } catch {
+      // Isolate one malformed legacy contract; never allow it to prevent
+      // other cancellations or valid renewal preparation. No provider call
+      // is retried blindly, and the failed contract remains visible.
+      try {
+        const recorded = await prisma.$transaction(async tx => {
+          const current = await tx.subscriptionContract.findUnique({ where: { id: row.id }, select: { status: true } });
+          if (current?.status !== "CANCELLATION_SCHEDULED") return false;
+          await tx.subscriptionReconciliationCase.upsert({ where: { caseKey: operationId },
+            create: { publicReference: `subrec_${randomUUID()}`, caseKey: operationId, contractId: row.id,
+              reason: "CANCELLATION_PROVIDER_MISMATCH", priority: "HIGH", safeSummary: "Effective cancellation could not be completed. Review the contract and authority.", safeEvidence: { source: "renewal_processor" } },
+            update: { status: "OPEN", resolvedAt: null, resolutionCode: null, lastObservedAt: now },
+          });
+          return true;
+        });
+        if (recorded) cancellationReconciliations++;
+      } catch { cancellationFailures++; }
+    }
+  }
   const liveReady = await canStartSubscriptionCheckout();
   const rows = await prisma.subscriptionBillingCycle.findMany({ where: { billingDate: { lte: now }, contract: { status: { in: ["ACTIVE", "GRACE", "PAST_DUE"] }, ...(!liveReady ? { OR: [{ paymentAuthority: null }, { paymentAuthority: { mode: "PROVIDER_MANAGED_SUBSCRIPTION" as const } }] } : {}) }, OR: [{ status: "SCHEDULED" }, { status: "PAYMENT_PENDING", renewalJob: { status: "PAYMENT_PENDING", attemptCount: 0 }, contract: { paymentAuthority: { mode: "PLATFORM_SCHEDULED_TOKEN" } } }] }, select: { id: true, publicReference: true, contractId: true }, orderBy: [{ billingDate: "asc" }, { id: "asc" }], take: limit });
   const repository = createPrismaSubscriptionRenewalLifecycleRepository();
-  const result = { examined: rows.length, prepared: 0, skipped: 0, reconciled: 0, failed: 0 };
+  const result = { examined: rows.length, prepared: 0, skipped: 0, reconciled: 0, failed: 0, cancellationsExamined: cancellations.length, cancellationFailures, cancellationReconciliations };
   for (const row of rows) {
     try {
       const outcome = await withSerializableRetry(() => prepareSubscriptionRenewalPayment(repository, { billingCycleReference: row.publicReference, operationId: `subscription-renewal:${row.id}` }));
