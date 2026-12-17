@@ -1,20 +1,37 @@
-/* eslint-disable @typescript-eslint/no-explicit-any -- Phase 25 delegates are generated during deferred validation. */
 import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/db/prisma";
 import { PERMISSIONS } from "@/lib/auth/permission-keys";
 import { requirePromoterAdmin } from "./admin-api-policy";
-import { rescanPromoterReconciliationCase, retryPromoterAccrual, retryPromoterAttribution, retryPromoterQualification, retryPromoterRelease, retryPromoterReversal } from "./promoter-reconciliation.service";
-/** Recovery endpoints deliberately expose no manual financial editing; callers only request a canonical processor retry. */
+import { rescanPromoterReconciliationCase } from "./promoter-reconciliation.service";
+import { canonicalPromoterQualification } from "./canonical-reconciliation";
+import { confirmPromoterQualification } from "./qualification-earning.service";
+import { createHash } from "node:crypto";
+
+/** No client-supplied comparison, subject, amount or success flag is accepted. */
 export async function promoterRecoveryRoute(request: NextRequest, path: string, context: { params: Promise<{ reference: string }> }, operation: "rescan" | "attribution" | "qualification" | "accrual" | "release" | "reversal") {
   const auth = await requirePromoterAdmin(request, PERMISSIONS.PROMOTER_RECONCILIATION_MANAGE, path, true); if ("response" in auth) return auth.response;
   const body: unknown = await request.json().catch(() => null);
-  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body as object).some((key) => key !== "operationId" && key !== "comparison") || typeof (body as { operationId?: unknown }).operationId !== "string") return Response.json({ error: "A strict operation ID is required." }, { status: 422 });
-  const { reference } = await context.params; const input = { reference, ...(body as object) };
+  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some(key => key !== "operationId") || typeof (body as { operationId?: unknown }).operationId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{7,119}$/.test((body as { operationId: string }).operationId)) return Response.json({ error: "A strict operation ID is required; evidence is resolved by the server." }, { status: 422 });
+  const { reference } = await context.params;
   try {
-    if (operation === "rescan") return Response.json({ reconciliation: await rescanPromoterReconciliationCase(prisma as any, input) });
-    const services = { attribution: retryPromoterAttribution, qualification: retryPromoterQualification, accrual: retryPromoterAccrual, release: retryPromoterRelease, reversal: retryPromoterReversal };
-    // Recovery invokes its canonical processor callback; it never mutates finance from the route.
-    const result = await services[operation](prisma as any, { ...input, recover: async () => ({ queued: true, operation }) });
-    return Response.json({ recovery: result }, { status: 202 });
-  } catch { return Response.json({ error: "Canonical reconciliation recovery was rejected." }, { status: 422 }); }
+    if (operation === "rescan" || operation === "attribution") {
+      const reconciliation = await rescanPromoterReconciliationCase(prisma, { reference });
+      return Response.json({ reconciliation, resolved: reconciliation.status === "RESOLVED" });
+    }
+    const row = await prisma.promoterReconciliationCase.findUnique({ where: { publicReference: reference } });
+    if (!row) return Response.json({ error: "Reconciliation case not found." }, { status: 404 });
+    if (operation === "qualification" && row.qualificationId) {
+      const q = await prisma.promoterQualification.findUnique({ where: { id: row.qualificationId }, include: { attribution: { include: { programVersion: true } } } });
+      if (q && ["EVIDENCE_OBSERVED", "RECONCILIATION_REQUIRED"].includes(q.status) && await canonicalPromoterQualification(prisma, q, q.attribution)) {
+        if (q.status === "RECONCILIATION_REQUIRED") await prisma.promoterQualification.updateMany({ where: { id: q.id, status: "RECONCILIATION_REQUIRED" }, data: { status: "EVIDENCE_OBSERVED" } });
+        const operationId = `qualification-recovery:${createHash("sha256").update(q.publicReference).digest("hex")}`;
+        const qualification = await confirmPromoterQualification(prisma, { qualificationId: q.id, operationId, requireCanonicalEvidence: true });
+        if (qualification.status === "QUALIFIED_HELD") await rescanPromoterReconciliationCase(prisma, { reference });
+        return Response.json({ recovery: { qualificationReference: qualification.publicReference, status: qualification.status } });
+      }
+    }
+    return Response.json({ error: "The requested recovery cannot establish the required canonical evidence. The case remains open; review the linked source payment, settlement and commission records.", code: "CANONICAL_RECOVERY_EVIDENCE_REQUIRED" }, { status: 409 });
+  } catch {
+    return Response.json({ error: "Canonical reconciliation recovery was rejected." }, { status: 422 });
+  }
 }

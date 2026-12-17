@@ -35,6 +35,8 @@ export function SignupForm() {
   const returnUrl = safeAuthReturnUrl(searchParams.get("returnUrl"));
   const ordinaryReferral = searchParams.get("ref")?.trim().toUpperCase() ?? "";
   const referralCode = /^KTR-[A-F0-9]{24}$/.test(ordinaryReferral) ? ordinaryReferral : null;
+  const promoterToken = searchParams.get("promoter_token");
+  const [skipPromoter, setSkipPromoter] = useState(false);
   const invitationToken=searchParams.get("invite");
   const invitedStoreName=searchParams.get("storeName")||"";
   const invitedEmail=searchParams.get("email")||"";
@@ -96,7 +98,7 @@ export function SignupForm() {
       const res = await fetch("/api/auth/signup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...payload, ...(promoterToken && !skipPromoter ? { promoterToken } : {}) }),
       });
       const data = await res.json();
 
@@ -167,6 +169,12 @@ export function SignupForm() {
         noValidate
         onSubmit={handleSubmit}
       >
+        {promoterToken && !skipPromoter && (
+          <div role="status">
+            A KT50 promoter referral will be linked to this new account.
+            <button type="button" onClick={() => { setSkipPromoter(true); setRootError(""); }}>Continue without referral</button>
+          </div>
+        )}
         <AuthErrorSummary fieldErrors={fieldErrors} message={rootError} />
         {accountType === "customer" || accountType === "driver" ? (
           <>

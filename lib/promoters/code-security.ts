@@ -1,4 +1,4 @@
-import { createHmac, createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { PromoterError } from "./errors";
 
 const CODE = /^[A-Z2-9]{8,24}$/;
@@ -16,7 +16,7 @@ export function normalizePromoterCode(value: string): string {
 export function hmacPromoterCode(rawCode: string): string { return createHmac("sha256", secret()).update(normalizePromoterCode(rawCode)).digest("hex"); }
 export function fingerprintPromoterCode(rawCode: string): string { return createHash("sha256").update(normalizePromoterCode(rawCode)).digest("hex"); }
 export function maskPromoterCode(rawCode: string): string { const code = normalizePromoterCode(rawCode); return `${code.slice(0, 3)}…${code.slice(-3)}`; }
-export function generatePromoterCode(): string { return randomBytes(12).toString("base64url").replace(/[^A-Z0-9]/gi, "").toUpperCase().slice(0, 16); }
+export function generatePromoterCode(): string { const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ23456789"; return Array.from({ length: 16 }, () => alphabet[randomInt(alphabet.length)]).join(""); }
 
 export type PromoterReferralToken = Readonly<{ touchReference: string; programVersionReference: string; enrollmentReference: string; destinationType: string; issuedAt: string; expiresAt: string; nonce: string }>;
 export function signPromoterReferralToken(payload: Omit<PromoterReferralToken, "issuedAt" | "expiresAt" | "nonce">, ttlSeconds = 900): string {

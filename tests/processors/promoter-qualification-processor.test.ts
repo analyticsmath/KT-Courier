@@ -4,6 +4,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 const mock = vi.hoisted(() => ({ select: vi.fn(), gate: vi.fn(), confirm: vi.fn() }));
 vi.mock("@/lib/db/prisma", () => ({ prisma: { promoterQualification: { findMany: mock.select } } }));
 vi.mock("@/lib/promoters/production-readiness", () => ({ resolvePromotersGovernedReady: async () => false, assertPromotersProductionReady: mock.gate }));
+vi.mock("@/lib/promoters/qualification-discovery", () => ({ discoverPromoterQualifications: async () => ({ examined: 0, observed: 0, failed: 0 }) }));
 vi.mock("@/lib/promoters/qualification-earning.service", () => ({ confirmPromoterQualification: mock.confirm }));
 import { PROCESSOR_HANDLERS } from "@/lib/processors/processor-service";
 
@@ -26,7 +27,7 @@ it("confirms with the same stable operation ID as the command-line processor", a
   const result = await PROCESSOR_HANDLERS["process-promoter-qualifications"](context);
   const hash = createHash("sha256").update("qualification-ref").digest("hex").slice(0, 32);
   expect(result.itemsCompleted).toBe(1);
-  expect(mock.confirm).toHaveBeenCalledWith(expect.anything(), { qualificationId: "qualification-id", operationId: `process-promoter-qualifications:${hash}` });
+  expect(mock.confirm).toHaveBeenCalledWith(expect.anything(), { qualificationId: "qualification-id", operationId: `process-promoter-qualifications:${hash}`, requireCanonicalEvidence: true });
 });
 
 it("does not confirm when production authorization blocks execution", async () => {

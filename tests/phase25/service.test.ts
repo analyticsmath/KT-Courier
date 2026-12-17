@@ -213,7 +213,7 @@ describe("Phase 25 deterministic fraud and reconciliation", () => {
     expect(findings.every((finding) => finding.safeEvidence.canonicalComparison === true)).toBe(true);
   });
   it("resolves only after canonical convergence and retries through a callback", async () => {
-    const db = txDb({ promoterReconciliationCase: { findUnique: vi.fn().mockResolvedValue({ id: "r", reason: "DUPLICATE_ATTRIBUTION" }), update: vi.fn().mockResolvedValue({ status: "RESOLVED" }) } });
+    const db = txDb({ promoterAttribution: { findUnique: vi.fn().mockResolvedValue({ subjectType: "CUSTOMER", subjectKey: "CUSTOMER:u" }), count: vi.fn().mockResolvedValue(1) }, promoterReconciliationCase: { findUnique: vi.fn().mockResolvedValue({ id: "r", reason: "DUPLICATE_ATTRIBUTION", status: "OPEN", attributionId: "a" }), update: vi.fn().mockResolvedValue({ status: "RESOLVED" }) } });
     await expect(rescanPromoterReconciliationCase(db, { reference: "PRC-R", comparison: {} })).resolves.toMatchObject({ status: "RESOLVED" });
     const callback = vi.fn().mockResolvedValue("retried");
     const retryDb = txDb({ promoterReconciliationCase: { findUnique: vi.fn().mockResolvedValue({ publicReference: "PRC-R" }) } });

@@ -23,6 +23,8 @@ import { deliverSecurityEmail } from "@/lib/notifications/security-email-deliver
 import { checkAuthRateLimit, checkIpRateLimit, RATE_LIMITS } from "@/lib/security/rate-limit";
 import { enforceSameOriginRequest } from "@/lib/security/request-origin";
 import { tooManyRequests } from "@/lib/api/response";
+import { bindPromoterReferralAtSignup } from "@/lib/promoters/signup-attribution";
+import { PromoterError } from "@/lib/promoters/errors";
 import { bindOrdinaryReferralAtSignup, OrdinaryReferralError } from "@/lib/rewards/ordinary-referral.service";
 import { issuePendingVerificationOtp } from "@/lib/notifications/pending-verification-otp";
 import {
@@ -138,6 +140,7 @@ export async function POST(req: NextRequest) {
       });
 
       let adminAlertEvent: AdminAlertEventInput;
+      let promoterSubjectId = newUser.id;
       if (accountType === "CUSTOMER") {
         const d = data as { fullName: string };
         await tx.customerProfile.create({
@@ -192,6 +195,7 @@ export async function POST(req: NextRequest) {
             featured: false,
           },
         });
+        promoterSubjectId = store.id;
         if(invitation){
           const claim=await tx.storeOnboardingInvitation.updateMany({where:{id:invitation.id,status:"PENDING",expiresAt:{gt:new Date()}},data:{status:"CLAIMED",claimedByUserId:newUser.id,claimedStoreId:store.id}});
           if (claim.count !== 1) throw new ManagedCommerceError("STORE_INVITATION_INVALID", "The store invitation was already used.", 409);
@@ -225,6 +229,7 @@ export async function POST(req: NextRequest) {
             vehicleComplianceRequiredAt: new Date(),
           },
         });
+        promoterSubjectId = driverProfile.id;
         adminAlertEvent = {
           eventType: "NEW_DRIVER_APPLICATION",
           aggregateReference: `driver:${driverProfile.id}`,
@@ -246,6 +251,11 @@ export async function POST(req: NextRequest) {
         });
       }
 
+      if (data.promoterToken) {
+        await bindPromoterReferralAtSignup(tx, data.promoterToken, {
+          type: data.accountType, id: promoterSubjectId, userId: newUser.id, createdAt: newUser.createdAt,
+        });
+      }
       const code = generateOtpCode();
       const otp = await tx.otpCode.create({
         data: {
@@ -290,6 +300,9 @@ export async function POST(req: NextRequest) {
     })
     .catch((error: unknown) => { transactionFailure = error; return null; });
 
+  if (!result && transactionFailure instanceof PromoterError) {
+    return NextResponse.json({ code: "PROMOTER_REFERRAL_UNAVAILABLE", error: "This promoter referral cannot be used. Open a fresh referral link or continue without the referral." }, { status: 422, headers: { "Cache-Control": "no-store" } });
+  }
   if (!result && transactionFailure instanceof OrdinaryReferralError) {
     return NextResponse.json(
       { error: "The referral code is invalid or unavailable." },

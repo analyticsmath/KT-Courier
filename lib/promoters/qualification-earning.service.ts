@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Phase 25 Prisma delegates are generated during deferred validation. */
 import { createPromoterQualificationAuthorities } from "./qualification-authorities";
+import { canonicalPromoterQualification } from "./canonical-reconciliation";
 import { createHash, randomUUID } from "node:crypto";
 import { accrueCommissionInTransaction } from "@/lib/services/commission-accrual.service";
 import { createWithdrawalRequest } from "@/lib/services/withdrawal-request.service";
@@ -66,6 +67,8 @@ export async function observePromoterQualificationEvidence(db: Db, input: Input)
       canonical = await authorities.marketplaceOrder(input.marketplaceOrderId, attribution.customerUserId);
     } else if (input.qualifyingEventType === "STORE_FIRST_SETTLED_MARKETPLACE_ORDER" && attribution.storeId && input.marketplaceStoreOrderId && !input.courierOrderId && !input.marketplaceOrderId) {
       canonical = await authorities.storeSettlement(input.marketplaceStoreOrderId, attribution.storeId);
+    } else if (input.qualifyingEventType === "DRIVER_FIRST_COMPLETED_SETTLED_DELIVERY" && attribution.driverProfileId && input.courierOrderId && !input.marketplaceOrderId && !input.marketplaceStoreOrderId) {
+      canonical = await authorities.driverDelivery(input.courierOrderId, attribution.driverProfileId);
     }
     if (!canonical || !canonical.ledgerJournalId || !canonical.completedAt || canonical.completedAt < attribution.attributedAt ||
         canonical.completedAt > attribution.expiresAt || canonical.completedAt > new Date() ||
@@ -75,7 +78,7 @@ export async function observePromoterQualificationEvidence(db: Db, input: Input)
     }
     if (!(await authorities.isFirstQualifiedEvent({
       eventType: input.qualifyingEventType,
-      subjectId: attribution.customerUserId ?? attribution.storeId,
+      subjectId: attribution.customerUserId ?? attribution.storeId ?? attribution.driverProfileId,
       id: canonical.id, completedAt: canonical.completedAt,
     }))) throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "Qualification requires the first canonical settled completed event.");
     const evidenceFingerprint = fingerprint({ event: input.qualifyingEventType, subject: attribution.subjectKey, aggregate: canonical.id, payment: canonical.paymentId, ledger: canonical.ledgerJournalId });
@@ -89,7 +92,7 @@ export async function observePromoterQualificationEvidence(db: Db, input: Input)
 export async function confirmPromoterQualification(db: Db, input: Input) {
   await ready(db); command(input);
   return db.$transaction(async (tx: Db) => {
-    const q = await tx.promoterQualification.findUnique({ where: { id: input.qualificationId }, include: { programVersion: true } });
+    const q = await tx.promoterQualification.findUnique({ where: { id: input.qualificationId }, include: { programVersion: true, ...(input.requireCanonicalEvidence ? { attribution: { include: { programVersion: true } } } : {}) } });
     if (!q) throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "Qualification evidence is not confirmable.");
     const previous = await tx.promoterEventIntent.findUnique({ where: { operationId: input.operationId } });
     if (previous) {
@@ -98,12 +101,21 @@ export async function confirmPromoterQualification(db: Db, input: Input) {
     }
     if (q.status !== "EVIDENCE_OBSERVED") throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "Qualification evidence is not confirmable.");
     const now = new Date();
+    if (input.requireCanonicalEvidence && !(await canonicalPromoterQualification(tx, q, q.attribution))) {
+      const changed = await tx.promoterQualification.updateMany({ where: { id: q.id, status: "EVIDENCE_OBSERVED" }, data: { status: "RECONCILIATION_REQUIRED" } });
+      if (changed.count === 1) {
+        const row = await tx.promoterReconciliationCase.create({ data: { publicReference: ref("PRC"), qualificationId: q.id, attributionId: q.attributionId, reason: "QUALIFYING_EVENT_MISMATCH", priority: "HIGH", safeSummary: "Qualification source no longer establishes settled first-event evidence." } });
+        await append(tx, "PROMOTER_RECONCILIATION_REQUIRED", row.publicReference, `qualification-evidence:${q.id}`);
+      }
+      return tx.promoterQualification.findUniqueOrThrow({ where: { id: q.id } });
+    }
     const changed = await tx.promoterQualification.updateMany({ where: { id: q.id, status: "EVIDENCE_OBSERVED" }, data: { status: "QUALIFIED_HELD", qualifiedAt: now, holdUntil: new Date(now.getTime() + q.programVersion.qualificationHoldDays * 86_400_000) } });
     if (changed.count !== 1) {
       const concurrent = await tx.promoterEventIntent.findUnique({ where: { operationId: input.operationId } });
       if (concurrent?.eventType === "PROMOTER_QUALIFICATION_CONFIRMED" && concurrent.aggregateReference === q.publicReference) return tx.promoterQualification.findUniqueOrThrow({ where: { id: q.id } });
       throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "Qualification changed before confirmation.");
     }
+    if (input.requireCanonicalEvidence) await tx.promoterAttribution.updateMany({ where: { id: q.attributionId, status: { in: ["ATTRIBUTED", "PENDING_QUALIFICATION", "EXPIRED"] } }, data: { status: "QUALIFIED" } });
     await append(tx, "PROMOTER_QUALIFICATION_CONFIRMED", q.publicReference, input.operationId);
     return tx.promoterQualification.findUniqueOrThrow({ where: { id: q.id } });
   });

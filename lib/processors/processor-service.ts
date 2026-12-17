@@ -73,6 +73,7 @@ export const PROCESSOR_HANDLERS: Record<ImplementedProcessorName, ProcessorHandl
         () => readiness.assertPromotersProductionReady(),
       );
     }
+    const discovered = mode === "APPLY" ? await (await import("@/lib/promoters/qualification-discovery")).discoverPromoterQualifications(batchSize) : { examined: 0, observed: 0, failed: 0 };
     const candidates = await prisma.promoterQualification.findMany({
       where: { status: "EVIDENCE_OBSERVED" },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
@@ -81,13 +82,13 @@ export const PROCESSOR_HANDLERS: Record<ImplementedProcessorName, ProcessorHandl
     });
     if (mode === "DRY_RUN") return { itemsExamined: candidates.length, itemsClaimed: 0, itemsCompleted: 0, itemsSkipped: candidates.length, itemsRetried: 0, itemsReconciled: 0, safeSummary: `Found ${candidates.length} observed promoter qualifications.` };
     const { confirmPromoterQualification } = await import("@/lib/promoters/qualification-earning.service");
-    let completed = 0;
+    let completed = 0, reconciled = 0;
     for (const candidate of candidates) {
       const operationId = `process-promoter-qualifications:${createHash("sha256").update(candidate.publicReference).digest("hex").slice(0, 32)}`;
-      await confirmPromoterQualification(prisma, { qualificationId: candidate.id, operationId });
-      completed++;
+      const result = await confirmPromoterQualification(prisma, { qualificationId: candidate.id, operationId, requireCanonicalEvidence: true });
+      if (result.status === "RECONCILIATION_REQUIRED") reconciled++; else completed++;
     }
-    return { itemsExamined: candidates.length, itemsClaimed: completed, itemsCompleted: completed, itemsSkipped: 0, itemsRetried: 0, itemsReconciled: 0, safeSummary: `Confirmed ${completed} observed promoter qualifications.` };
+    return { itemsExamined: candidates.length + discovered.examined, itemsClaimed: completed + reconciled, itemsCompleted: completed, itemsSkipped: 0, itemsRetried: discovered.failed, itemsReconciled: reconciled, safeSummary: `Observed ${discovered.observed} new and confirmed ${completed} promoter qualifications; ${discovered.failed} discovery failures.` };
   },
   "process-valid-click-charges": async ({ mode, batchSize }) => {
     const { runAdvertisingClickBatch } = await import("@/lib/advertising/click-charge-batch");

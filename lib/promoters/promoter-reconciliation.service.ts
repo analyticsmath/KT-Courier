@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Phase 25 delegates are source-locked pending generated client validation. */
 import { createHash, randomUUID } from "node:crypto";
 import { PromoterError } from "./errors";
+import { canonicalPromoterFinding } from "./canonical-reconciliation";
 import { assertPromotersProductionReady, resolvePromotersGovernedReady } from "./production-readiness";
 
 type Db = any;
@@ -52,8 +53,9 @@ export async function rescanPromoterReconciliationCase(db: Db, input: any) {
   if (!await resolvePromotersGovernedReady({ db: db }).catch(() => false)) assertPromotersProductionReady();
   const caseRow = await db.promoterReconciliationCase.findUnique({ where: { publicReference: input.reference } });
   if (!caseRow) throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "Reconciliation case not found.");
-  const findings = derivePromoterReconciliationFindings(input.comparison ?? {});
-  const remains = findings.some((item) => item.reason === caseRow.reason);
+  if (caseRow.status === "RESOLVED") return caseRow;
+  const remains = await canonicalPromoterFinding(db, caseRow);
+  if (remains === null) return caseRow;
   return db.promoterReconciliationCase.update({ where: { id: caseRow.id }, data: remains ? { status: "OPEN", lastObservedAt: new Date() } : { status: "RESOLVED", resolvedAt: new Date(), resolutionCode: "CANONICAL_EVIDENCE_CONVERGED" } });
 }
 

@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { PromoterError } from "./errors";
 
-type QualificationDb = Pick<Prisma.TransactionClient, "order" | "marketplaceOrder" | "marketplaceSettlementSnapshot" | "storeEarning">;
+type QualificationDb = Pick<Prisma.TransactionClient, "order" | "marketplaceOrder" | "marketplaceSettlementSnapshot" | "storeEarning" | "driverEarning">;
 
 // The canonical ledger link is required, not just a successful UI status.
 // Conservatively exclude disputes and any refunds/reservations until reconciled.
@@ -60,6 +60,18 @@ export function createPromoterQualificationAuthorities(db: QualificationDb = pri
       if (new Set(settled.map(row => row.marketplaceStoreOrderId)).size !== order.storeOrders.length) return null;
       const completedAt = new Date(Math.max(...settled.map(row => row.settledAt!.getTime())));
       return { id: order.id, paymentId: order.paymentId, amount: order.payment.amount, ledgerJournalId: order.payment.successLedgerJournalId, completedAt };
+    },
+    async driverDelivery(orderId: string, driverId: string) {
+      const earning = await db.driverEarning.findFirst({
+        where: { orderId, driverId, isQaAcceptance: false, status: { in: ["ACCRUED", "RELEASED"] }, amount: { gt: 0 },
+          refundedAmount: 0, refundReservedAmount: 0, reversedAmount: 0, reversalLedgerJournalId: null,
+          order: { isQaAcceptance: false, status: { in: ["DELIVERED", "COMPLETED"] } },
+          payment: { is: settledPayment },
+        },
+        orderBy: [{ serviceCompletedAt: "asc" }, { id: "asc" }],
+        select: { orderId: true, paymentId: true, amount: true, accrualLedgerJournalId: true, serviceCompletedAt: true },
+      });
+      return earning ? { id: earning.orderId, paymentId: earning.paymentId, amount: earning.amount, ledgerJournalId: earning.accrualLedgerJournalId, completedAt: earning.serviceCompletedAt } : null;
     },
     async businessOrder(orderId: string, businessAccountId: string): Promise<never> {
       void orderId;
@@ -133,6 +145,14 @@ export function createPromoterQualificationAuthorities(db: QualificationDb = pri
           }, distinct: ["marketplaceStoreOrderId"], select: { marketplaceStoreOrderId: true },
         });
         for (const row of candidates) if (earlier(await authorities.storeSettlement(row.marketplaceStoreOrderId, input.subjectId))) return false;
+        return true;
+      }
+      if (input.eventType === "DRIVER_FIRST_COMPLETED_SETTLED_DELIVERY") {
+        const candidates = await db.driverEarning.findMany({
+          where: { orderId: { not: input.id }, driverId: input.subjectId, isQaAcceptance: false, serviceCompletedAt: { lte: input.completedAt }, status: { in: ["ACCRUED", "RELEASED"] }, refundedAmount: 0, refundReservedAmount: 0, reversedAmount: 0, payment: { is: settledPayment } },
+          distinct: ["orderId"], select: { orderId: true },
+        });
+        for (const row of candidates) if (earlier(await authorities.driverDelivery(row.orderId, input.subjectId))) return false;
         return true;
       }
       return false;
