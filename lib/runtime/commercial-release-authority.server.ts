@@ -151,8 +151,13 @@ export async function resolveVerifiedCommercialReleaseAuthorization(
   if (expectedLaunchProfile === "CORE_PLATFORM" && isScopedDigitalProfile(governedScope.mode)) {
     return unAuthorizedSnapshot("RELEASE_AUTHORIZATION_SCOPE_MISMATCH", releaseSha);
   }
-  const scopeVersionMatches = (snapshot: CommercialReleaseAuthorizationSnapshot) =>
-    !isScopedDigitalProfile(expectedLaunchProfile) || snapshot.launchScopeVersion === governedScope.version;
+  const scopeVersionMatches = (snapshot: CommercialReleaseAuthorizationSnapshot) => {
+    if (isScopedDigitalProfile(expectedLaunchProfile)) return snapshot.launchScopeVersion === governedScope.version;
+    if (snapshot.launchScopeVersion == null) return true; // legacy core-only lease
+    return governedScope.approved && snapshot.launchScopeVersion === governedScope.version &&
+      Array.isArray(snapshot.excludedCapabilities) &&
+      JSON.stringify([...snapshot.excludedCapabilities].sort()) === JSON.stringify([...governedScope.excludedCapabilities].sort());
+  };
 
   const runtimeConfigDigest = computeLiveCommerceConfigDigest(env);
   const expectedDeployments = buildExpectedDeploymentBinding(env);
@@ -249,6 +254,8 @@ export async function resolveVerifiedCommercialReleaseAuthorization(
       ? body.launchProfile
       : body?.launchProfile === "CORE_PLATFORM" ? "CORE_PLATFORM" : null,
     launchScopeVersion: typeof body?.launchScopeVersion === "number" ? body.launchScopeVersion : null,
+    excludedCapabilities: Array.isArray(body?.excludedCapabilities) && body.excludedCapabilities.every(item => typeof item === "string")
+      ? body.excludedCapabilities as string[] : null,
     allowedOperations: Array.isArray(body?.allowedOperations) && body.allowedOperations.every(item => typeof item === "string")
       ? body.allowedOperations as string[] : null,
     scopeDigest: typeof body?.scopeDigest === "string" ? body.scopeDigest : null,

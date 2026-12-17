@@ -116,9 +116,20 @@ export function resolveLaunchProfile({ version = 3, scope, excludedCapabilities,
       !["cod", "commission", "retention"].every(key => Object.hasOwn(policies, key))) {
     return invalid("Core launch must preserve its full checks and governed optional exclusions.");
   }
+  // Core-compatible grants issued before scope-version binding remain valid
+  // for the core services. Expanded modules need a signed scope reference:
+  // never discard it merely because the profile is not digital-only.
+  let launchScopeVersion = null;
+  if (Object.hasOwn(policies, "launch_scope")) {
+    const match = /^commercial_launch_scope:([1-9]\d*)$/.exec(policies.launch_scope);
+    launchScopeVersion = match ? Number(match[1]) : NaN;
+    if (!Number.isSafeInteger(launchScopeVersion) || launchScopeVersion < 1) {
+      return invalid("Core launch scope reference must be a canonical positive approval version.");
+    }
+  }
   return Object.freeze({
     launchProfile: "CORE_PLATFORM",
-    launchScopeVersion: null,
+    launchScopeVersion,
     allowedOperations: null,
   });
 }

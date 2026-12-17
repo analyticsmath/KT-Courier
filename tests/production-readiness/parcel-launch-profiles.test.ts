@@ -46,6 +46,15 @@ describe("explicit signed parcel launch profile", () => {
     expect(() => resolveLaunchProfile(missingSentinel)).toThrow();
   });
 
+  it("preserves an explicitly approved core-compatible expanded scope version", () => {
+    const expanded = { version: 3, scope: CORE_REQUIRED_LAUNCH_SCOPE, excludedCapabilities: [],
+      policies: { cod: "cod:1", commission: "commission:1", retention: "retention:1", launch_scope: "commercial_launch_scope:42" } };
+    expect(resolveLaunchProfile(expanded)).toEqual({ launchProfile: "CORE_PLATFORM", launchScopeVersion: 42, allowedOperations: null });
+    for (const reference of ["commercial_launch_scope:0", "commercial_launch_scope:01", "unbound", "commercial_launch_scope:99999999999999999999999"]) {
+      expect(() => resolveLaunchProfile({ ...expanded, policies: { ...expanded.policies, launch_scope: reference } })).toThrow();
+    }
+  });
+
   it("requires every parcel check and never accepts a hybrid core/COD scope", () => {
     for (const key of PARCEL_DIGITAL_MANDATORY_CHECKS) {
       const input = parcel();

@@ -38,7 +38,7 @@ export type LaunchProfileResolution =
     }>
   | Readonly<{
       launchProfile: "CORE_PLATFORM";
-      launchScopeVersion: null;
+      launchScopeVersion: number | null;
       allowedOperations: null;
     }>;
 export function isParcelDigitalScope(scope: unknown): boolean;

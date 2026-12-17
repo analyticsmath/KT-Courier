@@ -517,6 +517,7 @@ export async function verifyClaimedReleaseAuthorization({
     receiptId: claim.receiptId,
     deployments: actualDeployments,
     scopeDigest: claim.scopeDigest,
+    excludedCapabilities: payload.excludedCapabilities,
     ...launchProfile,
     policyDigest: claim.policyDigest,
     runtimeConfigDigest: claim.runtimeConfigDigest,

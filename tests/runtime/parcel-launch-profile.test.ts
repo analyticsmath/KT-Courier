@@ -7,6 +7,7 @@ import {
 import {
   evaluateGovernedCommercialLaunchScope,
   GOVERNED_COMMERCIAL_LAUNCH_SCOPE_KEY,
+  OPTIONAL_MODULE_SPECS,
   requestCommercialLaunchScope,
   reviewCommercialLaunchScope,
 } from "@/lib/governance/commercial-scope";
@@ -299,6 +300,34 @@ describe("core operating lease during a scope transition", () => {
       expect(await newCommerceAdmissionBlockReason(operation, { db: db as never, env: coreEnv })).toBe("RELEASE_AUTHORIZATION_SCOPE_MISMATCH");
     }
     expect(await newCommerceAdmissionBlockReason("FUNDED_LIABILITY_RECOVERY", { db: db as never, env: coreEnv })).toBeNull();
+  });
+
+  it("binds an expanded core grant to the current approved scope and exact exclusions", async () => {
+    stored = record({ mode: "FULL_COMMERCIAL_SCOPE", excludedCapabilities: [], version: 9 });
+    const signed = snapshot({ launchProfile: "CORE_PLATFORM", launchScopeVersion: 9,
+      allowedOperations: null, excludedCapabilities: [], runtimeConfigDigest: computeLiveCommerceConfigDigest(coreEnv) });
+    const fetch = (value: typeof signed) => vi.fn(async () => new Response(JSON.stringify(value), { status: 200 }));
+    expect((await resolveVerifiedCommercialReleaseAuthorization({ env: coreEnv, now, allowLoopbackForTest: true, fetchImpl: fetch(signed), bypassCache: true })).authorized).toBe(true);
+    for (const mismatch of [{ ...signed, launchScopeVersion: 8 }, { ...signed, excludedCapabilities: ["ADVERTISING"] }]) {
+      expect((await resolveVerifiedCommercialReleaseAuthorization({ env: coreEnv, now, allowLoopbackForTest: true, fetchImpl: fetch(mismatch), bypassCache: true })).authorized).toBe(false);
+    }
+  });
+
+  it("requires signed expanded scope and separately activated advertising for fresh campaign payment", async () => {
+    const campaignEnv = { ...coreEnv, AD_SECRET: "isolated-test-signing-key-at-least-32-characters" };
+    stored = record({ mode: "FULL_COMMERCIAL_SCOPE", excludedCapabilities: [], version: 9 });
+    expect(await newCommerceAdmissionBlockReason("ADVERTISING_CHECKOUT", { db: db as never, env: campaignEnv, expectedScopeVersion: null })).toBe("RELEASE_AUTHORIZATION_SCOPE_MISMATCH");
+    const approved = { status: "APPROVED", requestedByUserId: "maker", requestedAt: "2026-12-01T10:00:00.000Z",
+      reason: "Advertising module review", approvedByUserId: "checker", approvedAt: "2026-12-01T11:00:00.000Z",
+      approvalNote: "Approved", revokedByUserId: null, revokedAt: null, version: 2 };
+    mocks.findUnique.mockImplementation(async ({ where }: { where: { key: string } }) =>
+      where.key === GOVERNED_COMMERCIAL_LAUNCH_SCOPE_KEY ? { value: stored } :
+      where.key === OPTIONAL_MODULE_SPECS.ADVERTISING.settingKey ? { value: approved } : null);
+    expect(await newCommerceAdmissionBlockReason("ADVERTISING_CHECKOUT", { db: db as never, env: campaignEnv, expectedScopeVersion: 9 })).toBeNull();
+    expect(await newCommerceAdmissionBlockReason("ADVERTISING_CHECKOUT", { db: db as never, env, expectedScopeVersion: 9 })).toBe("COMMERCIAL_OPERATION_OUTSIDE_RELEASE_SCOPE");
+    stored = record({ mode: "CUSTOM", excludedCapabilities: ["ADVERTISING"], version: 10 });
+    expect(await newCommerceAdmissionBlockReason("ADVERTISING_CHECKOUT", { db: db as never, env: campaignEnv, expectedScopeVersion: 10 })).toBe("ADVERTISING_OUTSIDE_RELEASE_SCOPE");
+    expect(await newCommerceAdmissionBlockReason("FUNDED_LIABILITY_RECOVERY", { db: db as never, env: campaignEnv })).toBeNull();
   });
 
   it("keeps the default core scope usable and fails closed when the scope cannot be validated", async () => {

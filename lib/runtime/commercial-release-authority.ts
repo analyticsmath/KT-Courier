@@ -75,6 +75,7 @@ export type CommercialReleaseAuthorizationSnapshot = Readonly<{
   revoked?: boolean;
   launchProfile?: "CORE_PLATFORM" | "PARCEL_DIGITAL_V1" | "MARKETPLACE_DIGITAL_V1" | null;
   launchScopeVersion?: number | null;
+  excludedCapabilities?: readonly string[] | null;
   allowedOperations?: readonly string[] | null;
   scopeDigest?: string | null;
 }>;
@@ -247,6 +248,10 @@ export function validateCommercialReleaseAuthorizationSnapshot(
       return { ok: false, reason: "RELEASE_AUTHORIZATION_SCOPE_MISMATCH" };
     }
   } else if (snapshot.launchProfile && snapshot.launchProfile !== "CORE_PLATFORM") {
+    return { ok: false, reason: "RELEASE_AUTHORIZATION_SCOPE_MISMATCH" };
+  } else if (snapshot.launchScopeVersion != null &&
+    (!Number.isSafeInteger(snapshot.launchScopeVersion) || snapshot.launchScopeVersion < 1 ||
+     !Array.isArray(snapshot.excludedCapabilities) || !DIGEST_HEX.test(snapshot.scopeDigest ?? ""))) {
     return { ok: false, reason: "RELEASE_AUTHORIZATION_SCOPE_MISMATCH" };
   }
 

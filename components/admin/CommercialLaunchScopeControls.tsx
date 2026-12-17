@@ -64,6 +64,11 @@ export function CommercialLaunchScopeControls({
       Paid orders still receive fulfilment, refunds and settlement through their verified financial workflows.
       Driver commission, privacy, delivery and payment evidence remain required.
     </p>
+    {scope.approved && scope.version > 0 && <div className="rounded-lg border border-[var(--kt-border)] p-3 text-sm">
+      <p className="font-medium">Approved scope reference for release authorisation</p>
+      <code className="mt-1 block break-all text-[var(--kt-brand-navy)]">commercial_launch_scope:{scope.version}</code>
+      <p className="mt-2 text-[var(--kt-text-soft)]">Use this exact reference as the signed launch_scope policy when issuing the operating grant. An older or unbound grant cannot activate newly approved growth programmes.</p>
+    </div>}
     {scope.excludedCapabilities.length > 0 && <details className="text-sm text-[var(--kt-text-soft)]">
       <summary className="cursor-pointer font-medium">Capabilities outside this scope</summary>
       <ul className="mt-2 list-inside list-disc">{scope.excludedCapabilities.map(key => <li key={key}>{key.replaceAll("_", " ")}</li>)}</ul>
