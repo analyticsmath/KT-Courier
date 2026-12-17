@@ -31,6 +31,11 @@ export async function prepareCustomerOrderNotifications(db: Prisma.TransactionCl
     if (!await db.notificationEventRoute.findUnique({ where: { key: customerOrderRouteKey(definition.eventType) } })) {
       await authority.routes.create({ key: customerOrderRouteKey(definition.eventType), sourceAuthority: "LEGACY_ORDER", sourceEventType: definition.eventType });
     }
+    const policy = await db.notificationRecipientPolicyVersion.findFirst({ where: { key: customerOrderRecipientPolicyKey }, orderBy: { versionNumber: "desc" } });
+    const version = await db.notificationTemplateVersion.findFirst({ where: { templateId: template!.id }, orderBy: { versionNumber: "desc" } });
+    if (policy?.status === "APPROVED" && policy.approvedAt && version?.status === "PUBLISHED" && version.approvedAt) {
+      await prepareCustomerOrderRouteVersion(db, definition.eventType);
+    }
   }
 }
 

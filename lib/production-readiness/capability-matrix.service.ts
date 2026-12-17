@@ -138,10 +138,13 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
     codPolicyEligible: isReadyCapability(caps, "cod_policy") && isReadyCapability(caps, "cod_remittance"),
     now: inputs.now,
   });
-  const eftChannelFlagged = isPaystackEftChannelApproved(env) && isCommercialOperationIncluded("PARCEL_EFT_CHECKOUT", env);
-  const paystackLiveConfigured = inputs.paystack.configured && inputs.paystack.active;
-  const paystackProductionMode = inputs.paystack.configured && inputs.paystack.environment === "production";
-  const paystackLiveProd = paystackLiveConfigured && paystackProductionMode;
+  const eftChannelApproved = isPaystackEftChannelApproved(env);
+  const eftIncluded = isCommercialOperationIncluded("PARCEL_EFT_CHECKOUT", env);
+  // Credential availability and production mode are independent of the public
+  // switch and release grant. Never report configured credentials as missing
+  // merely because the provider adapter is deliberately activation-locked.
+  const paystackConfigured = inputs.paystack.configured;
+  const paystackProductionMode = paystackConfigured && inputs.paystack.environment === "production";
   const checkoutGate = activation.parcelCardAllowed
     ? { enabled: true, blockReason: null as string | null }
     : {
@@ -206,31 +209,41 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
   const promotersRuntime = optionalRuntime("PROMOTERS", inputs.promotersActivation);
   const advertisingRuntime = optionalRuntime("ADVERTISING", inputs.advertisingActivation);
 
-  const cardBlocker = !paystackLiveConfigured
+  const cardBlocker = !paystackConfigured
     ? (inputs.paystack.blockReason ?? "PAYSTACK_DISABLED")
-    : !checkoutGate.enabled
-      ? (checkoutGate.blockReason ?? "CHECKOUT_PUBLIC_DISABLED")
-      : !paystackLiveProd
-        ? "PAYSTACK_NOT_IN_PRODUCTION_MODE"
+    : !paystackProductionMode
+      ? "PAYSTACK_NOT_IN_PRODUCTION_MODE"
+      : !checkoutGate.enabled
+        ? (checkoutGate.blockReason ?? "CHECKOUT_PUBLIC_DISABLED")
         : !paymentAccepted
           ? "PAYMENT_INTEGRATION_ACCEPTANCE_REQUIRED"
           : !(webhookHealthy && eventProcessorHealthy)
             ? "PAYMENT_PROCESSORS_NOT_HEALTHY"
-            : null;
+            : !courierServicesReady
+              ? "NO_ACTIVE_SERVICE"
+              : !coverageReady
+                ? (findCapability(caps, "operational_coverage")?.reasonCode ?? "COVERAGE_INCOMPLETE")
+                : null;
 
-  const eftBlocker = !paystackLiveConfigured
+  const eftBlocker = !paystackConfigured
     ? (inputs.paystack.blockReason ?? "PAYSTACK_DISABLED")
-    : !checkoutGate.enabled
-      ? (checkoutGate.blockReason ?? "CHECKOUT_PUBLIC_DISABLED")
-      : !eftChannelFlagged
-        ? "PAYSTACK_EFT_CHANNEL_UNAPPROVED"
-        : !paystackLiveProd
-          ? "PAYSTACK_NOT_IN_PRODUCTION_MODE"
-          : !paymentAccepted
-            ? "PAYMENT_INTEGRATION_ACCEPTANCE_REQUIRED"
-            : !(webhookHealthy && eventProcessorHealthy)
-              ? "PAYMENT_PROCESSORS_NOT_HEALTHY"
-              : null;
+    : !paystackProductionMode
+      ? "PAYSTACK_NOT_IN_PRODUCTION_MODE"
+      : !eftIncluded
+        ? "EFT_OUTSIDE_RELEASE_SCOPE"
+        : !eftChannelApproved
+          ? "PAYSTACK_EFT_CHANNEL_UNAPPROVED"
+          : !activation.eftChannelAllowed
+            ? (activation.primaryBlockReason ?? "CHECKOUT_PUBLIC_DISABLED")
+            : !paymentAccepted
+              ? "PAYMENT_INTEGRATION_ACCEPTANCE_REQUIRED"
+              : !(webhookHealthy && eventProcessorHealthy)
+                ? "PAYMENT_PROCESSORS_NOT_HEALTHY"
+                : !courierServicesReady
+                  ? "NO_ACTIVE_SERVICE"
+                  : !coverageReady
+                    ? (findCapability(caps, "operational_coverage")?.reasonCode ?? "COVERAGE_INCOMPLETE")
+                    : null;
 
   const refundBlocker = !refundExternalReadiness.productionValidationApproved
     ? (refundExternalReadiness.blockReason ?? inputs.paystack.blockReason ?? "REFUND_PROVIDER_NOT_CONFIGURED")
@@ -254,7 +267,7 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
 
   const storeCheckoutBlocker = !databaseReady || !redisReady
     ? "INFRASTRUCTURE_UNREADY"
-    : !paystackLiveConfigured
+    : !paystackConfigured
       ? (inputs.paystack.blockReason ?? "PAYSTACK_DISABLED")
       : !storeCheckoutGate.enabled
         ? storeCheckoutGate.blockReason
@@ -264,7 +277,7 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
               ? (findCapability(caps, "marketplace_commission_plan_coverage")?.reasonCode ?? "MARKETPLACE_COMMISSION_PLAN_COVERAGE_INCOMPLETE")
               : !inputs.storeOrderPolicyActive
                 ? "STORE_ORDER_OPERATIONAL_POLICY_REQUIRED"
-                : !paystackLiveProd
+                : !paystackProductionMode
                   ? "PAYSTACK_NOT_IN_PRODUCTION_MODE"
                   : !paymentAccepted
                     ? "PAYMENT_INTEGRATION_ACCEPTANCE_REQUIRED"
@@ -313,8 +326,8 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
       label: "Paystack Card Checkout",
       sourceImplemented: true,
       isolatedTestPassSha: isolatedSha,
-      runtimeConfigured: paystackLiveConfigured && checkoutGate.enabled,
-      externalEntitlementApproved: paystackLiveProd && paymentAccepted,
+      runtimeConfigured: paystackProductionMode,
+      externalEntitlementApproved: paystackProductionMode && paymentAccepted,
       adminPolicyEffective: courierServicesReady && coverageReady,
       schedulerRegisteredAndHealthy: webhookHealthy && eventProcessorHealthy,
       lastBlockerCode: cardBlocker,
@@ -324,9 +337,9 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
       label: "Paystack Hosted EFT Channel",
       sourceImplemented: true,
       isolatedTestPassSha: isolatedSha,
-      runtimeConfigured: paystackLiveConfigured && checkoutGate.enabled && eftChannelFlagged,
-      externalEntitlementApproved: paystackLiveProd && eftChannelFlagged && paymentAccepted,
-      adminPolicyEffective: courierServicesReady && coverageReady && eftChannelFlagged,
+      runtimeConfigured: paystackProductionMode,
+      externalEntitlementApproved: paystackProductionMode && eftChannelApproved && paymentAccepted,
+      adminPolicyEffective: courierServicesReady && coverageReady && eftIncluded,
       schedulerRegisteredAndHealthy: webhookHealthy && eventProcessorHealthy,
       lastBlockerCode: eftBlocker,
     }),
@@ -363,8 +376,8 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
       label: "Marketplace Store Checkout",
       sourceImplemented: true,
       isolatedTestPassSha: isolatedSha,
-      runtimeConfigured: databaseReady && redisReady && paystackLiveConfigured && storeCheckoutGate.enabled,
-      externalEntitlementApproved: paystackLiveProd && paymentAccepted,
+      runtimeConfigured: databaseReady && redisReady && paystackProductionMode,
+      externalEntitlementApproved: paystackProductionMode && paymentAccepted,
       adminPolicyEffective: marketplaceDeliveryReady && marketplaceCommissionReady && Boolean(inputs.storeOrderPolicyActive),
       schedulerRegisteredAndHealthy: coreLoopHealthy,
       lastBlockerCode: storeCheckoutBlocker,

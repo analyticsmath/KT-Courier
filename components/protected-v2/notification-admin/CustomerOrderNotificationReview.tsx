@@ -58,7 +58,7 @@ export function CustomerOrderNotificationReview({ rows, locked, canPrepareDrafts
       const response = await fetch("/api/admin/notifications/customer-orders/prepare", { method: "POST" });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Draft preparation failed.");
-      setMessage("Current notification drafts prepared. Independent review, publication and activation are still required.");
+      setMessage("Missing template drafts and eligible route drafts prepared. Independent review, publication and activation are still required.");
       startTransition(() => router.refresh());
     } catch (failure) { setError(failure instanceof Error ? failure.message : "Draft preparation failed."); }
     finally { setBusy(null); }

@@ -191,7 +191,7 @@ describe("Central Read-Only Capability Matrix (F08 / CR-162 / CR-165)", () => {
 
     const eft = matrix.find((r) => r.key === "PAYSTACK_EFT");
     expect(eft).toMatchObject({
-      runtimeConfigured: false,
+      runtimeConfigured: true,
       externalEntitlementApproved: false,
       eligibleForLiveUse: false,
       lastBlockerCode: "PAYSTACK_EFT_CHANNEL_UNAPPROVED",
@@ -426,7 +426,12 @@ it("does not conflate a paused public checkout with unavailable existing-liabili
     env: { NODE_ENV: "production", KT_DATABASE_CLASSIFICATION: "production", KT_COMMERCE_ENABLED: "false", PAYSTACK_MODE: "live", PAYSTACK_SECRET_KEY: "sk_live_test_fixture_only", PAYMENT_APP_ORIGIN: "https://ktcouriers.com", WITHDRAWAL_PAYOUT_ENABLED: "true" },
     heartbeat: { observedAt: now.toISOString(), healthy: true, processors: productionProcessors.map(name => ({ name, status: "IDLE", itemsRetried: 0 })) },
   });
-  expect(matrix.find(row => row.key === "PAYSTACK_CARD")?.eligibleForLiveUse).toBe(false);
+  expect(matrix.find(row => row.key === "PAYSTACK_CARD")).toMatchObject({
+    runtimeConfigured: true, externalEntitlementApproved: false, eligibleForLiveUse: false, lastBlockerCode: "CHECKOUT_PUBLIC_DISABLED",
+  });
+  expect(matrix.find(row => row.key === "PAYSTACK_EFT")).toMatchObject({
+    runtimeConfigured: true, externalEntitlementApproved: false, eligibleForLiveUse: false, lastBlockerCode: "PAYSTACK_EFT_CHANNEL_UNAPPROVED",
+  });
   expect(matrix.find(row => row.key === "PAYSTACK_REFUNDS_AND_TRANSFERS")).toMatchObject({
     runtimeConfigured: true, externalEntitlementApproved: true, eligibleForLiveUse: true, lastBlockerCode: null,
   });

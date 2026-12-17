@@ -56,7 +56,19 @@ export async function prepareRequiredDomainNotifications(db: Prisma.TransactionC
       });
       await authority.templates.submit(version.publicReference);
     }
-    if (!await db.notificationEventRoute.findUnique({ where: { key: definition.routeKey } })) await authority.routes.create({ key: definition.routeKey, sourceAuthority: definition.sourceAuthority, sourceEventType: definition.eventType });
+    const route = await db.notificationEventRoute.findUnique({ where: { key: definition.routeKey } })
+      ?? await authority.routes.create({ key: definition.routeKey, sourceAuthority: definition.sourceAuthority, sourceEventType: definition.eventType });
+    // Reconcile route drafts at the same time as template drafts. Published
+    // templates and approved policies are prerequisites, never manufactured here.
+    if (!needsUpgradeVersion && latestTemplateVersion?.status === "PUBLISHED" && latestTemplateVersion.approvedAt) {
+      const policy = await db.notificationRecipientPolicyVersion.findFirst({ where: { key: definition.recipientPolicyKey }, orderBy: { versionNumber: "desc" } });
+      if (policy?.status === "APPROVED" && policy.approvedAt) {
+        const previous = await db.notificationEventRouteVersion.findFirst({ where: { routeId: route.id }, orderBy: { versionNumber: "desc" } });
+        if (!isCurrentNotificationRouteVersion(previous, latestTemplateVersion, policy)) {
+          await authority.routes.createVersion(route.publicReference, { categoryKey: definition.categoryKey, recipientPolicyVersionId: policy.id, templateKey: template!.key, templateVersionId: latestTemplateVersion.id, channelPolicy: { channels: ["IN_APP", "EMAIL"] }, fallbackPolicy: "IN_APP_ONLY", priority: "NORMAL", quietHoursBypass: false, digestMode: "IMMEDIATE", expiryMinutes: 1440 });
+        }
+      }
+    }
   }
 }
 

@@ -9,7 +9,10 @@ import {
   prefillParityAcceptanceDraft,
 } from "@/lib/production-readiness/closure-prefill";
 
+import { prefillSandboxAcceptanceDraft } from "@/lib/production-readiness/sandbox-prefill";
+
 const PrefillSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("SANDBOX"), reference: z.string().regex(/^pay_sbox_[a-f0-9]{24}$/) }).strict(),
   z
     .object({
       kind: z.literal("AUTO"),
@@ -70,6 +73,10 @@ export async function POST(request: NextRequest) {
     if (parsed.data.kind === "AUTO") {
       const bundle = await collectAndPrefillTechnicalAcceptance(auth.user.id, parsed.data);
       return json(bundle, 200);
+    }
+    if (parsed.data.kind === "SANDBOX") {
+      const result = await prefillSandboxAcceptanceDraft(auth.user.id, parsed.data.reference);
+      return json({ status: result.record.status, existing: result.existing }, result.existing ? 200 : 201);
     }
     const draft =
       parsed.data.kind === "CI"

@@ -24,6 +24,7 @@ export function SandboxGatewayAcceptancePanel(props: { eligible: boolean; reason
   const [verification, setVerification] = useState<SandboxVerification | null>(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [draftSaved, setDraftSaved] = useState(false);
 
   async function refreshStatus(reference: string) {
     setBusy(true);
@@ -77,8 +78,27 @@ export function SandboxGatewayAcceptancePanel(props: { eligible: boolean; reason
     return () => controller.abort();
   }, []);
 
+  async function saveAcceptanceDraft() {
+    if (!verification || verification.status !== "SUCCEEDED" || verification.releaseSha !== props.releaseSha || busy) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      const response = await fetch("/api/admin/production-readiness/closure-prefill", {
+        method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
+        body: JSON.stringify({ kind: "SANDBOX", reference: verification.reference }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error ?? "Could not save the verified evidence.");
+      setDraftSaved(true);
+      setMessage(result.existing ? "A current acceptance record already exists. Review it on Production Readiness." : "Verified acceptance draft saved. A different authorized administrator must independently review it on Production Readiness.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not save the verified evidence.");
+    } finally { setBusy(false); }
+  }
+
   async function start() {
     setBusy(true);
+    setDraftSaved(false);
     setMessage("");
     try {
       const response = await fetch("/api/admin/payment-providers/sandbox-acceptance", {
@@ -138,6 +158,14 @@ export function SandboxGatewayAcceptancePanel(props: { eligible: boolean; reason
           <div>Release SHA: {verification.releaseSha}</div>
           <div>Journal ID: {verification.ledgerJournalId ?? "pending"}</div>
           <div>Provenance Digest: {verification.resultDigest ?? "pending"}</div>
+          {verification.status === "SUCCEEDED" && verification.providerDomain === "test" && verification.releaseSha === props.releaseSha && (
+            <div className="mt-3 space-y-2 font-sans text-sm">
+              <p>Save the verified result for independent review. This does not activate public checkout.</p>
+              <button type="button" onClick={() => void saveAcceptanceDraft()} disabled={busy || draftSaved} className="rounded-lg bg-slate-950 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">
+                {draftSaved ? "Acceptance record saved" : "Save verified sandbox acceptance draft"}
+              </button>
+            </div>
+          )}
           {verification.status !== "SUCCEEDED" && verification.status !== "FAILED" && (
             <button
               type="button"
