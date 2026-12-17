@@ -12,7 +12,17 @@ export type AdjustLoyaltyInput = Readonly<{
   deltaPoints: bigint;
   reason: string;
   actorUserId: string;
+  operationId?: string;
 }>;
+
+type LoyaltyAdjustmentReceipt = {
+  customerUserId: string;
+  availablePoints: string;
+  debtPoints: string;
+  lifetimeEarnedPoints: string;
+  lifetimeReversedPoints: string;
+  version: number;
+};
 
 export async function adjustCustomerLoyaltyPoints(input: AdjustLoyaltyInput) {
   if (!input.customerUserId || !input.actorUserId) {
@@ -20,6 +30,9 @@ export async function adjustCustomerLoyaltyPoints(input: AdjustLoyaltyInput) {
   }
   if (!input.reason || input.reason.trim().length < 5) {
     throw new Error("A valid reason of at least 5 characters is required for loyalty adjustment.");
+  }
+  if (input.reason.trim().length > 500 || input.deltaPoints > 999999999n || input.deltaPoints < -999999999n) {
+    throw new Error("Loyalty adjustment exceeds permitted input bounds.");
   }
   if (input.deltaPoints === 0n) {
     throw new Error("Delta points must be nonzero.");
@@ -36,6 +49,28 @@ export async function adjustCustomerLoyaltyPoints(input: AdjustLoyaltyInput) {
         });
         if (!customer || customer.role !== "CUSTOMER" || customer.status !== "ACTIVE") {
           throw new Error("Active customer account is required for loyalty adjustment.");
+        }
+
+        // Serializable transactions serialize competing updates to the same
+        // loyalty account. A repeated operation returns its original audit receipt.
+        if (input.operationId) {
+          const prior = await tx.adminActivityLog.findFirst({
+            where: { actorUserId: input.actorUserId, entityType: "CustomerLoyaltyAccount",
+              entityId: input.customerUserId, action: "UPDATE",
+              metadata: { path: ["operationId"], equals: input.operationId } },
+            select: { metadata: true },
+          });
+          if (prior) {
+            const meta = prior.metadata as Record<string, unknown>;
+            if (meta.deltaPoints !== input.deltaPoints.toString() || meta.reason !== input.reason.trim()) {
+              throw new Error("LOYALTY_OPERATION_CONFLICT");
+            }
+            const receipt = meta.receipt;
+            if (!receipt || typeof receipt !== "object" || Array.isArray(receipt)) {
+              throw new Error("LOYALTY_OPERATION_RECEIPT_INVALID");
+            }
+            return { ...(receipt as LoyaltyAdjustmentReceipt), replayed: true };
+          }
         }
 
         const account =
@@ -84,6 +119,14 @@ export async function adjustCustomerLoyaltyPoints(input: AdjustLoyaltyInput) {
           },
         });
 
+        const receipt: LoyaltyAdjustmentReceipt = {
+          customerUserId: input.customerUserId,
+          availablePoints: updated.availablePoints.toString(),
+          debtPoints: updated.debtPoints.toString(),
+          lifetimeEarnedPoints: updated.lifetimeEarnedPoints.toString(),
+          lifetimeReversedPoints: updated.lifetimeReversedPoints.toString(),
+          version: updated.version,
+        };
         await tx.adminActivityLog.create({
           data: {
             actorUserId: input.actorUserId,
@@ -98,6 +141,7 @@ export async function adjustCustomerLoyaltyPoints(input: AdjustLoyaltyInput) {
               debtPointsBefore: account.debtPoints.toString(),
               debtPointsAfter: debt.toString(),
               reason: input.reason.trim(),
+              ...(input.operationId ? { operationId: input.operationId, receipt } : {}),
             },
           },
         });
@@ -119,14 +163,7 @@ export async function adjustCustomerLoyaltyPoints(input: AdjustLoyaltyInput) {
         };
         await recordAdminAlertIntentInTx(tx, pendingAlert);
 
-        return {
-          customerUserId: input.customerUserId,
-          availablePoints: updated.availablePoints.toString(),
-          debtPoints: updated.debtPoints.toString(),
-          lifetimeEarnedPoints: updated.lifetimeEarnedPoints.toString(),
-          lifetimeReversedPoints: updated.lifetimeReversedPoints.toString(),
-          version: updated.version,
-        };
+        return { ...receipt, replayed: false };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 10_000 },
     ),

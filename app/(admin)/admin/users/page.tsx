@@ -12,6 +12,7 @@ import { ProtectedPageFrame } from "@/components/protected-v2/surfaces/Protected
 import { ProtectedPageHeader } from "@/components/protected-v2/surfaces/ProtectedPageHeader";
 import { requireAdminPagePermission } from "@/lib/auth/guards";
 import { PERMISSIONS } from "@/lib/auth/permission-keys";
+import { hasPermission } from "@/lib/auth/permissions";
 import {
   getAdminCustomerDirectoryStats,
   getAdminCustomerSummariesForUserIds,
@@ -62,6 +63,7 @@ export default async function AdminUsersPage({
   }>;
 }) {
   const viewer = await requireAdminPagePermission(PERMISSIONS.USERS_READ);
+  const canReadCustomers = await hasPermission({ userId: viewer.id, role: viewer.role, permissionKey: PERMISSIONS.CUSTOMERS_READ });
   const filters = await searchParams;
   const page = Math.max(1, Number(filters.page) || 1);
   const role =
@@ -105,6 +107,7 @@ export default async function AdminUsersPage({
       <ProtectedPageHeader
         eyebrow="Accounts & CRM"
         title="Users & Customer Directory"
+        actions={canReadCustomers ? <Link href="/admin/users/loyalty-leaderboard" className="eo-filter-submit">Loyalty leaderboard</Link> : undefined}
         description={`${directoryStats.totalCustomers.toLocaleString("en-ZA")} registered customers (${directoryStats.activeCustomers.toLocaleString("en-ZA")} active, ${directoryStats.verifiedCustomers.toLocaleString("en-ZA")} email-verified) out of ${directoryStats.totalAccounts.toLocaleString("en-ZA")} platform accounts.`}
       />
 
@@ -221,7 +224,9 @@ export default async function AdminUsersPage({
               priority: "primary",
               cell: (user) => (
                 <div>
-                  <strong>{user.name ?? "Name unavailable"}</strong>
+                  {canReadCustomers && user.role === UserRole.CUSTOMER ? (
+                    <Link className="font-semibold underline" href={`/admin/users/${encodeURIComponent(user.id)}`}>{user.name ?? "Customer account"}</Link>
+                  ) : <strong>{user.name ?? "Name unavailable"}</strong>}
                   <small className="block">{user.email}</small>
                   {viewer.role === UserRole.SUPER_ADMIN &&
                     user.role === UserRole.CUSTOMER &&

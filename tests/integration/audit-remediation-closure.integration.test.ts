@@ -1310,12 +1310,21 @@ describe("KT Couriers Targeted Audit Remediation Closure (PostgreSQL + Providers
     expect(grant.status).toBe("CREDITED");
 
     // 2. LOYALTY_ADJUSTED via admin adjust + wallet conversion, plus negative non-awarded check
-    await adjustCustomerLoyaltyPoints({
+    const adjustmentCommand = {
       actorUserId: superAdminUser.id,
       customerUserId: customerUser.id,
       deltaPoints: 500n,
       reason: "Manual audit loyalty bonus",
-    });
+      operationId: randomUUID(),
+    };
+    const adjustment = await adjustCustomerLoyaltyPoints(adjustmentCommand);
+    const adjustmentReplay = await adjustCustomerLoyaltyPoints(adjustmentCommand);
+    expect(adjustmentReplay).toEqual({ ...adjustment, replayed: true });
+    expect(await prisma.adminActivityLog.count({
+      where: { actorUserId: superAdminUser.id, entityType: "CustomerLoyaltyAccount",
+        entityId: customerUser.id, metadata: { path: ["operationId"], equals: adjustmentCommand.operationId } },
+    })).toBe(1);
+    await expect(adjustCustomerLoyaltyPoints({ ...adjustmentCommand, deltaPoints: 501n })).rejects.toThrow("LOYALTY_OPERATION_CONFLICT");
     await prisma.systemSetting.upsert({
       where: { key: "loyalty.conversion_enabled" },
       update: { type: "BOOLEAN", value: true },
