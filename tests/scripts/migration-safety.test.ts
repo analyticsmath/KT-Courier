@@ -94,6 +94,23 @@ describe("migration safety checker", () => {
     expect(result.stderr).toContain("DROP INDEX");
   });
 
+  it("permits only the exact applied promoter withdrawal provenance replacement", () => {
+    const cwd = createMigrationFixture();
+    const migration = "20261217030100_promoter_revenue_funding";
+    const actual = readFileSync(path.join(process.cwd(), "prisma", "migrations", migration, "migration.sql"), "utf8");
+    const dir = path.join(cwd, "prisma", "migrations", migration);
+    mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, "migration.sql");
+    writeFileSync(file, actual);
+    expect(execFileSync(process.execPath, [checkerPath], { cwd, encoding: "utf8" })).toContain("Migration safety check passed");
+    const compromised = actual.replace(/ALTER TABLE "WithdrawalEarningAllocation" ADD CONSTRAINT "WithdrawalEarningAllocation_earning_fk_xor_check" CHECK \[?\([\s\S]*?\);/, "");
+    expect(compromised).not.toBe(actual);
+    writeFileSync(file, compromised);
+    const result = spawnSync(process.execPath, [checkerPath], { cwd, encoding: "utf8" });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("DROP CONSTRAINT");
+  });
+
   it("keeps the schema-drift reconciliation forward-only and fail-closed", () => {
     const sql = readFileSync(reconciliationMigrationPath, "utf8");
 

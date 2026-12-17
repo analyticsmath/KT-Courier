@@ -31,6 +31,16 @@ const dangerousPatterns = [
 ];
 const approvedDestructiveOperations = [
   {
+    migration: "20261217030100_promoter_revenue_funding",
+    label: "DROP CONSTRAINT",
+    statement: /^\s*ALTER\s+TABLE\s+"WithdrawalEarningAllocation"\s+DROP\s+CONSTRAINT\s+"WithdrawalEarningAllocation_earning_fk_xor_check"\s*;\s*$/i,
+    // Verified applied SQL replaces the two-way XOR with a three-way XOR,
+    // including the original store and driver invariants. Pin the complete
+    // migration, not just the DROP, so a removed replacement cannot pass.
+    sha256: "6b59d609a77511dc8c9ac0eff015020e7532dff464c27ec5460f846ebbfaddd8",
+    reason: "Extends withdrawal provenance to PROMOTER while preserving the exclusive STORE and DRIVER earning references; no records are deleted.",
+  },
+  {
     migration: "20261108161000_promotion_multi_campaign_idempotency",
     label: "DROP INDEX",
     statement: /^\s*DROP\s+INDEX\s+IF\s+EXISTS\s+"PromotionReservation_operationId_key"\s*;\s*$/i,
@@ -228,7 +238,8 @@ function approvedDestructiveOperation(migration, finding) {
     (approval) =>
       approval.migration === migration &&
       approval.label === finding.label &&
-      approval.statement.test(finding.statement)
+      approval.statement.test(finding.statement) &&
+      (!approval.sha256 || checksum(path.join(migrationsDir, migration, "migration.sql")) === approval.sha256)
   );
 }
 

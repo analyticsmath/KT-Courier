@@ -100,6 +100,24 @@ describe("P1R-009: Route and Server Action Authorization Inventory Drift Prevent
     );
   });
 
+  it("describes promoter agreement, compliance and delegated activation as protected mutations", () => {
+    const content = JSON.parse(fs.readFileSync(artifactPath, "utf8"));
+    const get = (routePath: string) => content.routes.find((row: { routePath: string }) => row.routePath === routePath);
+    expect(get("app/api/promoter/agreement/route.ts")).toMatchObject({
+      httpMethods: ["POST"], authorizationMechanism: "PROMOTER_SESSION_PERMISSION",
+      requiredRoles: ["PROMOTER"], requiredPermissions: [PERMISSIONS.PROMOTER_PROFILE_MANAGE_OWN],
+      originProtection: "DELEGATED_TO_GUARD_HELPER", rateLimitingApplied: true, bolaOwnershipValidated: true,
+    });
+    expect(get("app/api/admin/promoters/[reference]/compliance/route.ts")).toMatchObject({
+      httpMethods: ["POST"], requiredRoles: ["ADMIN", "SUPER_ADMIN"], requiredPermissions: [PERMISSIONS.PROMOTERS_REVIEW],
+      originProtection: "DELEGATED_TO_GUARD_HELPER", rateLimitingApplied: true,
+    });
+    expect(get("app/api/admin/promoters/[reference]/activate/route.ts")).toMatchObject({
+      httpMethods: ["POST"], requiredPermissions: [PERMISSIONS.PROMOTERS_ACTIVATE],
+      rateLimitingApplied: true, originProtection: "DELEGATED_TO_GUARD_HELPER",
+    });
+  });
+
   it("locks the isolated live Paystack verification API to superadmin with rate limits and ownership", () => {
     const content = JSON.parse(fs.readFileSync(artifactPath, "utf8"));
     const entry = content.routes.find((row: { routePath: string }) =>

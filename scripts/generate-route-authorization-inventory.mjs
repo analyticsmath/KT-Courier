@@ -49,6 +49,10 @@ for (const file of routeFiles) {
   const relPath = path.relative(root, file).replace(/\\/g, "/");
   const content = fs.readFileSync(file, "utf8");
 
+  // Promoter route wrappers export arrow functions and imported handlers.
+  // Detect these explicitly instead of recording "ALL" as a read-only route.
+  const promoterAdmin = relPath.startsWith("app/api/admin/promoter");
+  const delegatedPromoterAdmin = promoterAdmin && /@\/lib\/promoters\/(?:admin-lifecycle-route|admin-read|reconciliation-route|dispute-admin-route)/.test(content);
   // Detect HTTP methods
   const methods = [];
   if (
@@ -82,8 +86,15 @@ for (const file of routeFiles) {
   )
     methods.push("DELETE");
 
+  if (promoterAdmin) {
+    for (const method of ["GET", "POST", "PUT", "PATCH", "DELETE"]) {
+      if (new RegExp("\\bexport\\s+const\\s+" + method + "\\s*=").test(content) && !methods.includes(method)) methods.push(method);
+    }
+  }
+
   // Detect rate limit
   const hasRateLimit =
+    delegatedPromoterAdmin ||
     content.includes("storeOfferAction") ||
     content.includes("checkIpRateLimit") ||
     content.includes("checkAuthRateLimit") ||
@@ -100,6 +111,7 @@ for (const file of routeFiles) {
     content.includes("notificationAdminAccess") ||
     content.includes("requireNotificationUser") ||
     content.includes("requirePromoterMutation") ||
+    content.includes("requirePromoterRead") ||
     content.includes("requirePromoterAdmin") ||
     content.includes("requireStorefrontAdminMutation") ||
     content.includes("prepareCatalogMutation") ||
@@ -138,6 +150,11 @@ for (const file of routeFiles) {
   ) {
     authMechanism = "ADMIN_SESSION_PERMISSION";
     requiredRoles = ["ADMIN", "SUPER_ADMIN"];
+    permissionGatedCount++;
+    authenticatedCount++;
+  } else if (content.includes("requirePromoterRead") || content.includes("requirePromoterMutation")) {
+    authMechanism = "PROMOTER_SESSION_PERMISSION";
+    requiredRoles = ["PROMOTER"];
     permissionGatedCount++;
     authenticatedCount++;
   } else if (content.includes("requireBusinessApi")) {
@@ -243,6 +260,29 @@ for (const file of routeFiles) {
     if (value && !requiredPermissions.includes(value)) requiredPermissions.push(value);
   }
 
+  for (const match of content.matchAll(/requirePromoter(?:Admin|Mutation|Read)\(\s*(?:request\s*,\s*)?PERMISSIONS\.([A-Z0-9_]+)/g)) {
+    const value = permissionValues.get(match[1]);
+    if (value && !requiredPermissions.includes(value)) requiredPermissions.push(value);
+  }
+
+  if (delegatedPromoterAdmin) {
+    // Collection/detail permission arguments are explicit in the wrapper.
+    for (const match of content.matchAll(/promoterAdmin(?:Collection|Detail)\([^;]*?PERMISSIONS\.([A-Z0-9_]+)/g)) {
+      const value = permissionValues.get(match[1]);
+      if (value && !requiredPermissions.includes(value)) requiredPermissions.push(value);
+    }
+    const action = relPath.split("/").at(-2);
+    const promoterActions = { approve: "PROMOTERS_APPROVE", "request-changes": "PROMOTERS_REVIEW", activate: "PROMOTERS_ACTIVATE", suspend: "PROMOTERS_SUSPEND", terminate: "PROMOTERS_TERMINATE" };
+    const programActions = { submit: "PROMOTER_PROGRAMS_REVIEW", reject: "PROMOTER_PROGRAMS_REVIEW", approve: "PROMOTER_PROGRAMS_APPROVE", activate: "PROMOTER_PROGRAMS_ACTIVATE", pause: "PROMOTER_PROGRAMS_PAUSE", end: "PROMOTER_PROGRAMS_END" };
+    const permission = content.includes("promoterAction(") ? promoterActions[action]
+      : content.includes("programAction(") ? programActions[action]
+      : /\b(createProgram|updateProgram)\b/.test(content) ? "PROMOTER_PROGRAMS_MANAGE"
+      : /\b(createAsset|updateAsset|assetAction)\b/.test(content) ? "PROMOTER_ASSETS_MANAGE"
+      : /\b(createAgreement|agreementAction)\b/.test(content) ? "PROMOTER_AGREEMENTS_MANAGE"
+      : null;
+    if (permission && !requiredPermissions.includes(permissionValues.get(permission))) requiredPermissions.push(permissionValues.get(permission));
+  }
+
   // Notification guards delegate to requireAdminApiPermission internally.
   // Include the actual permission argument, not just the directory prefix.
   for (const match of content.matchAll(/notificationAdminAccess\(\s*request\s*,\s*PERMISSIONS\.([A-Z0-9_]+)/g)) {
@@ -278,6 +318,8 @@ for (const file of routeFiles) {
   const hasBola =
     sessionIdentityScoped ||
     content.includes("marketplaceOwner") ||
+    content.includes("requirePromoterRead") ||
+    content.includes("requirePromoterMutation") ||
     content.includes("ownerUserId") ||
     content.includes("userId") ||
     content.includes("storeId") ||
@@ -329,6 +371,9 @@ for (const file of routeFiles) {
     /\benforceSameOrigin\w*\s*\(/.test(content) ||
     /\bassertSameOrigin\w*\s*\(/.test(content);
   const delegatesOrigin =
+    delegatedPromoterAdmin ||
+    content.includes("requirePromoterMutation") ||
+    content.includes("requirePromoterAdmin") ||
     content.includes("notificationAdminAccess") ||
     content.includes("requireNotificationUser") ||
     content.includes("requireBusinessApi") ||
