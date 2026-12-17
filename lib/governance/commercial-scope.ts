@@ -12,6 +12,7 @@ import {
   type ModuleActivationRecord,
 } from "@/lib/governance/module-activation";
 import { resolvePaystackConfiguration } from "@/lib/payments/providers/paystack/paystack-config";
+import { advertisingSigningSecret, promoterSigningSecret } from "@/lib/runtime/commercial-signing-secrets";
 
 export const OPTIONAL_COMMERCIAL_CAPABILITIES = [
   "SUBSCRIPTIONS",
@@ -149,7 +150,7 @@ export function normalizeExcludedOptionalCapabilities(
   return [...unique].sort() as OptionalCommercialCapabilityKey[];
 }
 
-function resolveOptionalModuleRuntime(
+export function resolveOptionalModuleRuntime(
   moduleKey: OptionalCommercialCapabilityKey,
   env: NodeJS.ProcessEnv | Record<string, string | undefined>,
 ): Readonly<{ configured: boolean; blockerCode: string; summary: string }> {
@@ -165,7 +166,7 @@ function resolveOptionalModuleRuntime(
     if (!paystack.configured || !subscriptionAuthorizationVaultConfigured(env)) {
       return Object.freeze({
         configured: false,
-        blockerCode: paystack.blockReason ?? "PAYSTACK_DISABLED",
+        blockerCode: !paystack.configured ? (paystack.blockReason ?? "PAYSTACK_DISABLED") : "SUBSCRIPTION_AUTHORIZATION_VAULT_NOT_CONFIGURED",
         summary:
           "Merchant subscriptions require configured Paystack credentials and the encrypted authorization vault before activation.",
       });
@@ -174,6 +175,20 @@ function resolveOptionalModuleRuntime(
       configured: true,
       blockerCode: "",
       summary: "Merchant subscriptions runtime prerequisites are configured.",
+    });
+  }
+  if (moduleKey === "PROMOTERS" && !promoterSigningSecret(env)) {
+    return Object.freeze({
+      configured: false,
+      blockerCode: "PROMOTER_REFERRAL_SIGNING_NOT_CONFIGURED",
+      summary: "KT50 requires a valid server-side PROMOTER_REFERRAL_HMAC_SECRET before activation.",
+    });
+  }
+  if (moduleKey === "ADVERTISING" && !advertisingSigningSecret(env)) {
+    return Object.freeze({
+      configured: false,
+      blockerCode: "ADVERTISING_SIGNING_NOT_CONFIGURED",
+      summary: "Advertising requires a valid server-side AD_SECRET before activation.",
     });
   }
   return Object.freeze({
@@ -212,8 +227,8 @@ function evaluateOptionalRecord(
       approvedByUserId: fields?.approvedByUserId ?? null,
       approvedAt: fields?.approvedAt ?? null,
       reason: fields?.reason ?? null,
-      blockerCode,
-      summary,
+      blockerCode: runtime.configured ? blockerCode : runtime.blockerCode,
+      summary: runtime.configured ? summary : runtime.summary,
       recordExists,
     });
 

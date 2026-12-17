@@ -50,7 +50,7 @@ export const createPrismaPromoterProgramRepository = (db?: Db) => repository("pr
 export const createPrismaPromoterProgramVersionRepository = (db?: Db) => Object.freeze({ ...repository("promoterProgramVersion", db), async findImmutableApproved(publicReference: string) { return (db ?? prisma).promoterProgramVersion.findFirst({ where: { publicReference, status: { in: ["APPROVED", "ACTIVE", "PAUSED", "ENDED"] } } }); } });
 export const createPrismaPromoterEnrollmentRepository = (db?: Db) => repository("promoterEnrollment", db);
 export const createPrismaPromoterChannelRepository = (db?: Db) => repository("promoterChannel", db);
-export const createPrismaPromoterReferralCodeRepository = (db?: Db) => Object.freeze({ ...repository("promoterReferralCode", db), async findActiveByHmac(codeHmac: string) { return (db ?? prisma).promoterReferralCode.findFirst({ where: { codeHmac, status: "ACTIVE" } }); } });
+export const createPrismaPromoterReferralCodeRepository = (db?: Db) => Object.freeze({ ...repository("promoterReferralCode", db), async findActiveByHmac(codeHmac: string) { const matches = await (db ?? prisma).promoterReferralCode.findMany({ where: { codeHmac, status: "ACTIVE" }, take: 2 }); return matches.length === 1 ? matches[0] : null; } });
 export const createPrismaPromoterTouchRepository = (db?: Db) => repository("promoterTouch", db);
 export const createPrismaPromoterAttributionRepository = (db?: Db) => repository("promoterAttribution", db);
 export const createPrismaPromoterQualificationRepository = (db?: Db) => repository("promoterQualification", db);

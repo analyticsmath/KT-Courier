@@ -12,5 +12,5 @@ export default async function Page() {
   const context = await getPromoterPresentationContext({ userId: user.id, role: user.role, permission: PERMISSIONS.PROMOTER_ASSETS_READ });
   if (!context.account) return <PromoterAccountUnavailablePage title="Marketing assets unavailable" />;
   if (!context.canReadRecords) return <PromoterAccessRestrictedPage account={context.account} title="Marketing assets unavailable" />;
-  return <PromoterAssetsPage assets={await getPromoterAssets()} />;
+  return <PromoterAssetsPage assets={await getPromoterAssets(context.account.id)} />;
 }

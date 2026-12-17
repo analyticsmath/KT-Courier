@@ -100,14 +100,28 @@ describe("Phase 25 canonical promoter lifecycle services", () => {
   it("uses HMAC-backed code lookup and preserves safe touch evidence", async () => {
     process.env.PROMOTER_REFERRAL_HMAC_SECRET = "phase25-test-secret-which-is-at-least-32-bytes";
     const db = txDb({
-      promoterReferralCode: { findFirst: vi.fn().mockResolvedValue({ id: "c", enrollmentId: "e", programVersionId: "v", promoterAccountId: "a", enrollment: { publicReference: "PEN-E", status: "ACTIVE", programVersionId: "v", programVersion: { publicReference: "PPV-V", status: "ACTIVE" } }, promoterAccount: { status: "ACTIVE" }, maskedDisplay: "ABC…345" }) },
+      promoterReferralCode: { findMany: vi.fn().mockResolvedValue([{ id: "c", enrollmentId: "e", programVersionId: "v", promoterAccountId: "a", enrollment: { publicReference: "PEN-E", status: "ACTIVE", promoterAccountId: "a", programVersionId: "v", programVersion: { publicReference: "PPV-V", status: "ACTIVE", startsAt: new Date(0) } }, promoterAccount: { status: "ACTIVE" }, maskedDisplay: "ABC…345" }]) },
       promoterTouch: { findUnique: vi.fn(), create: vi.fn().mockResolvedValue({ publicReference: "PTC-TOUCH" }) },
     });
     const service = new PromoterLifecycleService(db);
     const touch = await service.recordPromoterTouch({ operationId, programVersionId: "v", code: "ABCD2345", destinationType: "CUSTOMER_REGISTRATION" });
     expect(touch.publicReference).toBe("PTC-TOUCH");
-    expect(db.promoterReferralCode.findFirst.mock.calls[0][0].where.codeHmac).toHaveLength(64);
+    expect(db.promoterReferralCode.findMany.mock.calls[0][0].where.codeHmac).toHaveLength(64);
     expect(db.promoterTouch.create.mock.calls[0][0].data.safeEvidence).toEqual({ code: "ABC…345" });
+  });
+  it("rejects ambiguous, expired and mismatched historic referral records", async () => {
+    vi.stubEnv("PROMOTER_REFERRAL_HMAC_SECRET", "phase25-test-secret-which-is-at-least-32-bytes");
+    const program = { publicReference: "PPV-V", status: "ACTIVE", startsAt: new Date(0), endsAt: null };
+    const code = { id: "c", promoterAccountId: "a", enrollment: { status: "ACTIVE", promoterAccountId: "a", programVersion: program }, promoterAccount: { status: "ACTIVE" } };
+    const findMany = vi.fn();
+    const db = txDb({ promoterReferralCode: { findMany } });
+    const service = new PromoterLifecycleService(db);
+    findMany.mockResolvedValue([code, { ...code, id: "other" }]);
+    await expect(service.resolvePromoterReferralCode({ code: "ABCD2345" })).rejects.toMatchObject({ code: "PROMOTER_NOT_ELIGIBLE" });
+    findMany.mockResolvedValue([{ ...code, enrollment: { ...code.enrollment, programVersion: { ...program, endsAt: new Date(1) } } }]);
+    await expect(service.resolvePromoterReferralCode({ code: "ABCD2345" })).rejects.toMatchObject({ code: "PROMOTER_NOT_ELIGIBLE" });
+    findMany.mockResolvedValue([{ ...code, enrollment: { ...code.enrollment, promoterAccountId: "other" } }]);
+    await expect(service.resolvePromoterReferralCode({ code: "ABCD2345" })).rejects.toMatchObject({ code: "PROMOTER_NOT_ELIGIBLE" });
   });
   it("replays a touch only for the same request hash", async () => {
     const replay = { publicReference: "PTC-REPLAY", operationId, requestHash: "hash-a" };

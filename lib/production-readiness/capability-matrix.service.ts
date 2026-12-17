@@ -15,6 +15,7 @@ import { SUBSCRIPTIONS_PRODUCTION_VALIDATION_APPROVED } from "@/lib/subscription
 import { PROMOTERS_PRODUCTION_VALIDATION_APPROVED } from "@/lib/promoters/production-readiness";
 import { ADVERTISING_PRODUCTION_VALIDATION_APPROVED } from "@/lib/advertising/production-lock";
 import type { GovernedModuleActivationState } from "@/lib/governance/module-activation";
+import { resolveOptionalModuleRuntime, type OptionalCommercialCapabilityKey } from "@/lib/governance/commercial-scope";
 import { REPORTING_PRODUCTION_LOCK_REASON } from "@/lib/reporting/contracts";
 import { DEVELOPER_API_PRODUCTION_LOCK_REASON } from "@/lib/developer-api/contracts";
 import { DELEGATED_COMPOSITE_PROCESSORS, productionProcessors } from "@/lib/processors/production-loop";
@@ -190,6 +191,20 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
     "scan-payment-reconciliation",
   ]);
   const fullLoopHealthy = isHeartbeatHealthy(inputs.heartbeat, inputs.now, productionProcessors);
+
+  const optionalRuntime = (key: OptionalCommercialCapabilityKey, state?: GovernedModuleActivationState | null) => {
+    const resolved = resolveOptionalModuleRuntime(key, env);
+    const configured = state?.runtimeConfigured ?? resolved.configured;
+    return {
+      configured: databaseReady && configured,
+      blocker: !databaseReady ? "DATABASE_NOT_READY" : !configured
+        ? ((state?.blockerCode ?? resolved.blockerCode) || "MODULE_RUNTIME_NOT_CONFIGURED")
+        : null,
+    };
+  };
+  const subscriptionsRuntime = optionalRuntime("SUBSCRIPTIONS", inputs.subscriptionsActivation);
+  const promotersRuntime = optionalRuntime("PROMOTERS", inputs.promotersActivation);
+  const advertisingRuntime = optionalRuntime("ADVERTISING", inputs.advertisingActivation);
 
   const cardBlocker = !paystackLiveConfigured
     ? (inputs.paystack.blockReason ?? "PAYSTACK_DISABLED")
@@ -433,12 +448,12 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
       label: "Merchant Subscriptions",
       sourceImplemented: true,
       isolatedTestPassSha: isolatedSha,
-      runtimeConfigured: databaseReady && paystackLiveConfigured,
+      runtimeConfigured: subscriptionsRuntime.configured,
       externalEntitlementApproved: SUBSCRIPTIONS_PRODUCTION_VALIDATION_APPROVED || Boolean(inputs.subscriptionsActivation?.approved),
       adminPolicyEffective: SUBSCRIPTIONS_PRODUCTION_VALIDATION_APPROVED || Boolean(inputs.subscriptionsActivation?.approved),
       schedulerRegisteredAndHealthy: isHeartbeatHealthy(inputs.heartbeat, inputs.now, ["process-subscription-renewals"]),
       lastBlockerCode: (SUBSCRIPTIONS_PRODUCTION_VALIDATION_APPROVED || Boolean(inputs.subscriptionsActivation?.approved))
-        ? (!databaseReady || !paystackLiveConfigured ? (inputs.paystack.blockReason ?? "PAYSTACK_DISABLED") : null)
+        ? subscriptionsRuntime.blocker
         : "SUBSCRIPTIONS_CONSOLIDATED_VALIDATION_NOT_APPROVED",
     }),
     buildRow({
@@ -446,12 +461,12 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
       label: "Promoter / KT50 Hierarchy",
       sourceImplemented: true,
       isolatedTestPassSha: isolatedSha,
-      runtimeConfigured: databaseReady,
+      runtimeConfigured: promotersRuntime.configured,
       externalEntitlementApproved: PROMOTERS_PRODUCTION_VALIDATION_APPROVED || Boolean(inputs.promotersActivation?.approved),
       adminPolicyEffective: PROMOTERS_PRODUCTION_VALIDATION_APPROVED || Boolean(inputs.promotersActivation?.approved),
       schedulerRegisteredAndHealthy: isHeartbeatHealthy(inputs.heartbeat, inputs.now, ["process-promoter-qualifications"]),
       lastBlockerCode: (PROMOTERS_PRODUCTION_VALIDATION_APPROVED || Boolean(inputs.promotersActivation?.approved))
-        ? null
+        ? promotersRuntime.blocker
         : "PROMOTERS_CONSOLIDATED_VALIDATION_NOT_APPROVED",
     }),
     buildRow({
@@ -459,12 +474,12 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
       label: "Advertising Clicks & Managed Marketing",
       sourceImplemented: true,
       isolatedTestPassSha: isolatedSha,
-      runtimeConfigured: databaseReady,
+      runtimeConfigured: advertisingRuntime.configured,
       externalEntitlementApproved: ADVERTISING_PRODUCTION_VALIDATION_APPROVED || Boolean(inputs.advertisingActivation?.approved),
       adminPolicyEffective: ADVERTISING_PRODUCTION_VALIDATION_APPROVED || Boolean(inputs.advertisingActivation?.approved),
       schedulerRegisteredAndHealthy: isHeartbeatHealthy(inputs.heartbeat, inputs.now, ["process-valid-click-charges", "process-managed-marketing-lifecycle"]),
       lastBlockerCode: (ADVERTISING_PRODUCTION_VALIDATION_APPROVED || Boolean(inputs.advertisingActivation?.approved))
-        ? null
+        ? advertisingRuntime.blocker
         : "ADVERTISING_CONSOLIDATED_VALIDATION_NOT_APPROVED",
     }),
     buildRow({

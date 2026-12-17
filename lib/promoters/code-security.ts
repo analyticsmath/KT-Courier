@@ -1,11 +1,12 @@
 import { createHmac, createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { PromoterError } from "./errors";
+import { promoterSigningSecret } from "@/lib/runtime/commercial-signing-secrets";
 
 const CODE = /^[A-Z2-9]{8,24}$/;
 const TOKEN_VERSION = "p25";
 function secret(): string {
-  const value = process.env.PROMOTER_REFERRAL_HMAC_SECRET;
-  if (!value || value.length < 32) throw new PromoterError("PROMOTER_TOKEN_INVALID", "Referral token signing is not configured.");
+  const value = promoterSigningSecret();
+  if (!value) throw new PromoterError("PROMOTER_TOKEN_INVALID", "Referral token signing is not configured.");
   return value;
 }
 export function normalizePromoterCode(value: string): string {

@@ -8,6 +8,6 @@ import { withdrawalApiError, withdrawalNoStoreJson } from "@/lib/withdrawals/api
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requireAdminApiPermission(PERMISSIONS.PAYOUT_DESTINATIONS_MANAGE, { request }); if (auth.response) return auth.response;
   const prepared = await preparePayoutDestinationMutation(request, params, "/api/admin/payout-destinations/[id]/revoke", auth.user.id); if ("response" in prepared) return prepared.response;
-  try { const destination = await transitionPayoutDestination({ actorUserId: auth.user.id, publicReference: prepared.publicReference, action: "REVOKE" }); return withdrawalNoStoreJson({ payoutDestination: { publicReference: destination.publicReference, status: destination.status } }); }
+  try { const destination = await transitionPayoutDestination({ actorUserId: auth.user.id, operationId: prepared.operationId, publicReference: prepared.publicReference, action: "REVOKE" }); return withdrawalNoStoreJson({ payoutDestination: { publicReference: destination.publicReference, status: destination.status } }); }
   catch (error) { return withdrawalApiError(error); }
 }

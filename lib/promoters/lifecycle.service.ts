@@ -175,7 +175,28 @@ export class PromoterLifecycleService {
     });
   }
   async archivePromoterReferralCode(input: Command) { await gate(this.db); validOperation(input); const code = await this.db.promoterReferralCode.findFirst({ where: { id: input.referralCodeId, ...(input.promoterAccountId ? { promoterAccountId: input.promoterAccountId } : {}), status: "ACTIVE" } }); if (!code) throw new PromoterError("PROMOTER_FORBIDDEN", "Only an active owned referral code may be archived."); return this.db.promoterReferralCode.update({ where: { id: code.id }, data: { status: "ARCHIVED", archivedAt: new Date() } }); }
-  async resolvePromoterReferralCode(input: Command) { await gate(this.db); const code = await this.db.promoterReferralCode.findFirst({ where: { codeHmac: hmacPromoterCode(input.code), status: "ACTIVE", OR: [{ startsAt: null }, { startsAt: { lte: new Date() } }], AND: [{ OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] }] }, include: { enrollment: { include: { programVersion: true } }, promoterAccount: true } }); if (!code || code.enrollment.status !== "ACTIVE" || code.enrollment.programVersion.status !== "ACTIVE" || code.promoterAccount.status !== "ACTIVE") throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "Referral code is unavailable."); return Object.freeze({ referralCodeId: code.id, enrollmentId: code.enrollmentId, enrollmentReference: code.enrollment.publicReference, programVersionId: code.enrollment.programVersionId, programVersionReference: code.enrollment.programVersion.publicReference, promoterAccountId: code.promoterAccountId, maskedDisplay: code.maskedDisplay }); }
+  async resolvePromoterReferralCode(input: Command) {
+    await gate(this.db);
+    const now = new Date();
+    const matches = await this.db.promoterReferralCode.findMany({
+      where: {
+        codeHmac: hmacPromoterCode(input.code), status: "ACTIVE",
+        AND: [{ OR: [{ startsAt: null }, { startsAt: { lte: now } }] }, { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] }],
+      },
+      include: { enrollment: { include: { programVersion: true } }, promoterAccount: true },
+      take: 2,
+    });
+    // Historic databases may contain duplicate hashes from before serialized allocation.
+    // Never attribute the acquisition or its earnings to an arbitrary first row.
+    const code = matches.length === 1 ? matches[0] : null;
+    const program = code?.enrollment?.programVersion;
+    if (!code || code.enrollment.status !== "ACTIVE" || program?.status !== "ACTIVE" ||
+        !program.startsAt || program.startsAt > now || (program.endsAt && program.endsAt <= now) ||
+        code.promoterAccount.status !== "ACTIVE" || code.enrollment.promoterAccountId !== code.promoterAccountId) {
+      throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "Referral code is unavailable.");
+    }
+    return Object.freeze({ referralCodeId: code.id, enrollmentId: code.enrollmentId, enrollmentReference: code.enrollment.publicReference, programVersionId: code.enrollment.programVersionId, programVersionReference: program.publicReference, promoterAccountId: code.promoterAccountId, maskedDisplay: code.maskedDisplay });
+  }
   async recordPromoterTouch(input: Command) { await gate(this.db); validOperation(input); const requestHash = input.requestHash ?? hash(input); const replay = await this.db.promoterTouch.findUnique({ where: { operationId: input.operationId } }); if (replay) { if (replay.requestHash !== requestHash) throw new PromoterError("PROMOTER_INVALID_COMMAND", "Touch operation was already used with a different request."); return replay; } assertInternalDestination(input.destinationType, input.destinationReference); const code = await this.resolvePromoterReferralCode(input); if (code.programVersionId !== input.programVersionId) throw new PromoterError("PROMOTER_INVALID_COMMAND", "Referral code and program version do not match."); return this.db.promoterTouch.create({ data: { publicReference: ref("PTC"), promoterAccountId: code.promoterAccountId, enrollmentId: code.enrollmentId, programVersionId: input.programVersionId, referralCodeId: code.referralCodeId, touchType: input.touchType ?? "LINK_VISIT", validityStatus: "VALID", sessionFingerprint: input.sessionFingerprint ?? null, networkRiskFingerprint: input.networkRiskFingerprint ?? null, destinationType: input.destinationType, destinationReference: input.destinationReference ?? null, occurredAt: new Date(), operationId: input.operationId, requestHash, safeEvidence: { code: code.maskedDisplay } } }); }
   async createSignedReferralToken(input: Command) { await gate(this.db); assertInternalDestination(input.destinationType, input.destinationReference); return signPromoterReferralToken({ touchReference: input.touchReference, programVersionReference: input.programVersionReference, enrollmentReference: input.enrollmentReference, destinationType: input.destinationType }, input.ttlSeconds ?? 900); }
 }

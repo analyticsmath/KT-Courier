@@ -1,5 +1,5 @@
-import { createHash, randomBytes } from "node:crypto";
-import { cookies } from "next/headers";
+import { guestQuoteOwner } from "./guest-quote-owner";
+export { guestQuoteOwner } from "./guest-quote-owner";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { geocodeSouthAfricanAddress } from "@/lib/maps/geocode.service";
@@ -26,23 +26,6 @@ import {
   type PublicQuoteInput,
 } from "./contracts";
 const VERSION = "client-delivery-v1";
-const COOKIE = "kt_public_quote";
-export async function guestQuoteOwner(create = false) {
-  const jar = await cookies();
-  let token = jar.get(COOKIE)?.value;
-  if (!token || !/^[a-f0-9]{64}$/.test(token)) {
-    if (!create) return null;
-    token = randomBytes(32).toString("hex");
-    jar.set(COOKIE, token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production" && process.env.USE_HOST_COOKIE !== "false",
-      sameSite: "lax",
-      maxAge: 86400,
-      path: "/",
-    });
-  }
-  return `guest:${createHash("sha256").update(token).digest("hex")}`;
-}
 function configuration(row: { pricingPolicy: Prisma.JsonValue | null }) {
   const parsed = DeliveryConfigurationSchema.safeParse(row.pricingPolicy);
   if (!parsed.success)

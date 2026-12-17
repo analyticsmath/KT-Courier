@@ -94,8 +94,9 @@ describe("P1-02 unified identity, session continuity, origins, and address prefi
     vi.stubEnv("USE_HOST_COOKIE", "false");
     mocks.cookieJar.get.mockReturnValue(undefined);
 
-    const { guestQuoteOwner } = await import("@/lib/client-platform/delivery.service");
+    const { guestQuoteOwner } = await import("@/lib/client-platform/guest-quote-owner");
     const owner = await guestQuoteOwner(true);
+    expect(readRepoFile("lib/client-platform/delivery.service.ts")).toContain('from "./guest-quote-owner"');
 
     expect(owner).toMatch(/^guest:[a-f0-9]{64}$/);
     expect(mocks.cookieJar.set).toHaveBeenCalledWith(

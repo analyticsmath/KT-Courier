@@ -269,6 +269,16 @@ export async function getProductionReadiness() {
       }
 
       const modActivation = optionalActivationByCapability[capabilityKey];
+      if (!modActivation.runtimeConfigured) {
+        return capability(
+          key,
+          "BLOCKED_CONFIGURATION",
+          modActivation.blockerCode ?? "COMMERCIAL_PROGRAM_RUNTIME_UNCONFIGURED",
+          modActivation.summary,
+          "ENGINEERING",
+          { approvedEffectiveCount: count, launchScope: commercialLaunchScope.scopeLabel, activationStatus: modActivation.status, runtimeConfigured: false },
+        );
+      }
       if (!modActivation.approved) {
         return capability(
           key,
@@ -279,12 +289,12 @@ export async function getProductionReadiness() {
           { approvedEffectiveCount: count, launchScope: commercialLaunchScope.scopeLabel, activationStatus: modActivation.status },
         );
       }
-      if (!modActivation.runtimeConfigured || count <= 0) {
+      if (count <= 0) {
         return capability(
           key,
           "BLOCKED_CONFIGURATION",
-          count <= 0 ? "COMMERCIAL_PROGRAM_CONFIGURATION_REQUIRED" : (modActivation.blockerCode ?? "COMMERCIAL_PROGRAM_RUNTIME_UNCONFIGURED"),
-          `${programLabel} is in governed launch scope (${commercialLaunchScope.scopeLabel}) and approved, but active commercial configuration/runtime prerequisites are missing.`,
+          "COMMERCIAL_PROGRAM_CONFIGURATION_REQUIRED",
+          `${programLabel} is in governed launch scope (${commercialLaunchScope.scopeLabel}) and approved, but active commercial programme configuration is missing.`,
           "CLIENT",
           { approvedEffectiveCount: count, launchScope: commercialLaunchScope.scopeLabel, runtimeConfigured: modActivation.runtimeConfigured },
         );

@@ -1,16 +1,22 @@
 import { prisma } from "@/lib/db/prisma";
 import { Prisma, StoreStatus, ProductStatus, AdvertisingCampaignStatus, AdvertisingCampaignVersionStatus, AdvertisingPlacementStatus } from "@prisma/client";
 import { createAdvertisingPublicationAuthorities } from "./publication-authorities";
-import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { advertisingSigningSecret } from "@/lib/runtime/commercial-signing-secrets";
 import { enforceGovernedModuleOrFallback } from "@/lib/governance/module-activation";
 import { assertAdvertisingProductionReady, resolveAdvertisingGovernedReady } from "./production-lock";
 
+// Ephemeral signing is isolated to local development/test processes.
+const localSigningKey = process.env.NODE_ENV !== "production" ? randomBytes(32).toString("hex") : null;
+
 function getAdSecret(): string {
-  if (process.env.AD_SECRET) return process.env.AD_SECRET;
+  const configured = advertisingSigningSecret();
+  if (configured) return configured;
   if (process.env.NODE_ENV === "production") {
     throw new Error("[KT ADVERTISING] AD_SECRET must be configured in production.");
   }
-  return "ad_placement_secret_default_kt_courier_phase_24";
+  if (!localSigningKey) throw new Error("[KT ADVERTISING] Signing key unavailable.");
+  return localSigningKey;
 }
 
 export type ContextualRequest = {

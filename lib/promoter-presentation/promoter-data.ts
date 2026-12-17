@@ -234,13 +234,24 @@ export async function getPromoterProgramRecord(accountId: string, reference: str
   return (await getPromoterProgramRecords(accountId)).find((program) => program.publicReference === reference) ?? null;
 }
 
-export async function getPromoterAssets(): Promise<Array<{ id: string; publicReference: string; title: string; description: string | null; status: string; requiredDisclosure: string; approvedAt: Date | null }>> {
-  const rows = await (prisma as any).promoterMarketingAsset.findMany({
-    where: { status: { in: ["APPROVED", "ACTIVE"] } },
+export async function getPromoterAssets(accountId: string, now = new Date()): Promise<Array<{ id: string; publicReference: string; title: string; description: string | null; status: string; requiredDisclosure: string; approvedAt: Date | null }>> {
+  const rows = await prisma.promoterMarketingAsset.findMany({
+    where: {
+      status: { in: ["APPROVED", "ACTIVE"] },
+      approvedAt: { not: null, lte: now },
+      OR: [
+        { programVersionId: null },
+        { programVersion: {
+          status: "ACTIVE", startsAt: { lte: now },
+          OR: [{ endsAt: null }, { endsAt: { gt: now } }],
+          enrollments: { some: { promoterAccountId: accountId, status: "ACTIVE" } },
+        } },
+      ],
+    },
     select: { publicReference: true, title: true, description: true, status: true, requiredDisclosure: true, approvedAt: true },
     orderBy: [{ approvedAt: "desc" }, { id: "asc" }],
   });
-  return rows.map((row: DbRow) => ({ id: row.publicReference, publicReference: row.publicReference, title: row.title, description: row.description ?? null, status: row.status, requiredDisclosure: row.requiredDisclosure, approvedAt: row.approvedAt ?? null }));
+  return rows.map((row) => ({ id: row.publicReference, publicReference: row.publicReference, title: row.title, description: row.description ?? null, status: row.status, requiredDisclosure: row.requiredDisclosure, approvedAt: row.approvedAt ?? null }));
 }
 
 export async function getPromoterDisputes(accountId: string): Promise<Array<{ id: string; publicReference: string; category: string; status: string; safeResolution: string | null; createdAt: Date; updatedAt: Date }>> {

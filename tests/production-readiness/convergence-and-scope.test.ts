@@ -307,8 +307,10 @@ describe("P3-FIX-04 & §8 Convergence DTO, Storefront Eligibility Diagnostics, a
         findUnique: async () => ({ value: approvedRecord, updatedAt: now }),
       },
     };
-    expect(await resolvePromotersGovernedReady({ db: approvedDb, now })).toBe(true);
-    expect(await resolveAdvertisingGovernedReady({ db: approvedDb, now })).toBe(true);
+    expect(await resolvePromotersGovernedReady({ db: approvedDb, now, env: {} })).toBe(false);
+    expect(await resolvePromotersGovernedReady({ db: approvedDb, now, env: { PROMOTER_REFERRAL_HMAC_SECRET: "fixture-signing-secret-at-least-32-characters" } })).toBe(true);
+    expect(await resolveAdvertisingGovernedReady({ db: approvedDb, now, env: {} })).toBe(false);
+    expect(await resolveAdvertisingGovernedReady({ db: approvedDb, now, env: { AD_SECRET: "fixture-advertising-secret-at-least-32-characters" } })).toBe(true);
     expect(
       await resolveSubscriptionsGovernedReady({
         db: approvedDb,
