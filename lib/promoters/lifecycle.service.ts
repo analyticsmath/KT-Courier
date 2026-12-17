@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- generated Prisma delegates are intentionally deferred. */
 import { createHash, randomUUID } from "node:crypto";
-import { assertInternalDestination, assertPromoterActivationEligibility, assertPromoterTargetAvailable } from "./policy";
+import { assertInternalDestination, assertPromoterActivationEligibility, assertPromoterTargetAvailable, assertPromoterEventMatchesTarget } from "./policy";
 import { PromoterError } from "./errors";
 import { assertPromotersProductionReady, resolvePromotersGovernedReady } from "./production-readiness";
 import { fingerprintPromoterCode, hmacPromoterCode, maskPromoterCode, normalizePromoterCode, signPromoterReferralToken } from "./code-security";
@@ -78,17 +78,28 @@ export class PromoterLifecycleService {
 
   async createPromoterProgramDraft(input: Command) {
     await gate(this.db); validOperation(input); assertPromoterTargetAvailable(input.targetType);
+    assertPromoterEventMatchesTarget(input.targetType, input.versionTerms.qualifyingEventType);
     return this.db.$transaction(async (tx: Db) => {
       const replay = await tx.promoterEventIntent.findUnique({ where: { operationId: `program:${input.operationId}` } });
       if (replay) return tx.promoterProgram.findUnique({ where: { publicReference: replay.aggregateReference } });
       const program = await tx.promoterProgram.create({ data: { publicReference: ref("PPG"), code: input.code.trim().toUpperCase(), name: input.name.trim(), targetType: input.targetType, status: "DRAFT" } });
-      const version = await tx.promoterProgramVersion.create({ data: { publicReference: ref("PPV"), programId: program.id, versionNumber: 1, status: "DRAFT", ...input.versionTerms } });
+      const version = await tx.promoterProgramVersion.create({ data: { publicReference: ref("PPV"), programId: program.id, versionNumber: 1, status: "DRAFT", ...input.versionTerms, draftedByUserId: input.actorUserId } });
       await event(tx, "PROMOTER_PROGRAM_ENROLLED", program.publicReference, `program:${input.operationId}`);
       return { ...program, version };
     });
   }
-  async submitPromoterProgram(input: Command) { return this.changeProgram(input, "UNDER_REVIEW", "DRAFT"); }
-  async approvePromoterProgram(input: Command) { await gate(this.db); validOperation(input); if (input.createdByUserId === input.approvedByUserId) throw new PromoterError("PROMOTER_FORBIDDEN", "Program creators may not self-approve."); return this.db.$transaction(async (tx: Db) => { const existing = await tx.promoterProgram.findUnique({ where: { id: input.programId } }); const version = await tx.promoterProgramVersion.findUnique({ where: { id: input.programVersionId } }); if (!existing || !version || version.programId !== existing.id || existing.status !== "UNDER_REVIEW" || version.status !== "DRAFT") throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "Only a submitted program draft may be approved."); assertPromoterTargetAvailable(existing.targetType); const program = await tx.promoterProgram.update({ where: { id: input.programId }, data: { status: "APPROVED" } }); const approvedVersion = await tx.promoterProgramVersion.update({ where: { id: input.programVersionId }, data: { status: "APPROVED", approvedAt: new Date(), approvedByUserId: input.approvedByUserId } }); await event(tx, "PROMOTER_PROGRAM_ENROLLED", approvedVersion.publicReference, input.operationId); return program; }); }
+  async submitPromoterProgram(input: Command) {
+    await gate(this.db); validOperation(input);
+    return this.db.$transaction(async (tx: Db) => {
+      const program = await tx.promoterProgram.findUnique({ where: { id: input.programId } });
+      const version = await tx.promoterProgramVersion.findUnique({ where: { id: input.programVersionId } });
+      if (!input.actorUserId || !program || program.status !== "DRAFT" || version?.programId !== program.id || version.status !== "DRAFT") throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "Only a complete draft may be submitted.");
+      assertPromoterEventMatchesTarget(program.targetType, version.qualifyingEventType);
+      await tx.promoterProgramVersion.update({ where: { id: version.id }, data: { submittedByUserId: input.actorUserId } });
+      return tx.promoterProgram.update({ where: { id: program.id }, data: { status: "UNDER_REVIEW" } });
+    });
+  }
+  async approvePromoterProgram(input: Command) { await gate(this.db); validOperation(input); if (input.createdByUserId === input.approvedByUserId) throw new PromoterError("PROMOTER_FORBIDDEN", "Program creators may not self-approve."); return this.db.$transaction(async (tx: Db) => { const existing = await tx.promoterProgram.findUnique({ where: { id: input.programId } }); const version = await tx.promoterProgramVersion.findUnique({ where: { id: input.programVersionId } }); if (!existing || !version || version.programId !== existing.id || existing.status !== "UNDER_REVIEW" || version.status !== "DRAFT") throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "Only a submitted program draft may be approved."); assertPromoterTargetAvailable(existing.targetType); if (!version.submittedByUserId || [version.draftedByUserId, version.submittedByUserId].includes(input.approvedByUserId)) throw new PromoterError("PROMOTER_FORBIDDEN", "A separate administrator must approve the submitted terms."); assertPromoterEventMatchesTarget(existing.targetType, version.qualifyingEventType); const program = await tx.promoterProgram.update({ where: { id: input.programId }, data: { status: "APPROVED" } }); const approvedVersion = await tx.promoterProgramVersion.update({ where: { id: input.programVersionId }, data: { status: "APPROVED", approvedAt: new Date(), approvedByUserId: input.approvedByUserId } }); await event(tx, "PROMOTER_PROGRAM_ENROLLED", approvedVersion.publicReference, input.operationId); return program; }); }
   async activatePromoterProgram(input: Command) { await gate(this.db); const program = await this.db.promoterProgram.findUnique({ where: { id: input.programId } }); if (!program) throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "Program not found."); assertPromoterTargetAvailable(program.targetType); return this.changeProgram(input, "ACTIVE", "APPROVED", "ACTIVE"); }
   async pausePromoterProgram(input: Command) { return this.changeProgram(input, "PAUSED", "ACTIVE", "PAUSED"); }
   async endPromoterProgram(input: Command) { return this.changeProgram(input, "ENDED", ["ACTIVE", "PAUSED"], "ENDED"); }
@@ -100,8 +111,9 @@ export class PromoterLifecycleService {
       const program = await tx.promoterProgram.findUnique({ where: { id: input.programId } });
       const version = await tx.promoterProgramVersion.findUnique({ where: { id: input.programVersionId } });
       if (!program || !version || version.programId !== program.id || program.status !== "DRAFT" || version.status !== "DRAFT") throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "Only draft commercial terms may be changed.");
+      assertPromoterEventMatchesTarget(input.targetType, input.versionTerms.qualifyingEventType);
       await tx.promoterProgram.update({ where: { id: program.id }, data: { code: input.code.trim().toUpperCase(), name: input.name.trim(), targetType: input.targetType } });
-      return tx.promoterProgramVersion.update({ where: { id: version.id }, data: input.versionTerms });
+      return tx.promoterProgramVersion.update({ where: { id: version.id }, data: { ...input.versionTerms, draftedByUserId: input.actorUserId, submittedByUserId: null } });
     });
   }
   private async changeProgram(input: Command, status: string, expected?: string | readonly string[], versionStatus?: string) { await gate(this.db); validOperation(input); return this.db.$transaction(async (tx: Db) => { const program = await tx.promoterProgram.findUnique({ where: { id: input.programId } }); const allowedFrom = expected ? (Array.isArray(expected) ? expected : [expected]) : undefined; if (!program || (allowedFrom && !allowedFrom.includes(program.status)) || !programTransitions[program.status]?.includes(status)) throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "Program transition is not allowed."); if (input.programVersionId && versionStatus) { const version = await tx.promoterProgramVersion.findUnique({ where: { id: input.programVersionId } }); if (!version || version.programId !== program.id || !["DRAFT", "APPROVED", "ACTIVE", "PAUSED"].includes(version.status)) throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "Program version does not belong to the transition."); await tx.promoterProgramVersion.update({ where: { id: input.programVersionId }, data: { status: versionStatus, ...(status === "ACTIVE" ? { activatedAt: new Date() } : {}), ...(status === "PAUSED" ? { pausedAt: new Date() } : {}), ...(status === "ENDED" ? { endedAt: new Date() } : {}) } }); } return tx.promoterProgram.update({ where: { id: input.programId }, data: { status } }); }); }

@@ -5,6 +5,7 @@ import { requirePromoterAdmin } from "./admin-api-policy";
 import { rescanPromoterReconciliationCase } from "./promoter-reconciliation.service";
 import { canonicalPromoterQualification } from "./canonical-reconciliation";
 import { confirmPromoterQualification } from "./qualification-earning.service";
+import { recoverPromoterFinancialEvidence } from "./financial-recovery";
 import { createHash } from "node:crypto";
 
 /** No client-supplied comparison, subject, amount or success flag is accepted. */
@@ -29,6 +30,10 @@ export async function promoterRecoveryRoute(request: NextRequest, path: string, 
         if (qualification.status === "QUALIFIED_HELD") await rescanPromoterReconciliationCase(prisma, { reference });
         return Response.json({ recovery: { qualificationReference: qualification.publicReference, status: qualification.status } });
       }
+    }
+    if (operation === "accrual" || operation === "release" || operation === "reversal") {
+      const recovered = await recoverPromoterFinancialEvidence(reference, operation);
+      return Response.json({ recovery: { earningReference: recovered.publicReference, status: recovered.status } });
     }
     return Response.json({ error: "The requested recovery cannot establish the required canonical evidence. The case remains open; review the linked source payment, settlement and commission records.", code: "CANONICAL_RECOVERY_EVIDENCE_REQUIRED" }, { status: 409 });
   } catch {

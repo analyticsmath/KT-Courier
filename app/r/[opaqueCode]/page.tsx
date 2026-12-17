@@ -19,8 +19,8 @@ export default async function ReferralLanding({ params }: { params: Promise<{ op
       const resolved = await root.services.lifecycle.resolvePromoterReferralCode({ code: normalized });
       const target = await prisma.promoterProgramVersion.findUnique({ where: { id: resolved.programVersionId }, include: { program: true } });
       const targetType = target?.program?.targetType;
-      const destinationType = targetType === "STORE" ? promoterSignupDestinations.STORE : targetType === "DRIVER" ? promoterSignupDestinations.DRIVER : "CUSTOMER_REGISTRATION";
-      const role = targetType === "STORE" ? "store" : targetType === "DRIVER" ? "driver" : "customer";
+      const destinationType = targetType === "STORE" ? promoterSignupDestinations.STORE : targetType === "DRIVER" ? promoterSignupDestinations.DRIVER : targetType === "BUSINESS_CUSTOMER" ? promoterSignupDestinations.BUSINESS_CUSTOMER : "CUSTOMER_REGISTRATION";
+      const role = targetType === "STORE" ? "store" : targetType === "DRIVER" ? "driver" : targetType === "BUSINESS_CUSTOMER" ? "business-customer" : "customer";
       const clientIp = resolveCanonicalClientIp({ headers: requestHeaders }) ?? "";
       const touch = await root.services.lifecycle.recordPromoterTouch({
         operationId: `touch:${randomUUID()}`,

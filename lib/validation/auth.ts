@@ -29,6 +29,7 @@ export const CustomerSignupSchema = z
     password: passwordField,
     confirmPassword: z.string().min(1, "Please confirm your password"),
     accountType: z.literal("CUSTOMER"),
+    businessName: z.string().trim().min(2, "Enter the business name").max(160).optional(),
     promoterToken: z.string().min(1).max(4096).optional(),
     referralCode: z.string().trim().toUpperCase().regex(/^KTR-[A-F0-9]{24}$/).optional(),
   })

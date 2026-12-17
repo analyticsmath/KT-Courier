@@ -5,7 +5,7 @@ import {
   assertExactlyOneAttributionSubject,
   assertInternalDestination,
   assertPromoterTargetAvailable,
-  BUSINESS_CUSTOMER_ACQUISITION_NOT_AVAILABLE,
+  assertPromoterEventMatchesTarget,
 } from "@/lib/promoters/policy";
 import { PromoterError } from "@/lib/promoters/errors";
 
@@ -37,18 +37,15 @@ describe("Phase 25 commercial and legal policy", () => {
 });
 
 describe("Phase 25 business-customer boundary", () => {
-  for (const operation of ["creation", "approval", "activation"]) {
-    it(`fails closed for business program ${operation}`, () => {
-      try { assertPromoterTargetAvailable("BUSINESS_CUSTOMER"); } catch (error) { expect((error as PromoterError).code).toBe(BUSINESS_CUSTOMER_ACQUISITION_NOT_AVAILABLE); return; }
-      throw new Error("Business acquisition did not fail closed.");
-    });
-  }
-  for (const destination of ["BUSINESS_REGISTRATION", "https://example.com", "//example.com", "javascript:alert(1)", "UNSUPPORTED_DESTINATION"]) {
+  it("accepts business registration without a second customer account", () => {
+    expect(() => assertPromoterTargetAvailable("BUSINESS_CUSTOMER")).not.toThrow();
+    expect(() => assertInternalDestination("BUSINESS_REGISTRATION")).not.toThrow();
+    expect(() => assertPromoterEventMatchesTarget("BUSINESS_CUSTOMER", "BUSINESS_FIRST_COMPLETED_SETTLED_ORDER")).not.toThrow();
+    expect(() => assertPromoterEventMatchesTarget("BUSINESS_CUSTOMER", "DRIVER_FIRST_COMPLETED_SETTLED_DELIVERY")).toThrow(PromoterError);
+  });
+  for (const destination of ["https://example.com", "//example.com", "javascript:alert(1)", "UNSUPPORTED_DESTINATION"]) {
     it(`rejects ${destination} as a referral destination`, () => expect(() => assertInternalDestination(destination)).toThrow(PromoterError));
   }
-  it("uses the stable business-unavailable reason code", () => {
-    try { assertPromoterTargetAvailable("BUSINESS_CUSTOMER"); } catch (error) { expect((error as PromoterError).code).toBe(BUSINESS_CUSTOMER_ACQUISITION_NOT_AVAILABLE); }
-  });
   it("requires exactly one acquisition subject", () => {
     expect(() => assertExactlyOneAttributionSubject({})).toThrow();
     expect(() => assertExactlyOneAttributionSubject({ customerUserId: "c", storeId: "s" })).toThrow();

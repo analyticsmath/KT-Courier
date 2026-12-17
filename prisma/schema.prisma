@@ -318,6 +318,7 @@ model CustomerProfile {
   userId       String   @unique
   displayName  String?
   defaultPhone String?
+  businessName String?  // Declared at registration; the customer keeps the same account.
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
   user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -7066,6 +7067,8 @@ model PromoterProgramVersion {
   bonusRules                       Json?
   startsAt                         DateTime
   endsAt                           DateTime?
+  draftedByUserId                  String?
+  submittedByUserId                String?
   approvedByUserId                 String?
   approvedAt                       DateTime?
   activatedAt                      DateTime?

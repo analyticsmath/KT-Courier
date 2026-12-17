@@ -23,7 +23,7 @@ import { deliverSecurityEmail } from "@/lib/notifications/security-email-deliver
 import { checkAuthRateLimit, checkIpRateLimit, RATE_LIMITS } from "@/lib/security/rate-limit";
 import { enforceSameOriginRequest } from "@/lib/security/request-origin";
 import { tooManyRequests } from "@/lib/api/response";
-import { bindPromoterReferralAtSignup } from "@/lib/promoters/signup-attribution";
+import { bindPromoterReferralAtSignup, type SignupPromoterSubject } from "@/lib/promoters/signup-attribution";
 import { PromoterError } from "@/lib/promoters/errors";
 import { bindOrdinaryReferralAtSignup, OrdinaryReferralError } from "@/lib/rewards/ordinary-referral.service";
 import { issuePendingVerificationOtp } from "@/lib/notifications/pending-verification-otp";
@@ -141,15 +141,18 @@ export async function POST(req: NextRequest) {
 
       let adminAlertEvent: AdminAlertEventInput;
       let promoterSubjectId = newUser.id;
+      let promoterSubjectType: SignupPromoterSubject["type"] = data.accountType;
       if (accountType === "CUSTOMER") {
-        const d = data as { fullName: string };
-        await tx.customerProfile.create({
+        const d = data as { fullName: string; businessName?: string };
+        const profile = await tx.customerProfile.create({
           data: {
             userId: newUser.id,
             displayName: d.fullName,
             defaultPhone: data.phone ?? null,
+            ...(d.businessName ? { businessName: d.businessName } : {}),
           },
         });
+        if (d.businessName) { promoterSubjectType = "BUSINESS_CUSTOMER"; promoterSubjectId = profile.id; }
         adminAlertEvent = {
           eventType: "NEW_CUSTOMER_REGISTERED",
           aggregateReference: `customer:${newUser.id}`,
@@ -253,7 +256,7 @@ export async function POST(req: NextRequest) {
 
       if (data.promoterToken) {
         await bindPromoterReferralAtSignup(tx, data.promoterToken, {
-          type: data.accountType, id: promoterSubjectId, userId: newUser.id, createdAt: newUser.createdAt,
+          type: promoterSubjectType, id: promoterSubjectId, userId: newUser.id, createdAt: newUser.createdAt,
         });
       }
       const code = generateOtpCode();

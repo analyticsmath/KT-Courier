@@ -4,9 +4,10 @@ import { verifyPromoterReferralToken } from "./code-security";
 import { PromoterError } from "./errors";
 import { assertPromotersGovernedReady } from "./production-readiness";
 
-export type SignupPromoterSubject = Readonly<{ type: "CUSTOMER" | "STORE" | "DRIVER"; id: string; userId: string; createdAt: Date }>;
+export type SignupPromoterSubject = Readonly<{ type: "CUSTOMER" | "BUSINESS_CUSTOMER" | "STORE" | "DRIVER"; id: string; userId: string; createdAt: Date }>;
 export const promoterSignupDestinations = {
   CUSTOMER: "CUSTOMER_REGISTRATION",
+  BUSINESS_CUSTOMER: "BUSINESS_REGISTRATION",
   STORE: "STORE_APPLICATION",
   DRIVER: "DRIVER_APPLICATION",
 } as const;
@@ -50,6 +51,7 @@ export async function bindPromoterReferralAtSignup(tx: Prisma.TransactionClient,
     publicReference: `PAT-${randomUUID().replaceAll("-", "").toUpperCase()}`,
     promoterAccountId: touch.promoterAccountId, enrollmentId: touch.enrollmentId,
     programVersionId: version.id, touchId: touch.id, subjectType: subject.type, subjectKey,
+    businessAccountId: subject.type === "BUSINESS_CUSTOMER" ? subject.id : null,
     customerUserId: subject.type === "CUSTOMER" ? subject.id : null,
     storeId: subject.type === "STORE" ? subject.id : null,
     driverProfileId: subject.type === "DRIVER" ? subject.id : null,

@@ -37,3 +37,19 @@ describe("canonical KT50 qualification authority", () => {
     expect(await createPromoterQualificationAuthorities(db).storeSettlement("order", "store")).toBeNull();
   });
 });
+
+it("links business activity to the verified customer profile and checks both channels", async () => {
+  const completedAt = new Date("2026-12-11");
+  const findProfile = vi.fn().mockResolvedValue({ userId: "customer", createdAt: new Date("2026-12-09") });
+  const findOrder = vi.fn().mockResolvedValue({ id: "parcel", payments: [{ id: "payment", amount: 100, successLedgerJournalId: "journal" }], statusHistory: [{ createdAt: completedAt }] });
+  const findMarket = vi.fn().mockResolvedValue([]);
+  const db = { customerProfile: { findFirst: findProfile }, order: { findFirst: findOrder, findMany: vi.fn().mockResolvedValue([]) }, marketplaceOrder: { findMany: findMarket } } as unknown as Prisma.TransactionClient;
+  const authority = createPromoterQualificationAuthorities(db);
+  expect(await authority.businessOrder("parcel", "business", "COURIER")).toMatchObject({ id: "parcel", paymentId: "payment" });
+  expect(findProfile).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: "business", businessName: { not: null }, user: expect.objectContaining({ status: "ACTIVE", emailVerifiedAt: { not: null } }) }) }));
+  expect(findOrder).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ customerId: "customer" }) }));
+  expect(await authority.isFirstQualifiedEvent({ eventType: "BUSINESS_FIRST_COMPLETED_SETTLED_ORDER", subjectId: "business", id: "parcel", completedAt })).toBe(true);
+  expect(findMarket).toHaveBeenCalledOnce();
+  findProfile.mockResolvedValue(null);
+  expect(await authority.businessOrder("parcel", "business", "COURIER")).toBeNull();
+});

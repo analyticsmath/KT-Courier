@@ -7,7 +7,13 @@ const DELEGATES: Record<string, string> = {
 };
 export async function promoterAdminCollection(request: NextRequest, permission: string, resource: keyof typeof DELEGATES) {
   const auth = await requirePromoterAdmin(request, permission, `/api/admin/${resource}`); if ("response" in auth) return auth.response;
-  const rows = await db[DELEGATES[resource]].findMany({ orderBy: { createdAt: "desc" }, take: 100 });
+  const rows = resource === "promoter-programs" ? await db.promoterProgram.findMany({
+    orderBy: { createdAt: "desc" }, take: 100, include: { versions: { orderBy: { versionNumber: "desc" }, take: 1, select: {
+      publicReference: true, versionNumber: true, status: true, qualifyingEventType: true, attributionWindowDays: true, qualificationHoldDays: true,
+      commissionPlanVersionId: true, geographicPolicyVersion: true, fraudPolicyVersion: true, disclosurePolicyVersion: true, reversalPolicyVersion: true,
+      legalTermsVersion: true, startsAt: true, endsAt: true, maximumQualificationsPerPromoter: true, maximumQualificationsPerDay: true, maximumQualificationsPerSubject: true,
+    } } },
+  }) : await db[DELEGATES[resource]].findMany({ orderBy: { createdAt: "desc" }, take: 100 });
   return promoterJson({ [resource]: safeRows(rows) });
 }
 export async function promoterAdminDetail(request: NextRequest, permission: string, resource: keyof typeof DELEGATES, reference: string) {

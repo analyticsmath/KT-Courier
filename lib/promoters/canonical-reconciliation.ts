@@ -27,6 +27,7 @@ export async function canonicalPromoterFinding(db: Db, row: PromoterReconciliati
       if (!a) return null;
       const subject = a.subjectType === "CUSTOMER" && a.customerUserId ? await db.user.findUnique({ where: { id: a.customerUserId }, select: { id: true, createdAt: true } })
         : a.subjectType === "STORE" && a.storeId ? await db.store.findUnique({ where: { id: a.storeId }, select: { id: true, createdAt: true, ownerUserId: true } })
+        : a.subjectType === "BUSINESS_CUSTOMER" && a.businessAccountId ? await db.customerProfile.findFirst({ where: { id: a.businessAccountId, businessName: { not: null } }, select: { id: true, createdAt: true, userId: true } })
         : a.subjectType === "DRIVER" && a.driverProfileId ? await db.driverProfile.findUnique({ where: { id: a.driverProfileId }, select: { id: true, createdAt: true, userId: true } }) : null;
       if (!subject) return null;
       if (row.reason === "ATTRIBUTION_SUBJECT_MISMATCH") return a.subjectKey !== `${a.subjectType}:${subject.id}` || a.programVersion.program.targetType !== a.subjectType || [a.customerUserId, a.storeId, a.driverProfileId, a.businessAccountId].filter(Boolean).length !== 1;
@@ -53,8 +54,9 @@ export async function canonicalPromoterQualification(
   const authority = createPromoterQualificationAuthorities(db);
   const canonical = q.qualifyingEventType === "CUSTOMER_FIRST_COMPLETED_SETTLED_COURIER_ORDER" && q.courierOrderId && a.customerUserId ? await authority.courierOrder(q.courierOrderId, a.customerUserId)
     : q.qualifyingEventType === "CUSTOMER_FIRST_COMPLETED_SETTLED_MARKETPLACE_ORDER" && q.marketplaceOrderId && a.customerUserId ? await authority.marketplaceOrder(q.marketplaceOrderId, a.customerUserId)
+    : q.qualifyingEventType === "BUSINESS_FIRST_COMPLETED_SETTLED_ORDER" && a.businessAccountId && !q.marketplaceStoreOrderId && Boolean(q.courierOrderId) !== Boolean(q.marketplaceOrderId) ? await authority.businessOrder((q.courierOrderId ?? q.marketplaceOrderId)!, a.businessAccountId, q.courierOrderId ? "COURIER" : "MARKETPLACE")
     : q.qualifyingEventType === "STORE_FIRST_SETTLED_MARKETPLACE_ORDER" && q.marketplaceStoreOrderId && a.storeId ? await authority.storeSettlement(q.marketplaceStoreOrderId, a.storeId)
     : q.qualifyingEventType === "DRIVER_FIRST_COMPLETED_SETTLED_DELIVERY" && q.courierOrderId && a.driverProfileId ? await authority.driverDelivery(q.courierOrderId, a.driverProfileId) : null;
   if (!canonical?.ledgerJournalId || !canonical.completedAt || canonical.completedAt < a.attributedAt || canonical.completedAt > a.expiresAt || canonical.completedAt > new Date() || canonical.paymentId !== q.paymentId || !q.qualifyingAmount?.equals(canonical.amount) || (q.storeSettlementId && (!("settlementId" in canonical) || q.storeSettlementId !== canonical.settlementId))) return false;
-  return authority.isFirstQualifiedEvent({ eventType: q.qualifyingEventType, subjectId: (a.customerUserId ?? a.storeId ?? a.driverProfileId)!, id: canonical.id, completedAt: canonical.completedAt });
+  return authority.isFirstQualifiedEvent({ eventType: q.qualifyingEventType, subjectId: (a.customerUserId ?? a.businessAccountId ?? a.storeId ?? a.driverProfileId)!, id: canonical.id, completedAt: canonical.completedAt });
 }

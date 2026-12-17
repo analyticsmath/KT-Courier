@@ -20,6 +20,7 @@ type AccountType = "customer" | "store" | "driver";
 
 interface FieldErrors {
   fullName?: string;
+  businessName?: string;
   storeName?: string;
   contactPerson?: string;
   email?: string;
@@ -48,6 +49,7 @@ export function SignupForm() {
         ? "store"
         : "customer",
   );
+  const [isBusinessCustomer, setIsBusinessCustomer] = useState(roleParam === "business-customer");
   const [businessLocation, setBusinessLocation] = useState<AddressAutocompleteValue | null>(null);
   const [loading, setLoading] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
@@ -64,6 +66,7 @@ export function SignupForm() {
       accountType === "customer"
         ? {
             accountType: "CUSTOMER",
+            ...(isBusinessCustomer ? { businessName: form.get("customer_business_name") } : {}),
             ...(referralCode ? { referralCode } : {}),
             fullName: form.get("full_name") as string,
             email: form.get("email") as string,
@@ -178,6 +181,16 @@ export function SignupForm() {
         <AuthErrorSummary fieldErrors={fieldErrors} message={rootError} />
         {accountType === "customer" || accountType === "driver" ? (
           <>
+            {accountType === "customer" && (
+              <>
+                <label>
+                  <input type="checkbox" checked={isBusinessCustomer} onChange={event => setIsBusinessCustomer(event.target.checked)} /> Register as a business delivery customer
+                </label>
+                {isBusinessCustomer && <AuthTextField autoComplete="organization" error={fieldErrors.businessName}
+                  id="customer_business_name" name="customer_business_name" label="Business name"
+                  placeholder="Your business or trading name" required />}
+              </>
+            )}
             <AuthTextField
               autoComplete="name"
               error={fieldErrors.fullName}

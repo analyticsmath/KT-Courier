@@ -47,3 +47,12 @@ describe("registration-bound KT50 acquisition", () => {
     await expect(canonicalPromoterFinding(db, { reason: "WALLET_LEDGER_MISMATCH" } as never)).resolves.toBeNull();
   });
 });
+
+it("binds a business signup only to its canonical profile, not the customer or store ID", async () => {
+  const { db, tx, touch, subject } = fixture();
+  touch.destinationType = "BUSINESS_REGISTRATION";
+  touch.programVersion.program.targetType = "BUSINESS_CUSTOMER";
+  const token = signPromoterReferralToken({ touchReference: "touch-ref", programVersionReference: "version-ref", enrollmentReference: "enrollment-ref", destinationType: "BUSINESS_REGISTRATION" });
+  await bindPromoterReferralAtSignup(tx, token, { ...subject, type: "BUSINESS_CUSTOMER", id: "profile-id" });
+  expect(db.promoterAttribution.create).toHaveBeenCalledWith({ data: expect.objectContaining({ subjectKey: "BUSINESS_CUSTOMER:profile-id", businessAccountId: "profile-id", customerUserId: null, storeId: null, driverProfileId: null }) });
+});

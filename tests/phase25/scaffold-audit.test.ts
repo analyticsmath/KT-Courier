@@ -24,5 +24,5 @@ describe("Phase 25 deferred scaffold audit", () => {
     const deferredMarker = ["test", "skip"].join(".");
     expect(e2eSource.every((source) => source.length > 180 && source.includes(deferredMarker) && source.includes("beforeEach") && source.includes("goto") && source.includes("expect"))).toBe(true);
   });
-  it("represents business-customer acquisition as unavailable", () => expect(readFileSync(join(root, "tests/e2e/admin-promoter-programs.spec.ts"), "utf8")).toMatch(/unavailable business acquisition|BusinessAccount/));
+  it("includes business-customer programme coverage", () => expect(readFileSync(join(root, "tests/e2e/admin-promoter-programs.spec.ts"), "utf8")).toMatch(/Business customer/));
 });

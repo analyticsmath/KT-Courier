@@ -34,6 +34,16 @@ export async function discoverPromoterQualifications(batchSize: number) {
         const subject = a.customerUserId;
         ids = (await prisma.marketplaceOrder.findMany({ where: { customerUserId: subject, isQaAcceptance: false, status: "CONFIRMED", createdAt: { lte: a.expiresAt } }, select: { id: true } })).map(x => x.id);
         lookup = id => authority.marketplaceOrder(id, subject); field = "marketplaceOrderId";
+      } else if (event === "BUSINESS_FIRST_COMPLETED_SETTLED_ORDER" && a.businessAccountId) {
+        const subject = a.businessAccountId;
+        const profile = await prisma.customerProfile.findFirst({ where: { id: subject, businessName: { not: null } }, select: { userId: true } });
+        if (!profile) continue;
+        const [courier, marketplace] = await Promise.all([
+          prisma.order.findMany({ where: { customerId: profile.userId, isQaAcceptance: false, status: { in: ["DELIVERED", "COMPLETED"] }, createdAt: { lte: a.expiresAt } }, select: { id: true } }),
+          prisma.marketplaceOrder.findMany({ where: { customerUserId: profile.userId, isQaAcceptance: false, status: "CONFIRMED", createdAt: { lte: a.expiresAt } }, select: { id: true } }),
+        ]);
+        ids = [...courier.map(x => "c:" + x.id), ...marketplace.map(x => "m:" + x.id)];
+        lookup = id => authority.businessOrder(id.slice(2), subject, id.startsWith("c:") ? "COURIER" : "MARKETPLACE");
       } else if (event === "STORE_FIRST_SETTLED_MARKETPLACE_ORDER" && a.storeId) {
         const subject = a.storeId;
         ids = (await prisma.marketplaceSettlementSnapshot.findMany({ where: { marketplaceStoreOrder: { storeId: subject }, status: "COMPLETED", settledAt: { lte: a.expiresAt } }, distinct: ["marketplaceStoreOrderId"], select: { marketplaceStoreOrderId: true } })).map(x => x.marketplaceStoreOrderId);
@@ -48,7 +58,10 @@ export async function discoverPromoterQualifications(batchSize: number) {
       for (const id of ids) {
         const item = await lookup(id);
         if (!item?.ledgerJournalId || !item.completedAt || item.completedAt < a.attributedAt || item.completedAt > a.expiresAt) continue;
-        if (!first || item.completedAt < first.completedAt! || (item.completedAt.getTime() === first.completedAt!.getTime() && item.id < first.id)) first = item;
+        if (!first || item.completedAt < first.completedAt! || (item.completedAt.getTime() === first.completedAt!.getTime() && item.id < first.id)) {
+          first = item;
+          if (event === "BUSINESS_FIRST_COMPLETED_SETTLED_ORDER") field = id.startsWith("c:") ? "courierOrderId" : "marketplaceOrderId";
+        }
       }
       if (!first) continue;
       await observePromoterQualificationEvidence(prisma, { operationId: `promoter-observe:${createHash("sha256").update(a.id).digest("hex")}`,

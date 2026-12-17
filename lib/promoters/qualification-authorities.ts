@@ -1,8 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
-import { PromoterError } from "./errors";
 
-type QualificationDb = Pick<Prisma.TransactionClient, "order" | "marketplaceOrder" | "marketplaceSettlementSnapshot" | "storeEarning" | "driverEarning">;
+type QualificationDb = Pick<Prisma.TransactionClient, "order" | "marketplaceOrder" | "marketplaceSettlementSnapshot" | "storeEarning" | "driverEarning" | "customerProfile">;
 
 // The canonical ledger link is required, not just a successful UI status.
 // Conservatively exclude disputes and any refunds/reservations until reconciled.
@@ -19,6 +18,10 @@ const settledPayment = {
 } satisfies Prisma.PaymentWhereInput;
 
 export function createPromoterQualificationAuthorities(db: QualificationDb = prisma) {
+  const businessProfile = (id: string) => db.customerProfile.findFirst({
+    where: { id, businessName: { not: null }, user: { role: "CUSTOMER", status: "ACTIVE", emailVerifiedAt: { not: null } } },
+    select: { id: true, userId: true, createdAt: true },
+  });
   const authorities = {
     async courierOrder(orderId: string, customerUserId: string) {
       const order = await db.order.findFirst({
@@ -73,10 +76,11 @@ export function createPromoterQualificationAuthorities(db: QualificationDb = pri
       });
       return earning ? { id: earning.orderId, paymentId: earning.paymentId, amount: earning.amount, ledgerJournalId: earning.accrualLedgerJournalId, completedAt: earning.serviceCompletedAt } : null;
     },
-    async businessOrder(orderId: string, businessAccountId: string): Promise<never> {
-      void orderId;
-      void businessAccountId;
-      throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "Business qualification requires a canonical business-account authority.");
+    async businessOrder(orderId: string, businessAccountId: string, kind: "COURIER" | "MARKETPLACE") {
+      const profile = await businessProfile(businessAccountId);
+      if (!profile) return null;
+      const source = kind === "COURIER" ? await authorities.courierOrder(orderId, profile.userId) : await authorities.marketplaceOrder(orderId, profile.userId);
+      return source?.completedAt && source.completedAt >= profile.createdAt ? source : null;
     },
     async storeSettlement(storeOrderId: string, storeId: string) {
       const snapshot = await db.marketplaceSettlementSnapshot.findFirst({
@@ -98,7 +102,7 @@ export function createPromoterQualificationAuthorities(db: QualificationDb = pri
       return { id: snapshot.marketplaceStoreOrderId, settlementId: snapshot.id, paymentId: snapshot.sourcePaymentId, settledAt: snapshot.settledAt, earningId: earning.id, ledgerJournalId: earning.accrualLedgerJournalId, amount: earning.amount, completedAt: snapshot.settledAt };
     },
   };
-  return Object.freeze({
+  const api = {
     ...authorities,
     // Independently establish "first" from canonical completed activity, not
     // whichever order ID arrived at the qualification handler first. A tie
@@ -111,6 +115,14 @@ export function createPromoterQualificationAuthorities(db: QualificationDb = pri
           other.completedAt < input.completedAt ||
           (other.completedAt.getTime() === input.completedAt.getTime() && other.id < input.id)
         );
+      if (input.eventType === "BUSINESS_FIRST_COMPLETED_SETTLED_ORDER") {
+        const profile = await businessProfile(input.subjectId);
+        if (!profile || input.completedAt < profile.createdAt) return false;
+        // The first eligible completion is shared across parcel and marketplace operations.
+        const customer = { ...input, subjectId: profile.userId };
+        return await api.isFirstQualifiedEvent({ ...customer, eventType: "CUSTOMER_FIRST_COMPLETED_SETTLED_COURIER_ORDER" }) &&
+          await api.isFirstQualifiedEvent({ ...customer, eventType: "CUSTOMER_FIRST_COMPLETED_SETTLED_MARKETPLACE_ORDER" });
+      }
       if (input.eventType === "CUSTOMER_FIRST_COMPLETED_SETTLED_COURIER_ORDER") {
         const candidates = await db.order.findMany({
           where: {
@@ -157,5 +169,6 @@ export function createPromoterQualificationAuthorities(db: QualificationDb = pri
       }
       return false;
     },
-  });
+  };
+  return Object.freeze(api);
 }

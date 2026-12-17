@@ -26,11 +26,8 @@ export async function bindPromoterAttribution(db: Db, input: Input) {
     if (replay) { if (replay.requestHash !== requestHash) throw new PromoterError("PROMOTER_INVALID_COMMAND", "Operation request conflict."); return replay; }
     const touch = await tx.promoterTouch.findUnique({ where: { id: input.touchId }, include: { promoterAccount: true, enrollment: true, programVersion: { include: { program: true } } } });
     if (!touch || touch.validityStatus !== "VALID" || touch.occurredAt > input.subjectCreatedAt || touch.promoterAccount.status !== "ACTIVE" || touch.enrollment.status !== "ACTIVE" || touch.programVersion.status !== "ACTIVE" || touch.programVersionId !== input.programVersionId || touch.programVersion.program.targetType !== input.subjectType) throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "Only a pre-registration valid touch for an active matching program may bind attribution.");
-    // The accepted schema deliberately has no BusinessAccount relation/table.
-    // Do not invent an authority: business attribution stays closed until its
-    // canonical registration aggregate exists.
     assertPromoterTargetAvailable(input.subjectType);
-    const existed = input.subjectType === "CUSTOMER" ? await tx.user.findUnique({ where: { id: input.customerUserId }, select: { id: true } }) : input.subjectType === "STORE" ? await tx.store.findUnique({ where: { id: input.storeId }, select: { id: true } }) : await tx.driverProfile.findUnique({ where: { id: input.driverProfileId }, select: { id: true } });
+    const existed = input.subjectType === "CUSTOMER" ? await tx.user.findUnique({ where: { id: input.customerUserId }, select: { id: true } }) : input.subjectType === "BUSINESS_CUSTOMER" ? await tx.customerProfile.findFirst({ where: { id: input.businessAccountId, businessName: { not: null } }, select: { id: true } }) : input.subjectType === "STORE" ? await tx.store.findUnique({ where: { id: input.storeId }, select: { id: true } }) : await tx.driverProfile.findUnique({ where: { id: input.driverProfileId }, select: { id: true } });
     if (existed) throw new PromoterError("PROMOTER_ATTRIBUTION_CONFLICT", "Existing subjects cannot be attributed.");
     const duplicate = await tx.promoterAttribution.findUnique({ where: { programVersionId_subjectKey: { programVersionId: input.programVersionId, subjectKey: input.subjectKey } } });
     if (duplicate) throw new PromoterError("PROMOTER_ATTRIBUTION_CONFLICT", "First valid acquisition touch already won.");
@@ -65,6 +62,8 @@ export async function observePromoterQualificationEvidence(db: Db, input: Input)
       canonical = await authorities.courierOrder(input.courierOrderId, attribution.customerUserId);
     } else if (input.qualifyingEventType === "CUSTOMER_FIRST_COMPLETED_SETTLED_MARKETPLACE_ORDER" && attribution.customerUserId && input.marketplaceOrderId && !input.courierOrderId && !input.marketplaceStoreOrderId) {
       canonical = await authorities.marketplaceOrder(input.marketplaceOrderId, attribution.customerUserId);
+    } else if (input.qualifyingEventType === "BUSINESS_FIRST_COMPLETED_SETTLED_ORDER" && attribution.businessAccountId && !input.marketplaceStoreOrderId && Boolean(input.courierOrderId) !== Boolean(input.marketplaceOrderId)) {
+      canonical = await authorities.businessOrder(input.courierOrderId ?? input.marketplaceOrderId, attribution.businessAccountId, input.courierOrderId ? "COURIER" : "MARKETPLACE");
     } else if (input.qualifyingEventType === "STORE_FIRST_SETTLED_MARKETPLACE_ORDER" && attribution.storeId && input.marketplaceStoreOrderId && !input.courierOrderId && !input.marketplaceOrderId) {
       canonical = await authorities.storeSettlement(input.marketplaceStoreOrderId, attribution.storeId);
     } else if (input.qualifyingEventType === "DRIVER_FIRST_COMPLETED_SETTLED_DELIVERY" && attribution.driverProfileId && input.courierOrderId && !input.marketplaceOrderId && !input.marketplaceStoreOrderId) {
@@ -78,7 +77,7 @@ export async function observePromoterQualificationEvidence(db: Db, input: Input)
     }
     if (!(await authorities.isFirstQualifiedEvent({
       eventType: input.qualifyingEventType,
-      subjectId: attribution.customerUserId ?? attribution.storeId ?? attribution.driverProfileId,
+      subjectId: attribution.customerUserId ?? attribution.businessAccountId ?? attribution.storeId ?? attribution.driverProfileId,
       id: canonical.id, completedAt: canonical.completedAt,
     }))) throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "Qualification requires the first canonical settled completed event.");
     const evidenceFingerprint = fingerprint({ event: input.qualifyingEventType, subject: attribution.subjectKey, aggregate: canonical.id, payment: canonical.paymentId, ledger: canonical.ledgerJournalId });

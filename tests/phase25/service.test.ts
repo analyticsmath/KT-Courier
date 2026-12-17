@@ -221,3 +221,14 @@ describe("Phase 25 deterministic fraud and reconciliation", () => {
     expect(callback).toHaveBeenCalledWith(expect.objectContaining({ operationId: `accrual:${operationId}` }));
   });
 });
+
+it("uses persisted draft and submitter identity for programme approval instead of caller assertions", async () => {
+  const db = txDb({
+    promoterProgram: { findUnique: vi.fn().mockResolvedValue({ id: "p", status: "UNDER_REVIEW", targetType: "BUSINESS_CUSTOMER" }), update: vi.fn() },
+    promoterProgramVersion: { findUnique: vi.fn().mockResolvedValue({ id: "v", programId: "p", status: "DRAFT", draftedByUserId: "creator", submittedByUserId: "submitter", qualifyingEventType: "BUSINESS_FIRST_COMPLETED_SETTLED_ORDER" }), update: vi.fn() },
+  });
+  for (const admin of ["creator", "submitter"]) {
+    await expect(new PromoterLifecycleService(db).approvePromoterProgram({ programId: "p", programVersionId: "v", approvedByUserId: admin, createdByUserId: "untrusted", operationId: "phase25.approval.123" })).rejects.toMatchObject({ code: "PROMOTER_FORBIDDEN" });
+  }
+  expect(db.promoterProgram.update).not.toHaveBeenCalled();
+});

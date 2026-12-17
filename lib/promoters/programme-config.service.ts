@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- generated Prisma delegates are validated at build time. */
 import { createHash, randomUUID } from "node:crypto";
+import { assertPromoterEventMatchesTarget } from "./policy";
 import { PromoterError } from "./errors";
 import { assertPromotersProductionReady, resolvePromotersGovernedReady } from "./production-readiness";
 
@@ -38,12 +39,13 @@ export class PromoterProgrammeConfigService {
       const programme = await tx.promoterProgram.findFirst({ where: { publicReference: input.programReference } });
       if (!programme) throw new PromoterError("PROMOTER_INVALID_COMMAND", "Promoter programme was not found.");
       if (input.targetType && input.targetType !== programme.targetType) throw new PromoterError("PROMOTER_INVALID_COMMAND", "Programme target type cannot change across versions.");
+      assertPromoterEventMatchesTarget(programme.targetType, input.qualifyingEventType);
       const latest = await tx.promoterProgramVersion.aggregate({ where: { programId: programme.id }, _max: { versionNumber: true } });
       const current = await tx.promoterProgramVersion.findFirst({ where: { programId: programme.id, status: { in: ["APPROVED", "ACTIVE", "PAUSED"] }, OR: [{ endsAt: null }, { endsAt: { gt: new Date(input.startsAt) } }] } });
       if (current) throw new PromoterError("PROMOTER_INVALID_COMMAND", "End the current effective version before creating an overlapping version.");
       const version = await tx.promoterProgramVersion.create({ data: {
         publicReference: input.publicReference ?? reference("PPV"), programId: programme.id, versionNumber: (latest._max.versionNumber ?? 0) + 1,
-        status: "DRAFT", attributionWindowDays: input.attributionWindowDays, qualifyingEventType: input.qualifyingEventType,
+        status: "DRAFT", draftedByUserId: input.actorUserId, attributionWindowDays: input.attributionWindowDays, qualifyingEventType: input.qualifyingEventType,
         qualificationHoldDays: input.qualificationHoldDays, commissionPlanVersionId: input.commissionPlanVersionId,
         maximumQualificationsPerPromoter: input.maximumQualificationsPerPromoter ?? null, maximumQualificationsPerDay: input.maximumQualificationsPerDay ?? null,
         maximumQualificationsPerSubject: input.maximumQualificationsPerSubject ?? null, geographicPolicyVersion: input.geographicPolicyVersion,
