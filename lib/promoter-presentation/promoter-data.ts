@@ -193,11 +193,13 @@ export async function getPromoterWithdrawalRecords(accountId: string): Promise<P
 }
 
 export async function getPromoterWalletProjection(accountId: string): Promise<null | { availableBalance: unknown; pendingBalance: unknown; lockedBalance: unknown; currency: string; status: string }> {
-  const wallet = await (prisma as any).wallet.findUnique({
+  const wallet = await prisma.wallet.findUnique({
     where: { ownerType_ownerId_currency: { ownerType: "PROMOTER", ownerId: accountId, currency: "ZAR" } },
-    select: { availableBalance: true, pendingBalance: true, lockedBalance: true, currency: true, status: true },
+    select: { currency: true, status: true, isQaIsolated: true, accounts: { where: { status: "ACTIVE", purpose: { in: ["OWNER_WITHDRAWABLE", "COMMISSION_PAYABLE", "WITHDRAWAL_HELD"] } }, select: { purpose: true, currentBalance: true } } },
   });
-  return wallet ?? null;
+  if (!wallet || wallet.isQaIsolated) return null;
+  const balance = (purpose: string) => wallet.accounts.find(row => row.purpose === purpose)?.currentBalance.toFixed(2) ?? "0.00";
+  return { currency: wallet.currency, status: wallet.status, availableBalance: balance("OWNER_WITHDRAWABLE"), pendingBalance: balance("COMMISSION_PAYABLE"), lockedBalance: balance("WITHDRAWAL_HELD") };
 }
 
 export async function getPromoterOverviewSummary(accountId: string): Promise<{ pendingQualificationCount: number; activeCodeCount: number; heldEarnings: unknown; pendingWithdrawalCount: number }> {
@@ -262,4 +264,30 @@ export async function getPromoterNotifications(userId: string): Promise<Array<{ 
     take: 50,
   });
   return rows.map((row: DbRow) => ({ id: row.publicReference, title: row.title, body: row.body, state: row.state, createdAt: row.createdAt, actionRoute: row.actionRoute ?? null }));
+}
+
+export async function canMutatePromoter(user: { id: string; role: UserRole }, permission: string) {
+  const { resolvePromotersGovernedReady } = await import("@/lib/promoters/production-readiness");
+  return await hasPermission({ userId: user.id, role: user.role, permissionKey: permission }) && await resolvePromotersGovernedReady();
+}
+
+export async function getPromoterActiveEnrollments(accountId: string) {
+  const rows = await prisma.promoterEnrollment.findMany({ where: { promoterAccountId: accountId, status: "ACTIVE", programVersion: { status: "ACTIVE", program: { status: "ACTIVE" } } }, select: { publicReference: true, programVersion: { select: { program: { select: { name: true } } } } } });
+  return rows.map(row => ({ publicReference: row.publicReference, name: row.programVersion.program.name }));
+}
+
+export async function getCurrentPromoterAgreement(accountId: string) {
+  const row = await prisma.promoterAgreementVersion.findFirst({ where: { status: "ACTIVE", effectiveFrom: { lte: new Date() }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: new Date() } }] }, orderBy: { versionNumber: "desc" }, select: { publicReference: true, title: true, versionNumber: true, termsContent: true, disclosureRequirements: true, prohibitedConduct: true, privacyTerms: true, taxNotice: true, terminationPolicy: true, acceptances: { where: { promoterAccountId: accountId }, select: { acceptedAt: true } } } });
+  return row ? { ...row, accepted: row.acceptances.length > 0 } : null;
+}
+
+export async function getPromoterPerformance(accountId: string) {
+  const [visits, validTouches, attributed, qualified, pending] = await Promise.all([
+    prisma.promoterTouch.count({ where: { promoterAccountId: accountId } }),
+    prisma.promoterTouch.count({ where: { promoterAccountId: accountId, validityStatus: "VALID" } }),
+    prisma.promoterAttribution.count({ where: { promoterAccountId: accountId, status: { not: "INVALIDATED" } } }),
+    prisma.promoterQualification.count({ where: { attribution: { promoterAccountId: accountId }, status: { in: ["QUALIFIED_HELD", "RELEASABLE", "RELEASED"] } } }),
+    prisma.promoterQualification.count({ where: { attribution: { promoterAccountId: accountId }, status: { in: ["PENDING", "EVIDENCE_OBSERVED"] } } }),
+  ]);
+  return { visits, validTouches, attributed, qualified, pending };
 }

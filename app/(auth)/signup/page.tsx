@@ -1,3 +1,4 @@
+import { resolvePromotersGovernedReady } from "@/lib/promoters/production-readiness";
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { AuthRouteIntro } from "@/components/public-v2/auth";
@@ -9,14 +10,15 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-export default function SignupPage() {
+export default async function SignupPage() {
+  const promotersOpen = await resolvePromotersGovernedReady().catch(() => false);
   return (
     <>
       <AuthRouteIntro title="Create your KT account">
         Choose how you use KT, then complete your account details.
       </AuthRouteIntro>
       <Suspense fallback={<p>Loading account options…</p>}>
-        <SignupForm />
+        <SignupForm promotersOpen={promotersOpen} />
       </Suspense>
     </>
   );

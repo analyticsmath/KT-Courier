@@ -5,10 +5,10 @@ import { useState } from "react";
 export function CommissionPlanDraftForm({ stores = [], selectedStoreId }: { stores?: readonly { id: string; name: string }[]; selectedStoreId?: string }) {
   const [message, setMessage] = useState<string | null>(null);
   const [subjectType, setSubjectType] = useState(selectedStoreId ? "MARKETPLACE_STORE_ORDER" : "COURIER_ORDER");
-  const [courierScope, setCourierScope] = useState<"GLOBAL:COURIER_ORDER" | "QA:COURIER_ORDER">("GLOBAL:COURIER_ORDER");
+  const [courierScope, setCourierScope] = useState<"GLOBAL:COURIER_ORDER" | "QA:COURIER_ORDER" | "PROMOTER">("GLOBAL:COURIER_ORDER");
   async function submit(formData: FormData) {
     setMessage(null);
-    const body = { subjectType, scopeKey: subjectType === "MARKETPLACE_STORE_ORDER" ? `STORE:${formData.get("storeId")}` : courierScope, basisType: formData.get("basisType"), effectiveFrom: new Date(String(formData.get("effectiveFrom"))).toISOString(), effectiveUntil: formData.get("effectiveUntil") ? new Date(String(formData.get("effectiveUntil"))).toISOString() : null, calculationVersion: String(formData.get("calculationVersion")), rules: [{ ruleCode: String(formData.get("ruleCode")).toUpperCase(), allocationType: "PLATFORM_COMMISSION_REVENUE", beneficiaryType: "PLATFORM", calculationMethod: "PERCENTAGE_BPS", rateBasisPoints: subjectType === "MARKETPLACE_STORE_ORDER" ? Math.round(Number(formData.get("ratePercent")) * 100) : Number(formData.get("rateBasisPoints")), priority: 10, isRequired: true }], operationId: crypto.randomUUID() };
+    const body = { subjectType, scopeKey: subjectType === "MARKETPLACE_STORE_ORDER" ? `STORE:${formData.get("storeId")}` : courierScope === "PROMOTER" ? "PROMOTER:" + String(formData.get("programmeCode")).trim().toUpperCase() : courierScope, basisType: formData.get("basisType"), effectiveFrom: new Date(String(formData.get("effectiveFrom"))).toISOString(), effectiveUntil: formData.get("effectiveUntil") ? new Date(String(formData.get("effectiveUntil"))).toISOString() : null, calculationVersion: String(formData.get("calculationVersion")), rules: [{ ruleCode: String(formData.get("ruleCode")).toUpperCase(), allocationType: subjectType === "COURIER_ORDER" && courierScope === "PROMOTER" ? "BENEFICIARY_COMMISSION_PAYABLE" : "PLATFORM_COMMISSION_REVENUE", beneficiaryType: subjectType === "COURIER_ORDER" && courierScope === "PROMOTER" ? "PROMOTER" : "PLATFORM", calculationMethod: "PERCENTAGE_BPS", rateBasisPoints: subjectType === "MARKETPLACE_STORE_ORDER" ? Math.round(Number(formData.get("ratePercent")) * 100) : Number(formData.get("rateBasisPoints")), priority: 10, isRequired: true }], operationId: crypto.randomUUID() };
     const response = await fetch("/api/admin/commission-plans", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const data = await response.json() as { error?: string; plan?: { publicReference: string } };
     setMessage(response.ok ? `Draft ${data.plan?.publicReference ?? "commission plan"} created. Refresh to inspect it.` : data.error ?? "Unable to create commission plan draft.");
@@ -20,12 +20,14 @@ export function CommissionPlanDraftForm({ stores = [], selectedStoreId }: { stor
     {subjectType === "COURIER_ORDER" && (
       <div>
         <label htmlFor="commission-courier-scope">Courier policy scope</label>
-        <select id="commission-courier-scope" value={courierScope} onChange={(event) => setCourierScope(event.target.value as "GLOBAL:COURIER_ORDER" | "QA:COURIER_ORDER")}>
+        <select id="commission-courier-scope" value={courierScope} onChange={(event) => setCourierScope(event.target.value as "GLOBAL:COURIER_ORDER" | "QA:COURIER_ORDER" | "PROMOTER")}>
           <option value="GLOBAL:COURIER_ORDER">GLOBAL:COURIER_ORDER (Production &amp; Global Courier)</option>
+          <option value="PROMOTER">KT50 programme reward (platform-funded)</option>
           <option value="QA:COURIER_ORDER">QA:COURIER_ORDER (Isolated QA Acceptance Courier Orders Only)</option>
         </select>
       </div>
     )}
+    {subjectType === "COURIER_ORDER" && courierScope === "PROMOTER" && <div><label htmlFor="programme-code">KT50 programme code</label><input id="programme-code" name="programmeCode" required pattern="[A-Za-z0-9_-]{3,48}" /><p className="text-sm">The specified reward is paid by KT Couriers only after qualifying sales settle and cannot exceed their remaining platform commission revenue.</p></div>}
     {subjectType === "MARKETPLACE_STORE_ORDER" && <>
       <div><label htmlFor="commission-store">Store</label><select id="commission-store" name="storeId" required defaultValue={selectedStoreId ?? ""}><option value="" disabled>Choose an active store</option>{stores.map((store) => <option key={store.id} value={store.id}>{store.name}</option>)}</select></div>
       <p>Choose a negotiated commission of 8–10% on seller subtotal. Delivery fees remain separate.</p>

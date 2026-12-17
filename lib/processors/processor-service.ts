@@ -88,7 +88,8 @@ export const PROCESSOR_HANDLERS: Record<ImplementedProcessorName, ProcessorHandl
       const result = await confirmPromoterQualification(prisma, { qualificationId: candidate.id, operationId, requireCanonicalEvidence: true });
       if (result.status === "RECONCILIATION_REQUIRED") reconciled++; else completed++;
     }
-    return { itemsExamined: candidates.length + discovered.examined, itemsClaimed: completed + reconciled, itemsCompleted: completed, itemsSkipped: 0, itemsRetried: discovered.failed, itemsReconciled: reconciled, safeSummary: `Observed ${discovered.observed} new and confirmed ${completed} promoter qualifications; ${discovered.failed} discovery failures.` };
+    const funding = await (await import("@/lib/promoters/revenue-funding.service")).runPromoterRevenueFundingBatch(batchSize);
+    return { itemsExamined: candidates.length + discovered.examined + funding.examined, itemsClaimed: completed + reconciled + funding.completed + funding.reconciled, itemsCompleted: completed + funding.completed, itemsSkipped: funding.examined - funding.completed - funding.reconciled - funding.failed, itemsRetried: discovered.failed + funding.failed, itemsReconciled: reconciled + funding.reconciled, safeSummary: `Observed ${discovered.observed} new and confirmed ${completed} promoter qualifications; posted ${funding.completed} revenue-backed transitions; ${discovered.failed + funding.failed} retryable failures.` };
   },
   "process-valid-click-charges": async ({ mode, batchSize }) => {
     const { runAdvertisingClickBatch } = await import("@/lib/advertising/click-charge-batch");

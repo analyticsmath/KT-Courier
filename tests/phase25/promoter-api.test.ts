@@ -17,7 +17,14 @@ describe("Phase 25 promoter API composition", () => {
   it("locks promoter mutations and applies request validation", () => {
     const mutations = contents.filter((content) => /requirePromoterMutation/.test(content));
     expect(mutations.length).toBeGreaterThan(0);
-    expect(mutations.every((content) => /parsePromoterCommand|z\.object/.test(content))).toBe(true);
+    const alwaysDenied = readFileSync(join(root, "app/api/promoter/compliance/route.ts"), "utf8");
+    expect(alwaysDenied).toMatch(/403/);
+    expect(alwaysDenied).not.toMatch(/updatePromoterCompliance/);
+    expect(mutations.filter(content => content !== alwaysDenied).every((content) => /parsePromoterCommand|z\.object/.test(content))).toBe(true);
+    const review = readFileSync(join(root, "app/api/admin/promoters/[reference]/compliance/route.ts"), "utf8");
+    expect(review).toMatch(/requirePromoterAdmin\(request, PERMISSIONS.PROMOTERS_REVIEW/);
+    expect(review).toMatch(/actorUserId: auth.user.id/);
+    expect(review).toMatch(/parsePromoterCommand/);
     expect(readFileSync(join(root, "lib/promoters/api-policy.ts"), "utf8")).toMatch(/PROMOTERS_PRODUCTION_VALIDATION_APPROVED/);
   });
   it("projects only the authenticated promoter's records", () => {

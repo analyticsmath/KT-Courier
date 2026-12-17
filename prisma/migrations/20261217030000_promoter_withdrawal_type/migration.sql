@@ -1,0 +1,1 @@
+ALTER TYPE "WithdrawalEarningType" ADD VALUE IF NOT EXISTS 'PROMOTER';

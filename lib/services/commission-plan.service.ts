@@ -89,9 +89,11 @@ export function assertNegotiatedStoreCommission(input: Pick<PlanDraftInput, "sub
 
 function normalizedDraft(input: PlanDraftInput) {
   if (isActualProductionInstance()) assertNegotiatedStoreCommission(input);
-  const validScope = input.subjectType === "COURIER_ORDER"
+  const promoterScope = input.subjectType === "COURIER_ORDER" && /^PROMOTER:[A-Z0-9_-]{3,48}$/.test(input.scopeKey);
+  if (promoterScope && input.rules.some(rule => rule.beneficiaryType !== "PROMOTER" || rule.allocationType !== "BENEFICIARY_COMMISSION_PAYABLE")) throw new CommissionError("COMMISSION_INVALID_PLAN", "A dedicated KT50 plan must contain only promoter reward rules.");
+  const validScope = promoterScope || (input.subjectType === "COURIER_ORDER"
     ? (input.scopeKey === "GLOBAL:COURIER_ORDER" || input.scopeKey === "QA:COURIER_ORDER")
-    : input.subjectType === "MARKETPLACE_STORE_ORDER" && /^STORE:c[a-z0-9]{20,40}$/i.test(input.scopeKey);
+    : input.subjectType === "MARKETPLACE_STORE_ORDER" && /^STORE:c[a-z0-9]{20,40}$/i.test(input.scopeKey));
   if (!validScope || !input.calculationVersion.trim()) throw new CommissionError("COMMISSION_INVALID_PLAN", "Choose the canonical courier scope, QA courier scope, or a specific marketplace store.");
   if (input.subjectType === "MARKETPLACE_STORE_ORDER" && (input.basisType !== "ORDER_SUBTOTAL" || input.rules.some((rule) => rule.beneficiaryType !== "PLATFORM"))) throw new CommissionError("COMMISSION_INVALID_PLAN", "Store settlement requires seller subtotal and platform commission rules, excluding delivery fees.");
   const effectiveFrom = date(input.effectiveFrom, "effectiveFrom"); const effectiveUntil = input.effectiveUntil ? date(input.effectiveUntil, "effectiveUntil") : null;
@@ -165,7 +167,7 @@ async function transitionPlan(planId: string, actorUserId: string, operationId: 
         const storeId = plan.scopeKey.slice("STORE:".length);
         await bumpStoreCommerceReadinessRevision(tx, storeId);
         await rebuildStorefrontStoreDocument(storeId, tx);
-      } else if (plan.subjectType === "COURIER_ORDER") {
+      } else if (plan.subjectType === "COURIER_ORDER" && !plan.scopeKey.startsWith("PROMOTER:")) {
         await bumpGlobalCommercePolicyRevision(tx, {
           actorUserId,
           reason: `COMMISSION_PLAN_${to}:${plan.publicReference}`,

@@ -1,10 +1,12 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 
 type Destination = Readonly<{ publicReference: string; maskedLabel: string; institutionName: string | null; accountLast4: string | null }>;
 
-export function WithdrawalRequestForm({ destinations, disabledReason }: Readonly<{ destinations: readonly Destination[]; disabledReason: string | null }>) {
+export function WithdrawalRequestForm({ destinations, disabledReason, promoter = false }: Readonly<{ destinations: readonly Destination[]; disabledReason: string | null; promoter?: boolean }>) {
+  const router = useRouter();
   const [amount, setAmount] = useState("");
   const [destination, setDestination] = useState(destinations[0]?.publicReference ?? "");
   const [message, setMessage] = useState<string | null>(null);
@@ -19,8 +21,9 @@ export function WithdrawalRequestForm({ destinations, disabledReason }: Readonly
     try {
       const payloadIdentity = JSON.stringify([amount, destination]);
       if (operation.current?.payload !== payloadIdentity) operation.current = { payload: payloadIdentity, id: crypto.randomUUID() };
-      const response = await fetch("/api/withdrawals", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ amount, payoutDestinationPublicReference: destination, operationId: operation.current.id }) });
+      const response = await fetch(promoter ? "/api/promoter/withdrawals" : "/api/withdrawals", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ amount, payoutDestinationPublicReference: destination, operationId: operation.current.id }) });
       const payload = await response.json() as { error?: string; withdrawal?: { publicReference: string } };
+      if (response.ok) { setAmount(""); operation.current = null; router.refresh(); }
       setMessage(response.ok ? `Withdrawal request ${payload.withdrawal?.publicReference ?? "created"}.` : payload.error ?? "Withdrawal request could not be created.");
     } catch { setMessage("Withdrawal request could not be submitted. Please try again."); }
     finally { inFlight.current = false; setSubmitting(false); }

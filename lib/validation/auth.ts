@@ -88,6 +88,17 @@ export const DriverSignupSchema = z
     }
   });
 
+export const PromoterSignupSchema = z.object({
+  fullName: z.string().trim().min(2).max(160),
+  email: emailField,
+  phone: z.string().trim().max(40).optional(),
+  password: passwordField,
+  confirmPassword: z.string().min(1),
+  accountType: z.literal("PROMOTER"),
+}).superRefine((data, ctx) => {
+  if (data.password !== data.confirmPassword) ctx.addIssue({ code: "custom", message: "Passwords do not match", path: ["confirmPassword"] });
+});
+
 // ─── Login ────────────────────────────────────────────────────────────────────
 
 export const LoginSchema = z.object({

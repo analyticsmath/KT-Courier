@@ -1,3 +1,4 @@
+import { assertPromoterWithdrawalEvidence } from "@/lib/services/withdrawal-earning-allocation.service";
 import crypto from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
@@ -215,6 +216,7 @@ export async function initiatePaystackTransferPayout(
           throw new WithdrawalError("WITHDRAWAL_INVALID_STATE", "Destination method is not PAYSTACK_TRANSFER.");
         }
 
+        await assertPromoterWithdrawalEvidence(tx, withdrawal);
         const active = await tx.withdrawalPayoutAttempt.count({
           where: { withdrawalId: withdrawal.id, status: { in: ["RESERVED", "PROCESSING", "UNKNOWN"] } },
         });
@@ -556,7 +558,7 @@ export async function handlePaystackTransferSuccess(
           },
         });
 
-        await settleWithdrawalEarningAllocations(tx, withdrawal.id);
+        await settleWithdrawalEarningAllocations(tx, withdrawal.id, withdrawal.ownerType);
         await transitionInFlightDisputesOnPayoutSuccess(tx, withdrawal.id);
 
         await tx.withdrawalReconciliationCase.updateMany({

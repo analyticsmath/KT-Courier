@@ -1,3 +1,4 @@
+import { resolvePromotersGovernedReady } from "@/lib/promoters/production-readiness";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { AuthFlowLinks, AuthRouteIntro } from "@/components/public-v2/auth";
@@ -9,7 +10,8 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-export default function AccountTypeSelectPage() {
+export default async function AccountTypeSelectPage() {
+  const promotersOpen = await resolvePromotersGovernedReady().catch(() => false);
   return (
     <>
       <AuthRouteIntro eyebrow="New account" title="Choose an account type">
@@ -28,6 +30,7 @@ export default function AccountTypeSelectPage() {
           <span className={styles.accountChoiceTitle}>Courier Driver account</span>
           <span className={styles.accountChoiceText}>Register as a delivery partner in the courier network.</span>
         </Link>
+        {promotersOpen && <Link className={styles.accountChoice} href="/signup?role=promoter"><span className={styles.accountChoiceTitle}>KT50 Promoter account</span><span className={styles.accountChoiceText}>Apply to join the promoter programme.</span></Link>}
       </div>
       <AuthFlowLinks links={[{ href: "/login", label: "Already have an account? Sign in" }]} />
     </>

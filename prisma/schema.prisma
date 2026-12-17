@@ -3391,6 +3391,9 @@ model LedgerJournal {
   createdByUserId     String?
   createdAt           DateTime          @default(now())
 
+  promoterEarningFunding           PromoterEarning?                      @relation("PromoterEarningFundingJournal")
+  promoterEarningRelease           PromoterEarning?                      @relation("PromoterEarningReleaseJournal")
+  promoterEarningReversal          PromoterEarning?                      @relation("PromoterEarningReversalJournal")
   entries                         LedgerEntry[]
   subscriptionSettlements         SubscriptionInvoiceSettlement[]       @relation("SubscriptionSettlementJournal")
   subscriptionRevenueEntries      SubscriptionRevenueRecognitionEntry[] @relation("SubscriptionRevenueRecognitionJournal")
@@ -3496,6 +3499,7 @@ enum WithdrawalStatus {
 enum WithdrawalEarningType {
   STORE
   DRIVER
+  PROMOTER
 }
 
 enum WithdrawalEarningAllocationStatus {
@@ -3755,6 +3759,7 @@ model WithdrawalEarningAllocation {
   earningType         WithdrawalEarningType
   storeEarningId      String?
   driverEarningId     String?
+  promoterEarningId   String?
   allocatedAmount     Decimal                           @db.Decimal(18, 2)
   currency            LedgerCurrency                    @default(ZAR)
   status              WithdrawalEarningAllocationStatus @default(RESERVED)
@@ -3765,8 +3770,11 @@ model WithdrawalEarningAllocation {
   withdrawal         WithdrawalRequest          @relation(fields: [withdrawalRequestId], references: [id], onDelete: Restrict)
   storeEarning       StoreEarning?              @relation(fields: [storeEarningId], references: [id], onDelete: Restrict)
   driverEarning      DriverEarning?             @relation(fields: [driverEarningId], references: [id], onDelete: Restrict)
+  promoterEarning    PromoterEarning? @relation(fields: [promoterEarningId], references: [id], onDelete: Restrict)
   disputeAllocations PaymentDisputeAllocation[]
 
+  @@unique([withdrawalRequestId, promoterEarningId], map: "WithdrawalEarningAllocation_withdrawal_promoter_key")
+  @@index([promoterEarningId, status])
   @@unique([withdrawalRequestId, storeEarningId], map: "WithdrawalEarningAllocation_withdrawal_store_earning_key")
   @@unique([withdrawalRequestId, driverEarningId], map: "WithdrawalEarningAllocation_withdrawal_driver_earning_key")
   @@index([withdrawalRequestId, status])
@@ -4155,6 +4163,7 @@ model CommissionAllocation {
   refundFundingAllocations RefundFundingAllocation[]
   storeEarningCharges      StoreEarningCommissionCharge[]
   driverEarningCharges     DriverEarningCommissionCharge[]
+  promoterRevenueFunding   PromoterRevenueFunding[]
 
   @@unique([accrualId, ruleId, beneficiaryWalletId], map: "CommissionAllocation_accrual_rule_wallet_key")
   @@index([accrualId, status], map: "CommissionAllocation_accrual_status_idx")
@@ -7348,6 +7357,9 @@ model PromoterEarning {
   qualificationId         String                @unique
   commissionPlanVersionId String
   commissionAccrualId     String?
+  fundingLedgerJournalId  String? @unique
+  releaseLedgerJournalId  String? @unique
+  reversalLedgerJournalId String? @unique
   status                  PromoterEarningStatus @default(PENDING)
   currency                LedgerCurrency        @default(ZAR)
   grossAmount             Decimal               @db.Decimal(18, 2)
@@ -7366,8 +7378,27 @@ model PromoterEarning {
   qualification           PromoterQualification @relation(fields: [qualificationId], references: [id], onDelete: Restrict)
   fraudCases              PromoterFraudCase[]
   disputes                PromoterDispute[]
+  fundingLedgerJournal    LedgerJournal? @relation("PromoterEarningFundingJournal", fields: [fundingLedgerJournalId], references: [id], onDelete: Restrict)
+  releaseLedgerJournal    LedgerJournal? @relation("PromoterEarningReleaseJournal", fields: [releaseLedgerJournalId], references: [id], onDelete: Restrict)
+  reversalLedgerJournal   LedgerJournal? @relation("PromoterEarningReversalJournal", fields: [reversalLedgerJournalId], references: [id], onDelete: Restrict)
+  revenueFunding          PromoterRevenueFunding[]
+  withdrawalAllocations   WithdrawalEarningAllocation[]
 
   @@index([status, holdUntil])
+}
+
+// Revenue-backed promoter rewards are separate from seller and driver deductions.
+model PromoterRevenueFunding {
+  id                 String @id @default(cuid())
+  earningId          String
+  sourceAllocationId String
+  amount             Decimal @db.Decimal(18, 2)
+  createdAt          DateTime @default(now())
+  earning            PromoterEarning @relation(fields: [earningId], references: [id], onDelete: Restrict)
+  sourceAllocation   CommissionAllocation @relation(fields: [sourceAllocationId], references: [id], onDelete: Restrict)
+
+  @@unique([earningId, sourceAllocationId])
+  @@index([sourceAllocationId])
 }
 
 model PromoterFraudCase {

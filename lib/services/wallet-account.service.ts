@@ -39,9 +39,12 @@ async function assertOwnerExists(
       isQaIsolated = Boolean((row as { isQaAcceptance?: boolean } | null)?.isQaAcceptance);
       break;
     }
-    case "PROMOTER":
-      exists = Boolean(await tx.promoterAccount.findUnique({ where: { id: input.ownerId }, select: { id: true } }));
+    case "PROMOTER": {
+      const row = await tx.promoterAccount.findUnique({ where: { id: input.ownerId }, select: { id: true, user: { select: { isQaAcceptance: true } } } });
+      exists = Boolean(row);
+      isQaIsolated = Boolean(row?.user?.isQaAcceptance);
       break;
+    }
     case "PLATFORM":
       exists = input.ownerId === "platform";
       break;

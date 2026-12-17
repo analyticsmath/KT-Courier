@@ -36,12 +36,12 @@ export function verificationReturnUrl(
 
 export function signupVerificationReturnUrl(
   email: string,
-  accountType: "customer" | "store" | "driver",
+  accountType: "customer" | "store" | "driver" | "promoter",
   returnUrl?: string,
   deliveryPending = false,
 ) {
   const safeReturnUrl = safeAuthReturnUrl(returnUrl);
-  const defaultReturnUrl = accountType === "driver" ? "/driver/onboarding" : undefined;
+  const defaultReturnUrl = accountType === "driver" ? "/driver/onboarding" : accountType === "promoter" ? "/promoter" : undefined;
   return verificationReturnUrl(
     email,
     safeReturnUrl ?? defaultReturnUrl,

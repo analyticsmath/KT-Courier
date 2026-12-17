@@ -16,7 +16,7 @@ import {
 } from "@/components/public-v2/auth";
 import styles from "@/components/public-v2/auth/auth-pages.module.css";
 
-type AccountType = "customer" | "store" | "driver";
+type AccountType = "customer" | "store" | "driver" | "promoter";
 
 interface FieldErrors {
   fullName?: string;
@@ -30,7 +30,7 @@ interface FieldErrors {
   _root?: string;
 }
 
-export function SignupForm() {
+export function SignupForm({ promotersOpen = false }: { promotersOpen?: boolean }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const returnUrl = safeAuthReturnUrl(searchParams.get("returnUrl"));
@@ -43,7 +43,7 @@ export function SignupForm() {
   const invitedEmail=searchParams.get("email")||"";
   const roleParam = searchParams.get("role")?.toLowerCase();
   const [accountType, setAccountType] = useState<AccountType>(
-    roleParam === "driver"
+    roleParam === "promoter" && promotersOpen ? "promoter" : roleParam === "driver"
       ? "driver"
       : roleParam === "store" || roleParam === "business"
         ? "store"
@@ -74,9 +74,9 @@ export function SignupForm() {
             password: form.get("password") as string,
             confirmPassword: form.get("confirm_password") as string,
           }
-        : accountType === "driver"
+        : accountType === "driver" || accountType === "promoter"
           ? {
-              accountType: "DRIVER",
+              accountType: accountType === "promoter" ? "PROMOTER" : "DRIVER",
               fullName: form.get("full_name") as string,
               email: form.get("email") as string,
               phone: form.get("phone") as string,
@@ -101,7 +101,7 @@ export function SignupForm() {
       const res = await fetch("/api/auth/signup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...payload, ...(promoterToken && !skipPromoter ? { promoterToken } : {}) }),
+        body: JSON.stringify({ ...payload, ...(accountType !== "promoter" && promoterToken && !skipPromoter ? { promoterToken } : {}) }),
       });
       const data = await res.json();
 
@@ -165,6 +165,7 @@ export function SignupForm() {
             Apply to drive with KT by submitting your identity and vehicle for review.
           </span>
         </button>
+        {promotersOpen && <button aria-pressed={accountType === "promoter"} className={`${styles.accountChoice} ${accountType === "promoter" ? styles.accountChoiceActive : ""}`} onClick={() => setAccountType("promoter")} type="button"><span className={styles.accountChoiceTitle}>KT50 Promoter</span><span className={styles.accountChoiceText}>Apply to promote KT services for independently approved rewards.</span></button>}
       </div>
 
       <form
@@ -172,14 +173,14 @@ export function SignupForm() {
         noValidate
         onSubmit={handleSubmit}
       >
-        {promoterToken && !skipPromoter && (
+        {accountType !== "promoter" && promoterToken && !skipPromoter && (
           <div role="status">
             A KT50 promoter referral will be linked to this new account.
             <button type="button" onClick={() => { setSkipPromoter(true); setRootError(""); }}>Continue without referral</button>
           </div>
         )}
         <AuthErrorSummary fieldErrors={fieldErrors} message={rootError} />
-        {accountType === "customer" || accountType === "driver" ? (
+        {accountType !== "store" ? (
           <>
             {accountType === "customer" && (
               <>

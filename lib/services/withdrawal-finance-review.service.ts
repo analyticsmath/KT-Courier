@@ -1,3 +1,4 @@
+import { assertPromoterWithdrawalEvidence } from "@/lib/services/withdrawal-earning-allocation.service";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { postLedgerJournalWithinTransaction } from "./ledger-posting.service";
@@ -44,6 +45,7 @@ export async function approveWithdrawal(input: Readonly<{ actorUserId: string; p
     const withdrawal = await lockWithdrawal(tx, input.publicReference);
     if (withdrawal.requestedByUserId === input.actorUserId) throw new WithdrawalError("WITHDRAWAL_DUAL_CONTROL_REQUIRED", "The requester cannot approve their own withdrawal.");
     assertWithdrawalTransition(withdrawal.status, "APPROVED");
+    await assertPromoterWithdrawalEvidence(tx, withdrawal);
     await assertFinanceDecisionCoherence(tx, withdrawal);
     const updated = await tx.withdrawalRequest.update({ where: { id: withdrawal.id }, data: { status: "APPROVED", approvedByUserId: input.actorUserId, approvedAt: new Date(), version: { increment: 1 } } });
     await tx.withdrawalStatusHistory.create({ data: { withdrawalId: withdrawal.id, fromStatus: withdrawal.status, toStatus: "APPROVED", actorType: "FINANCE_ADMIN", actorUserId: input.actorUserId, reasonCode: "FINANCE_APPROVED" } });

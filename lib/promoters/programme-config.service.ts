@@ -1,3 +1,4 @@
+import { isPromoterProgrammePlan } from "./revenue-funding-policy";
 /* eslint-disable @typescript-eslint/no-explicit-any -- generated Prisma delegates are validated at build time. */
 import { createHash, randomUUID } from "node:crypto";
 import { assertPromoterEventMatchesTarget } from "./policy";
@@ -64,6 +65,9 @@ export class PromoterProgrammeConfigService {
     return this.db.$transaction(async (tx: Db) => {
       const version = await tx.promoterProgramVersion.findFirst({ where: { publicReference: input.versionReference }, include: { rankDefinitions: true, qualificationRules: true } });
       if (!version || version.status !== "APPROVED" || !version.rankDefinitions.length || !version.qualificationRules.length) throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "Only an approved complete programme version may activate.");
+      const programme = await tx.promoterProgram.findUnique({ where: { id: version.programId } });
+      const plan = await tx.commissionPlan.findUnique({ where: { id: version.commissionPlanVersionId }, include: { rules: true } });
+      if (!programme || !isPromoterProgrammePlan(plan, programme.code, version.startsAt, version.endsAt)) throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "The programme must have its own independently approved active reward plan covering its effective dates.");
       const existing = await tx.promoterProgramVersion.findFirst({ where: { programId: version.programId, status: "ACTIVE", id: { not: version.id }, OR: [{ endsAt: null }, { endsAt: { gt: version.startsAt } }] } });
       if (existing) throw new PromoterError("PROMOTER_INVALID_COMMAND", "An overlapping programme version is already active.");
       const row = await tx.promoterProgramVersion.update({ where: { id: version.id }, data: { status: "ACTIVE", activatedAt: new Date() } });

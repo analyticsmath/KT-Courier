@@ -8,6 +8,7 @@ import { createPrismaPromoterRepositories } from "./repositories";
 import { PromoterLifecycleService } from "./lifecycle.service";
 import * as qualificationEarning from "./qualification-earning.service";
 import * as fraud from "./promoter-fraud.service";
+import { processPromoterRevenueQualification } from "./revenue-funding.service";
 import * as reconciliation from "./promoter-reconciliation.service";
 import { PromoterProgrammeConfigService } from "./programme-config.service";
 import { PromoterTeamQualificationService } from "./team-qualification.service";
@@ -32,7 +33,7 @@ export async function resolvePromoterProductionComposition() {
   const qualification = createPromoterQualificationAuthorities(prisma);
   const finance = Object.freeze({ accrueCommissionInTransaction, ensureWalletForOwner, ensureLedgerAccount, getWalletAccount, requestWithdrawal: createWithdrawalRequest });
   const outbox = new PrismaPromoterOutbox(database);
-  const services = Object.freeze({ lifecycle: new PromoterLifecycleService(database), qualificationEarning, fraud, reconciliation, programmeConfig: new PromoterProgrammeConfigService(database), teamQualification: new PromoterTeamQualificationService(database) });
+  const services = Object.freeze({ lifecycle: new PromoterLifecycleService(database), qualificationEarning, revenueFunding: { processQualification: (input: { qualificationId: string; operation: "release" | "reversal"; operationId: string }) => { if (!/^[A-Za-z0-9._:-]{8,120}$/.test(input.operationId)) throw new Error("Stable processor operation ID required."); return processPromoterRevenueQualification(input.qualificationId, input.operation); } }, fraud, reconciliation, programmeConfig: new PromoterProgrammeConfigService(database), teamQualification: new PromoterTeamQualificationService(database) });
   const composition = Object.freeze({ repositories, identity, qualification, finance, outbox, services });
   try { if (!await resolvePromotersGovernedReady({ db: database })) assertPromotersProductionReady(); return Object.freeze({ status: "READY" as const, ...composition }); }
   catch { return Object.freeze({ status: "LOCKED" as const, code: PROMOTERS_PRODUCTION_BLOCK_REASON, ...composition }); }

@@ -31,6 +31,19 @@ const primary = "rounded bg-slate-900 px-4 py-2 text-sm font-medium text-white d
 function ProgrammeForm({ onSave, busy, initial }: { onSave: (body: RecordRow) => Promise<void>; busy: boolean; initial?: RecordRow }) {
   const [target, setTarget] = useState<keyof typeof targets>((initial?.targetType as keyof typeof targets) ?? "CUSTOMER");
   const value = (key: string) => initial?.[key] == null ? "" : String(initial[key]);
+  const [programmeCode, setProgrammeCode] = useState(() => String(initial?.code ?? ""));
+  const [plans, setPlans] = useState<{ id: string; publicReference: string; versionNumber: number }[]>([]);
+  const [planStatus, setPlanStatus] = useState("");
+  useEffect(() => {
+    const code = programmeCode.trim().toUpperCase();
+    if (!/^[A-Z0-9_-]{3,48}$/.test(code)) return;
+    const controller = new AbortController();
+    fetch("/api/admin/commission-plans?status=ACTIVE&pageSize=100&promoterProgramme=" + encodeURIComponent(code), { signal: controller.signal, cache: "no-store" })
+      .then(async response => { if (!response.ok) throw new Error("Commission plans unavailable"); return response.json(); })
+      .then(result => { if (!controller.signal.aborted) { setPlans(result.data ?? []); setPlanStatus((result.data ?? []).length ? "" : "No active reward plan for this code."); } })
+      .catch(() => { if (!controller.signal.aborted) { setPlans([]); setPlanStatus("Unable to load approved reward plans. Check commission permissions."); } });
+    return () => controller.abort();
+  }, [programmeCode]);
   const dateValue = (key: string) => { if (!value(key)) return ""; const d = new Date(value(key)); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0,16); };
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -47,7 +60,7 @@ function ProgrammeForm({ onSave, busy, initial }: { onSave: (body: RecordRow) =>
   };
   return <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2">
     <label>Programme name<input className={control} required name="name" defaultValue={value("name")} minLength={3} maxLength={160}/></label>
-    <label>Programme code<input className={control} required name="code" defaultValue={value("code")} pattern="[A-Za-z0-9_-]{3,48}"/></label>
+    <label>Programme code<input className={control} required name="code" value={programmeCode} onChange={e => { setProgrammeCode(e.target.value); setPlans([]); setPlanStatus(""); }} pattern="[A-Za-z0-9_-]{3,48}"/></label>
     <label>Acquisition target<select className={control} value={target} onChange={e => setTarget(e.target.value as keyof typeof targets)}>{Object.keys(targets).map(key => <option key={key} value={key}>{label(key)}</option>)}</select></label>
     <label>Qualifying event<select key={target} className={control} name="qualifyingEventType" defaultValue={value("qualifyingEventType")}>{targets[target].map(event => <option key={event} value={event}>{label(event)}</option>)}</select></label>
     {[
@@ -56,8 +69,9 @@ function ProgrammeForm({ onSave, busy, initial }: { onSave: (body: RecordRow) =>
       ["maximumQualificationsPerDay", "Maximum qualifications per day (optional)", 1],
       ["maximumQualificationsPerSubject", "Maximum qualifications per subject (optional)", 1],
     ].map(([name, title, min], index) => <label key={name}>{title}<input className={control} type="number" name={String(name)} defaultValue={value(String(name))} required={index < 2} min={Number(min)} max={index < 2 ? 3650 : undefined} step="1"/></label>)}
+    <label>Approved KT50 reward plan<select key={programmeCode + plans.map(plan => plan.id).join(",")} className={control} required name="commissionPlanVersionId" defaultValue={value("commissionPlanVersionId")}><option value="">Select a reward plan</option>{plans.map(plan => <option key={plan.id} value={plan.id}>{plan.publicReference} · version {plan.versionNumber}</option>)}</select><span className="text-xs">{planStatus} <Link className="underline" href="/admin/commission-plans">Manage programme reward plans</Link></span></label>
     {[
-      ["commissionPlanVersionId", "Approved commission plan ID"], ["geographicPolicyVersion", "Coverage policy reference"], ["fraudPolicyVersion", "Fraud policy reference"],
+      ["geographicPolicyVersion", "Coverage policy reference"], ["fraudPolicyVersion", "Fraud policy reference"],
       ["disclosurePolicyVersion", "Disclosure policy reference"], ["reversalPolicyVersion", "Reversal policy reference"], ["legalTermsVersion", "Agreement terms reference"],
     ].map(([name, title]) => <label key={name}>{title}<input required className={control} name={name} defaultValue={value(name)} maxLength={120}/></label>)}
     <label>Effective from<input required type="datetime-local" name="startsAt" defaultValue={dateValue("startsAt")} className={control}/></label>
@@ -144,6 +158,10 @@ export function PromoterAdministrationLockedPage({ title }: { title: string; det
           const version = Array.isArray(row.versions) ? row.versions[0] as RecordRow | undefined : undefined;
           return <section key={reference || index} className="rounded border p-4"><h2 className="mb-2 font-semibold">{String(row.name ?? row.title ?? row.displayName ?? reference)}</h2>
             <dl className="grid gap-2 sm:grid-cols-3">{visibleFields.filter(key => row[key] != null).map(key => <div key={key}><dt className="text-sm text-slate-600">{key.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, char => char.toUpperCase())}</dt><dd className="break-words">{String(row[key])}</dd></div>)}</dl>
+            {reference && resource === "promoters" && !["TERMINATED", "SUSPENDED"].includes(status) && <details className="mt-3 rounded border p-3"><summary className="cursor-pointer font-medium">Review identity, tax and payout evidence</summary><p className="my-2 text-sm">Verify genuine supporting records before changing readiness. Do not enter bank details or identity numbers here.</p><form className="grid gap-3 sm:grid-cols-2" onSubmit={e => { e.preventDefault(); const body = Object.fromEntries(new FormData(e.currentTarget).entries()); void mutate("/api/admin/promoters/" + encodeURIComponent(reference) + "/compliance", body); }}>
+              {([["identityStatus", "Identity", "VERIFIED"], ["taxProfileStatus", "Tax profile", "READY"], ["payoutReadinessStatus", "Payout destination", "READY"]] as const).map(([field, label, ready]) => <label key={field}>{label}<select className={control} name={field} defaultValue={String(row[field] ?? "PENDING")}><option value="PENDING">Pending</option><option value={ready}>Verified / ready</option></select></label>)}
+              <label>Verification record reference<input className={control} name="evidenceReference" required minLength={6} maxLength={160} pattern="[A-Za-z0-9._:\-]{6,160}"/></label><button className={primary} disabled={busy} type="submit">Save reviewed compliance</button>
+            </form></details>}
             {version && <details className="mt-3 rounded border p-3"><summary className="cursor-pointer font-medium">Review programme terms · v{String(version.versionNumber)}</summary><dl className="mt-3 grid gap-2 sm:grid-cols-3">{termsFields.filter(key => version[key] != null).map(key => <div key={key}><dt className="text-sm text-slate-600">{key.replace(/([a-z])([A-Z])/g, "$1 $2")}</dt><dd className="break-words">{String(version[key])}</dd></div>)}</dl></details>}
             {reference && resource === "promoter-programs" && status === "DRAFT" && version && <div className="mt-3">
               <button className={button} disabled={busy} onClick={() => setEditing(editing === reference ? "" : reference)}>{editing === reference ? "Cancel edit" : "Edit draft"}</button>

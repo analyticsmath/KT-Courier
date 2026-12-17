@@ -1,3 +1,4 @@
+import { hasReviewedPromoterCompliance, hasCurrentPromoterAgreement } from "@/lib/promoters/revenue-funding-policy";
 import { randomBytes } from "node:crypto";
 import { Prisma, WithdrawalEarningType, WithdrawalEarningAllocationStatus } from "@prisma/client";
 import {
@@ -10,6 +11,7 @@ import {
   resolveOwnerReceivableAccount,
 } from "@/lib/services/payment-dispute.service";
 import { postLedgerJournalWithinTransaction } from "@/lib/services/ledger-posting.service";
+import { canonicalPromoterQualification } from "@/lib/promoters/canonical-reconciliation";
 import { WithdrawalError } from "@/lib/withdrawals/errors";
 
 export interface SettledAllocationDetail {
@@ -67,7 +69,7 @@ export async function allocateEarningsForWithdrawal(
     currency?: "ZAR";
   }>,
 ): Promise<void> {
-  if (withdrawal.ownerType !== "STORE" && withdrawal.ownerType !== "DRIVER") {
+  if (withdrawal.ownerType !== "STORE" && withdrawal.ownerType !== "DRIVER" && withdrawal.ownerType !== "PROMOTER") {
     return;
   }
   if (!tx.withdrawalEarningAllocation) {
@@ -182,6 +184,38 @@ export async function allocateEarningsForWithdrawal(
         }
       }
     }
+  } else if (withdrawal.ownerType === "PROMOTER") {
+    const locked = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      SELECT "id" FROM "PromoterEarning"
+      WHERE "promoterAccountId" = ${withdrawal.ownerId}
+        AND "status" IN ('PAYABLE', 'PARTIALLY_WITHDRAWN')
+        AND "releaseLedgerJournalId" IS NOT NULL
+      ORDER BY "releasedAt", "id" FOR UPDATE
+    `);
+    const earnings = await tx.promoterEarning.findMany({
+      where: { id: { in: locked.map(row => row.id) } },
+      include: {
+        qualification: { include: { attribution: { include: { programVersion: true } } } },
+        withdrawalAllocations: { where: { status: { in: ["RESERVED", "SETTLED"] } } },
+      },
+      orderBy: [{ releasedAt: "asc" }, { id: "asc" }],
+    });
+    for (const earning of earnings) {
+      if (remainingNeededCents <= 0) break;
+      if (!await canonicalPromoterQualification(tx, earning.qualification, earning.qualification.attribution)) continue;
+      const allocated = earning.withdrawalAllocations.reduce((sum, row) => sum.add(row.allocatedAmount), new Prisma.Decimal(0));
+      const available = earning.grossAmount.sub(earning.reversedAmount).sub(allocated);
+      const cents = Math.min(remainingNeededCents, Math.max(0, available.mul(100).toNumber()));
+      if (!cents) continue;
+      await tx.withdrawalEarningAllocation.create({ data: {
+        publicReference: generateAllocationPublicReference(),
+        withdrawalRequestId: withdrawal.id, earningType: "PROMOTER",
+        promoterEarningId: earning.id, allocatedAmount: new Prisma.Decimal(cents).div(100),
+        currency: "ZAR", status: "RESERVED",
+      } });
+      remainingNeededCents -= cents;
+    }
+    await assertPromoterWithdrawalEvidence(tx, withdrawal);
   }
 
   if (remainingNeededCents > 0) {
@@ -192,15 +226,47 @@ export async function allocateEarningsForWithdrawal(
   }
 }
 
+/** Re-check the original sale and compliance before money leaves the platform.
+ * A refund after reservation must not be converted into an approved payout. */
+export async function assertPromoterWithdrawalEvidence(tx: Prisma.TransactionClient, withdrawal: { id: string; ownerType: string; ownerId: string; amount: Prisma.Decimal | number | string }) {
+  if (withdrawal.ownerType !== "PROMOTER") return;
+  const owner = await tx.promoterAccount.findUnique({ where: { id: withdrawal.ownerId }, include: { user: { select: { status: true, isQaAcceptance: true } } } });
+  const risk = await tx.promoterFraudCase.findFirst({ where: { promoterAccountId: withdrawal.ownerId, status: { in: ["OPEN", "UNDER_REVIEW", "ACTION_REQUIRED", "CONFIRMED"] } } });
+  const outstanding = await tx.promoterReconciliationCase.findFirst({ where: { promoterAccountId: withdrawal.ownerId, reason: "REVERSAL_MISSING", status: { in: ["OPEN", "MONITORING"] } } });
+  if (!owner || owner.user.isQaAcceptance || owner.user.status !== "ACTIVE" || owner.status !== "ACTIVE" || owner.identityStatus !== "VERIFIED" || owner.taxProfileStatus !== "READY" || owner.payoutReadinessStatus !== "READY" || owner.agreementStatus !== "ACCEPTED" || !hasReviewedPromoterCompliance(owner.complianceEvidence) || !await hasCurrentPromoterAgreement(tx, owner.id) || risk || outstanding) {
+    throw new WithdrawalError("WITHDRAWAL_OWNER_INELIGIBLE", "Promoter compliance or financial reconciliation requires review before payout.");
+  }
+  const allocations = await tx.withdrawalEarningAllocation.findMany({ where: { withdrawalRequestId: withdrawal.id, status: "RESERVED", earningType: "PROMOTER" }, include: { promoterEarning: { include: { revenueFunding: { include: { sourceAllocation: { include: { accrual: true } } } }, qualification: { include: { attribution: { include: { programVersion: true } } } } } } } });
+  let total = new Prisma.Decimal(0);
+  for (const allocation of allocations) {
+    const earning = allocation.promoterEarning;
+    if (!earning || earning.promoterAccountId !== owner.id || !earning.releaseLedgerJournalId || !earning.revenueFunding.length || earning.revenueFunding.some(row => row.sourceAllocation.status !== "ACCRUED" || row.sourceAllocation.accrual.status !== "ACCRUED") || !["PAYABLE", "PARTIALLY_WITHDRAWN"].includes(earning.status) || !await canonicalPromoterQualification(tx, earning.qualification, earning.qualification.attribution)) throw new WithdrawalError("WITHDRAWAL_INVALID_STATE", "A qualifying sale has changed. Review or cancel this withdrawal before payout.");
+    total = total.add(allocation.allocatedAmount);
+  }
+  if (!total.eq(withdrawal.amount)) throw new WithdrawalError("WITHDRAWAL_INSUFFICIENT_BALANCE", "The exact withdrawal must be backed by released promoter rewards.");
+}
+
 /**
  * Transitions active allocations to SETTLED when payout reaches terminal confirmed success.
  */
 export async function settleWithdrawalEarningAllocations(
   tx: Prisma.TransactionClient,
   withdrawalId: string,
+  ownerType?: string,
 ): Promise<void> {
   if (!tx.withdrawalEarningAllocation) return;
   const now = new Date();
+  if (ownerType === "PROMOTER") {
+    const allocations = await tx.withdrawalEarningAllocation.findMany({ where: { withdrawalRequestId: withdrawalId, earningType: "PROMOTER", status: "RESERVED" }, include: { promoterEarning: true } });
+    for (const allocation of allocations) {
+      if (!allocation.promoterEarning) throw new Error("Missing promoter payout provenance.");
+      const earning = allocation.promoterEarning;
+      const withdrawn = earning.withdrawnAmount.add(allocation.allocatedAmount);
+      const payable = earning.grossAmount.sub(earning.reversedAmount).sub(withdrawn);
+      if (payable.lt(0)) throw new Error("Promoter payout exceeds original reward.");
+      await tx.promoterEarning.update({ where: { id: earning.id }, data: { withdrawnAmount: withdrawn, payableAmount: payable, status: earning.status === "RECONCILIATION_REQUIRED" ? "RECONCILIATION_REQUIRED" : payable.isZero() ? "WITHDRAWN" : "PARTIALLY_WITHDRAWN" } });
+    }
+  }
   await tx.withdrawalEarningAllocation.updateMany({
     where: {
       withdrawalRequestId: withdrawalId,

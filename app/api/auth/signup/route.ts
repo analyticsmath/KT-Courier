@@ -1,3 +1,5 @@
+import { randomUUID, createHash } from "node:crypto";
+import { resolvePromotersGovernedReady } from "@/lib/promoters/production-readiness";
 import { NextRequest, NextResponse } from "next/server";
 import { completeStorePickupAddress } from "@/lib/marketplace-checkout/store-pickup-selection";
 import { prisma } from "@/lib/db/prisma";
@@ -15,6 +17,7 @@ import {
   StoreSignupSchema,
   type StoreSignupInput,
   DriverSignupSchema,
+  PromoterSignupSchema,
   formatZodErrors,
 } from "@/lib/validation/auth";
 import { UserRole, OtpPurpose } from "@/types/db";
@@ -62,10 +65,10 @@ export async function POST(req: NextRequest) {
   if (
     accountType !== "CUSTOMER" &&
     accountType !== "STORE" &&
-    accountType !== "DRIVER"
+    accountType !== "DRIVER" && accountType !== "PROMOTER"
   ) {
     return NextResponse.json(
-      { error: "Account type must be CUSTOMER, STORE, or DRIVER." },
+      { error: "Account type must be CUSTOMER, STORE, DRIVER, or PROMOTER." },
       { status: 400 },
     );
   }
@@ -75,7 +78,7 @@ export async function POST(req: NextRequest) {
       ? CustomerSignupSchema
       : accountType === "STORE"
         ? StoreSignupSchema
-        : DriverSignupSchema;
+        : accountType === "DRIVER" ? DriverSignupSchema : PromoterSignupSchema;
   const parsed = schema.safeParse(raw);
   if (!parsed.success) {
     return NextResponse.json(
@@ -88,6 +91,7 @@ export async function POST(req: NextRequest) {
   }
 
   const data = parsed.data;
+  if (data.accountType === "PROMOTER" && !await resolvePromotersGovernedReady().catch(() => false)) return NextResponse.json({ error: "KT50 promoter registration is not open yet." }, { status: 503 });
 
   const emailUnavailable = securityEmailUnavailableResponse();
   if (emailUnavailable) return emailUnavailable;
@@ -120,7 +124,7 @@ export async function POST(req: NextRequest) {
       ? UserRole.CUSTOMER
       : accountType === "STORE"
         ? UserRole.STORE
-        : UserRole.DRIVER;
+        : accountType === "DRIVER" ? UserRole.DRIVER : UserRole.PROMOTER;
 
   let transactionFailure: unknown = null;
   let securityEmailQueueFailed = false;
@@ -132,16 +136,16 @@ export async function POST(req: NextRequest) {
           passwordHash,
           role,
           name:
-            accountType === "CUSTOMER" || accountType === "DRIVER"
+            accountType !== "STORE"
               ? (data as { fullName: string }).fullName
               : (data as { contactPerson: string }).contactPerson,
           phone: data.phone ?? null,
         },
       });
 
-      let adminAlertEvent: AdminAlertEventInput;
+      let adminAlertEvent: AdminAlertEventInput | undefined;
       let promoterSubjectId = newUser.id;
-      let promoterSubjectType: SignupPromoterSubject["type"] = data.accountType;
+      let promoterSubjectType: SignupPromoterSubject["type"] = data.accountType === "PROMOTER" ? "CUSTOMER" : data.accountType;
       if (accountType === "CUSTOMER") {
         const d = data as { fullName: string; businessName?: string };
         const profile = await tx.customerProfile.create({
@@ -218,7 +222,7 @@ export async function POST(req: NextRequest) {
           adminPath: `/admin/stores/${store.id}`,
           metadata: { storeId: store.id, storeSlug: store.slug },
         };
-      } else {
+      } else if (accountType === "DRIVER") {
         const driverCode = newDriverCode();
         const driverProfile = await tx.driverProfile.create({
           data: {
@@ -243,10 +247,21 @@ export async function POST(req: NextRequest) {
         };
       }
 
+      if (data.accountType === "PROMOTER") {
+        const operationId = "promoter-signup:" + newUser.id;
+        const account = await tx.promoterAccount.create({ data: {
+          publicReference: "PRA-" + randomUUID().replaceAll("-", "").toUpperCase(),
+          userId: newUser.id, legalName: data.fullName, displayName: data.fullName,
+          status: "APPLIED", operationId,
+          requestHash: createHash("sha256").update(operationId).digest("hex"),
+        } });
+        await tx.promoterEventIntent.create({ data: { eventType: "PROMOTER_APPLICATION_SUBMITTED", promoterAccountId: account.id, aggregateReference: account.publicReference, operationId: "event:" + operationId, safePayload: { source: "SIGNUP" } } });
+      }
+
       // The optional ordinary customer/store attribution is bound atomically
       // to the new account. It cannot be switched after signup, and it does
       // not create a monetary reward without a verified first paid order.
-      if (data.accountType !== "DRIVER" && data.referralCode) {
+      if ((data.accountType === "CUSTOMER" || data.accountType === "STORE") && data.referralCode) {
         await bindOrdinaryReferralAtSignup(tx, {
           code: data.referralCode,
           targetUserId: newUser.id,
@@ -254,7 +269,7 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      if (data.promoterToken) {
+      if (data.accountType !== "PROMOTER" && data.promoterToken) {
         await bindPromoterReferralAtSignup(tx, data.promoterToken, {
           type: promoterSubjectType, id: promoterSubjectId, userId: newUser.id, createdAt: newUser.createdAt,
         });
@@ -293,7 +308,7 @@ export async function POST(req: NextRequest) {
         securityEmailQueueFailed = false;
       }
 
-      await recordAdminAlertIntentInTx(tx, adminAlertEvent);
+      if (adminAlertEvent) await recordAdminAlertIntentInTx(tx, adminAlertEvent);
 
       return {
         devOtp: process.env.NODE_ENV !== "production" ? code : undefined,
@@ -321,7 +336,7 @@ export async function POST(req: NextRequest) {
     );
     deliveryPending = !delivered?.accepted;
   }
-  await emitAdminAlertNonBlocking(result.adminAlertEvent);
+  if (result.adminAlertEvent) await emitAdminAlertNonBlocking(result.adminAlertEvent);
 
   return NextResponse.json(
     {

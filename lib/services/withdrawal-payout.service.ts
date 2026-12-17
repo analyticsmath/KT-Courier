@@ -1,3 +1,4 @@
+import { assertPromoterWithdrawalEvidence } from "@/lib/services/withdrawal-earning-allocation.service";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
@@ -78,6 +79,7 @@ export async function startWithdrawalPayout(input: Readonly<{ actorUserId: strin
     if (withdrawal.status !== "APPROVED" || !withdrawal.approvedByUserId) throw new WithdrawalError("WITHDRAWAL_INVALID_STATE", "Only approved withdrawals can start payout processing.");
     if (withdrawal.requestedByUserId === input.actorUserId) throw new WithdrawalError("WITHDRAWAL_DUAL_CONTROL_REQUIRED", "The requester cannot process their own withdrawal.");
     if (withdrawal.payoutDestination.status !== "ACTIVE") throw new WithdrawalError("WITHDRAWAL_DESTINATION_INACTIVE", "The payout destination is not active.");
+    await assertPromoterWithdrawalEvidence(tx, withdrawal);
     const active = await tx.withdrawalPayoutAttempt.count({ where: { withdrawalId: withdrawal.id, status: { in: ["RESERVED", "PROCESSING", "UNKNOWN"] } } });
     if (active > 0) throw new WithdrawalError("WITHDRAWAL_INVALID_STATE", "This withdrawal already has an active payout attempt.");
     const now = new Date();
@@ -266,7 +268,7 @@ export async function completeManualWithdrawalPayout(input: Readonly<{ actorUser
     const now = new Date();
     await tx.withdrawalPayoutAttempt.update({ where: { id: attempt.id }, data: { status: "SUCCEEDED", completionIdempotencyKey, completionRequestHash, externalReference, safeEvidenceReference: input.safeEvidenceReference?.trim().slice(0, 160), completedByUserId: input.actorUserId, completedAt: now, version: { increment: 1 } } });
     const paid = await tx.withdrawalRequest.update({ where: { id: withdrawal.id }, data: { status: "PAID", payoutLedgerJournalId: journal.id, completedByUserId: input.actorUserId, completedAt: now, reconciliationRequiredAt: null, version: { increment: 1 } } });
-    await settleWithdrawalEarningAllocations(tx, withdrawal.id);
+    await settleWithdrawalEarningAllocations(tx, withdrawal.id, withdrawal.ownerType);
     await transitionInFlightDisputesOnPayoutSuccess(tx, withdrawal.id);
     await tx.withdrawalReconciliationCase.updateMany({ where: { withdrawalId: withdrawal.id, status: { in: ["OPEN", "MONITORING"] } }, data: { status: "RESOLVED", resolvedAt: now, resolutionCode: "CONFIRMED_EXTERNAL_PAYOUT", resolvedByUserId: input.actorUserId } });
     await tx.withdrawalStatusHistory.create({ data: { withdrawalId: withdrawal.id, payoutAttemptId: attempt.id, fromStatus: withdrawal.status, toStatus: "PAID", actorType: "FINANCE_ADMIN", actorUserId: input.actorUserId, reasonCode: "PAYOUT_COMPLETED", safeMetadata: { payoutAttemptReference: attempt.publicReference, externalPayoutReference: externalReference, payoutJournalReference: journal.reference } } });

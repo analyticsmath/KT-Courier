@@ -109,7 +109,7 @@ describe("Phase 1B-E — Runtime Wiring & Behavioural Proof", () => {
       expect(res.status).toBe(400);
 
       const json = await res.json();
-      expect(json.error).toBe("Account type must be CUSTOMER, STORE, or DRIVER.");
+      expect(json.error).toBe("Account type must be CUSTOMER, STORE, DRIVER, or PROMOTER.");
     });
 
     it("should reject privileged ADMIN and arbitrary internal roles to enforce public signup isolation", async () => {
@@ -133,7 +133,7 @@ describe("Phase 1B-E — Runtime Wiring & Behavioural Proof", () => {
         expect(res.status).toBe(400);
 
         const json = await res.json();
-        expect(json.error).toBe("Account type must be CUSTOMER, STORE, or DRIVER.");
+        expect(json.error).toBe("Account type must be CUSTOMER, STORE, DRIVER, or PROMOTER.");
       }
     });
   });

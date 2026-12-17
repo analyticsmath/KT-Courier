@@ -76,8 +76,12 @@ export async function confirmPromoterFraud(db: Db, input: any) {
     const confirmed = await tx.promoterFraudCase.update({ where: { id: row.id }, data: { status: "CONFIRMED", resolvedAt: new Date(), resolutionCode: input.reasonCode ?? "CONFIRMED_FRAUD" } });
     if (row.attributionId) await tx.promoterAttribution.update({ where: { id: row.attributionId }, data: { status: "INVALIDATED", invalidatedAt: new Date() } });
     if (row.qualificationId) await invalidatePromoterQualification(tx, { qualificationId: row.qualificationId, operationId: `fraud:qualification:${input.operationId}` });
-    if (row.earningId && input.reversal) await reversePromoterEarning(tx, { ...input.reversal, earningId: row.earningId, operationId: `fraud:reversal:${input.operationId}` });
-    await event(tx, "PROMOTER_EARNING_REVERSED", confirmed.publicReference, input.operationId, { reasonCode: confirmed.resolutionCode });
+    if (row.earningId) {
+      const earning = await tx.promoterEarning.findUnique({ where: { id: row.earningId }, select: { qualificationId: true, fundingLedgerJournalId: true } });
+      if (earning?.fundingLedgerJournalId) await invalidatePromoterQualification(tx, { qualificationId: earning.qualificationId, operationId: `fraud:earning-qualification:${input.operationId}` });
+      else if (input.reversal) await reversePromoterEarning(tx, { ...input.reversal, earningId: row.earningId, operationId: `fraud:reversal:${input.operationId}` });
+    }
+    await event(tx, "PROMOTER_FRAUD_REVIEW_REQUIRED", confirmed.publicReference, input.operationId, { reasonCode: confirmed.resolutionCode, action: "CONFIRMED" });
     return confirmed;
   });
 }

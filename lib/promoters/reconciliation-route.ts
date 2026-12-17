@@ -32,6 +32,22 @@ export async function promoterRecoveryRoute(request: NextRequest, path: string, 
       }
     }
     if (operation === "accrual" || operation === "release" || operation === "reversal") {
+      const linked = row.earningId ? await prisma.promoterEarning.findUnique({ where: { id: row.earningId } }) : null;
+      const qualificationId = row.qualificationId ?? linked?.qualificationId;
+      if (qualificationId) {
+        const q = await prisma.promoterQualification.findUnique({ where: { id: qualificationId }, include: { earning: true, programVersion: true } });
+        const plan = q ? await prisma.commissionPlan.findUnique({ where: { id: q.programVersion.commissionPlanVersionId }, select: { scopeKey: true } }) : null;
+        if (q && (q.earning?.fundingLedgerJournalId || (!q.earning && plan?.scopeKey.startsWith("PROMOTER:")))) {
+          const expected = operation === "accrual" ? "ACCRUED_HELD" : operation === "release" ? "PAYABLE" : "REVERSED";
+          if (q.earning?.status !== expected) {
+            if (operation === "accrual" && q.earning || operation === "release" && !q.earning) return Response.json({ error: "Resolve the earlier financial stage first." }, { status: 409 });
+            await (await import("./revenue-funding.service")).processPromoterRevenueQualification(qualificationId, operation);
+          }
+          const earning = await prisma.promoterEarning.findUnique({ where: { qualificationId } });
+          if (earning?.status !== expected) return Response.json({ error: "The source sale, compliance, hold or recovery evidence does not yet authorize this operation." }, { status: 409 });
+          return Response.json({ recovery: { earningReference: earning.publicReference, status: earning.status } });
+        }
+      }
       const recovered = await recoverPromoterFinancialEvidence(reference, operation);
       return Response.json({ recovery: { earningReference: recovered.publicReference, status: recovered.status } });
     }
