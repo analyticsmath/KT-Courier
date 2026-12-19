@@ -30,6 +30,21 @@ type EntityConfigurationStatus = Readonly<{
   repairLinks: readonly { label: string; href: string }[];
 }>;
 
+const matrixActionLinks: Readonly<Record<string, { href: string; label: string }>> = {
+  PAYSTACK_CARD: { href: "/admin/payment-providers/sandbox-acceptance", label: "Payment acceptance" },
+  PAYSTACK_EFT: { href: "/admin/payment-providers", label: "Provider configuration" },
+  COD_DEPOSIT_AND_CASH: { href: "/admin/payment-policies", label: "Cash payment policies" },
+  STORE_CHECKOUT: { href: "/admin/stores?status=CHECKOUT_BLOCKED", label: "Store checkout review" },
+  STORE_GO_LIVE_CERTIFICATION: { href: "/admin/stores?status=CHECKOUT_BLOCKED", label: "Store certification" },
+  PROMOTIONS: { href: "/admin/promotions", label: "Promotion settings" },
+  NOTIFICATIONS_AND_EMAIL: { href: "/admin/notifications/customer-orders", label: "Notification review" },
+  DEVELOPER_API: { href: "/admin/developers", label: "Developer API approval" },
+  PRIVACY_AND_RETENTION: { href: "/admin/retention-policies", label: "Retention policy review" },
+  SUBSCRIPTIONS: { href: "#module-subscriptions", label: "Subscription approval" },
+  PROMOTERS: { href: "#module-promoters", label: "KT50 approval" },
+  ADVERTISING: { href: "#module-advertising", label: "Advertising approval" },
+};
+
 type Owner = Capability["owner"];
 const owners: Owner[] = ["ENGINEERING", "OPERATIONS", "FINANCE", "ADMIN_REVIEW", "CLIENT"];
 const ownerNames: Record<Owner, string> = {
@@ -221,9 +236,9 @@ export function ProductionReadinessBoard({
           {[
             { label: "Reporting & CSV exports", state: moduleActivations.reporting, href: "/admin/reports" },
             { label: "Developer API & webhooks", state: moduleActivations.developerApi, href: "/admin/developers" },
-            ...(moduleActivations.subscriptions ? [{ label: "Merchant Subscriptions", state: moduleActivations.subscriptions, href: "/admin/production-readiness" }] : []),
-            ...(moduleActivations.promoters ? [{ label: "Promoters / KT50", state: moduleActivations.promoters, href: "/admin/production-readiness" }] : []),
-            ...(moduleActivations.advertising ? [{ label: "Advertising & Marketing", state: moduleActivations.advertising, href: "/admin/production-readiness" }] : []),
+            ...(moduleActivations.subscriptions ? [{ label: "Merchant Subscriptions", state: moduleActivations.subscriptions, href: "/admin/production-readiness#module-subscriptions" }] : []),
+            ...(moduleActivations.promoters ? [{ label: "Promoters / KT50", state: moduleActivations.promoters, href: "/admin/production-readiness#module-promoters" }] : []),
+            ...(moduleActivations.advertising ? [{ label: "Advertising & Marketing", state: moduleActivations.advertising, href: "/admin/production-readiness#module-advertising" }] : []),
           ].map(({ label, state, href }) => (
             <div key={label} className="rounded-lg bg-[var(--kt-surface-muted)] p-3">
               <div className="flex items-center justify-between gap-2">
@@ -361,6 +376,7 @@ export function ProductionReadinessBoard({
             <tbody className="divide-y divide-[var(--kt-border)]">
               {capabilityMatrix.map((row) => {
                 const excludedByPolicy = excludedSet.has(row.key);
+                const actionLink = matrixActionLinks[row.key];
                 return (
                   <tr key={row.key}>
                     <td className="p-3 font-medium text-[var(--kt-brand-navy)]">{row.label}</td>
@@ -384,6 +400,7 @@ export function ProductionReadinessBoard({
                     <td className="p-3 font-mono text-[11px] text-[var(--kt-text-soft)]">
                       {row.lastBlockerCode ?? "NONE"}
                       {excludedByPolicy ? " (excluded from v1 scope; locked)" : ""}
+                      {!row.eligibleForLiveUse && actionLink && <Link href={actionLink.href} className="mt-1 block font-sans font-semibold text-[var(--kt-brand-blue)] underline underline-offset-2">{actionLink.label}</Link>}
                     </td>
                   </tr>
                 );

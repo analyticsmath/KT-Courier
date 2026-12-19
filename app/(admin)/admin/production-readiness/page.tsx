@@ -6,6 +6,7 @@ import { ProtectedPageHeader } from "@/components/protected-v2/surfaces/Protecte
 import { OperationalPanel } from "@/components/protected-v2/surfaces/OperationalPanel";
 import { ProductionAcceptanceEvidence } from "@/components/admin/ProductionAcceptanceEvidence";
 import { ProductionReadinessBoard } from "@/components/admin/ProductionReadinessBoard";
+import { OptionalCommercialModuleControls } from "@/components/admin/OptionalCommercialModuleControls";
 import { CommercialLaunchScopeControls } from "@/components/admin/CommercialLaunchScopeControls";
 import { commercialLaunchScopeLabel } from "@/lib/runtime/commercial-launch-profile";
 import { listAcceptanceEvidence } from "@/lib/production-readiness/evidence";
@@ -45,6 +46,20 @@ export default async function ProductionReadinessPage() {
         </div>
       </section>
       <CommercialLaunchScopeControls scope={matrix.commercialLaunchScope} canManage={canManage} actorUserId={user.id} />
+      <section aria-labelledby="growth-module-activation-heading" className="mb-7 space-y-3 rounded-xl border border-[var(--kt-border)] bg-white p-5">
+        <h2 id="growth-module-activation-heading" className="font-semibold text-[var(--kt-brand-navy)]">Growth programme activation</h2>
+        <p className="text-sm text-[var(--kt-text-soft)]">Request and independently review each programme. Approval does not override the commercial launch scope, signed operating grant or programme-specific business policies.</p>
+        <div className="grid gap-3 lg:grid-cols-3">
+          {([
+            ["SUBSCRIPTIONS", "Merchant Subscriptions", matrix.moduleActivations.subscriptions],
+            ["PROMOTERS", "Promoters / KT50", matrix.moduleActivations.promoters],
+            ["ADVERTISING", "Advertising & Marketing", matrix.moduleActivations.advertising],
+          ] as const).map(([moduleKey, title, state]) => state
+            ? <OptionalCommercialModuleControls key={moduleKey + ":" + state.version + ":" + state.runtimeConfigured} moduleKey={moduleKey} title={title} initialState={state} canManage={canManage} actorUserId={user.id} />
+            : <p key={moduleKey} role="status" className="text-sm">{title}: activation state unavailable. Reload before making changes.</p>
+          )}
+        </div>
+      </section>
       <ProductionReadinessBoard
         capabilities={matrix.capabilities}
         capabilityMatrix={matrix.capabilityMatrix}

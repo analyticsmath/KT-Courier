@@ -83,5 +83,9 @@ describe("ProductionReadinessBoard capability matrix scope presentation", () => 
     expect(html).toContain("EXCLUDED_BY_POLICY");
     expect(html).toContain("DISABLED_BY_POLICY (excluded from v1 scope; locked)");
     expect(html).toContain("NO_ACTIVE_STORE_ORDER_OPERATIONAL_POLICY");
+    expect(html).toContain('href="/admin/stores?status=CHECKOUT_BLOCKED"');
+    expect(html).toContain('href="#module-subscriptions"');
+    expect(html).toContain('href="#module-promoters"');
+    expect(html).toContain('href="#module-advertising"');
   });
 });
