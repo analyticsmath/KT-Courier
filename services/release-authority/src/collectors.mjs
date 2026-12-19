@@ -1,5 +1,6 @@
 import { resolveLaunchProfile } from "./launch-profiles.mjs";
 import { createSign } from "node:crypto";
+import { resolveRailwayOAuthToken } from "./railway-oauth.mjs";
 import { inflateRawSync } from "node:zlib";
 import { verifyAuditReceipt } from "./audit-receipt.mjs";
 import {
@@ -790,11 +791,10 @@ export async function collectVerifiedReleaseContext(params, options = {}) {
   const vercelToken = (env.VERCEL_TOKEN ?? "").trim();
   const vercelTeamId = (env.VERCEL_TEAM_ID ?? "").trim();
   const vercelProjectId = (env.VERCEL_PROJECT_ID ?? "").trim();
-  const railwayToken = (env.RAILWAY_OAUTH_ACCESS_TOKEN ?? "").trim();
   const releaseAuthorityDeploymentId = (env.RAILWAY_DEPLOYMENT_ID ?? "").trim();
   const appOrigin = (env.KT_PRODUCTION_ORIGIN ?? env.PAYMENT_APP_ORIGIN ?? "").trim();
 
-  if (!vercelToken || !vercelTeamId || !vercelProjectId || !railwayToken || !releaseAuthorityDeploymentId || !appOrigin) {
+  if (!vercelToken || !vercelTeamId || !vercelProjectId || !releaseAuthorityDeploymentId || !appOrigin) {
     throw Object.assign(
       new Error("Release authority Vercel token/team/project, Railway OAuth workspace-viewer token, runtime deployment ID, and KT_PRODUCTION_ORIGIN must be configured."),
       { code: "INDEPENDENT_AUTHORITY_UNAVAILABLE", status: 503 },
@@ -806,6 +806,8 @@ export async function collectVerifiedReleaseContext(params, options = {}) {
     appOrigin,
     allowLoopbackForTest: options.allowLoopbackForTest,
   });
+  const railwayToken = await resolveRailwayOAuthToken({ env, store: options.store, fetchImpl, now: options.now });
+  if (!railwayToken) throw Object.assign(new Error("Railway workspace-viewer OAuth consent is required."), { code: "INDEPENDENT_AUTHORITY_UNAVAILABLE", status: 503 });
   const githubHeaders = await resolveGithubHeaders({ env, fetchImpl });
 
   const readyUrl = await assertSafeTargetUrl(`${appOrigin.replace(/\/$/, "")}/api/infrastructure/ready`, {
@@ -967,11 +969,10 @@ export async function verifyParityRemote(input, options = {}) {
   const vercelToken = (env.VERCEL_TOKEN ?? "").trim();
   const vercelTeamId = (env.VERCEL_TEAM_ID ?? "").trim();
   const vercelProjectId = (env.VERCEL_PROJECT_ID ?? "").trim();
-  const railwayToken = (env.RAILWAY_OAUTH_ACCESS_TOKEN ?? "").trim();
   const releaseAuthorityDeploymentId = (env.RAILWAY_DEPLOYMENT_ID ?? "").trim();
   const appOrigin = (env.KT_PRODUCTION_ORIGIN ?? env.PAYMENT_APP_ORIGIN ?? "").trim();
 
-  if (!vercelToken || !vercelTeamId || !vercelProjectId || !railwayToken || !releaseAuthorityDeploymentId || !appOrigin) {
+  if (!vercelToken || !vercelTeamId || !vercelProjectId || !releaseAuthorityDeploymentId || !appOrigin) {
     throw Object.assign(new Error("Parity collector credentials, Railway runtime deployment ID, and Vercel team/project identity are unavailable."), { code: "PARITY_VERIFICATION_UNAVAILABLE", status: 503 });
   }
   assertConfiguredProductionIdentity({
@@ -980,6 +981,9 @@ export async function verifyParityRemote(input, options = {}) {
     appOrigin,
     allowLoopbackForTest: options.allowLoopbackForTest,
   });
+
+  const railwayToken = await resolveRailwayOAuthToken({ env, store: options.store, fetchImpl, now: options.now });
+  if (!railwayToken) throw Object.assign(new Error("Railway workspace-viewer OAuth consent is required."), { code: "PARITY_VERIFICATION_UNAVAILABLE", status: 503 });
 
   const readyUrl = await assertSafeTargetUrl(`${appOrigin.replace(/\/$/, "")}/api/infrastructure/ready`, {
     allowLoopbackForTest: options.allowLoopbackForTest === true,

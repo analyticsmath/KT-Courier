@@ -13,6 +13,7 @@ import type { CapabilityMatrixEntry } from "@/lib/production-readiness/capabilit
 import { resolveExcludedCapabilityMatrixKeys } from "@/lib/production-readiness/reconciliation";
 import type { MatrixReconciliationSummary } from "@/lib/production-readiness/reconciliation";
 import type { EnvSchemaVerificationReport } from "@/lib/runtime/env-schema-verifier";
+import type { ReleaseProviderConfiguration } from "@/lib/production-readiness/release-provider-configuration.server";
 import type { CommerceActivation } from "@/lib/runtime/commerce-activation";
 import type { GovernedModuleActivationState } from "@/lib/governance/module-activation";
 import type {
@@ -66,6 +67,7 @@ export function ProductionReadinessBoard({
   commerceActivation,
   entityConfigurationStatus,
   convergence,
+  releaseProviders,
   closurePlan = [],
 }: {
   capabilities: Capability[];
@@ -82,6 +84,7 @@ export function ProductionReadinessBoard({
   commerceActivation?: CommerceActivation;
   entityConfigurationStatus?: EntityConfigurationStatus;
   convergence?: ProductionConvergenceSummary;
+  releaseProviders?: ReleaseProviderConfiguration | null;
   closurePlan?: readonly ExecutableClosureActionItem[];
 }) {
   const [view, setView] = useState<"ALL" | "BLOCKERS">("ALL");
@@ -200,6 +203,13 @@ export function ProductionReadinessBoard({
         {convergence && !convergence.releaseAuthorization.authorized && <div className="rounded-lg border border-[var(--kt-border)] p-3 text-xs space-y-2">
           <h4 className="font-semibold">Release authorization — release operator</h4>
           <p>When the exact release is certified, deployment parity and a genuine protected-data audit are recorded, the independent release authority must validate its signed evidence. This is not a vendor setup task.</p>
+          <p className="font-semibold">Independent provider configuration (not commercial approval)</p>
+          {releaseProviders ? <ul className="list-inside list-disc space-y-1">
+            <li>GitHub Actions artifact reader: {readable(releaseProviders.github)}</li>
+            <li>Vercel deployment viewer: {readable(releaseProviders.vercel)}</li>
+            <li>Railway workspace viewer: {readable(releaseProviders.railway)}</li>
+          </ul> : <p>Provider configuration diagnostic unavailable; the release operator must verify the independent authority connection.</p>}
+          <Link href="https://github.com/analyticsmath/KT-Courier/blob/main/services/release-authority/README.md" className="block underline">Release-operator configuration requirements</Link>
           <Link href="https://github.com/analyticsmath/KT-Courier/actions/workflows/production-release-authorization.yml" className="underline">Open protected release authorization workflow</Link>
         </div>}
         {closurePlan.length > 0 && (

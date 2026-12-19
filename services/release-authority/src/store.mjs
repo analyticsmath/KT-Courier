@@ -509,6 +509,29 @@ export function createPostgresStore({ pool, schemaSql, now } = {}) {
     return fn(pool);
   }
 
+  async function getProviderCredential(provider) {
+    const result = await pool.query(
+      "SELECT revision, sealed FROM ra_provider_credentials WHERE provider = $1", [provider],
+    );
+    const row = result.rows[0];
+    return row ? { revision: Number(row.revision), sealed: row.sealed } : null;
+  }
+
+  async function compareAndSetProviderCredential(provider, revision, sealed) {
+    const result = revision === null
+      ? await pool.query(
+          `INSERT INTO ra_provider_credentials (provider, revision, sealed)
+           VALUES ($1, 1, $2) ON CONFLICT (provider) DO NOTHING RETURNING revision`,
+          [provider, sealed],
+        )
+      : await pool.query(
+          `UPDATE ra_provider_credentials SET revision = revision + 1, sealed = $3, updated_at = NOW()
+           WHERE provider = $1 AND revision = $2 RETURNING revision`,
+          [provider, revision, sealed],
+        );
+    return result.rows[0] ? Number(result.rows[0].revision) : null;
+  }
+
   async function getTrustBundle() {
     const res = await pool.query("SELECT key_id, principal, roles, public_key_pem, revoked FROM ra_trust_keys");
     const trust = {};
@@ -957,6 +980,8 @@ export function createPostgresStore({ pool, schemaSql, now } = {}) {
 
   return {
     init,
+    getProviderCredential,
+    compareAndSetProviderCredential,
     getTrustBundle,
     putTrustBundle,
     getReleaseContext,

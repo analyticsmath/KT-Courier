@@ -86,3 +86,11 @@ ALTER TABLE ra_issuance_claims ADD COLUMN IF NOT EXISTS audit_receipt_reference 
 ALTER TABLE ra_issuance_claims ADD COLUMN IF NOT EXISTS audit_receipt_digest TEXT;
 
 CREATE INDEX IF NOT EXISTS idx_ra_claims_commit_sha ON ra_issuance_claims (commit_sha);
+
+-- Encrypted, separately versioned provider OAuth state. No plaintext tokens.
+CREATE TABLE IF NOT EXISTS ra_provider_credentials (
+  provider TEXT PRIMARY KEY,
+  revision BIGINT NOT NULL CHECK (revision > 0),
+  sealed TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

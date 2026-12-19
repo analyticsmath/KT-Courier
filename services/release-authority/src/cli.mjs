@@ -103,6 +103,23 @@ if (command === "init-keypair") {
   if (!flags.out) throw new Error("--out path required.");
   writeJson(flags.out, envelope);
   console.log(JSON.stringify({ assembled: true, issuanceId: envelope.payload.issuanceId }));
+} else if (command === "enroll-railway-viewer") {
+  const origin = new URL(process.env.RELEASE_AUTHORITY_ORIGIN ?? "");
+  const adminToken = process.env.RELEASE_AUTHORITY_ADMIN_TOKEN?.trim();
+  if (origin.protocol !== "https:" || origin.username || origin.password || !adminToken) {
+    throw new Error("Set the trusted HTTPS RELEASE_AUTHORITY_ORIGIN and release-operator admin token in the environment.");
+  }
+  const res = await fetch(`${origin.origin}/v1/release-authority/admin/railway-oauth/enroll`, {
+    method: "POST", headers: { authorization: `Bearer ${adminToken}`, accept: "application/json" },
+    redirect: "error", signal: AbortSignal.timeout(15000),
+  });
+  const result = await res.json();
+  if (!res.ok) throw new Error("Railway viewer enrollment could not be started; inspect the release-authority configuration.");
+  const consent = new URL(result.authorizationUrl);
+  if (consent.origin !== "https://backboard.railway.com" || consent.pathname !== "/oauth/auth") throw new Error("Unexpected Railway OAuth consent endpoint.");
+  console.log("Open this one-time viewer consent URL in your own Railway browser session. Do not share it:");
+  console.log(consent.toString());
+  console.log(`Expires: ${result.expiresAt}`);
 } else if (command === "ingest-audit") {
   const origin = String(flags.origin ?? process.env.RELEASE_AUTHORITY_ORIGIN ?? "").trim().replace(/\/$/, "");
   const adminToken = String(flags.adminToken ?? process.env.RELEASE_AUTHORITY_ADMIN_TOKEN ?? "").trim();
@@ -133,7 +150,7 @@ if (command === "init-keypair") {
   console.log(JSON.stringify(body));
 } else {
   console.error(
-    "Usage: cli.mjs <init-keypair|export-trust|build-payload|sign-approval|assemble-envelope|ingest-audit> --flags...",
+    "Usage: cli.mjs <init-keypair|export-trust|build-payload|sign-approval|assemble-envelope|ingest-audit|enroll-railway-viewer> --flags...",
   );
   process.exitCode = 1;
 }

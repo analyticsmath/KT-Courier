@@ -418,6 +418,16 @@ async function exerciseFullServiceLifecycle(store, { name, parcel = false, marke
     // 1. Public liveness works, admin routes reject read token
     const healthRes = await fetch(`${origin}/healthz`);
     assert.equal(healthRes.status, 200);
+    const anonymousConfig = await fetch(`${origin}/v1/release-authority/provider-configuration`);
+    assert.equal(anonymousConfig.status, 401);
+    const configResponse = await fetch(`${origin}/v1/release-authority/provider-configuration`, {
+      headers: { authorization: `Bearer ${readToken}` },
+    });
+    assert.equal(configResponse.status, 200);
+    assert.deepEqual(await configResponse.json(), {
+      github: "CONFIGURED_UNVERIFIED", vercel: "CONFIGURED_UNVERIFIED",
+      railway: "TEMPORARY_ACCESS_TOKEN", authorizesCommercialLaunch: false,
+    });
     const forbiddenAdmin = await fetch(`${origin}/v1/release-authority/admin/trust`, {
       method: "PUT",
       headers: { authorization: `Bearer ${readToken}`, "content-type": "application/json" },
@@ -1227,5 +1237,156 @@ test("combined digital signed operating authority preserves full service lifecyc
     await exerciseFullServiceLifecycle(createDurableFileStore(dataDir), { name: "marketplace", marketplace: true });
   } finally {
     rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("durable Railway OAuth persists a restricted rotated token and serializes concurrent refresh", async () => {
+  const { resolveRailwayOAuthToken, describeRailwayOAuthConfiguration } = await import("../../services/release-authority/src/railway-oauth.mjs");
+  const db = new PGlite();
+  try {
+    const store = createPostgresStore({ pool: db });
+    await store.init();
+    const env = {
+      RAILWAY_OAUTH_CLIENT_ID: "fixture-client",
+      RAILWAY_OAUTH_CLIENT_SECRET: "fixture-secret",
+      RAILWAY_OAUTH_BOOTSTRAP_VERSION: "1",
+      RAILWAY_OAUTH_REFRESH_TOKEN: "fixture-initial-refresh",
+      RELEASE_AUTHORITY_PROVIDER_CREDENTIAL_KEY: "a".repeat(64),
+    };
+    let time = new Date("2026-12-01T00:00:00Z");
+    let calls = 0;
+    let release;
+    let entered;
+    const started = new Promise((resolve) => { entered = resolve; });
+    const hold = new Promise((resolve) => { release = resolve; });
+    const fetchImpl = async (url, options) => {
+      assert.equal(url, "https://backboard.railway.com/oauth/token");
+      assert.equal(options.redirect, "error");
+      const index = ++calls;
+      assert.equal(options.body.get("refresh_token"), index === 1 ? "fixture-initial-refresh" : "fixture-rotated-1");
+      if (index === 1) { entered(); await hold; }
+      return new Response(JSON.stringify({
+        token_type: "Bearer",
+        scope: "openid email profile offline_access workspace:viewer",
+        expires_in: 3600,
+        access_token: `fixture-access-${index}`,
+        refresh_token: `fixture-rotated-${index}`,
+      }));
+    };
+    const args = { env, store, fetchImpl, now: () => time };
+    assert.equal(await describeRailwayOAuthConfiguration(args), "BOOTSTRAP_CONFIGURED");
+    const first = resolveRailwayOAuthToken(args);
+    await started;
+    await assert.rejects(resolveRailwayOAuthToken(args), /in progress/);
+    release();
+    assert.equal(await first, "fixture-access-1");
+    assert.equal(await describeRailwayOAuthConfiguration(args), "DURABLE_CREDENTIAL_STORED");
+    const row = await store.getProviderCredential("railway-workspace-viewer");
+    assert.equal(row.revision, 2);
+    assert.ok(!row.sealed.includes("fixture-"));
+    assert.equal(await resolveRailwayOAuthToken({ ...args, env: { ...env, RAILWAY_OAUTH_REFRESH_TOKEN: "" } }), "fixture-access-1");
+    time = new Date(time.getTime() + 3500_000);
+    assert.equal(await resolveRailwayOAuthToken(args), "fixture-access-2");
+    assert.equal(calls, 2);
+  } finally { await db.close(); }
+});
+
+test("Railway OAuth fails closed on uncertain rotation, excess scope and stale generation", async () => {
+  const { resolveRailwayOAuthToken } = await import("../../services/release-authority/src/railway-oauth.mjs");
+  const db = new PGlite();
+  try {
+    const store = createPostgresStore({ pool: db });
+    await store.init();
+    const env = {
+      RAILWAY_OAUTH_CLIENT_ID: "fixture-client",
+      RAILWAY_OAUTH_CLIENT_SECRET: "fixture-secret",
+      RAILWAY_OAUTH_BOOTSTRAP_VERSION: "1",
+      RAILWAY_OAUTH_REFRESH_TOKEN: "fixture-refresh",
+      RELEASE_AUTHORITY_PROVIDER_CREDENTIAL_KEY: "b".repeat(64),
+      RAILWAY_OAUTH_ACCESS_TOKEN: "must-not-fallback",
+    };
+    let calls = 0;
+    const fetchImpl = async () => {
+      calls++;
+      return new Response(JSON.stringify({
+        token_type: "Bearer",
+        scope: "openid email profile offline_access workspace:viewer workspace:admin",
+        expires_in: 3600,
+        access_token: "excess-scope-access",
+        refresh_token: "excess-scope-refresh",
+      }));
+    };
+    await assert.rejects(resolveRailwayOAuthToken({ env, store, fetchImpl }), /did not complete safely/);
+    await assert.rejects(resolveRailwayOAuthToken({ env, store, fetchImpl }), /uncertain outcome/);
+    assert.equal(calls, 1);
+    const renewed = { ...env, RAILWAY_OAUTH_BOOTSTRAP_VERSION: "2", RAILWAY_OAUTH_REFRESH_TOKEN: "replacement-refresh" };
+    assert.equal(await resolveRailwayOAuthToken({ env: renewed, store, fetchImpl: async () => new Response(JSON.stringify({
+      token_type: "Bearer", scope: "openid email profile offline_access workspace:viewer", expires_in: 3600,
+      access_token: "new-access", refresh_token: "new-refresh",
+    })) }), "new-access");
+    await assert.rejects(resolveRailwayOAuthToken({ env, store, fetchImpl }), /enrollment has changed/);
+    assert.equal(calls, 1);
+  } finally { await db.close(); }
+});
+
+test("operator-only Railway OAuth enrollment binds consent to one-time state and PKCE", async () => {
+  const db = new PGlite();
+  const env = {
+    RAILWAY_OAUTH_CLIENT_ID: "fixture-client", RAILWAY_OAUTH_CLIENT_SECRET: "fixture-secret",
+    RAILWAY_OAUTH_BOOTSTRAP_VERSION: "1", RELEASE_AUTHORITY_PROVIDER_CREDENTIAL_KEY: "c".repeat(64),
+    RAILWAY_OAUTH_REDIRECT_URI: "https://authority.example/v1/release-authority/oauth/railway/callback",
+  };
+  const store = createPostgresStore({ pool: db });
+  await store.init();
+  let calls = 0;
+  let challenge;
+  const readToken = "fixture-read-token-12345";
+  const adminToken = "fixture-admin-token-12345";
+  const server = createServer(createReleaseAuthorityHandler({
+    env, store, readToken, adminToken,
+    fetchImpl: async (url, options) => {
+      calls++;
+      assert.equal(url, "https://backboard.railway.com/oauth/token");
+      assert.equal(options.body.get("grant_type"), "authorization_code");
+      assert.equal(options.body.get("code"), "fixture-code");
+      assert.equal(options.body.get("redirect_uri"), env.RAILWAY_OAUTH_REDIRECT_URI);
+      assert.equal(createHash("sha256").update(options.body.get("code_verifier")).digest("base64url"), challenge);
+      return new Response(JSON.stringify({
+        token_type: "Bearer", scope: "openid email profile offline_access workspace:viewer", expires_in: 3600,
+        access_token: "private-access-fixture", refresh_token: "private-refresh-fixture",
+      }));
+    },
+  }));
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${server.address().port}/v1/release-authority`;
+  try {
+    const denied = await fetch(`${origin}/admin/railway-oauth/enroll`, {
+      method: "POST", headers: { authorization: `Bearer ${readToken}` },
+    });
+    assert.equal(denied.status, 403);
+    const start = await fetch(`${origin}/admin/railway-oauth/enroll`, {
+      method: "POST", headers: { authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(start.status, 201);
+    const auth = new URL((await start.json()).authorizationUrl);
+    assert.equal(auth.origin, "https://backboard.railway.com");
+    assert.equal(auth.searchParams.get("scope"), "openid email profile offline_access workspace:viewer");
+    assert.equal(auth.searchParams.get("prompt"), "consent");
+    challenge = auth.searchParams.get("code_challenge");
+    const callback = (state) => fetch(`${origin}/oauth/railway/callback?code=fixture-code&state=${encodeURIComponent(state)}`);
+    assert.equal((await callback("wrong")).status, 400);
+    assert.equal(calls, 0);
+    const success = await callback(auth.searchParams.get("state"));
+    assert.equal(success.status, 200);
+    assert.deepEqual(await success.json(), { enrolled: true, authorizesCommercialLaunch: false });
+    assert.equal((await callback(auth.searchParams.get("state"))).status, 400);
+    assert.equal(calls, 1);
+    const config = await fetch(`${origin}/provider-configuration`, { headers: { authorization: `Bearer ${readToken}` } });
+    assert.equal((await config.json()).railway, "DURABLE_CREDENTIAL_STORED");
+    const stored = await store.getProviderCredential("railway-workspace-viewer");
+    assert.ok(!stored.sealed.includes("private-"));
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    await db.close();
   }
 });

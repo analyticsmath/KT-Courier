@@ -11,16 +11,18 @@ import { CommercialLaunchScopeControls } from "@/components/admin/CommercialLaun
 import { commercialLaunchScopeLabel } from "@/lib/runtime/commercial-launch-profile";
 import { listAcceptanceEvidence } from "@/lib/production-readiness/evidence";
 import { listQaFunctionalAcceptanceEvidence } from "@/lib/production-readiness/qa-functional-evidence";
+import { getReleaseProviderConfiguration } from "@/lib/production-readiness/release-provider-configuration.server";
 import { hasPermission } from "@/lib/auth/permissions";
 
 export const dynamic = "force-dynamic";
 export default async function ProductionReadinessPage() {
   const user = await requireAdminPagePermission(PERMISSIONS.SYSTEM_READINESS_READ);
-  const [canManage, records, qaRecords, matrix] = await Promise.all([
+  const [canManage, records, qaRecords, matrix, releaseProviders] = await Promise.all([
     hasPermission({ userId: user.id, role: user.role, permissionKey: PERMISSIONS.SYSTEM_READINESS_MANAGE }),
     listAcceptanceEvidence(),
     listQaFunctionalAcceptanceEvidence(),
     getProductionReadiness(),
+    getReleaseProviderConfiguration(),
   ]);
   const { parcelEngineering } = matrix;
   return <ProtectedPageFrame>
@@ -69,6 +71,7 @@ export default async function ProductionReadinessPage() {
         commerceActivation={matrix.commerceActivation}
         entityConfigurationStatus={matrix.entityConfigurationStatus}
         convergence={matrix.convergence}
+        releaseProviders={releaseProviders}
         closurePlan={matrix.closurePlan}
       />
       <div className="mt-10 border-t border-[var(--kt-border)] pt-8">

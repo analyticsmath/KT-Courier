@@ -1,3 +1,4 @@
+import { beginRailwayOAuthEnrollment, completeRailwayOAuthEnrollment, describeRailwayOAuthConfiguration } from "./railway-oauth.mjs";
 import { verifyAuditReceipt } from "./audit-receipt.mjs";
 import { claimAuthorizedRelease, verifyClaimedReleaseAuthorization } from "./authorization.mjs";
 import { collectVerifiedReleaseContext, verifyCiRemote, verifyParityRemote } from "./collectors.mjs";
@@ -33,6 +34,7 @@ function sendJson(res, status, payload) {
     "content-type": "application/json; charset=utf-8",
     "cache-control": "no-store",
     "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer",
   });
   res.end(`${JSON.stringify(payload)}\n`);
 }
@@ -69,6 +71,17 @@ export function createReleaseAuthorityHandler({
       return sendJson(res, 404, { code: "NOT_FOUND", error: "Route not found." });
     }
 
+    if (req.method === "GET" && url.pathname === "/v1/release-authority/oauth/railway/callback") {
+      try {
+        const result = await completeRailwayOAuthEnrollment({
+          env, store, fetchImpl, now, state: url.searchParams.get("state"), code: url.searchParams.get("code"),
+        });
+        return sendJson(res, 200, result);
+      } catch (error) {
+        return sendJson(res, 400, { code: "RAILWAY_CONSENT_NOT_COMPLETED", error: error?.code === "RAILWAY_OAUTH_UNAVAILABLE" ? error.message : "Railway OAuth consent could not be completed." });
+      }
+    }
+
     const token = extractBearerToken(req.headers.authorization);
     const isAdminRoute = url.pathname.startsWith("/v1/release-authority/admin/");
     const isClaimRoute = url.pathname === "/v1/release-authority/issuances/claim";
@@ -95,6 +108,20 @@ export function createReleaseAuthorityHandler({
     }
 
     try {
+      if (req.method === "GET" && url.pathname === "/v1/release-authority/provider-configuration") {
+        const configured = (...keys) => keys.every((key) => Boolean(env[key]?.trim()));
+        return sendJson(res, 200, {
+          github: configured("GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY", "GITHUB_APP_INSTALLATION_ID") || configured("GITHUB_RELEASE_READ_TOKEN") ? "CONFIGURED_UNVERIFIED" : "AUTHENTICATION_REQUIRED",
+          vercel: configured("VERCEL_TOKEN", "VERCEL_TEAM_ID", "VERCEL_PROJECT_ID") ? "CONFIGURED_UNVERIFIED" : "AUTHENTICATION_REQUIRED",
+          railway: await describeRailwayOAuthConfiguration({ env, store }),
+          authorizesCommercialLaunch: false,
+        });
+      }
+
+      if (req.method === "POST" && url.pathname === "/v1/release-authority/admin/railway-oauth/enroll") {
+        return sendJson(res, 201, await beginRailwayOAuthEnrollment({ env, store, now }));
+      }
+
       // Admin endpoints (ingest trust/contexts/envelopes, trigger collector, revoke keys/issuances)
       if (req.method === "PUT" && url.pathname === "/v1/release-authority/admin/trust") {
         const body = await readJsonBody(req);
