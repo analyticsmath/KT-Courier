@@ -1,3 +1,4 @@
+import { describeVercelIntegrationConfiguration, exchangeVercelInstallationCode } from "./vercel-integration.mjs";
 import { beginRailwayOAuthEnrollment, completeRailwayOAuthEnrollment, describeRailwayOAuthConfiguration } from "./railway-oauth.mjs";
 import { verifyAuditReceipt } from "./audit-receipt.mjs";
 import { claimAuthorizedRelease, verifyClaimedReleaseAuthorization } from "./authorization.mjs";
@@ -82,6 +83,15 @@ export function createReleaseAuthorityHandler({
       }
     }
 
+    // Vercel connected-account callback opens in the operator browser; it does not
+    // enroll or persist anything until the operator authenticates separately.
+    if (req.method === "GET" && url.pathname === "/v1/release-authority/oauth/vercel/callback") {
+      return sendJson(res, 200, {
+        message: "Installation consent received. The authenticated release operator must complete enrollment using the callback authorization code and the release-authority CLI.",
+        authorizesCommercialLaunch: false,
+      });
+    }
+
     const token = extractBearerToken(req.headers.authorization);
     const isAdminRoute = url.pathname.startsWith("/v1/release-authority/admin/");
     const isClaimRoute = url.pathname === "/v1/release-authority/issuances/claim";
@@ -112,7 +122,7 @@ export function createReleaseAuthorityHandler({
         const configured = (...keys) => keys.every((key) => Boolean(env[key]?.trim()));
         return sendJson(res, 200, {
           github: configured("GITHUB_APP_ID", "GITHUB_APP_PRIVATE_KEY", "GITHUB_APP_INSTALLATION_ID") || configured("GITHUB_RELEASE_READ_TOKEN") ? "CONFIGURED_UNVERIFIED" : "AUTHENTICATION_REQUIRED",
-          vercel: configured("VERCEL_TOKEN", "VERCEL_TEAM_ID", "VERCEL_PROJECT_ID") ? "CONFIGURED_UNVERIFIED" : "AUTHENTICATION_REQUIRED",
+          vercel: describeVercelIntegrationConfiguration(env),
           railway: await describeRailwayOAuthConfiguration({ env, store }),
           authorizesCommercialLaunch: false,
         });
@@ -120,6 +130,12 @@ export function createReleaseAuthorityHandler({
 
       if (req.method === "POST" && url.pathname === "/v1/release-authority/admin/railway-oauth/enroll") {
         return sendJson(res, 201, await beginRailwayOAuthEnrollment({ env, store, now }));
+      }
+
+      if (req.method === "POST" && url.pathname === "/v1/release-authority/admin/vercel-integration/enroll") {
+        const body = await readJsonBody(req);
+        const result = await exchangeVercelInstallationCode({ env, code: body?.code, fetchImpl });
+        return sendJson(res, 200, { ...result, authorizesCommercialLaunch: false });
       }
 
       // Admin endpoints (ingest trust/contexts/envelopes, trigger collector, revoke keys/issuances)

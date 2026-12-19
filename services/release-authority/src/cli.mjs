@@ -120,6 +120,21 @@ if (command === "init-keypair") {
   console.log("Open this one-time viewer consent URL in your own Railway browser session. Do not share it:");
   console.log(consent.toString());
   console.log(`Expires: ${result.expiresAt}`);
+} else if (command === "enroll-vercel-integration") {
+  const origin = new URL(process.env.RELEASE_AUTHORITY_ORIGIN ?? "");
+  const adminToken = process.env.RELEASE_AUTHORITY_ADMIN_TOKEN?.trim();
+  if (origin.protocol !== "https:" || origin.username || origin.password || !adminToken) {
+    throw new Error("Set the trusted HTTPS RELEASE_AUTHORITY_ORIGIN and release-operator admin token in the environment.");
+  }
+  const code = readFileSync(0, "utf8").trim();
+  if (!code || code.length > 4096) throw new Error("Provide the fresh installation authorization code on standard input, not as a command argument.");
+  const response = await fetch(`${origin.origin}/v1/release-authority/admin/vercel-integration/enroll`, {
+    method: "POST", headers: { authorization: `Bearer ${adminToken}`, "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify({ code }), redirect: "error", signal: AbortSignal.timeout(30_000),
+  });
+  if (!response.ok) throw new Error("Vercel integration enrollment failed. Review the installation scope and obtain fresh consent.");
+  const result = await response.json();
+  console.log(JSON.stringify({ installationId: result.installationId, projectId: result.projectId, teamId: result.teamId, verified: result.verified }));
 } else if (command === "ingest-audit") {
   const origin = String(flags.origin ?? process.env.RELEASE_AUTHORITY_ORIGIN ?? "").trim().replace(/\/$/, "");
   const adminToken = String(flags.adminToken ?? process.env.RELEASE_AUTHORITY_ADMIN_TOKEN ?? "").trim();
@@ -150,7 +165,7 @@ if (command === "init-keypair") {
   console.log(JSON.stringify(body));
 } else {
   console.error(
-    "Usage: cli.mjs <init-keypair|export-trust|build-payload|sign-approval|assemble-envelope|ingest-audit|enroll-railway-viewer> --flags...",
+    "Usage: cli.mjs <init-keypair|export-trust|build-payload|sign-approval|assemble-envelope|ingest-audit|enroll-railway-viewer|enroll-vercel-integration> --flags...",
   );
   process.exitCode = 1;
 }

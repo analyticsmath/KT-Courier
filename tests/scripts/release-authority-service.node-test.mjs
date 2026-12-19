@@ -1390,3 +1390,105 @@ test("operator-only Railway OAuth enrollment binds consent to one-time state and
     await db.close();
   }
 });
+
+test("Vercel private integration authenticates only the pinned project with renewable read-only tokens", async () => {
+  const { resolveVercelIntegrationToken, describeVercelIntegrationConfiguration, exchangeVercelInstallationCode } =
+    await import("../../services/release-authority/src/vercel-integration.mjs");
+  const env = {
+    VERCEL_TOKEN: "must-not-use-legacy",
+    VERCEL_TEAM_ID: "team_0IBgTAc3EsQ6Pgloay5fuKHN",
+    VERCEL_PROJECT_ID: "prj_vlJrGktEcTIOCMZTAj6QTnrZEev2",
+    VERCEL_INTEGRATION_CLIENT_ID: "oac_fixture",
+    VERCEL_INTEGRATION_CLIENT_SECRET: "fixture-client-secret",
+    VERCEL_INTEGRATION_INSTALLATION_ID: "icfg_fixture",
+    VERCEL_INTEGRATION_REDIRECT_URI: "https://authority.example/v1/release-authority/oauth/vercel/callback",
+  };
+  const scopes = ["read:deployment", "read:domain", "read:integration-configuration", "read:project"];
+  const config = {
+    id: env.VERCEL_INTEGRATION_INSTALLATION_ID, integrationId: env.VERCEL_INTEGRATION_CLIENT_ID,
+    ownerId: env.VERCEL_TEAM_ID, teamId: env.VERCEL_TEAM_ID, projectSelection: "selected",
+    projects: [env.VERCEL_PROJECT_ID], scopes,
+  };
+  let issued = 0, checked = 0, instant = 0;
+  let grant = config, tokenScope = scopes.join(" "), tokenTeam = env.VERCEL_TEAM_ID;
+  const fetchImpl = async (url, options) => {
+    assert.equal(options.redirect, "error");
+    if (url === "https://api.vercel.com/v2/oauth/access_token") {
+      issued++;
+      if (options.body.get("grant_type") === "authorization_code") {
+        assert.equal(options.body.get("client_id"), env.VERCEL_INTEGRATION_CLIENT_ID);
+        assert.equal(options.body.get("client_secret"), env.VERCEL_INTEGRATION_CLIENT_SECRET);
+        assert.equal(options.body.get("code"), "fixture-code");
+        assert.equal(options.body.get("redirect_uri"), env.VERCEL_INTEGRATION_REDIRECT_URI);
+        assert.equal(options.headers.authorization, undefined);
+      } else {
+        assert.equal(options.body.get("grant_type"), "client_credentials");
+        assert.equal(options.body.get("installation_id"), env.VERCEL_INTEGRATION_INSTALLATION_ID);
+        assert.equal(options.body.has("scope"), false);
+        assert.equal(options.headers.authorization, `Basic ${Buffer.from("oac_fixture:fixture-client-secret").toString("base64")}`);
+      }
+      return Response.json({ access_token: `private-fixture-${issued}`, token_type: "Bearer", expires_in: 3600,
+        installation_id: config.id, team_id: tokenTeam, scope: tokenScope });
+    }
+    assert.equal(url, `https://api.vercel.com/v1/integrations/configuration/${config.id}?teamId=${config.teamId}`);
+    assert.match(options.headers.authorization, /^Bearer private-fixture-\d+$/);
+    checked++;
+    return Response.json(grant);
+  };
+  const options = { env, fetchImpl, now: () => new Date(instant) };
+  assert.equal(describeVercelIntegrationConfiguration(env), "CONFIGURED_UNVERIFIED");
+  assert.equal(await resolveVercelIntegrationToken(options), "private-fixture-1");
+  assert.equal(await resolveVercelIntegrationToken(options), "private-fixture-1");
+  assert.equal(issued, 1);
+  assert.equal(checked, 2);
+  instant = 3_550_000;
+  assert.equal(await resolveVercelIntegrationToken(options), "private-fixture-2");
+  // Project scope is checked even when an unexpired access token is cached.
+  for (const badGrant of [
+    { ...config, projectSelection: "all" }, { ...config, projects: [env.VERCEL_PROJECT_ID, "prj_other"] },
+    { ...config, status: "error" }, { ...config, disabledAt: 123 },
+    { ...config, scopes: [...scopes, "write:project"] }, { ...config, ownerId: "team_other" },
+  ]) {
+    grant = badGrant;
+    await assert.rejects(resolveVercelIntegrationToken(options), /restricted to the single KT Couriers project/);
+  }
+  grant = config;
+  tokenScope += " write:deployment";
+  await assert.rejects(resolveVercelIntegrationToken(options), /read-only scopes/);
+  tokenScope = scopes.join(" ");
+  tokenTeam = "team_wrong";
+  await assert.rejects(resolveVercelIntegrationToken(options), /read-only scopes/);
+  tokenTeam = env.VERCEL_TEAM_ID;
+  const partial = { ...env, VERCEL_INTEGRATION_INSTALLATION_ID: "" };
+  assert.equal(describeVercelIntegrationConfiguration(partial), "AUTHENTICATION_REQUIRED");
+  await assert.rejects(resolveVercelIntegrationToken({ ...options, env: partial }), /pinned KT Couriers installation/);
+  const enrolled = await exchangeVercelInstallationCode({ env: partial, code: "fixture-code", fetchImpl });
+  assert.deepEqual(enrolled, { installationId: config.id, teamId: config.teamId, projectId: env.VERCEL_PROJECT_ID, verified: true });
+  assert.doesNotMatch(JSON.stringify(enrolled), /private-fixture|client-secret/);
+});
+
+test("Vercel callback does not enroll without a separately authenticated operator", async () => {
+  const db = new PGlite();
+  const store = createPostgresStore({ pool: db });
+  await store.init();
+  let calls = 0;
+  const server = createServer(createReleaseAuthorityHandler({
+    store, env: {}, readToken: "fixture-read-token-12345", adminToken: "fixture-admin-token-12345",
+    fetchImpl: async () => { calls++; throw new Error("Unexpected provider request"); },
+  }));
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${server.address().port}/v1/release-authority`;
+  try {
+    const callback = await fetch(`${origin}/oauth/vercel/callback?code=not-to-reflect&next=https://example.com`);
+    assert.equal(callback.status, 200);
+    assert.doesNotMatch(await callback.text(), /not-to-reflect|example.com/);
+    const denied = await fetch(`${origin}/admin/vercel-integration/enroll`, {
+      method: "POST", headers: { authorization: "Bearer fixture-read-token-12345" },
+    });
+    assert.equal(denied.status, 403);
+    assert.equal(calls, 0);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    await db.close();
+  }
+});

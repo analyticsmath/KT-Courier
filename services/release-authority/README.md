@@ -63,3 +63,32 @@ Register a confidential OAuth application using Railway's official OAuth applica
 Store the client ID, client secret, redirect URI and enrollment version directly in the existing production release-authority service's secret configuration (never in Git, logs, the customer-facing application, or support messages). Use the dedicated PostgreSQL store and independent encryption key described above. After the service is deployed, use the existing release-operator admin bearer in a trusted terminal environment and run `node services/release-authority/src/cli.mjs enroll-railway-viewer`. Open the short-lived consent URL in the signed-in Railway browser and select only the KT workspace; the callback stores tokens encrypted server-side. No token is returned to the browser. An initial refresh token may alternatively be provisioned directly in the service secret configuration. The collector exchanges an initial refresh token on demand if applicable, caches the access token until shortly before expiry, and persists each rotated refresh token encrypted with AES-256-GCM. Database compare-and-set prevents concurrent use of the same rotating token. Once managed configuration is present, there is no fallback to the static access token.
 
 If a provider exchange or persistence outcome is uncertain, the collector fails closed instead of replaying a possibly rotated token. Obtain fresh consent and increase the enrollment version together with the fresh bootstrap token; keep the encryption key intact. Do not increase the version for ordinary deploys. An older deployment cannot replace a newer credential. A successful collection still verifies the pinned workspace, project, production environment, four Railway deployments, Vercel domain/deployment and current audit evidence; OAuth enrollment alone never grants commercial authorization.
+
+### Renewable Vercel private integration (release operator)
+
+For Vercel plans that do not offer a dedicated Viewer identity, use a private
+connected-account integration with exactly Deployment Read, Domains Read,
+Projects Read and Integration Configuration Read. Select only project
+`prj_vlJrGktEcTIOCMZTAj6QTnrZEev2` in team `team_0IBgTAc3EsQ6Pgloay5fuKHN`.
+Do not grant write scopes, environment-variable access or all-project access.
+
+Configure its callback as the HTTPS release-authority origin followed by
+`/v1/release-authority/oauth/vercel/callback`. Install the client ID and secret
+as `VERCEL_INTEGRATION_CLIENT_ID` and `VERCEL_INTEGRATION_CLIENT_SECRET`,
+and the exact callback URL as `VERCEL_INTEGRATION_REDIRECT_URI` in the
+release-authority service only. After consenting in the Vercel browser, the
+operator passes the short-lived authorization code on standard input to
+`node services/release-authority/src/cli.mjs enroll-vercel-integration`.
+Use the verified, non-secret installation ID from the result as
+`VERCEL_INTEGRATION_INSTALLATION_ID`. The public callback neither reflects
+the code nor persists credentials; only the authenticated operator endpoint
+accepts enrollment. Do not put the authorization code in command arguments,
+logs or support messages.
+
+The collector requests one-hour access tokens using Vercel's documented
+client-credentials grant and revalidates the current configuration against
+the single pinned project and exact read scopes each time. A partial managed
+configuration, disabled installation, wrong identity or expanded scope fails
+closed without falling back to `VERCEL_TOKEN`. The verified enrollment does
+not authorize a commercial release. See
+https://vercel.com/docs/integrations/create-integration/short-lived-access-tokens.
