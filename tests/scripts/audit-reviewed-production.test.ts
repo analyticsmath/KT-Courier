@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
+import { PGlite } from "@electric-sql/pglite";
 import { describe, expect, it } from "vitest";
 import {
   REQUIRED_PROTECTED_AUDIT_TABLES,
   buildAuditReceiptDigest,
+  captureBoundedOperationalEvidence,
   compareProtectedRowAudits,
   computeDeterministicBoundedTableHashWithQuery,
   evaluatePostgreSqlLeastPrivilege,
@@ -10,6 +12,52 @@ import {
   resolveAuditTransactionTimeout,
   sanitizeAuditOutputForConsole,
 } from "@/scripts/audit-reviewed-production";
+
+describe("escalation inbox audit evidence (PostgreSQL)", () => {
+  it("accepts only exact append-only projections of newly recorded escalations, preserving every historical row", async () => {
+    const db = new PGlite();
+    try {
+      await db.exec(`SET TIME ZONE 'UTC'; CREATE TABLE "User" (id text PRIMARY KEY, role text, status text);
+        CREATE TABLE "NotificationEventIntent" (id text PRIMARY KEY, "sourceAuthority" text, "eventType" text, "operationId" text UNIQUE, "safePayload" jsonb, "createdAt" timestamp);
+        CREATE TABLE "NotificationInboxItem" (id text PRIMARY KEY, "publicReference" text UNIQUE, "messageId" text UNIQUE, "ownerUserId" text, title text, body text, "actionRoute" text, state text, "readAt" timestamp, "archivedAt" timestamp, "expiresAt" timestamp, "createdAt" timestamp);
+        INSERT INTO "User" VALUES ('admin','ADMIN','ACTIVE'), ('customer','CUSTOMER','ACTIVE');
+        INSERT INTO "NotificationInboxItem" VALUES ('historic','old','historic','admin','old','old','/admin/dispatch','UNREAD',NULL,NULL,NULL,'2026-12-19 12:00:00');
+        INSERT INTO "NotificationEventIntent" VALUES ('historic','ADMIN_ALERT','UNASSIGNED_ORDER_ESCALATED','historic','{}','2026-12-19 12:00:00');`);
+      const query = async <T>(sql: string, params: unknown[] = []): Promise<T[]> => (await db.query<T>(sql, params)).rows;
+      const tables = ["NotificationEventIntent", "NotificationInboxItem"];
+      const snapshot = async () => Object.fromEntries(await Promise.all(tables.map(async (t) => [t, await computeDeterministicBoundedTableHashWithQuery(query, t, true)] as const)));
+      const before = await snapshot();
+      const operation = "admin-alert:UNASSIGNED_ORDER_ESCALATED:unassigned-order:123:w456";
+      const message = `admin-inbox:${operation}:admin`;
+      const reference = `ninbox_${createHash("sha256").update(message).digest("hex").slice(0, 24)}`;
+      await db.query(`INSERT INTO "NotificationEventIntent" VALUES ('new','ADMIN_ALERT','UNASSIGNED_ORDER_ESCALATED',$1,'{"title":"Alert","summary":"Assign a driver","adminPath":"/admin/dispatch"}','2026-12-19 13:01:00')`, [operation]);
+      await db.query(`INSERT INTO "NotificationInboxItem" VALUES ('new',$1,$2,'admin','Alert','Assign a driver','/admin/dispatch','UNREAD',NULL,NULL,NULL,'2026-12-19 13:01:00')`, [reference, message]);
+      const assess = async () => {
+        const after = await snapshot();
+        const boundedOperationalEvidence = await captureBoundedOperationalEvidence(query, tables, before, after, "2026-12-19T13:00:00Z");
+        return evaluateAuditComparison(before, after, {
+          documentedOperationalChanges: tables,
+          documentedChangeReference: "CHANGE-123",
+          documentedChangeReason: "Verified escalation background activity.",
+          documentedChangesAuthorized: true,
+          boundedOperationalEvidence,
+        });
+      };
+      const approved = await assess();
+      expect(approved, JSON.stringify(approved)).toMatchObject({ eligibleForParity: true });
+      await db.exec(`UPDATE "NotificationInboxItem" SET state='READ' WHERE id='historic'`);
+      expect((await assess()).unexpectedChangedTables).toContain("NotificationInboxItem");
+      await db.exec(`UPDATE "NotificationInboxItem" SET state='UNREAD' WHERE id='historic'; UPDATE "NotificationInboxItem" SET "ownerUserId"='customer' WHERE id='new'`);
+      expect((await assess()).unexpectedChangedTables).toContain("NotificationInboxItem");
+      await db.exec(`UPDATE "NotificationInboxItem" SET "ownerUserId"='admin' WHERE id='new'; UPDATE "NotificationEventIntent" SET "safePayload"='{"unexpected":true}' WHERE id='historic'`);
+      expect((await assess()).unexpectedChangedTables).toContain("NotificationInboxItem");
+      await db.exec(`UPDATE "NotificationEventIntent" SET "safePayload"='{}' WHERE id='historic'; UPDATE "NotificationInboxItem" SET body='altered' WHERE id='new'`);
+      expect((await assess()).unexpectedChangedTables).toContain("NotificationInboxItem");
+    } finally {
+      await db.close();
+    }
+  });
+});
 
 describe("protected-row production audit hardening", () => {
   it("counts rows while hashing the same bounded read instead of issuing a separate count query", async () => {

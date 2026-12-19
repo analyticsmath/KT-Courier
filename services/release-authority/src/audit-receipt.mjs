@@ -71,6 +71,7 @@ export const DOCUMENTED_OPERATIONAL_CHANGE_TABLES = Object.freeze([
 
 export const EVIDENCE_BOUND_OPERATIONAL_TABLES = Object.freeze([
   "NotificationEventIntent",
+  "NotificationInboxItem",
   "MarketplaceCart",
 ]);
 
@@ -117,6 +118,7 @@ const STRICT_EVIDENCE_REQUIRED_SET = new Set([
   "SystemSetting",
   "PaymentReconciliationCase",
   "NotificationEventIntent",
+  "NotificationInboxItem",
   "MarketplaceCart",
 ]);
 export const ALLOWED_SYSTEM_SETTING_RUNTIME_KEY_PATTERN =
@@ -229,6 +231,29 @@ function verifyTableOperationalEvidence(table, evidence, beforeSummary, afterSum
     }
     if (cats.length === 0 || categorySum !== actualDelta) {
       return "NotificationEventIntent:CATEGORY_COUNT_MISMATCH";
+    }
+    return null;
+  }
+
+  if (table === "NotificationInboxItem") {
+    // Only the deterministic, unread admin inbox projections of newly recorded
+    // escalation intents qualify. A historical read, update, deletion, or
+    // unrelated notification remains a protected-data difference.
+    const priorIntents = context.beforeProtected?.NotificationEventIntent;
+    if (
+      actualDelta <= 0 ||
+      evidence.mode !== "APPEND_ONLY_ESCALATION_ADMIN_INBOX" ||
+      evidence.countDelta !== actualDelta ||
+      evidence.verifiedNewRowsCount !== actualDelta ||
+      evidence.disallowedNewRowsCount !== 0 ||
+      evidence.existingInbox?.count !== beforeCount ||
+      evidence.existingInbox?.hash !== beforeSummary.hash ||
+      !priorIntents ||
+      evidence.existingIntents?.count !== priorIntents.count ||
+      evidence.existingIntents?.hash !== priorIntents.hash ||
+      !context.changedTables.includes("NotificationEventIntent")
+    ) {
+      return "NotificationInboxItem:UNVERIFIED_OR_NON_APPEND_MUTATION";
     }
     return null;
   }
@@ -374,7 +399,7 @@ export function evaluateAuditComparison(beforeProtected, afterProtected, options
           boundedOperationalEvidence?.[table],
           beforeProtected[table],
           afterProtected[table],
-          { changedTables },
+          { changedTables, beforeProtected },
         );
         if (failure) {
           unexpectedChangedTables.push(table);

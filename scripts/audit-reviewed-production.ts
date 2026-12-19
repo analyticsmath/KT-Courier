@@ -175,22 +175,34 @@ export async function computeDeterministicBoundedTableHashWithQuery(
   query: SqlQueryFn,
   tableName: string,
   hasIdColumn: boolean,
+  createdBefore?: string,
 ): Promise<TableAuditSummary> {
   const quotedTable = `"public"."${tableName.replace(/"/g, "\"\"")}"`;
   const hasher = createHash("sha256");
   let firstRow = true;
   let count = 0;
 
+  if (createdBefore !== undefined && !hasIdColumn) throw new Error("AUDIT_PARTITION_REQUIRES_ID");
   if (hasIdColumn) {
     let lastId: string | null = null;
     while (true) {
       const batch: Array<{ id: string; row_json: string }> =
         lastId === null
-          ? await query<{ id: string; row_json: string }>(
+          ? createdBefore !== undefined
+            ? await query<{ id: string; row_json: string }>(
+                `SELECT "id"::text AS id, to_jsonb(t)::text AS row_json FROM ${quotedTable} t WHERE "createdAt" < ($1::timestamptz AT TIME ZONE 'UTC') ORDER BY "id" ASC LIMIT $2`,
+                [createdBefore, AUDIT_CHUNK_SIZE],
+              )
+            : await query<{ id: string; row_json: string }>(
               `SELECT "id"::text AS id, to_jsonb(t)::text AS row_json FROM ${quotedTable} t ORDER BY "id" ASC LIMIT $1`,
               [AUDIT_CHUNK_SIZE],
             )
-          : await query<{ id: string; row_json: string }>(
+          : createdBefore !== undefined
+            ? await query<{ id: string; row_json: string }>(
+                `SELECT "id"::text AS id, to_jsonb(t)::text AS row_json FROM ${quotedTable} t WHERE "createdAt" < ($1::timestamptz AT TIME ZONE 'UTC') AND "id"::text > $2 ORDER BY "id" ASC LIMIT $3`,
+                [createdBefore, lastId, AUDIT_CHUNK_SIZE],
+              )
+            : await query<{ id: string; row_json: string }>(
               `SELECT "id"::text AS id, to_jsonb(t)::text AS row_json FROM ${quotedTable} t WHERE "id"::text > $1 ORDER BY "id" ASC LIMIT $2`,
               [lastId, AUDIT_CHUNK_SIZE],
             );
@@ -259,14 +271,14 @@ async function tableExistsInPublic(query: SqlQueryFn, tableName: string): Promis
   return rows[0]?.exists === true;
 }
 
-async function captureBoundedOperationalEvidence(
+export async function captureBoundedOperationalEvidence(
   query: SqlQueryFn,
   changedTables: readonly string[],
   baselineProtected: Record<string, TableAuditSummary>,
   candidateProtected: Record<string, TableAuditSummary>,
   sinceIso: string,
 ): Promise<Record<string, unknown> | null> {
-  const targets = ["OperationalProcessorRun", "SystemSetting", "PaymentReconciliationCase", "NotificationEventIntent", "MarketplaceCart"];
+  const targets = ["OperationalProcessorRun", "SystemSetting", "PaymentReconciliationCase", "NotificationEventIntent", "NotificationInboxItem", "MarketplaceCart"];
   const changedTargets = targets.filter((t) => changedTables.includes(t));
   if (changedTargets.length === 0) return null;
 
@@ -418,6 +430,49 @@ async function captureBoundedOperationalEvidence(
         disallowedNewRowsCount: disallowedLatest + staleLatest + (afterCheck[0]?.bad_after ?? 0),
         allowedCategories,
       };
+    } else if (table === "NotificationInboxItem") {
+      if (!(await tableHasColumns(query, table, ["id", "publicReference", "messageId", "ownerUserId", "title", "body", "actionRoute", "state", "readAt", "archivedAt", "expiresAt", "createdAt"])) ||
+          !(await tableHasColumns(query, "NotificationEventIntent", ["id", "sourceAuthority", "eventType", "operationId", "safePayload", "createdAt"])) ||
+          !(await tableHasColumns(query, "User", ["id", "role", "status"]))) {
+        evidence[table] = { schemaAvailable: false };
+        continue;
+      }
+      // Use the same complete row hashes as the baseline for every historical
+      // row, rather than trusting only timestamps or a positive count delta.
+      const existingInbox = await computeDeterministicBoundedTableHashWithQuery(query, table, true, sinceIso);
+      const existingIntents = await computeDeterministicBoundedTableHashWithQuery(query, "NotificationEventIntent", true, sinceIso);
+      const [rows] = await query<{ verified: number; disallowed: number }>(
+        `SELECT count(*) FILTER (WHERE verified IS TRUE)::int AS verified,
+                count(*) FILTER (WHERE verified IS NOT TRUE)::int AS disallowed
+         FROM (
+           SELECT (e.id IS NOT NULL AND u.id IS NOT NULL
+             AND u.role::text IN ('ADMIN', 'SUPER_ADMIN') AND u.status::text = 'ACTIVE'
+             AND e."sourceAuthority" = 'ADMIN_ALERT' AND e."eventType" = 'UNASSIGNED_ORDER_ESCALATED'
+             AND e."createdAt" >= ($1::timestamptz AT TIME ZONE 'UTC')
+             AND e."createdAt" <= i."createdAt"
+             AND i."messageId" = 'admin-inbox:' || e."operationId" || ':' || i."ownerUserId"
+             AND i."publicReference" = 'ninbox_' || left(encode(sha256(convert_to(i."messageId", 'UTF8')), 'hex'), 24)
+             AND i.title = e."safePayload"->>'title' AND i.body = e."safePayload"->>'summary'
+             AND i."actionRoute" = '/admin/dispatch' AND e."safePayload"->>'adminPath' = '/admin/dispatch'
+             AND i.state = 'UNREAD' AND i."readAt" IS NULL AND i."archivedAt" IS NULL AND i."expiresAt" IS NULL
+           ) AS verified
+           FROM "public"."NotificationInboxItem" i
+           LEFT JOIN "public"."User" u ON u.id = i."ownerUserId"
+           LEFT JOIN "public"."NotificationEventIntent" e
+             ON e."operationId" = substring(i."messageId" FROM 13 FOR greatest(length(i."messageId") - 13 - length(i."ownerUserId"), 0))
+           WHERE i."createdAt" >= ($1::timestamptz AT TIME ZONE 'UTC')
+         ) new_inbox`,
+        [sinceIso],
+      );
+      evidence[table] = {
+        schemaAvailable: true,
+        mode: "APPEND_ONLY_ESCALATION_ADMIN_INBOX",
+        countDelta: delta,
+        existingInbox,
+        existingIntents,
+        verifiedNewRowsCount: rows?.verified ?? 0,
+        disallowedNewRowsCount: rows?.disallowed ?? 0,
+      };
     } else if (table === "MarketplaceCart") {
       const hasCartCols = await tableHasColumns(query, table, [
         "id",
@@ -530,6 +585,8 @@ async function runCoreReadOnlyIntrospection(
   },
 ) {
   await query("SET TRANSACTION READ ONLY");
+  // Prisma timestamps are stored in UTC; keep all audit window comparisons consistent.
+  await query("SET LOCAL TIME ZONE 'UTC'");
   await query("SET LOCAL statement_timeout = '5000ms'");
   if (options?.asRole) {
     if (!TABLE_IDENT_REGEX.test(options.asRole)) {
