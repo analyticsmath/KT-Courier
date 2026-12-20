@@ -32,7 +32,7 @@ type EntityConfigurationStatus = Readonly<{
 }>;
 
 const matrixActionLinks: Readonly<Record<string, { href: string; label: string }>> = {
-  PAYSTACK_CARD: { href: "/admin/payment-providers/sandbox-acceptance", label: "Payment acceptance" },
+  PAYSTACK_CARD: { href: "/admin/payment-providers", label: "Card provider diagnostics" },
   PAYSTACK_EFT: { href: "/admin/payment-providers", label: "Provider configuration" },
   COD_DEPOSIT_AND_CASH: { href: "/admin/payment-policies", label: "Cash payment policies" },
   STORE_CHECKOUT: { href: "/admin/stores?status=CHECKOUT_BLOCKED", label: "Store checkout review" },
@@ -98,6 +98,7 @@ export function ProductionReadinessBoard({
   const blockers = inScope.filter(c => isBlocker(c.status));
   const blocked = blockers.length;
   const byResponsibility = summarizeReadinessResponsibility(inScope);
+  const paymentStep = closurePlan.find(step => step.id === "closure-payment_integration_acceptance");
   const filtered = view === "BLOCKERS" ? blockers : capabilities;
 
   return <section aria-labelledby="launch-gates-heading" className="space-y-7">
@@ -389,7 +390,10 @@ export function ProductionReadinessBoard({
             <tbody className="divide-y divide-[var(--kt-border)]">
               {capabilityMatrix.map((row) => {
                 const excludedByPolicy = excludedSet.has(row.key);
-                const actionLink = matrixActionLinks[row.key];
+                const actionLink = row.key === "PAYSTACK_CARD" && paymentStep
+                  ? { href: paymentStep.targetRoute, label: paymentStep.actionKind === "INDEPENDENT_REVIEW"
+                    ? "Review saved payment evidence" : "Payment acceptance" }
+                  : matrixActionLinks[row.key];
                 return (
                   <tr key={row.key}>
                     <td className="p-3 font-medium text-[var(--kt-brand-navy)]">{row.label}</td>

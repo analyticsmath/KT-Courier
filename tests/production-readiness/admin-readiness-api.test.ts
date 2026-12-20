@@ -42,6 +42,7 @@ vi.mock("@/lib/db/prisma", () => ({
 
 import { POST, PATCH } from "@/app/api/admin/production-readiness/route";
 import {
+  evidenceIsCurrent,
   recordAcceptanceEvidence,
   reviewAcceptanceEvidence,
 } from "@/lib/production-readiness/evidence";
@@ -591,12 +592,12 @@ describe("production readiness API, verification adapters, and parity guards", (
     expect(guarded[0]?.reasonCode).toBe("ACCEPTANCE_SERVER_VERIFICATION_REQUIRED");
   });
 
-  it("allows owner (SUPER_ADMIN) review for non-disbursement technical proofs while preserving segregation on financial disbursements", async () => {
+  it("rejects self-approval even for a Super Admin and lets a second reviewer repair previously stranded evidence", async () => {
     const observedAt = new Date(Date.now() - 60_000).toISOString();
     const expiresAt = new Date(Date.now() + 3_600_000).toISOString();
     const reviewNow = new Date();
 
-    mocks.systemSettingFindUnique.mockResolvedValueOnce({
+    const draft = {
       id: "set-ci",
       updatedAt: new Date(observedAt),
       value: {
@@ -619,35 +620,24 @@ describe("production readiness API, verification adapters, and parity guards", (
         approverId: null,
         approvedAt: null,
       },
-    });
+    };
+    mocks.systemSettingFindUnique.mockResolvedValueOnce(draft);
+    await expect(reviewAcceptanceEvidence(
+      "owner-1",
+      { key: "current_ci_certification", expectedVersion: 1, action: "APPROVE", reason: "Cannot approve my own evidence" },
+      { now: reviewNow, actorRole: "SUPER_ADMIN" },
+    )).rejects.toMatchObject({ code: "INDEPENDENT_REVIEW_REQUIRED", status: 403 });
+    expect(mocks.transactionMock).not.toHaveBeenCalled();
+    const stranded = {
+      ...draft,
+      value: { ...draft.value, status: "APPROVED", approverId: "owner-1", approvedAt: observedAt },
+    };
+    mocks.systemSettingFindUnique.mockResolvedValueOnce(stranded);
     mocks.transactionMock.mockImplementationOnce(async (cb: (tx: unknown) => Promise<unknown>) =>
       cb({
         $executeRaw: mocks.txExecuteRaw,
         systemSetting: {
-          findUnique: vi.fn().mockResolvedValue({
-            id: "set-ci",
-            updatedAt: new Date(observedAt),
-            value: {
-              evidence: {
-                kind: "CI",
-                key: "current_ci_certification",
-                releaseSha,
-                observedAt,
-                expiresAt,
-                evidenceReference: "ci-run-47097025867",
-                reason: "Verified exact-SHA CI certification run",
-                runUrl: "https://github.com/analyticsmath/KT-Courier/actions/runs/47097025867",
-                conclusion: "SUCCESS",
-                skippedCriticalTests: 0,
-                testsPassed: 28,
-              },
-              version: 1,
-              status: "DRAFT",
-              authorId: "owner-1",
-              approverId: null,
-              approvedAt: null,
-            },
-          }),
+          findUnique: vi.fn().mockResolvedValue(stranded),
           update: vi.fn().mockResolvedValue({}),
         },
         adminActivityLog: { create: mocks.adminActivityLogCreate },
@@ -655,7 +645,7 @@ describe("production readiness API, verification adapters, and parity guards", (
     );
 
     const ciApproved = await reviewAcceptanceEvidence(
-      "owner-1",
+      "reviewer-2",
       { key: "current_ci_certification", expectedVersion: 1, action: "APPROVE", reason: "Owner-authorized exact CI run approval" },
       {
         now: reviewNow,
@@ -684,6 +674,10 @@ describe("production readiness API, verification adapters, and parity guards", (
       },
     );
     expect(ciApproved.status).toBe("APPROVED");
+    expect(ciApproved.approverId).toBe("reviewer-2");
+    expect(ciApproved.authorId).toBe("owner-1");
+    expect(ciApproved.evidence).toEqual(draft.value.evidence);
+    expect(evidenceIsCurrent(ciApproved, releaseSha, reviewNow, { requireServerVerifiedInProd: true })).toBe(true);
 
     // Sensitive financial disbursement evidence MUST still require an independent reviewer even for SUPER_ADMIN.
     mocks.systemSettingFindUnique.mockResolvedValueOnce({

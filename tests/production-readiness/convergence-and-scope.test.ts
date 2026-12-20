@@ -372,3 +372,21 @@ it("binds a web deployment without mistaking the operations process for the web 
   expect(runtimeParityTargets(env).webDeploymentId).toBe("current");
   expect(runtimeParityTargets({ ...env, RAILWAY_SERVICE_NAME: "operations" }).webDeploymentId).toBe("previous");
 });
+
+it("routes a current payment draft or stranded self-approval to review without another payment", () => {
+  const step = (status: string, approverId: string | null, releaseSha = SHA) => buildExecutableClosurePlan({
+    now: new Date("2026-12-03"),
+    acceptanceRecords: [{ status, authorId: "owner", approverId, evidence: {
+      kind: "SANDBOX", key: "payment_integration_acceptance", releaseSha,
+      observedAt: "2026-12-01T00:00:00Z", expiresAt: "2026-12-05T00:00:00Z",
+    } } as never],
+    capabilities: [capability("payment_integration_acceptance", "BLOCKED_HUMAN_APPROVAL", "INDEPENDENT_REVIEW_REQUIRED", "Review", "FINANCE")],
+    convergence: { servingSha: SHA, commercialScope: { excludedCapabilities: [] } } as never,
+  })[0];
+  for (const review of [step("DRAFT", null), step("APPROVED", "owner")]) {
+    expect(review.actionKind).toBe("INDEPENDENT_REVIEW");
+    expect(review.targetRoute).toBe("#payment-integration-review");
+  }
+  expect(step("REVOKED", "owner").actionKind).toBe("CONTROLLED_ACCEPTANCE");
+  expect(step("DRAFT", null, "a".repeat(40)).actionKind).toBe("CONTROLLED_ACCEPTANCE");
+});

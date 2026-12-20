@@ -41,3 +41,14 @@ export const qaFunctionalKeys = [
 ] as const;
 
 export type QaFunctionalKey = (typeof qaFunctionalKeys)[number];
+
+/** A legacy self-approval never qualified for readiness. Let a distinct
+ * reviewer repair it without replacing the original proof or its expiry. */
+export function needsIndependentReview(record: {
+  status: "DRAFT" | "APPROVED" | "REVOKED";
+  authorId: string;
+  approverId: string | null;
+}): boolean {
+  return record.status === "DRAFT" ||
+    (record.status === "APPROVED" && record.approverId === record.authorId);
+}

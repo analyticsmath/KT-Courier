@@ -80,7 +80,7 @@ export default async function ProductionReadinessPage() {
           <p className="text-sm">Historical live acceptance checks are retained separately. Engineering evidence does not establish that a live delivery, refund, settlement or payout occurred, and does not authorize any individual operation or public checkout.</p>
           <ul className="space-y-1 text-sm">{matrix.liveAcceptanceChecks.map(check => <li key={check.key}>{check.key.replace(/_/g, " ")}: {check.status === "READY" ? "Current approved live evidence" : check.reasonCode}</li>)}</ul>
         </section>
-        <ProductionAcceptanceEvidence records={records} qaRecords={qaRecords} canManage={canManage} />
+        <ProductionAcceptanceEvidence viewerId={user.id} records={records} qaRecords={qaRecords} canManage={canManage} />
       </div>
     </OperationalPanel>
   </ProtectedPageFrame>;

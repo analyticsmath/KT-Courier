@@ -6,6 +6,7 @@ import type { AcceptanceRecord } from "@/lib/production-readiness/evidence";
 import type { QaFunctionalRecord } from "@/lib/production-readiness/qa-functional-evidence";
 import {
   acceptanceKeys,
+  needsIndependentReview,
   qaFunctionalKeys,
   requiresFinancialAuthorizationReference,
 } from "@/lib/production-readiness/acceptance-keys";
@@ -14,10 +15,12 @@ const COMMERCIAL_KEYS = acceptanceKeys;
 const QA_KEYS = qaFunctionalKeys;
 
 export function ProductionAcceptanceEvidence({
+  viewerId,
   records,
   qaRecords = [],
   canManage,
 }: {
+  viewerId: string;
   records: AcceptanceRecord[];
   qaRecords?: QaFunctionalRecord[];
   canManage: boolean;
@@ -330,14 +333,16 @@ export function ProductionAcceptanceEvidence({
 
           <div className="space-y-3 pt-2">
             {records.map((record) => (
-              <article key={record.evidence.key} className="rounded border border-[var(--kt-border)] p-4 text-sm">
+              <article key={record.evidence.key}
+                id={record.evidence.key === "payment_integration_acceptance" ? "payment-integration-review" : undefined}
+                className="scroll-mt-8 rounded border border-[var(--kt-border)] p-4 text-sm">
                 <h4 className="font-semibold">
                   {record.evidence.key === "payment_integration_acceptance"
                     ? "payment integration acceptance"
                     : record.evidence.key.replaceAll("_", " ")}
                 </h4>
                 <p className="text-xs text-[var(--kt-text-muted)]">
-                  {record.status} · v{record.version} · release {record.evidence.releaseSha.slice(0, 12)}
+                  {record.status === "APPROVED" && needsIndependentReview(record) ? "Pending independent review" : record.status} · v{record.version} · release {record.evidence.releaseSha.slice(0, 12)}
                 </p>
                 <p className="text-xs text-[var(--kt-text-muted)]">
                   Mode: {record.evidence.kind} · Verification: {record.verificationMode ?? "UNSPECIFIED"}
@@ -350,14 +355,19 @@ export function ProductionAcceptanceEvidence({
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
-                      const action = (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "REVOKE" ? "REVOKE" : "APPROVE";
+                      const action = (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value");
+                      if (action !== "APPROVE" && action !== "REVOKE") return;
+                      if (action === "REVOKE" && !window.confirm("Revoke this evidence? This removes it from readiness.")) return;
                       void submitCommercial(e.currentTarget, record, action);
                     }}
                     className="mt-3 grid gap-2"
                   >
+                    {needsIndependentReview(record) && record.authorId === viewerId && (
+                      <p>You submitted this evidence. Ask a different administrator with review permission to approve it here.</p>
+                    )}
                     {input("reason", "Review or revocation reason")}
                     <div className="flex flex-wrap gap-2">
-                      {record.status === "DRAFT" && (
+                      {needsIndependentReview(record) && record.authorId !== viewerId && (
                         <button value="APPROVE" disabled={busy} className="min-h-10 rounded border border-[var(--kt-border)] px-3 text-xs font-medium">
                           Independently approve evidence
                         </button>
@@ -446,14 +456,19 @@ export function ProductionAcceptanceEvidence({
                     <form
                       onSubmit={(e) => {
                         e.preventDefault();
-                        const action = (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "REVOKE" ? "REVOKE" : "APPROVE";
+                        const action = (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value");
+                        if (action !== "APPROVE" && action !== "REVOKE") return;
+                        if (action === "REVOKE" && !window.confirm("Revoke this evidence? This removes it from readiness.")) return;
                         void submitQaFunctional(e.currentTarget, record, action);
                       }}
                       className="mt-3 grid gap-2"
                     >
+                      {record.status === "DRAFT" && record.authorId === viewerId && (
+                        <p>You submitted this evidence. Ask a different administrator with review permission to approve it here.</p>
+                      )}
                       {input("reason", "QA review or revocation reason")}
                       <div className="flex flex-wrap gap-2">
-                        {record.status === "DRAFT" && (
+                        {record.status === "DRAFT" && record.authorId !== viewerId && (
                           <button value="APPROVE" disabled={busy} className="min-h-10 rounded border border-[var(--kt-border)] px-3 text-xs font-medium">
                             Independently approve QA check
                           </button>

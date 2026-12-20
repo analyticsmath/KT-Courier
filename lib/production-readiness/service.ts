@@ -42,6 +42,7 @@ import {
 } from "./contracts";
 import { marketplaceCourierTariffPolicy } from "@/lib/marketplace-checkout/courier-tariff-policy";
 import { listDeliveryMatrices } from "@/lib/marketplace-checkout/delivery-policy-configuration";
+import { needsIndependentReview } from "./acceptance-keys";
 import { acceptanceKeys, listAcceptanceEvidence, evidenceIsCurrent } from "./evidence";
 import { listQaFunctionalAcceptanceEvidence } from "./qa-functional-evidence";
 import { readParcelEngineeringEvidence, projectWorkflowEngineeringReadiness } from "./parcel-engineering-evidence";
@@ -473,12 +474,12 @@ export async function getProductionReadiness() {
       const differentDeployment = record?.evidence.kind === "PARITY" && record.evidence.releaseSha === releaseSha
         && !matchesParityTargets(record, runtimeParityTargets(process.env, releaseAuthorization?.deployments));
       const current = !differentDeployment && evidenceIsCurrent(record, releaseSha, now);
-      const sameReleaseDraft = !differentDeployment && record?.status === "DRAFT" && !!releaseSha && record.evidence.releaseSha === releaseSha &&
+      const awaitingReview = !differentDeployment && record && needsIndependentReview(record) && !!releaseSha && record.evidence.releaseSha === releaseSha &&
         new Date(record.evidence.observedAt) <= now && new Date(record.evidence.expiresAt) > now;
       const engineering = ["current_ci_certification", "production_deployment_sha_parity"].includes(key);
-      const status = current ? "READY" : sameReleaseDraft ? "BLOCKED_HUMAN_APPROVAL" : engineering ? "BLOCKED_CONFIGURATION" : "BLOCKED_LIVE_ACCEPTANCE";
+      const status = current ? "READY" : awaitingReview ? "BLOCKED_HUMAN_APPROVAL" : engineering ? "BLOCKED_CONFIGURATION" : "BLOCKED_LIVE_ACCEPTANCE";
       const reasonCode = current ? "CURRENT_APPROVED_EVIDENCE"
-        : sameReleaseDraft ? "INDEPENDENT_REVIEW_REQUIRED"
+        : awaitingReview ? "INDEPENDENT_REVIEW_REQUIRED"
           : differentDeployment ? "EVIDENCE_DEPLOYMENT_MISMATCH"
           : key === "production_deployment_sha_parity" && !record ? "PROTECTED_DATA_AUDIT_REQUIRED"
             : key === "current_ci_certification" && !record ? "CURRENT_SHA_CI_CERTIFICATION_REQUIRED"
@@ -488,8 +489,8 @@ export async function getProductionReadiness() {
                 : "RELEASE_BOUND_EVIDENCE_REQUIRED";
       const summary = current
         ? "Independent approval is current for this release."
-        : sameReleaseDraft
-          ? "A current-release draft is saved; a different authorized administrator must review the linked evidence."
+        : awaitingReview
+          ? "The evidence is saved for this release. A different authorized administrator must review it."
           : differentDeployment
             ? "The deployment changed without a new commit. Capture a fresh protected-data audit and verify all current deployment IDs before review."
           : key === "production_deployment_sha_parity" && !record

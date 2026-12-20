@@ -1,4 +1,5 @@
 import type { GovernedCommerceControlState, GovernedCommercialLaunchScopeState } from "@/lib/governance/commercial-scope";
+import { needsIndependentReview } from "./acceptance-keys";
 import { prisma } from "@/lib/db/prisma";
 import { resolvePaystackConfiguration } from "@/lib/payments/providers/paystack/paystack-config";
 import type { RedactedControlledAcceptanceWindow } from "@/lib/payments/controlled-acceptance.service";
@@ -275,7 +276,7 @@ export function buildExecutableClosurePlan(input: Readonly<{
     const draft = input.acceptanceRecords.find(
       (r) =>
         r.evidence.key === b.key &&
-        r.status === "DRAFT" && b.reasonCode !== "EVIDENCE_DEPLOYMENT_MISMATCH" &&
+        needsIndependentReview(r) && b.reasonCode !== "EVIDENCE_DEPLOYMENT_MISMATCH" &&
         currentReleaseRecord(r, input.convergence.servingSha, now) &&
         (r.evidence.kind !== "PARITY" || !input.convergence.servingDeploymentId ||
           (input.convergence.servingDeploymentId.startsWith("dpl_")
@@ -322,7 +323,8 @@ export function buildExecutableClosurePlan(input: Readonly<{
       b.key === "refund_acceptance" ||
       b.key === "payout_acceptance" ||
       b.key === "vendor_onboarding_acceptance" ||
-      b.key === "driver_dispatch_acceptance" ||
+      b.key === "driver_onboarding_acceptance" ||
+      b.key === "driver_gps_acceptance" ||
       b.key === "pod_otp_acceptance"
     ) {
       actions.push({
@@ -334,8 +336,8 @@ export function buildExecutableClosurePlan(input: Readonly<{
         blockerCode: b.reasonCode,
         actionKind: draft ? "INDEPENDENT_REVIEW" : "CONTROLLED_ACCEPTANCE",
         canPrefillDraft: false,
-        targetRoute: b.key === "payment_integration_acceptance" && !draft
-          ? "/admin/payment-providers/sandbox-acceptance"
+        targetRoute: b.key === "payment_integration_acceptance"
+          ? (draft ? "#payment-integration-review" : "/admin/payment-providers/sandbox-acceptance")
           : "/admin/production-readiness#acceptance-evidence",
         summary: b.safeSummary,
       });
