@@ -40,6 +40,11 @@ describe("marketplace store settlement readiness", () => {
     expect(classifyStoreCommissionReadiness([active], { planReference: null, planVersion: null }, now))
       .toMatchObject({ status: "ENTITLEMENT_MISMATCH", ready: false });
   });
+  it("selects the independently approved agreement and not a newer self-approved legacy version", () => {
+    const invalidNewer = { ...active, id: "self-approved", publicReference: "CP-STORE-V2", versionNumber: 2, approvedByUserId: "maker" };
+    expect(classifyStoreCommissionReadiness([invalidNewer, active], null, now))
+      .toMatchObject({ ready: true, planId: "policy-1", planReference: "CP-STORE-V1" });
+  });
   it("reads only the specific store scope, never a global commission as fallback", async () => {
     const database = {
       commissionPlan: { findMany: vi.fn().mockResolvedValue([active]) },

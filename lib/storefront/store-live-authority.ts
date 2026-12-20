@@ -75,7 +75,7 @@ export async function assertStoreCurrentlySellingLive(
   at = new Date(),
   code: "CHECKOUT_REVIEW_REQUIRED" | "PAYMENT_PREPARATION_BLOCKED" = "CHECKOUT_REVIEW_REQUIRED",
   hold?: AcceptedStoreInventoryHold,
-): Promise<void> {
+): Promise<string> {
   const [store, sellerIdentity, operationalPolicy, commissionPlan, globalPolicyRevision, sellableOfferCount] =
     await Promise.all([
       db.store.findUnique({
@@ -135,10 +135,11 @@ export async function assertStoreCurrentlySellingLive(
       now: at,
     });
 
-  if (!ready) {
+  if (!ready || !commissionPlan.planId) {
     throw new MarketplaceCheckoutError(
       code,
       "This store is no longer live for checkout. Please refresh your cart or checkout review before paying.",
     );
   }
+  return commissionPlan.planId;
 }

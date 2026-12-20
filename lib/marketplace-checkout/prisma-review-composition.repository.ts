@@ -104,15 +104,13 @@ export function createPrismaMarketplaceReviewRepository(database: any = prisma):
         if (!stored) throw new MarketplaceCheckoutError("SELLER_SETTLEMENT_EVIDENCE_INCOMPLETE", "A reviewed store group no longer has canonical identity.");
         const store = await db.store.findUnique({ where: { id: stored.storeId }, select: { id: true, slug: true, status: true } });
         if (!store || store.status !== "ACTIVE") throw new MarketplaceCheckoutError("SELLER_IDENTITY_INCOMPLETE", "The reviewed store is not an active seller authority.");
-        if (
-          !isLocalFullFlowAllowed() &&
-          typeof db.storeCatalogOffer?.count === "function" &&
-          typeof db.storeOrderOperationalPolicy?.findFirst === "function"
-        ) {
-          await assertStoreCurrentlySellingLive(db, store.id, authoritativeAt, "CHECKOUT_REVIEW_REQUIRED");
-        }
+        const isolatedFullFlow = isLocalFullFlowAllowed();
+        // Bind the settlement snapshot to the exact agreement the live store
+        // authority selected, including independent approval and any entitlement.
+        const approvedPlanId = isolatedFullFlow ? null
+          : await assertStoreCurrentlySellingLive(db, store.id, authoritativeAt, "CHECKOUT_REVIEW_REQUIRED");
         let identity = await db.storeSellerLegalIdentity.findFirst({ where: { storeId: store.id, status: "APPROVED", effectiveFrom: { lte: authoritativeAt }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: authoritativeAt } }] }, orderBy: [{ effectiveFrom: "desc" }, { id: "asc" }] });
-        if (!identity && isLocalFullFlowAllowed()) {
+        if (!identity && isolatedFullFlow) {
           identity = await db.storeSellerLegalIdentity.create({
             data: {
               storeId: store.id,
@@ -127,15 +125,26 @@ export function createPrismaMarketplaceReviewRepository(database: any = prisma):
           });
         }
         if (!identity) throw new MarketplaceCheckoutError("SELLER_IDENTITY_INCOMPLETE", "The reviewed store has no approved legal seller identity.");
-        // Phase 22 may constrain a store to a pre-approved Phase 14 plan. It
-        // returns only that plan identity; Phase 20 still freezes the actual
-        // Phase 14 rules and never calculates a commission itself.
-        const entitlement = await db.subscriptionEntitlementGrant.findFirst({ where: { storeId: store.id, status: "ACTIVE", effectiveFrom: { lte: authoritativeAt }, effectiveUntil: { gt: authoritativeAt }, billingCycle: { status: "PAID" }, contract: { status: { in: ["ACTIVE", "CANCELLATION_SCHEDULED"] } }, benefitDefinition: { benefitType: "APPROVED_COMMISSION_PLAN_ELIGIBILITY", permittedConsumingPhase: "CHECKOUT_REVIEW" } }, include: { benefitDefinition: true, billingCycle: true, contract: true }, orderBy: { effectiveUntil: "asc" } });
-        const entitlementPolicy = entitlement?.benefitDefinition.eligibilityConditions as Record<string, unknown> | null;
-        const eligiblePlanReference = typeof entitlementPolicy?.approvedCommissionPlanReference === "string" ? entitlementPolicy.approvedCommissionPlanReference : null;
-        const eligiblePlanVersion = typeof entitlementPolicy?.approvedCommissionPlanVersion === "number" ? entitlementPolicy.approvedCommissionPlanVersion : null;
-        let plan = await db.commissionPlan.findFirst({ where: { subjectType: "MARKETPLACE_STORE_ORDER", scopeKey: `STORE:${store.id}`, currency: "ZAR", status: "ACTIVE", approvedAt: { not: null }, effectiveFrom: { lte: authoritativeAt }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: authoritativeAt } }], ...(entitlement ? { publicReference: eligiblePlanReference ?? "__SUBSCRIPTION_ENTITLEMENT_PLAN_MISSING__", ...(eligiblePlanVersion !== null ? { versionNumber: eligiblePlanVersion } : {}) } : {}) }, include: { rules: { orderBy: { priority: "asc" } } }, orderBy: [{ versionNumber: "desc" }, { id: "asc" }] });
-        if (!plan && isLocalFullFlowAllowed()) {
+        let plan;
+        if (!isolatedFullFlow) {
+          if (!approvedPlanId) throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "No current approved commission agreement is available. Please refresh before paying.");
+          plan = await db.commissionPlan.findUnique({
+            where: { id: approvedPlanId, subjectType: "MARKETPLACE_STORE_ORDER",
+              scopeKey: `STORE:${store.id}`, currency: "ZAR", status: "ACTIVE" },
+            include: { rules: { orderBy: { priority: "asc" } } },
+          });
+          if (!plan) throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED",
+            "The store's approved commission agreement changed during review. Please refresh before paying.");
+        } else {
+          // Disconnected full-flow fixtures may use synthetic agreements, but
+          // a production checkout must never enter this branch.
+          const entitlement = await db.subscriptionEntitlementGrant.findFirst({ where: { storeId: store.id, status: "ACTIVE", effectiveFrom: { lte: authoritativeAt }, effectiveUntil: { gt: authoritativeAt }, billingCycle: { status: "PAID" }, contract: { status: { in: ["ACTIVE", "CANCELLATION_SCHEDULED"] } }, benefitDefinition: { benefitType: "APPROVED_COMMISSION_PLAN_ELIGIBILITY", permittedConsumingPhase: "CHECKOUT_REVIEW" } }, include: { benefitDefinition: true, billingCycle: true, contract: true }, orderBy: { effectiveUntil: "asc" } });
+          const entitlementPolicy = entitlement?.benefitDefinition.eligibilityConditions as Record<string, unknown> | null;
+          const eligiblePlanReference = typeof entitlementPolicy?.approvedCommissionPlanReference === "string" ? entitlementPolicy.approvedCommissionPlanReference : null;
+          const eligiblePlanVersion = typeof entitlementPolicy?.approvedCommissionPlanVersion === "number" ? entitlementPolicy.approvedCommissionPlanVersion : null;
+          plan = await db.commissionPlan.findFirst({ where: { subjectType: "MARKETPLACE_STORE_ORDER", scopeKey: `STORE:${store.id}`, currency: "ZAR", status: "ACTIVE", approvedAt: { not: null }, effectiveFrom: { lte: authoritativeAt }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: authoritativeAt } }], ...(entitlement ? { publicReference: eligiblePlanReference ?? "__SUBSCRIPTION_ENTITLEMENT_PLAN_MISSING__", ...(eligiblePlanVersion !== null ? { versionNumber: eligiblePlanVersion } : {}) } : {}) }, include: { rules: { orderBy: { priority: "asc" } } }, orderBy: [{ versionNumber: "desc" }, { id: "asc" }] });
+        }
+        if (!plan && isolatedFullFlow) {
           const adminUser = await db.user.findFirst({ where: { role: "ADMIN" } });
           const adminId = adminUser?.id ?? store.ownerUserId ?? store.id;
           plan = await db.commissionPlan.create({
