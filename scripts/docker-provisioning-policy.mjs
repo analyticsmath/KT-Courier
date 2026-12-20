@@ -6,7 +6,10 @@ export function isTransientDockerProvisioningFailure(output) {
 }
 
 export function isDisposableImageAcquisition(args, projectName) {
-  return typeof projectName === "string" && /^kt-couriers-(?:baseline-smoke|gate4|ci-[a-z0-9-]+|e2e-[a-z0-9-]+|phaseb-runtime|phase8-disposable-[a-z0-9-]+|(?:store|driver)-earning-[a-z0-9-]+|recovery-[a-z0-9-]+)(?:-[a-z0-9-]+)?$/.test(projectName) &&
+  // Keep this inventory in step with the actual isolated runner identities.
+  // The phase10 payment runner overrides KT_SMOKE_PROJECT_NAME; matching only
+  // the workflow-level CI project name leaves its Docker pull unprotected.
+  return typeof projectName === "string" && /^kt-couriers-(?:baseline-smoke|gate4|ci-[a-z0-9-]+|e2e-[a-z0-9-]+|phaseb-runtime|phase[89]-disposable-[a-z0-9-]+|phase10-payment-disposable-[a-z0-9-]+|(?:store|driver)-earning-[a-z0-9-]+|refund-[a-z0-9-]+|closure(?:-host)?-[a-z0-9-]+|migration-upgrade-[a-z0-9-]+|new-phase1-[a-z0-9-]+|recovery-[a-z0-9-]+)(?:-[a-z0-9-]+)?$/.test(projectName) &&
     Array.isArray(args) && (args[0] === "build" || args[0] === "pull");
 }
 
@@ -22,7 +25,7 @@ export function runBoundedImageAcquisition(execute, pause, report) {
   throw new Error("Unreachable image provisioning retry state.");
 }
 
-// Both registries distribute Docker Official Images. A fallback is restricted
+// These registries distribute Docker Official Images. A fallback is restricted
 // to upstream Postgres/Redis images on an isolated runner; never retag arbitrary
 // images or retry a failed migration/test. No credentials are required.
 export function officialImageMirror(image) {
@@ -35,11 +38,47 @@ export function acquireDisposableOfficialImage(image, docker, pause, report) {
   const mirror = officialImageMirror(image);
   return runBoundedImageAcquisition(() => {
     const primary = docker(["pull", image]);
-    if (primary.status === 0 || !mirror || !isTransientDockerProvisioningFailure(`${primary.stdout || ""}\n${primary.stderr || ""}`)) return primary;
+    if (primary.status === 0 || primary.signal || primary.error || !mirror || !isTransientDockerProvisioningFailure(`${primary.stdout || ""}\n${primary.stderr || ""}`)) return primary;
     const cached = docker(["pull", mirror]);
     if (cached.status === 0) return docker(["image", "tag", mirror, image]);
+    // Google only caches popular tags. Fall back to the original, explicitly
+    // allowlisted Docker Official Image if the cache is unavailable or misses.
+    // Do not bypass authentication, certificate or integrity errors on it.
+    const cacheError = `${cached.stdout || ""}\n${cached.stderr || ""}`;
+    if (cached.signal || cached.error) return cached;
+    if (isTransientDockerProvisioningFailure(cacheError) ||
+        /manifest unknown|manifest[^\n]*not found|not found: manifest|name unknown/i.test(cacheError)) {
+      const upstream = mirror.replace(/^mirror\.gcr\.io\//, "docker.io/");
+      const official = docker(["pull", upstream]);
+      if (official.status === 0) return docker(["image", "tag", upstream, image]);
+      if (official.signal || official.error ||
+          !isTransientDockerProvisioningFailure(`${official.stdout || ""}\n${official.stderr || ""}`)) return official;
+    } else {
+      return cached;
+    }
     // Preserve the original classified failure, allowing bounded primary
     // retries when the alternate registry doesn't cache this particular tag.
     return primary;
   }, pause, report);
+}
+
+/** Provision the database/cache before Compose's first attempt to start them.
+ * Only exact disposable projects use this path; migration/seed operations
+ * remain single-attempt and ordinary developer/production projects unchanged.
+ */
+export function prepareDisposableComposeStart(args, projectName, images, docker, pause, report) {
+  if (args[0] !== "up" || !isDisposableImageAcquisition(["pull"], projectName)) return { args };
+  const selected = args.filter(value => !value.startsWith("-")).slice(1);
+  const needsDb = selected.length === 0 || selected.some(value => value !== "redis");
+  const needsRedis = selected.length === 0 || selected.some(value => value !== "db");
+  for (const image of [...(needsDb && images.db ? [images.db] : []), ...(needsRedis && images.redis ? [images.redis] : [])]) {
+    const acquired = acquireDisposableOfficialImage(image, docker, pause, report);
+    if (acquired.status !== 0) return { args, failure: acquired };
+  }
+  // For DB/Redis-only starts, the exact image is now local. Do not allow
+  // Compose to make an unprotected second network pull.
+  const onlyPreparedServices = selected.length > 0 && selected.every(service =>
+    (service === "db" && images.db) || (service === "redis" && images.redis));
+  return { args: onlyPreparedServices && !args.some(value => value === "--pull" || value.startsWith("--pull="))
+    ? ["up", "--pull", "never", ...args.slice(1)] : args };
 }

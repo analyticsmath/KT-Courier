@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import process from "node:process";
-import { acquireDisposableOfficialImage, isDisposableImageAcquisition, runBoundedImageAcquisition } from "./docker-provisioning-policy.mjs";
+import { prepareDisposableComposeStart, isDisposableImageAcquisition, runBoundedImageAcquisition } from "./docker-provisioning-policy.mjs";
 
 export const composeFileArgs = ["-f", "compose.yml", "-f", "compose.dev.yml"];
 export const normalComposeProject = "kt-couriers";
@@ -157,18 +157,13 @@ export function runDocker(args, options = {}) {
 export function runCompose(args, options = {}) {
   // Acquire only immutable test dependencies before Compose starts any
   // services. This handles registry throttling without replaying mutations.
-  if (args[0] === "up" && isDisposableImageAcquisition(["pull"], options.projectName) && options.env) {
-    const selected = args.filter(value => !value.startsWith("-")).slice(1);
-    const needsDb = selected.length === 0 || selected.some(value => value !== "redis");
-    const needsRedis = selected.length === 0 || selected.some(value => value !== "db");
-    const images = [
-      ...(needsDb ? [options.env.POSTGRES_IMAGE || "public.ecr.aws/docker/library/postgres:16-alpine"] : []),
-      ...(needsRedis ? ["public.ecr.aws/docker/library/redis:7-alpine"] : []),
-    ];
-    for (const image of images) {
-      const acquired = acquireDisposableOfficialImage(image, args => runDocker(args, { env: options.env }), ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms), attempt => safeLog(`Disposable registry acquisition failed on attempt ${attempt}/3; retrying.`));
-      if (acquired.status !== 0) return acquired;
-    }
+  if (options.env) {
+    const prepared = prepareDisposableComposeStart(args, options.projectName, {
+      db: options.env.POSTGRES_IMAGE || "public.ecr.aws/docker/library/postgres:16-alpine",
+      redis: "public.ecr.aws/docker/library/redis:7-alpine",
+    }, args => runDocker(args, { env: options.env }), ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms), attempt => safeLog(`Disposable registry acquisition failed on attempt ${attempt}/3; retrying.`));
+    if (prepared.failure) return prepared.failure;
+    args = prepared.args;
   }
   const execute = () => runDocker(composeArgs(args, options), {
     ...options,

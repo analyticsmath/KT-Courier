@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import process from "node:process";
 import { findAvailableLoopbackPort, getSchemaVerifierComposeArgs, isHostPortBindingConflict, sanitize } from "./docker-common.mjs";
-import { isDisposableImageAcquisition, runBoundedImageAcquisition } from "./docker-provisioning-policy.mjs";
+import { isDisposableImageAcquisition, runBoundedImageAcquisition, prepareDisposableComposeStart } from "./docker-provisioning-policy.mjs";
 
 const projectName = process.env.KT_PHASEB_RUNTIME_PROJECT_NAME || "kt-couriers-phaseb-runtime";
 const composeFile = "compose.phase-b-runtime.yml";
@@ -15,6 +15,12 @@ function fail(message) { throw new Error(message); }
 function docker(args, env = process.env, stdio = "pipe") { return spawnSync("docker", args, { cwd: process.cwd(), env, encoding: "utf8", stdio, shell: false }); }
 function assertSuccess(result, label) { if (result.status !== 0) fail(`${label} failed: ${sanitize(`${result.stdout || ""}\n${result.stderr || ""}`) || "command failed"}`); }
 function compose(args, env) {
+  const prepared = prepareDisposableComposeStart(args, projectName,
+    { db: "public.ecr.aws/docker/library/postgres:16-alpine" },
+    command => docker(command, env), ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
+    attempt => console.log(`Phase B database image acquisition: transient transport failure on attempt ${attempt}/3.`));
+  if (prepared.failure) return prepared.failure;
+  args = prepared.args;
   const execute = () => docker(["compose", "-p", projectName, "-f", composeFile, ...args], env);
   return isDisposableImageAcquisition(args, projectName)
     ? runBoundedImageAcquisition(execute, ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms), attempt => console.log(`Phase B image acquisition: transient transport failure on attempt ${attempt}/3.`))
