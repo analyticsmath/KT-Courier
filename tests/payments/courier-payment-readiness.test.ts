@@ -223,3 +223,32 @@ describe("admin courier progress payment gate", () => {
     });
   });
 });
+
+describe("inconsistent cash records", () => {
+  it.each([
+    ["FULL_COD", "0.00"],
+    ["DEPOSIT_PLUS_COD", "0.01"],
+    ["DEPOSIT_PLUS_COD", "-1.00"],
+    ["DEPOSIT_PLUS_COD", "206.00"],
+  ])("holds %s with a digital deposit and inconsistent cash %s", async (policyMode, collected) => {
+    const db = query({ ...base, payments: [payment], cashOnDelivery: {
+      policyMode, status: "READY_FOR_COLLECTION", paymentId: payment.id,
+      digitalRequired: { toNumber: () => 205.85 }, digitalPaid: { toFixed: () => "205.85" },
+      cashObligation: { toFixed: () => "205.85" }, cashCollected: { toFixed: () => collected },
+    } });
+    expect(await getCourierPaymentReadiness("order-1", db as never)).toMatchObject({
+      status: "RECONCILIATION_REQUIRED", dispatchEligible: false,
+    });
+  });
+});
+
+it("keeps pickup available while holding final delivery for an outstanding cash balance", () => {
+  for (const status of ["DEPOSIT_PAID_CASH_DUE", "CASH_DUE_ON_DELIVERY"] as const) {
+    const due = { dispatchEligible: true, status };
+    expect(() => requirePaymentBeforeCourierProgress("PICKED_UP", due)).not.toThrow();
+    for (const target of ["DELIVERED", "COMPLETED"]) {
+      expect(() => requirePaymentBeforeCourierProgress(target, due)).toThrow(/outstanding cash/);
+      expect(() => requirePaymentBeforeCourierProgress(target, { ...due, status: "CASH_COLLECTED" })).not.toThrow();
+    }
+  }
+});

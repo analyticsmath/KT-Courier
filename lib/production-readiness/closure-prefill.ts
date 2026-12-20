@@ -199,17 +199,75 @@ export function buildConvergenceSummary(input: Readonly<{
   });
 }
 
+function currentReleaseRecord(record: AcceptanceRecord, sha: string | null, now: Date): boolean {
+  return Boolean(sha && record.evidence.releaseSha === sha
+    && Date.parse(record.evidence.observedAt) <= now.getTime()
+    && Date.parse(record.evidence.expiresAt) > now.getTime()
+    && (record.status === "DRAFT" || record.status === "APPROVED"));
+}
+
+/** Bind evidence to known deployment identities even when a redeploy keeps
+ * the same Git commit. Use the local Railway ID only for the web service. */
+export function runtimeParityTargets(
+  env: Readonly<Record<string, string | undefined>>,
+  deployments?: CommercialReleaseAuthorizationSnapshot["deployments"],
+) {
+  return {
+    vercelDeploymentId: env.VERCEL_DEPLOYMENT_ID || deployments?.vercel,
+    webDeploymentId: (env.RAILWAY_SERVICE_NAME === "web" && env.RAILWAY_DEPLOYMENT_ID)
+      || env.RAILWAY_WEB_DEPLOYMENT_ID || deployments?.railwayWeb,
+    operationsDeploymentId: env.RAILWAY_OPERATIONS_DEPLOYMENT_ID || deployments?.railwayOperations,
+    queryDeploymentId: env.RAILWAY_QUERY_DEPLOYMENT_ID || deployments?.railwayQuery,
+    protectedDataAuditReference: env.KT_PROTECTED_DATA_AUDIT_REFERENCE,
+  };
+}
+
+export function matchesParityTargets(record: AcceptanceRecord, targets: {
+  vercelDeploymentId?: string | null;
+  webDeploymentId?: string | null;
+  operationsDeploymentId?: string | null;
+  queryDeploymentId?: string | null;
+  protectedDataAuditReference?: string | null;
+}): boolean {
+  const evidence = record.evidence;
+  if (evidence.kind !== "PARITY") return false;
+  return (Object.keys(targets) as (keyof typeof targets)[])
+    .every(key => !targets[key] || targets[key] === evidence[key]);
+}
+
 export function buildExecutableClosurePlan(input: Readonly<{
   capabilities: readonly Capability[];
   acceptanceRecords: readonly AcceptanceRecord[];
   convergence: ProductionConvergenceSummary;
+  now?: Date;
 }>): readonly ExecutableClosureActionItem[] {
   const actions: ExecutableClosureActionItem[] = [];
   const blockers = input.capabilities.filter(
     (c) => c.status !== "READY" && c.status !== "DISABLED_BY_POLICY",
   );
 
+  const now = input.now ?? new Date();
+  const routeChecks = blockers.filter(check => [
+    "NOTIFICATION_TEMPLATE_PUBLICATION_REQUIRED", "NOTIFICATION_RECIPIENT_POLICY_APPROVAL_REQUIRED",
+    "NOTIFICATION_ROUTE_ACTIVATION_REQUIRED", "NOTIFICATION_DOMAIN_ROUTES_MISSING",
+  ].includes(check.reasonCode));
   for (const b of blockers) {
+    if (routeChecks.includes(b)) {
+      if (b !== routeChecks[0]) continue;
+      const domains = new Set(routeChecks.flatMap(check => {
+        const missing = check.evidence?.missingDomains ?? check.evidence?.missingCoreDomains;
+        return Array.isArray(missing) ? missing : [];
+      }));
+      const events = [...domains].map(key => key.split(":").at(-1)!.replaceAll("_", " ").toLowerCase());
+      actions.push({
+        id: "closure-notifications", title: "Complete transactional notifications",
+        owner: "ADMIN_REVIEW", blockerCode: b.reasonCode, actionKind: "INDEPENDENT_REVIEW",
+        canPrefillDraft: false, targetRoute: PRODUCTION_READINESS_CAPABILITY_ROUTES.notification_routes.href,
+        summary: (events.length ? "Affected events include " + events.slice(0, 4).join(", ") + ". " : "")
+          + "Check each recipient policy. Have a different administrator review the templates, publish them, then approve and activate the matching routes.",
+      });
+      continue;
+    }
     if (b.key.endsWith("_workflow_engineering") || (b.key === "current_ci_certification" && b.reasonCode === "EXACT_SHA_WORKFLOW_CERTIFICATION_REQUIRED")) {
       actions.push({ id: `closure-${b.key}`, title: `Verify ${b.key.replace(/_/g, " ")}`, owner: "ENGINEERING", blockerCode: b.reasonCode, actionKind: "AUTOMATED_ENGINEERING", canPrefillDraft: false, targetRoute: "/admin/production-readiness#parcel-engineering-heading", summary: b.safeSummary });
       continue;
@@ -217,9 +275,12 @@ export function buildExecutableClosurePlan(input: Readonly<{
     const draft = input.acceptanceRecords.find(
       (r) =>
         r.evidence.key === b.key &&
-        r.status === "DRAFT" &&
-        (!input.convergence.servingSha ||
-          r.evidence.releaseSha === input.convergence.servingSha),
+        r.status === "DRAFT" && b.reasonCode !== "EVIDENCE_DEPLOYMENT_MISMATCH" &&
+        currentReleaseRecord(r, input.convergence.servingSha, now) &&
+        (r.evidence.kind !== "PARITY" || !input.convergence.servingDeploymentId ||
+          (input.convergence.servingDeploymentId.startsWith("dpl_")
+            ? r.evidence.vercelDeploymentId === input.convergence.servingDeploymentId
+            : r.evidence.webDeploymentId === input.convergence.servingDeploymentId)),
     );
     if (b.key === "current_ci_certification") {
       actions.push({
@@ -251,7 +312,7 @@ export function buildExecutableClosurePlan(input: Readonly<{
         targetRoute: "/admin/production-readiness#acceptance-evidence",
         summary: draft
           ? `Parity draft (${draft.evidence.evidenceReference}) is saved; an independent reviewer must approve.`
-          : "Open acceptance evidence, select production deployment sha parity, enter the deployment IDs and genuine protected-data audit reference, and use Verify & prefill parity draft. Independent review remains required.",
+          : "Open acceptance evidence, select production deployment sha parity, enter the Vercel, Railway web, operations and query deployment IDs and the protected-data audit reference, and use Verify & prefill parity draft. Independent review remains required.",
       });
       continue;
     }
@@ -294,6 +355,7 @@ export function buildExecutableClosurePlan(input: Readonly<{
   }
 
   if (
+    !input.convergence.commercialScope.excludedCapabilities.includes("STORE_CHECKOUT") &&
     input.convergence.storefrontEligibility &&
     input.convergence.storefrontEligibility.nonQaActiveStores > 0 &&
     input.convergence.storefrontEligibility.publiclyCertifiedActiveStores === 0
@@ -525,7 +587,7 @@ export async function collectAndPrefillTechnicalAcceptance(
   let ciDraft: AcceptanceRecord | null = null;
   let ciStatus: "ALREADY_CURRENT" | "DRAFT_PREFILLED" | "NOT_FOUND" = "NOT_FOUND";
   const existingCi = ciRow ? (() => { try { return parseAcceptanceRecord(ciRow.value); } catch { return null; } })() : null;
-  if (existingCi && existingCi.evidence.releaseSha === releaseSha && (existingCi.status === "APPROVED" || existingCi.status === "DRAFT")) {
+  if (existingCi && existingCi.evidence.kind === "CI" && currentReleaseRecord(existingCi, releaseSha, now) && (!input.runUrl || existingCi.evidence.runUrl === input.runUrl)) {
     ciDraft = existingCi;
     ciStatus = "ALREADY_CURRENT";
   } else {
@@ -546,13 +608,17 @@ export async function collectAndPrefillTechnicalAcceptance(
   let parityDraft: AcceptanceRecord | null = null;
   let parityStatus: "ALREADY_CURRENT" | "DRAFT_PREFILLED" | "INCOMPLETE_INPUTS" = "INCOMPLETE_INPUTS";
   const existingParity = parityRow ? (() => { try { return parseAcceptanceRecord(parityRow.value); } catch { return null; } })() : null;
-  const vercelId = input.vercelDeploymentId ?? env.VERCEL_DEPLOYMENT_ID ?? releaseAuthorization?.deployments?.vercel ?? "";
-  const webId = input.webDeploymentId ?? env.RAILWAY_WEB_DEPLOYMENT_ID ?? releaseAuthorization?.deployments?.railwayWeb ?? "";
-  const opsId = input.operationsDeploymentId ?? env.RAILWAY_OPERATIONS_DEPLOYMENT_ID ?? releaseAuthorization?.deployments?.railwayOperations ?? "";
-  const queryId = input.queryDeploymentId ?? env.RAILWAY_QUERY_DEPLOYMENT_ID ?? releaseAuthorization?.deployments?.railwayQuery ?? "";
-  const auditRef = input.protectedDataAuditReference ?? env.KT_PROTECTED_DATA_AUDIT_REFERENCE ?? "";
+  const targets = runtimeParityTargets(env, releaseAuthorization?.deployments);
+  const vercelId = input.vercelDeploymentId ?? targets.vercelDeploymentId;
+  const webId = input.webDeploymentId ?? targets.webDeploymentId;
+  const opsId = input.operationsDeploymentId ?? targets.operationsDeploymentId;
+  const queryId = input.queryDeploymentId ?? targets.queryDeploymentId;
+  const auditRef = input.protectedDataAuditReference ?? targets.protectedDataAuditReference;
 
-  if (existingParity && existingParity.evidence.releaseSha === releaseSha && (existingParity.status === "APPROVED" || existingParity.status === "DRAFT")) {
+  if (existingParity && currentReleaseRecord(existingParity, releaseSha, now) && matchesParityTargets(existingParity, {
+    vercelDeploymentId: vercelId, webDeploymentId: webId, operationsDeploymentId: opsId,
+    queryDeploymentId: queryId, protectedDataAuditReference: auditRef,
+  })) {
     parityDraft = existingParity;
     parityStatus = "ALREADY_CURRENT";
   } else if (vercelId && webId && opsId && queryId && auditRef) {
@@ -573,8 +639,9 @@ export async function collectAndPrefillTechnicalAcceptance(
 
   const paystackState = resolvePaystackConfiguration(env, { releaseAuthorization, now }).state;
   const heartbeat = heartbeatRow?.value as Parameters<typeof evaluateProcessorEvidence>[0] | undefined;
-  const webhookProcessor = evaluateProcessorEvidence(heartbeat, "apply-paystack-webhook-events", now);
-  const paymentEventProcessor = evaluateProcessorEvidence(heartbeat, "consume-verified-payment-events", now);
+  const checkedAt = options.now ?? new Date();
+  const webhookProcessor = evaluateProcessorEvidence(heartbeat, "apply-paystack-webhook-events", checkedAt);
+  const paymentEventProcessor = evaluateProcessorEvidence(heartbeat, "consume-verified-payment-events", checkedAt);
 
   return {
     releaseSha,

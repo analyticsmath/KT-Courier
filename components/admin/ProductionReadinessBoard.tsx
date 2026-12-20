@@ -93,9 +93,12 @@ export function ProductionReadinessBoard({
   );
   const ready = capabilities.filter(c => c.status === "READY").length;
   const excluded = capabilities.filter(c => c.status === "DISABLED_BY_POLICY").length;
-  const blocked = capabilities.filter(c => isBlocker(c.status)).length;
-  const byResponsibility = summarizeReadinessResponsibility(capabilities);
-  const filtered = view === "BLOCKERS" ? capabilities.filter(c => isBlocker(c.status)) : capabilities;
+  const deferred = new Set(matrixReconciliation?.deferredRegisterChecks ?? []);
+  const inScope = capabilities.filter(c => !deferred.has(c.key));
+  const blockers = inScope.filter(c => isBlocker(c.status));
+  const blocked = blockers.length;
+  const byResponsibility = summarizeReadinessResponsibility(inScope);
+  const filtered = view === "BLOCKERS" ? blockers : capabilities;
 
   return <section aria-labelledby="launch-gates-heading" className="space-y-7">
     <header className="space-y-2">
@@ -140,7 +143,7 @@ export function ProductionReadinessBoard({
             Register ready: {ready} · Excluded by policy: {matrixReconciliation.excludedCapabilities.join(", ") || "None"}
           </span>
         </div>
-        {matrixReconciliation.fullPlatformStatus && <p className="mt-2">Full platform: <strong>{matrixReconciliation.fullPlatformStatus}</strong>. All {matrixReconciliation.fullPlatformRegisterBlockers?.length ?? blocked} register blockers remain visible below. {matrixReconciliation.deferredRegisterChecks?.length ?? 0} checks are deferred from the approved parcel scope; their underlying evidence has not been marked ready.</p>}
+        {matrixReconciliation.fullPlatformStatus && <p className="mt-2">Full platform: <strong>{matrixReconciliation.fullPlatformStatus}</strong>. All {matrixReconciliation.fullPlatformRegisterBlockers?.length ?? blocked} register blockers are listed under All checks. {deferred.size} checks are deferred from this launch. Their evidence is shown separately.</p>}
         {matrixReconciliation.inScopeMatrixBlockers.length > 0 && (
           <p className="mt-1 font-mono text-[11px] text-[#875224]">
             Matrix blockers preventing unrestricted ready: {matrixReconciliation.inScopeMatrixBlockers.join(", ")}
@@ -227,7 +230,7 @@ export function ProductionReadinessBoard({
                     <p className="text-[var(--kt-text-soft)]">{step.summary}</p>
                   </div>
                   <Link href={step.targetRoute} className="shrink-0 font-mono text-[11px] font-semibold text-[var(--kt-brand-blue)] underline underline-offset-2">
-                    {step.actionKind}
+                    {readable(step.actionKind)}
                   </Link>
                 </li>
               ))}
@@ -435,7 +438,7 @@ export function ProductionReadinessBoard({
             <div className="overflow-hidden rounded-xl border border-[var(--kt-border)] bg-white divide-y divide-[var(--kt-border)]">
               {entries.map(c => <article key={c.key} className="space-y-3 px-5 py-5 sm:px-6">
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="space-y-1"><h5 className="font-semibold text-[var(--kt-brand-navy)]">{readable(c.key)}</h5><p className="max-w-3xl text-sm leading-6 text-[var(--kt-text-soft)]">{c.safeSummary}</p></div>
+                  <div className="space-y-1"><h5 className="font-semibold text-[var(--kt-brand-navy)]">{readable(c.key)}{deferred.has(c.key) && " (deferred from this launch)"}</h5><p className="max-w-3xl text-sm leading-6 text-[var(--kt-text-soft)]">{c.safeSummary}</p></div>
                   <span className={`shrink-0 rounded-md px-3 py-1.5 text-xs font-semibold ${c.status === "READY" ? "bg-[#edf7f0] text-[#236547]" : c.status === "DISABLED_BY_POLICY" ? "bg-[var(--kt-surface-muted)] text-[var(--kt-text-soft)]" : "bg-[#fff2e7] text-[#875224]"}`}>{statusNames[c.status]}</span>
                 </div>
                 <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-[var(--kt-text-muted)]"><span>Reason: <code className="font-mono">{c.reasonCode}</code></span>{routes[c.key] && <Link href={routes[c.key].href} className="font-semibold text-[var(--kt-brand-blue)] underline underline-offset-4">{routes[c.key].label}</Link>}</div>

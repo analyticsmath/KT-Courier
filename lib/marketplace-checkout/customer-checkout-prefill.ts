@@ -123,6 +123,21 @@ function normalizeAddressPart(value: string | null | undefined): string {
   return (value ?? "").trim().replace(/\s+/g, " ").toLowerCase();
 }
 
+type CheckoutLocation = Readonly<{
+  line1: string;
+  suburb?: string | null;
+  city?: string | null;
+  province?: string | null;
+  postalCode?: string | null;
+}>;
+
+/** A street name can repeat within the same city. Never reattach a saved
+ * map pin after the customer changes the locality or postal code. */
+export function sameCheckoutLocation(saved: CheckoutLocation, entered: CheckoutLocation): boolean {
+  return (["line1", "suburb", "city", "province", "postalCode"] as const)
+    .every(field => normalizeAddressPart(saved[field]) === normalizeAddressPart(entered[field]));
+}
+
 export function checkoutSavedAddressEvidence(input: Readonly<{
   mappedAddress: {
     placeId?: string | null;
@@ -130,11 +145,7 @@ export function checkoutSavedAddressEvidence(input: Readonly<{
     longitude?: number | null;
   } | null;
   selectedSavedAddress: CustomerCheckoutSavedAddress | null | undefined;
-  entered: Readonly<{
-    line1: string;
-    city: string;
-    province: string;
-  }>;
+  entered: CheckoutLocation;
 }>): {
   placeId?: string;
   savedAddressId?: string;
@@ -145,6 +156,7 @@ export function checkoutSavedAddressEvidence(input: Readonly<{
   if (!mappedAddress || mappedAddress.latitude == null || mappedAddress.longitude == null) {
     return {};
   }
+  if (selectedSavedAddress && !sameCheckoutLocation(selectedSavedAddress, entered)) return {};
   if (mappedAddress.placeId) {
     return {
       placeId: mappedAddress.placeId,
@@ -152,16 +164,7 @@ export function checkoutSavedAddressEvidence(input: Readonly<{
       longitude: mappedAddress.longitude,
     };
   }
-  if (!selectedSavedAddress) {
-    return {};
-  }
-  const unchangedSavedAddress =
-    normalizeAddressPart(selectedSavedAddress.line1) === normalizeAddressPart(entered.line1) &&
-    normalizeAddressPart(selectedSavedAddress.city) === normalizeAddressPart(entered.city) &&
-    normalizeAddressPart(selectedSavedAddress.province) === normalizeAddressPart(entered.province);
-  if (!unchangedSavedAddress) {
-    return {};
-  }
+  if (!selectedSavedAddress) return {};
   return {
     savedAddressId: selectedSavedAddress.id,
     latitude: mappedAddress.latitude,

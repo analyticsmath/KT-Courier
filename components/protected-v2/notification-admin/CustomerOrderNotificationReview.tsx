@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 
 type Action = "APPROVE_TEMPLATE" | "PUBLISH_TEMPLATE" | "APPROVE_RECIPIENT_POLICY" | "PREPARE_ROUTE" | "APPROVE_ROUTE" | "ACTIVATE_ROUTE";
-export type CustomerOrderReviewRow = { eventType: string; recipientPolicyKey: string; label: string; recipientSummary: string; title: string; body: string; templateStatus: string; recipientPolicyStatus: string; routeStatus: string; activatedAt: string | null; actions: { action: Action; label: string }[]; publisherMustDiffer: boolean; activatorMustDiffer: boolean };
+export type CustomerOrderReviewRow = { revision: string; eventType: string; recipientPolicyKey: string; label: string; recipientSummary: string; title: string; body: string; templateStatus: string; recipientPolicyStatus: string; routeStatus: string; activatedAt: string | null; actions: { action: Action; label: string }[]; publisherMustDiffer: boolean; activatorMustDiffer: boolean };
 const formatActivationTime = (value: string) => {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "an unknown time";
@@ -23,8 +23,13 @@ export function CustomerOrderNotificationReview({ rows, locked, canPrepareDrafts
     ? [...new Map(eligibleRows.map(row => [row.recipientPolicyKey, row])).values()] : eligibleRows;
   const batchUnit = batchAction === "APPROVE_RECIPIENT_POLICY" ? "recipient policies" : "events";
   async function saveReview(eventType: string, action: Action) {
-    const response = await fetch(`/api/admin/notifications/customer-orders/${encodeURIComponent(eventType)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) });
+    const revision = rows.find(row => row.eventType === eventType)?.revision;
+    const response = await fetch(`/api/admin/notifications/customer-orders/${encodeURIComponent(eventType)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, revision }) });
     const result = await response.json();
+    if (result.error === "NOTIFICATION_REVIEW_CONFLICT") {
+      startTransition(() => router.refresh());
+      throw new Error("This event changed while you were reviewing it. Check the refreshed details before trying again.");
+    }
     if (!response.ok) throw new Error(result.error || "The review action could not be completed.");
     return String(result.data.status);
   }
@@ -86,7 +91,7 @@ export function CustomerOrderNotificationReview({ rows, locked, canPrepareDrafts
       <div><p className="font-medium">{row.title || "Template not prepared"}</p><p className="whitespace-pre-wrap">{row.body}</p></div>
       <p>Template: {row.templateStatus.replaceAll("_", " ")} · Recipient policy: {row.recipientPolicyStatus} · Route: {row.routeStatus}</p>
       <p className="text-sm">Recipient: {row.recipientSummary} Channels: account inbox where available and verified email. Email preferences and quiet hours apply.</p>
-      {row.activatedAt && <p className="text-sm">New events are eligible from {formatActivationTime(row.activatedAt)}.</p>}
+      {row.activatedAt && <p className="text-sm">Current route activated on {formatActivationTime(row.activatedAt)}.</p>}
       {row.publisherMustDiffer && <p>A different administrator must publish this approved template.</p>}
       {row.activatorMustDiffer && <p>A different administrator must activate this approved route.</p>}
       <div className="flex flex-wrap gap-3">{row.actions.map(({ action, label }) => <button key={action} type="button" disabled={locked || Boolean(busy) || refreshing} onClick={() => act(row.eventType, action)} className="rounded-lg border border-[var(--eo-border)] px-4 py-2 disabled:opacity-50">{busy === `${row.eventType}:${action}` ? "Saving…" : label}</button>)}</div>

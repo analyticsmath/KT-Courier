@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evaluateRequiredNotificationGovernance } from "@/lib/production-readiness/notification-governance";
+import { evaluateRequiredNotificationGovernance, partitionLaunchNotifications } from "@/lib/production-readiness/notification-governance";
 
 const required = [
   { sourceAuthority: "COURIER_ORDER", eventType: "COURIER_PAYMENT_CONFIRMED", templateKey: "PAYMENT_CONFIRMED", recipientPolicyKey: "COURIER_CUSTOMER" },
@@ -73,4 +73,18 @@ describe("production notification governance gates", () => {
     expect(result.missingRoutes).toEqual(["COURIER_ORDER:COURIER_PAYMENT_CONFIRMED"]);
     expect(result.routeDifferences).toEqual(["COURIER_ORDER:COURIER_PAYMENT_CONFIRMED — Stale template version"]);
   });
+});
+
+it("keeps cash checks on the core launch and keeps store events on a combined digital launch", () => {
+  const cash = ["COURIER_CASH_COLLECTED", "COURIER_CASH_COLLECTION_FAILED"]
+    .map(eventType => ({ ...required[0], eventType }));
+  const store = { ...required[1], sourceAuthority: "STORE_ORDERS", eventType: "STORE_ORDER_RECEIVED" };
+  const events = [...required, ...cash, store];
+  for (const profile of [null, "CORE_LAUNCH_V1", "INVALID", "FULL_COMMERCIAL_SCOPE"]) {
+    expect(partitionLaunchNotifications(events, profile)).toEqual({ required: events, deferred: [] });
+  }
+  expect(partitionLaunchNotifications(events, "MARKETPLACE_DIGITAL_V1"))
+    .toEqual({ required: [...required, store], deferred: cash });
+  expect(partitionLaunchNotifications(events, "PARCEL_DIGITAL_V1"))
+    .toEqual({ required, deferred: [...cash, store] });
 });

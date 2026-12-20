@@ -172,7 +172,7 @@ describe("P1-02 unified identity, session continuity, origins, and address prefi
       prefillMod.checkoutSavedAddressEvidence({
         mappedAddress: { placeId: null, latitude: -26.1467, longitude: 28.0416 },
         selectedSavedAddress: saved,
-        entered: { line1: "15 Example Street", city: "Johannesburg", province: "Gauteng" },
+        entered: { line1: "15 Example Street", suburb: saved.suburb, postalCode: saved.postalCode, city: "Johannesburg", province: "Gauteng" },
       }),
     ).toEqual({
       savedAddressId: "addr_1",

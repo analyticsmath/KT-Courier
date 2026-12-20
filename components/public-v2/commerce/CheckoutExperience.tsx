@@ -11,6 +11,7 @@ import { CheckoutPaymentSummary } from "./CheckoutPaymentSummary";
 import { GuestCheckoutEmailUpdates } from "./GuestCheckoutEmailUpdates";
 import {
   checkoutSavedAddressEvidence,
+  sameCheckoutLocation,
   customerCheckoutAddressPrefill,
   selectableCustomerAddresses,
   type CustomerCheckoutSavedAddress,
@@ -183,12 +184,7 @@ function CheckoutSession({ checkoutRef, eftAvailable }: { checkoutRef: string | 
         setSavedAddresses(addresses);
         const preferredAddress = addresses[0] ?? null;
         const matchingSavedAddress = saved.deliveryAddress
-          ? addresses.find(
-              (candidate) =>
-                candidate.line1.trim().toLowerCase() === saved.deliveryAddress!.line1.trim().toLowerCase() &&
-                (candidate.city ?? "").trim().toLowerCase() === saved.deliveryAddress!.city.trim().toLowerCase() &&
-                (candidate.province ?? "").trim().toLowerCase() === saved.deliveryAddress!.province.trim().toLowerCase(),
-            ) ?? null
+          ? addresses.find(candidate => sameCheckoutLocation(candidate, saved.deliveryAddress!)) ?? null
           : null;
         const activeSavedAddress = !saved.deliveryAddress ? preferredAddress : matchingSavedAddress;
         const address = activeSavedAddress
@@ -304,6 +300,8 @@ function CheckoutSession({ checkoutRef, eftAvailable }: { checkoutRef: string | 
             selectedSavedAddress: savedAddresses.find((candidate) => candidate.id === selectedSavedAddressId),
             entered: {
               line1: addrLine1,
+              suburb: addrSuburb,
+              postalCode: addrPostalCode,
               city: addrCity,
               province: addrProvince,
             },
@@ -917,6 +915,7 @@ function CheckoutSession({ checkoutRef, eftAvailable }: { checkoutRef: string | 
                   label="Find your delivery address on the map"
                   value={mappedAddress}
                   onChange={(address) => {
+                    setSelectedSavedAddressId("");
                     setMappedAddress(address);
                     if (!address) return;
                     setAddrLine1(address.line1);
@@ -968,7 +967,7 @@ function CheckoutSession({ checkoutRef, eftAvailable }: { checkoutRef: string | 
                       onChange={(e) => {
                         const nextSuburb = e.target.value;
                         setAddrSuburb(nextSuburb);
-                        setMappedAddress((prev) => (prev ? { ...prev, suburb: nextSuburb.trim() || null } : null));
+                        if (addrSuburb.trim().toLowerCase() !== nextSuburb.trim().toLowerCase()) setMappedAddress(null);
                       }}
                       placeholder="Rosebank"
                     />

@@ -136,14 +136,20 @@ export function classifyCourierPayment(evidence: CourierOrderPaymentEvidence): C
       cashDue,
     });
   }
-  if (cod?.policyMode === "FULL_COD" && cod.digitalRequired.toNumber() === 0) {
+  if (cod && cod.policyMode !== "FULL_COD" && cod.policyMode !== "DEPOSIT_PLUS_COD") {
+    return empty("RECONCILIATION_REQUIRED", "PAYMENT_LEDGER_RECONCILIATION_REQUIRED");
+  }
+  if (cod?.policyMode === "FULL_COD") {
+    if (cod.digitalRequired.toNumber() !== 0 || Number(cod.digitalPaid?.toFixed(2) ?? 0) !== 0) {
+      return empty("RECONCILIATION_REQUIRED", "PAYMENT_LEDGER_RECONCILIATION_REQUIRED");
+    }
     const collected = new Prisma.Decimal(cod.cashCollected?.toFixed(2) ?? "0.00");
     const obligation = new Prisma.Decimal(cod.cashObligation.toFixed(2));
     const outstanding = obligation.sub(collected);
     // Only a committed, collectible obligation may authorize dispatch.
     // A failed collection or a pending/malformed cash obligation is never a
     // reason to release a parcel for delivery again.
-    if (obligation.lessThanOrEqualTo(0) || collected.isNegative() || outstanding.isNegative()) {
+    if (!obligation.isFinite() || !collected.isFinite() || obligation.lessThanOrEqualTo(0) || collected.isNegative() || outstanding.isNegative()) {
       return empty("RECONCILIATION_REQUIRED", "PAYMENT_LEDGER_RECONCILIATION_REQUIRED");
     }
     if (cod.status === "READY_FOR_COLLECTION" && collected.isZero()) {
@@ -210,8 +216,8 @@ export function classifyCourierPayment(evidence: CourierOrderPaymentEvidence): C
           depositEvidence.walletAmount === walletAmount.toFixed(2) &&
           depositEvidence.providerAmount === provider.toFixed(2)
         : provider.equals(required);
-      const isAwaitingCollection = cod.status === "READY_FOR_COLLECTION";
       const collected = new Prisma.Decimal(cod.cashCollected?.toFixed(2) ?? "0.00");
+      const isAwaitingCollection = cod.status === "READY_FOR_COLLECTION" && collected.isZero();
       const remainingCash = outstanding.sub(collected);
       const isCashCollectedOrReconciled =
         ["COLLECTED", "UNDER_RECONCILIATION", "RECONCILED"].includes(cod.status ?? "") &&
@@ -221,7 +227,7 @@ export function classifyCourierPayment(evidence: CourierOrderPaymentEvidence): C
         (!isAwaitingCollection && !isCashCollectedOrReconciled) ||
         !cod.paymentId || !payment.id || cod.paymentId !== payment.id ||
         !required.isFinite() || required.lessThanOrEqualTo(0) ||
-        !funded.equals(required) || outstanding.lessThanOrEqualTo(0) ||
+        !funded.equals(required) || !outstanding.isFinite() || outstanding.lessThanOrEqualTo(0) ||
         !splitMatches
       ) {
         return Object.freeze({
@@ -373,6 +379,15 @@ export function requirePaymentBeforeCourierProgress(
     Partial<Pick<CourierPaymentReadiness, "reasonCode" | "reasonMessage">>,
 ): void {
   if (!isCourierProgressStatus(toStatus)) return;
+  // Collection may be pending at pickup, never at final handover. The
+  // delivery transaction additionally verifies the driver and cash journal.
+  if ((toStatus === "DELIVERED" || toStatus === "COMPLETED") &&
+      (readiness.status === "DEPOSIT_PAID_CASH_DUE" || readiness.status === "CASH_DUE_ON_DELIVERY")) {
+    throw new OrderTransitionError(
+      "Record the exact outstanding cash before completing delivery.",
+      "FORBIDDEN", "COD_COLLECTION_REQUIRED",
+    );
+  }
   if (!readiness.dispatchEligible) {
     const fallbackCode: CourierPaymentReasonCode =
       readiness.status === "RECONCILIATION_REQUIRED"

@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Phase 20 delegates remain dynamic until Prisma generation is permitted in Phase 26.5. */
+import { sameCheckoutLocation } from "./customer-checkout-prefill";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
@@ -466,8 +467,6 @@ export async function updateMarketplaceCheckoutAddress(
         storeId: null,
       },
     });
-    const norm = (value: string | null | undefined) =>
-      (value ?? "").trim().replace(/\s+/g, " ").toLowerCase();
     const savedLat = saved?.latitude != null ? Number(saved.latitude) : NaN;
     const savedLng = saved?.longitude != null ? Number(saved.longitude) : NaN;
     const markerMatches =
@@ -480,9 +479,7 @@ export async function updateMarketplaceCheckoutAddress(
     if (
       !saved ||
       !markerMatches ||
-      norm(saved.line1) !== norm(input.address.line1) ||
-      norm(saved.city) !== norm(input.address.city) ||
-      norm(saved.province) !== norm(input.address.province)
+      !sameCheckoutLocation(saved, input.address)
     ) {
       throw new MarketplaceCheckoutError(
         "CART_LINE_INVALID",

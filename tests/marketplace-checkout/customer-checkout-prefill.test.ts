@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   customerCheckoutAddressPrefill,
+  checkoutSavedAddressEvidence,
+  sameCheckoutLocation,
   selectableCustomerAddresses,
   type CustomerCheckoutSavedAddress,
 } from "@/lib/marketplace-checkout/customer-checkout-prefill";
@@ -94,4 +96,18 @@ describe("same-account marketplace checkout address prefill", () => {
     customerCheckoutAddressPrefill(input);
     expect(input).toEqual(address);
   });
+});
+
+it("drops saved coordinates and place IDs when only the suburb or postal code changes", () => {
+  const saved = { ...address, suburb: "Rosebank", postalCode: "2196" };
+  expect(sameCheckoutLocation(saved, { ...saved, suburb: "  ROSEBANK " })).toBe(true);
+  for (const edit of [{ suburb: "Hillbrow" }, { postalCode: "2001" }, { suburb: "" }]) {
+    for (const placeId of [null, saved.placeId]) {
+      expect(checkoutSavedAddressEvidence({
+        selectedSavedAddress: saved,
+        entered: { ...saved, ...edit },
+        mappedAddress: { ...saved, placeId },
+      })).toEqual({});
+    }
+  }
 });

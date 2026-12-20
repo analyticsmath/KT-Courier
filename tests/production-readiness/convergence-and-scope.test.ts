@@ -9,6 +9,7 @@ import { diagnoseStorefrontProjectionEligibility } from "@/lib/production-readin
 import {
   buildConvergenceSummary,
   buildExecutableClosurePlan,
+  matchesParityTargets,
 } from "@/lib/production-readiness/closure-prefill";
 import {
   reconcileBoardWithCapabilityMatrix,
@@ -328,4 +329,46 @@ describe("P3-FIX-04 & §8 Convergence DTO, Storefront Eligibility Diagnostics, a
     // Paystack missing/disabled blocks subscription active readiness even when approved
     expect(await resolveSubscriptionsGovernedReady({ db: approvedDb, env: { NODE_ENV: "production" }, now })).toBe(false);
   });
+});
+
+it("groups related cash template and route repairs while suppressing a deferred storefront step", () => {
+  const event = "COURIER_ORDER:COURIER_CASH_COLLECTED";
+  const plan = buildExecutableClosurePlan({
+    capabilities: [
+      capability("notification_templates", "BLOCKED_HUMAN_APPROVAL", "NOTIFICATION_TEMPLATE_PUBLICATION_REQUIRED", "Template", "ADMIN_REVIEW", { missingDomains: [event] }),
+      capability("notification_routes", "BLOCKED_HUMAN_APPROVAL", "NOTIFICATION_ROUTE_ACTIVATION_REQUIRED", "Route", "ADMIN_REVIEW", { missingDomains: [event] }),
+      capability("notification_domain_engineering", "BLOCKED_CONFIGURATION", "NOTIFICATION_DOMAIN_ROUTES_MISSING", "Missing", "ENGINEERING", { missingCoreDomains: [event] }),
+    ],
+    convergence: { commercialScope: { excludedCapabilities: ["STORE_CHECKOUT"] },
+      storefrontEligibility: { nonQaActiveStores: 12, publiclyCertifiedActiveStores: 0 } } as never,
+    acceptanceRecords: [],
+  });
+  expect(plan).toHaveLength(1);
+  expect(plan[0].targetRoute).toBe("/admin/notifications/customer-orders");
+  expect(plan[0].summary.match(/courier cash collected/g)).toHaveLength(1);
+});
+
+it("does not recycle an expired or superseded parity draft for a same-SHA redeployment", () => {
+  const draft = { status: "DRAFT", evidence: {
+    kind: "PARITY", key: "production_deployment_sha_parity", releaseSha: SHA,
+    observedAt: "2026-12-01T00:00:00Z", expiresAt: "2026-12-05T00:00:00Z",
+    vercelDeploymentId: "dpl_first", queryDeploymentId: "query-first",
+  } } as const;
+  expect(matchesParityTargets(draft as never, { queryDeploymentId: "query-next" })).toBe(false);
+  expect(matchesParityTargets(draft as never, { queryDeploymentId: "query-first" })).toBe(true);
+  const step = (date: string, id: string) => buildExecutableClosurePlan({
+    now: new Date(date), acceptanceRecords: [draft as never],
+    capabilities: [capability("production_deployment_sha_parity", "BLOCKED_CONFIGURATION", "AUDIT", "Audit", "ENGINEERING")],
+    convergence: { servingSha: SHA, servingDeploymentId: id, commercialScope: { excludedCapabilities: [] } } as never,
+  })[0].actionKind;
+  expect(step("2026-12-03", "dpl_first")).toBe("INDEPENDENT_REVIEW");
+  expect(step("2026-12-05", "dpl_first")).toBe("PREFILL_PARITY_DRAFT");
+  expect(step("2026-12-03", "dpl_next")).toBe("PREFILL_PARITY_DRAFT");
+});
+
+it("binds a web deployment without mistaking the operations process for the web app", async () => {
+  const { runtimeParityTargets } = await import("@/lib/production-readiness/closure-prefill");
+  const env = { RAILWAY_SERVICE_NAME: "web", RAILWAY_DEPLOYMENT_ID: "current", RAILWAY_WEB_DEPLOYMENT_ID: "previous" };
+  expect(runtimeParityTargets(env).webDeploymentId).toBe("current");
+  expect(runtimeParityTargets({ ...env, RAILWAY_SERVICE_NAME: "operations" }).webDeploymentId).toBe("previous");
 });

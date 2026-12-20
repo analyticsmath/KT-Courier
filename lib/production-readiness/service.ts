@@ -20,6 +20,8 @@ import { diagnoseStorefrontProjectionEligibility } from "@/lib/production-readin
 import {
   buildConvergenceSummary,
   buildExecutableClosurePlan,
+  matchesParityTargets,
+  runtimeParityTargets,
 } from "@/lib/production-readiness/closure-prefill";
 
 export { reconcileBoardWithCapabilityMatrix };
@@ -52,7 +54,7 @@ import {
   evaluateMarketplaceStoreCommissionPlanCoverage,
   loadCommerciallyEligibleMarketplaceStoreIds,
 } from "./commission-plan-coverage";
-import { evaluateRequiredNotificationGovernance } from "./notification-governance";
+import { evaluateRequiredNotificationGovernance, partitionLaunchNotifications } from "./notification-governance";
 import { verifyEnvironmentSchema } from "@/lib/runtime/env-schema-verifier";
 import { evaluateCommerceActivation } from "@/lib/runtime/commerce-activation";
 import { resolveVerifiedCommercialReleaseAuthorization } from "@/lib/runtime/commercial-release-authority.server";
@@ -100,8 +102,11 @@ export async function getProductionReadiness() {
   const parcelScopeApproved = commercialLaunchScope.mode === "PARCEL_DIGITAL_V1" && commercialLaunchScope.approved;
   const marketplaceScopeApproved = commercialLaunchScope.mode === "MARKETPLACE_DIGITAL_V1" && commercialLaunchScope.approved;
   const digitalScopeApproved = parcelScopeApproved || marketplaceScopeApproved;
+  const matched = isScopedDigitalProfile(runtimeProfile) && runtimeProfile === commercialLaunchScope.mode && digitalScopeApproved && commercialLaunchScope.readAvailable !== false;
+  const deferredKeys = new Set<string>(matched
+    ? parcelScopeApproved ? PARCEL_DIGITAL_DEFERRED_REGISTER_KEYS : MARKETPLACE_DIGITAL_DEFERRED_REGISTER_KEYS
+    : []);
   if (isScopedDigitalProfile(runtimeProfile) || isScopedDigitalProfile(commercialLaunchScope.mode) || runtimeProfile === "INVALID") {
-    const matched = isScopedDigitalProfile(runtimeProfile) && runtimeProfile === commercialLaunchScope.mode && digitalScopeApproved && commercialLaunchScope.readAvailable !== false;
     entries.push(capability(
       "commercial_launch_profile",
       matched ? "READY" : digitalScopeApproved ? "BLOCKED_CONFIGURATION" : "BLOCKED_HUMAN_APPROVAL",
@@ -129,12 +134,17 @@ export async function getProductionReadiness() {
     try { entries.push(await fn()); }
     catch { entries.push(capability(key, "BLOCKED_CONFIGURATION", "READINESS_PROBE_FAILED", "Evidence could not be read. Investigate database/schema or configuration availability.", "ENGINEERING")); }
   }
+  // Read the shared snapshot once, after slow provider checks. A heartbeat
+  // written during this request must not be compared with its start time.
+  const heartbeatRow = await prisma.systemSetting?.findUnique?.({
+    where: { key: "production_processor_heartbeat" }, select: { value: true },
+  }).catch(() => null) ?? null;
+  const heartbeatObservedAt = new Date();
   for (const [key, job] of [["paystack_webhook_processing", processorJobs[0]], ["payment_event_processor", processorJobs[1]]] as const) {
     await probe(key, async () => {
       const run = await prisma.operationalProcessorRun.findFirst({ where: { jobName: job }, orderBy: { startedAt: "desc" }, select: { status: true, completedAt: true, startedAt: true, itemsRetried: true, itemsReconciled: true } });
-      const row = await prisma.systemSetting.findUnique({ where: { key: "production_processor_heartbeat" }, select: { value: true } });
-      const heartbeat = row?.value as Parameters<typeof evaluateProcessorEvidence>[0];
-      const result = evaluateProcessorEvidence(heartbeat, job, now);
+      const heartbeat = heartbeatRow?.value as Parameters<typeof evaluateProcessorEvidence>[0];
+      const result = evaluateProcessorEvidence(heartbeat, job, heartbeatObservedAt);
       const summary = result.reason === "PROCESSOR_WORKER_BLOCKED"
         ? "This processor completed its recent cycle, but the operations worker has unresolved readiness blockers. Review the worker blockers and store-order reconciliation before launch."
         : "Processor cycle must have a recent successful durable run without pending retries.";
@@ -360,7 +370,9 @@ export async function getProductionReadiness() {
     return capability("cod_remittance", configured && approved ? "READY" : configured ? "BLOCKED_HUMAN_APPROVAL" : "BLOCKED_EXTERNAL_INPUT", configured && approved ? "COD_REMITTANCE_CURRENT" : "COD_REMITTANCE_APPROVAL_REQUIRED", "Secure banking instructions and settlement timing require finance approval; no bank details are displayed.", "FINANCE");
   });
   await probe("notification_governance", async () => {
-    const required = requiredDomainNotificationDefinitions;
+    const { required, deferred } = partitionLaunchNotifications(
+      requiredDomainNotificationDefinitions, matched ? runtimeProfile : null,
+    );
     const [routes, routeVersions, templateRoots, templateVersions, policies] = await Promise.all([
       prisma.notificationEventRoute.findMany(),
       prisma.notificationEventRouteVersion.findMany({ where: { status: "ACTIVE" } }),
@@ -368,14 +380,19 @@ export async function getProductionReadiness() {
       prisma.notificationTemplateVersion.findMany(),
       prisma.notificationRecipientPolicyVersion.findMany(),
     ]);
-    const governance = evaluateRequiredNotificationGovernance({
-      required,
-      routes,
-      routeVersions,
-      templateRoots,
-      templateVersions,
-      recipientPolicyVersions: policies,
-    });
+    const records = { routes, routeVersions, templateRoots, templateVersions, recipientPolicyVersions: policies };
+    const governance = evaluateRequiredNotificationGovernance({ required, ...records });
+    if (deferred.length) {
+      const { missingDomains } = evaluateRequiredNotificationGovernance({ required: deferred, ...records });
+      if (missingDomains.length) {
+        deferredKeys.add("deferred_notification_routes");
+        entries.push(capability(
+          "deferred_notification_routes", "BLOCKED_HUMAN_APPROVAL", "DEFERRED_NOTIFICATION_ROUTES_MISSING",
+          "Complete the missing notification templates, recipient policies and routes before expanding the approved digital launch.",
+          "ADMIN_REVIEW", { missingDomains },
+        ));
+      }
+    }
     const notificationGateSpecs = [
       ["notification_templates", governance.missingTemplates, governance.templateDifferences, "NOTIFICATION_TEMPLATE_PUBLICATION_REQUIRED", "Every required notification domain needs a current approved and published template."],
       ["notification_recipient_policy", governance.missingRecipientPolicies, governance.recipientPolicyDifferences, "NOTIFICATION_RECIPIENT_POLICY_APPROVAL_REQUIRED", "Every required notification domain needs a current independently governed recipient policy."],
@@ -453,13 +470,16 @@ export async function getProductionReadiness() {
     acceptanceRecords = records;
     for (const key of acceptanceKeys) {
       const record = records.find((r) => r.evidence.key === key);
-      const current = evidenceIsCurrent(record, releaseSha, now);
-      const sameReleaseDraft = record?.status === "DRAFT" && !!releaseSha && record.evidence.releaseSha === releaseSha &&
+      const differentDeployment = record?.evidence.kind === "PARITY" && record.evidence.releaseSha === releaseSha
+        && !matchesParityTargets(record, runtimeParityTargets(process.env, releaseAuthorization?.deployments));
+      const current = !differentDeployment && evidenceIsCurrent(record, releaseSha, now);
+      const sameReleaseDraft = !differentDeployment && record?.status === "DRAFT" && !!releaseSha && record.evidence.releaseSha === releaseSha &&
         new Date(record.evidence.observedAt) <= now && new Date(record.evidence.expiresAt) > now;
       const engineering = ["current_ci_certification", "production_deployment_sha_parity"].includes(key);
       const status = current ? "READY" : sameReleaseDraft ? "BLOCKED_HUMAN_APPROVAL" : engineering ? "BLOCKED_CONFIGURATION" : "BLOCKED_LIVE_ACCEPTANCE";
       const reasonCode = current ? "CURRENT_APPROVED_EVIDENCE"
         : sameReleaseDraft ? "INDEPENDENT_REVIEW_REQUIRED"
+          : differentDeployment ? "EVIDENCE_DEPLOYMENT_MISMATCH"
           : key === "production_deployment_sha_parity" && !record ? "PROTECTED_DATA_AUDIT_REQUIRED"
             : key === "current_ci_certification" && !record ? "CURRENT_SHA_CI_CERTIFICATION_REQUIRED"
           : record?.status === "REVOKED" ? "EVIDENCE_REVOKED"
@@ -470,8 +490,10 @@ export async function getProductionReadiness() {
         ? "Independent approval is current for this release."
         : sameReleaseDraft
           ? "A current-release draft is saved; a different authorized administrator must review the linked evidence."
+          : differentDeployment
+            ? "The deployment changed without a new commit. Capture a fresh protected-data audit and verify all current deployment IDs before review."
           : key === "production_deployment_sha_parity" && !record
-            ? "Verify the exact Vercel, Railway web and operations SHAs, then attach a fresh protected-row audit and obtain independent review."
+            ? "Verify Vercel and the Railway web, operations and query deployments, attach a fresh protected-data audit and obtain independent review."
             : key === "current_ci_certification" && !record
               ? "Run the current exact-SHA certification, record the successful workflow evidence and obtain independent review."
           : key === "payment_integration_acceptance"
@@ -486,8 +508,7 @@ export async function getProductionReadiness() {
   for (const key of [...acceptanceKeys, "notification_templates", "notification_recipient_policy", "notification_routes"]) {
     if (!entries.some((e) => e.key === key)) entries.push(capability(key, "BLOCKED_CONFIGURATION", "READINESS_PROBE_FAILED", "Required evidence could not be read; investigate schema and configuration availability.", "ENGINEERING"));
   }
-  const [heartbeatRow, referralSettingRow, storeOrderPolicyRow, activePrivacyPolicyRows, reportingActivation, developerApiActivation] = await Promise.all([
-    prisma.systemSetting?.findUnique?.({ where: { key: "production_processor_heartbeat" }, select: { value: true } }).catch(() => null) ?? null,
+  const [referralSettingRow, storeOrderPolicyRow, activePrivacyPolicyRows, reportingActivation, developerApiActivation] = await Promise.all([
     prisma.systemSetting?.findUnique?.({ where: { key: "referral.reward_issuing_enabled" }, select: { type: true, value: true } }).catch(() => null) ?? null,
     (prisma as unknown as { storeOrderOperationalPolicy?: { findFirst?: (args: unknown) => Promise<{ id: string } | null> } }).storeOrderOperationalPolicy?.findFirst?.({
       where: { status: "ACTIVE", effectiveFrom: { lte: now }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: now } }] },
@@ -536,7 +557,7 @@ export async function getProductionReadiness() {
   });
 
   const capabilityMatrix = buildCapabilityMatrix({
-    now,
+    now: new Date(),
     releaseSha: releaseSha ?? null,
     capabilities: guardedEntries,
     paystack,
@@ -604,7 +625,7 @@ export async function getProductionReadiness() {
     guardedEntries,
     capabilityMatrix,
     excludedMatrixKeys,
-    parcelScopeApproved ? PARCEL_DIGITAL_DEFERRED_REGISTER_KEYS : marketplaceScopeApproved ? MARKETPLACE_DIGITAL_DEFERRED_REGISTER_KEYS : new Set(),
+    deferredKeys,
   );
   const qaFunctionalAcceptance =
     typeof safePrisma.systemSetting?.findMany === "function"
@@ -641,7 +662,7 @@ export async function getProductionReadiness() {
     now,
   });
   const closurePlan = buildExecutableClosurePlan({
-    capabilities: guardedEntries,
+    capabilities: guardedEntries.filter(entry => !deferredKeys.has(entry.key)),
     acceptanceRecords,
     convergence,
   });

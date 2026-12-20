@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db/prisma";
 import { dispatchAdminAlertsForEvent } from "@/lib/notifications/admin-alert-dispatch.service";
 import { listCourierPaymentReadiness } from "./courier-payment-readiness.service";
 
+const SCAN_CURSOR = "operations.unassigned_order_escalation_cursor.v1";
 const DEFAULT_THRESHOLD_MINUTES = 15;
 const ESCALATION_WINDOW_MS = 30 * 60 * 1000;
 
@@ -47,8 +48,25 @@ export async function scanUnassignedCourierOrdersBatch(input?: {
     input?.thresholdMinutes ?? resolveUnassignedOrderEscalationMinutes();
   const cutoff = new Date(now.getTime() - thresholdMinutes * 60 * 1000);
 
-  const candidates = await prisma.order.findMany({
+  // A stalled order may remain here for days. Advance past it even if the
+  // whole page is unpaid. Use a tuple rather than a row cursor since orders
+  // are reassigned and re-timestamped between worker cycles.
+  const state = mode === "APPLY"
+    ? await prisma.systemSetting.findUnique({ where: { key: SCAN_CURSOR }, select: { value: true } })
+    : null;
+  const stored = state?.value;
+  const position = stored && typeof stored === "object" && !Array.isArray(stored)
+    && typeof stored.at === "string" && typeof stored.id === "string" && stored.id
+    && Number.isFinite(Date.parse(stored.at))
+    ? { at: new Date(stored.at), id: stored.id }
+    : null;
+  const page = await prisma.order.findMany({
     where: {
+      isQaAcceptance: false,
+      ...(position ? { AND: [{ OR: [
+        { updatedAt: { gt: position.at } },
+        { updatedAt: position.at, id: { gt: position.id } },
+      ] }] } : {}),
       status: { in: ["CONFIRMED", "PICKUP_SCHEDULED"] },
       currentDriverProfileId: null,
       updatedAt: { lte: cutoff },
@@ -84,10 +102,26 @@ export async function scanUnassignedCourierOrdersBatch(input?: {
       marketplaceStoreOrderBridge: { select: { id: true } },
     },
     orderBy: [{ updatedAt: "asc" }, { id: "asc" }],
-    take: limit,
+    take: limit + 1,
   });
+  const candidates = page.slice(0, limit);
+  async function advance() {
+    if (mode !== "APPLY") return;
+    const last = candidates.at(-1);
+    const next = page.length > limit && last
+      ? { at: last.updatedAt.toISOString(), id: last.id }
+      : null;
+    if (!next && !position) return;
+    const value = next ?? {};
+    await prisma.systemSetting.upsert({
+      where: { key: SCAN_CURSOR },
+      create: { key: SCAN_CURSOR, label: "Unassigned courier order scan position", type: "JSON", value },
+      update: { value },
+    });
+  }
 
   if (candidates.length === 0) {
+    await advance();
     return {
       itemsExamined: 0,
       itemsEligible: 0,
@@ -109,6 +143,7 @@ export async function scanUnassignedCourierOrdersBatch(input?: {
   );
 
   if (mode === "DRY_RUN" || readyCandidates.length === 0) {
+    await advance();
     return {
       itemsExamined: candidates.length,
       itemsEligible: readyCandidates.length,
@@ -157,6 +192,7 @@ export async function scanUnassignedCourierOrdersBatch(input?: {
     escalatedCount += 1;
   }
 
+  await advance();
   return {
     itemsExamined: candidates.length,
     itemsEligible: readyCandidates.length,

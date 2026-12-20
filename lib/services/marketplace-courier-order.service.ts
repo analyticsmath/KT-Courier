@@ -155,7 +155,9 @@ export async function createMarketplaceCourierOrderFromFrozenEvidence(input: Rea
         } : null,
       },
       deliveryRegionId: quote.destinationRegionId, distanceMeters: quote.distanceMeters, durationSeconds: quote.durationSeconds, routeCalculatedAt: quote.createdAt, routeProvider: quote.routeProvider,
-      statusHistory: { create: { status: OrderStatus.CONFIRMED, note: "Prepaid marketplace courier order created from frozen Phase 20/6 evidence." } },
+      statusHistory: { create: { status: OrderStatus.CONFIRMED, note: isCod
+        ? "Marketplace delivery confirmed. Collect the outstanding cash balance at delivery."
+        : "Marketplace delivery confirmed with verified prepayment." } },
     } });
     if (isCod && payment && paymentPlan) {
       await createCashOnDeliveryObligationWithinTransaction(tx, { orderId: courierOrder.id, paymentId: payment.id, policyMode: "DEPOSIT_PLUS_COD", authoritativePayable: paymentPlan.authoritativeTotal, digitalRequired: paymentPlan.digitalRequired, policyEvidence: paymentPlan, isQaAcceptance: Boolean(payment.isQaAcceptance) });

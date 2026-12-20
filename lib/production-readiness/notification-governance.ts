@@ -151,3 +151,23 @@ export function evaluateRequiredNotificationGovernance(input: NotificationGovern
 
   return { missingTemplates, missingRecipientPolicies, missingRoutes, missingDomains, templateDifferences, recipientPolicyDifferences, routeDifferences } as const;
 }
+
+/** Only a matching, independently approved digital profile may defer routes.
+ * Exact event names keep payment, dispatch, delivery and refund alerts mandatory. */
+export function partitionLaunchNotifications<T extends NotificationDomain>(
+  definitions: readonly T[],
+  matchedProfile: string | null,
+) {
+  const parcelOnly = matchedProfile === "PARCEL_DIGITAL_V1";
+  const digital = parcelOnly || matchedProfile === "MARKETPLACE_DIGITAL_V1";
+  const required: T[] = [];
+  const deferred: T[] = [];
+  for (const domain of definitions) {
+    const cash = domain.sourceAuthority === "COURIER_ORDER"
+      && ["COURIER_CASH_COLLECTED", "COURIER_CASH_COLLECTION_FAILED"].includes(domain.eventType);
+    const marketplace = ["MARKETPLACE", "STORE_ORDERS"].includes(domain.sourceAuthority);
+    if ((digital && cash) || (parcelOnly && marketplace)) deferred.push(domain);
+    else required.push(domain);
+  }
+  return { required, deferred };
+}

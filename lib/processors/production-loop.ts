@@ -113,10 +113,17 @@ export function resolveProcessorRole(
   return "ALL";
 }
 
+function ownsProcessor(role: ProcessorWorkerRole, name: ProductionProcessor): boolean {
+  if (role === "ALL") return true;
+  const storefront = STOREFRONT_AND_CATALOG_PROCESSORS.has(name);
+  return (role === "CORE" && !storefront) || (role === "STOREFRONT_AND_CATALOG" && storefront);
+}
+
 export function resolveRoleScopedProcessors(input: Readonly<{
   env?: Readonly<Record<string, string | undefined>>;
   clusterHeartbeat?: {
     observedAt?: string;
+    workers?: Record<string, WorkerProcessorHeartbeatSnapshot>;
     processors?: readonly { name?: string; status?: string; lastSuccessAt?: string | null }[];
   } | null;
   now?: Date;
@@ -132,19 +139,32 @@ export function resolveRoleScopedProcessors(input: Readonly<{
     ? Date.parse(input.clusterHeartbeat.observedAt)
     : Number.NaN;
   const clusterIsFresh =
-    Number.isFinite(clusterObsMs) && nowMs - clusterObsMs <= staleMs;
+    Number.isFinite(clusterObsMs) && clusterObsMs <= nowMs && nowMs - clusterObsMs <= staleMs;
   const entryByName = new Map(
     (input.clusterHeartbeat?.processors ?? []).map((p) => [p.name, p]),
   );
 
+  // An idle placeholder from the surviving worker must never renew a missing
+  // owner's heartbeat. Legacy aggregates without worker metadata keep their
+  // existing semantics while the new worker version rolls out.
+  const workers = Object.values(input.clusterHeartbeat?.workers ?? {});
+  const roleAware = workers.some(worker => worker?.role != null);
+  const freshOwners = workers.filter(worker => {
+    const at = Date.parse(worker?.observedAt);
+    return Number.isFinite(at) && at <= nowMs && nowMs - at <= staleMs;
+  });
   const owned = new Set<ProductionProcessor>();
   for (const name of productionProcessors) {
-    const isStorefront = STOREFRONT_AND_CATALOG_PROCESSORS.has(name);
-    const nativeOwner =
-      (role === "CORE" && !isStorefront) ||
-      (role === "STOREFRONT_AND_CATALOG" && isStorefront);
-    if (nativeOwner) {
+    if (ownsProcessor(role, name)) {
       owned.add(name);
+      continue;
+    }
+    if (roleAware) {
+      const ownerAvailable = freshOwners.some(worker =>
+        worker.role && ownsProcessor(worker.role, name) &&
+        worker.processors?.some(job => job.name === name && job.status !== "FAILED" && job.covered !== false),
+      );
+      if (!ownerAvailable) owned.add(name);
       continue;
     }
     // Failover protection: cover peer processors automatically if cluster heartbeat is absent, stale, or failed.
@@ -281,6 +301,7 @@ export function createProductionCycleWorkCheck(
 }
 
 export type ProcessorHeartbeatEntry = Readonly<{
+  covered?: boolean;
   name: ProductionProcessor;
   status: "COMPLETED" | "PEER_LEASE" | "FAILED" | "IDLE";
   itemsCompleted: number;
@@ -291,6 +312,7 @@ export type ProcessorHeartbeatEntry = Readonly<{
 }>;
 
 export type WorkerProcessorHeartbeatSnapshot = Readonly<{
+  role?: ProcessorWorkerRole;
   workerId: string;
   observedAt: string;
   healthy: boolean;
@@ -396,16 +418,19 @@ export function mergeClusterProcessorHeartbeats(input: {
   const workerDiscrepancies: string[] = [];
 
   const mergedProcessors: ProcessorHeartbeatEntry[] = productionProcessors.map((name) => {
-    const entries = activeWorkerList
+    const observations = activeWorkerList
       .map((w) => w.processors.find((p) => p.name === name))
       .filter((p): p is ProcessorHeartbeatEntry => Boolean(p));
 
-    let bestStatus: ProcessorHeartbeatEntry["status"] = "IDLE";
+    const entries = observations.filter(entry => entry.covered !== false);
+    // Missing coverage is not an empty queue. Only a worker that actually
+    // polled this job can report a healthy IDLE result.
+    let bestStatus: ProcessorHeartbeatEntry["status"] = entries.length ? "IDLE" : "FAILED";
     let itemsCompleted = 0;
     let itemsRetried = 0;
     let lastSuccessAt: string | null = priorLastSuccess.get(name) ?? null;
 
-    const states = new Set<ProcessorActivationState>();
+    const states = new Set(observations.map(entry => entry.activationState));
     for (const entry of entries) {
       if (STATUS_PRIORITY[entry.status] > STATUS_PRIORITY[bestStatus]) {
         bestStatus = entry.status;
@@ -417,7 +442,6 @@ export function mergeClusterProcessorHeartbeats(input: {
       if (entry.lastSuccessAt && (!lastSuccessAt || entry.lastSuccessAt > lastSuccessAt)) {
         lastSuccessAt = entry.lastSuccessAt;
       }
-      states.add(entry.activationState);
     }
 
     if (states.size > 1) {
@@ -427,8 +451,7 @@ export function mergeClusterProcessorHeartbeats(input: {
     // Prefer ACTIVE if any active worker has the capability enabled, else latest worker's state
     const activeEntry =
       entries.find((e) => e.activationState === "ACTIVE") ??
-      input.workerSnapshot.processors.find((p) => p.name === name) ??
-      entries[0];
+      entries[0] ?? observations[0];
 
     return {
       name,

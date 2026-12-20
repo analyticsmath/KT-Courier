@@ -16,6 +16,7 @@ import {
   mergeClusterProcessorHeartbeats,
   productionProcessors,
   resolveProcessorWorkerIdentity,
+  resolveProcessorRole,
   resolveRoleScopedProcessors,
   runProductionCycle,
   summarizeProductionCycleReadiness,
@@ -29,7 +30,7 @@ import { resolvePromotersGovernedReady } from "../lib/promoters/production-readi
 import { resolveAdvertisingGovernedReady } from "../lib/advertising/production-lock";
 import { PROCESSOR_REGISTRY, type ProcessorName } from "../lib/processors/processor-registry";
 import { checkMarketplaceStoreOrderInitializationReadiness } from "../lib/processors/marketplace-store-order-readiness";
-import type { ProductionProcessor } from "../lib/processors/production-loop";
+import type { ClusterProcessorHeartbeatValue, ProductionProcessor } from "../lib/processors/production-loop";
 import { createPrismaVerifiedPaymentEventRepository } from "../lib/payments/verified-payment-event-processor.service";
 import { listPendingCustomerOrderIntents } from "../lib/notifications/customer-order-publication";
 import { emailWorkWhere } from "../lib/notifications/email-delivery-recovery";
@@ -226,15 +227,9 @@ async function main() {
       });
     }
     if (name === "escalate-unassigned-courier-orders") {
-      const { scanUnassignedCourierOrdersBatch } = await import(
-        "../lib/services/unassigned-order-escalation.service"
-      );
-      return (
-        await scanUnassignedCourierOrdersBatch({
-          mode: "DRY_RUN",
-          batchSize: 20,
-        })
-      ).itemsEligible > 0;
+      // The scan advances its durable position even across unpaid pages.
+      // A dry run of the first few records would starve later paid orders.
+      return true;
     }
     if (name === "dispatch-marketplace-orders") {
       return !!await prisma.marketplaceStoreOrderDeliveryBridge.findFirst({
@@ -353,7 +348,7 @@ async function main() {
       .catch(() => null);
     const scopedProcessors = resolveRoleScopedProcessors({
       env: process.env,
-      clusterHeartbeat: (existingHeartbeatRow?.value as { observedAt?: string; processors?: Array<{ name?: string; status?: "COMPLETED" | "PEER_LEASE" | "FAILED" | "IDLE"; lastSuccessAt?: string | null }> } | null) ?? null,
+      clusterHeartbeat: (existingHeartbeatRow?.value as unknown as ClusterProcessorHeartbeatValue | null) ?? null,
       now: new Date(),
     });
     const results = await runProductionCycle(
@@ -372,9 +367,12 @@ async function main() {
       if (result.status === "COMPLETED") {
         lastSuccessAtByProcessor.set(result.name, cycleIso);
       }
-      const gate = await resolveActivationState(result.name).catch(() => ({ activationState: "ACTIVE" as const, blockerCode: null }));
+      const gate = await resolveActivationState(result.name).catch(() => ({
+        activationState: "ACTIVATION_GATED" as const, blockerCode: "PROCESSOR_ACTIVATION_READ_FAILED",
+      }));
       return {
         name: result.name,
+        covered: scopedProcessors.has(result.name),
         status: result.status,
         itemsCompleted: result.itemsCompleted,
         itemsRetried: result.itemsRetried,
@@ -389,6 +387,7 @@ async function main() {
     const releaseSha = process.env.RENDER_GIT_COMMIT ?? process.env.RAILWAY_GIT_COMMIT_SHA ?? null;
     const workerSnapshot = {
       workerId,
+      role: resolveProcessorRole(process.env),
       observedAt: cycleIso,
       healthy,
       readinessBlockers,
@@ -403,8 +402,11 @@ async function main() {
           where: { key: "production_processor_heartbeat" },
           select: { value: true },
         });
+        // A peer may have published while we waited for this lock. Timestamp
+        // the publication here so an older cycle cannot evict that newer peer.
+        const publishedSnapshot = { ...workerSnapshot, observedAt: new Date().toISOString() };
         const merged = mergeClusterProcessorHeartbeats({
-          workerSnapshot,
+          workerSnapshot: publishedSnapshot,
           existingClusterHeartbeat: existing?.value,
           totalRegistered: Object.keys(PROCESSOR_REGISTRY).length,
         });
@@ -414,8 +416,8 @@ async function main() {
         const workerKey = `production_processor_heartbeat:${workerId}`;
         await tx.systemSetting.upsert({
           where: { key: workerKey },
-          create: { key: workerKey, label: `Operations processor heartbeat (${workerId})`, type: "JSON", value: workerSnapshot },
-          update: { value: workerSnapshot },
+          create: { key: workerKey, label: `Operations processor heartbeat (${workerId})`, type: "JSON", value: publishedSnapshot },
+          update: { value: publishedSnapshot },
         });
         await tx.systemSetting.upsert({
           where: { key: "production_processor_heartbeat" },
