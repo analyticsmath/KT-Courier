@@ -19,6 +19,7 @@ export function PaymentCheckoutClient({
   initialPayment,
   payableAmount,
   walletAvailable,
+  storeContextId,
   provider,
 }: {
   orderId: string;
@@ -26,6 +27,7 @@ export function PaymentCheckoutClient({
   initialPayment: CustomerPaymentStatusDto | null;
   payableAmount?: string;
   walletAvailable?: string;
+  storeContextId?: string;
   provider: ProviderState;
 }) {
   const operations = useRef(createPaymentOperationIdStore());
@@ -68,7 +70,7 @@ export function PaymentCheckoutClient({
     setError(null);
     setStatusNotice(null);
     try {
-      const response = await fetch(`/api/payments/${encodeURIComponent(payment.publicReference)}`, {
+      const response = await fetch(`/api/payments/${encodeURIComponent(payment.publicReference)}${storeContextId ? `?storeId=${encodeURIComponent(storeContextId)}` : ""}`, {
         method: "GET",
         cache: "no-store",
       });
@@ -108,7 +110,7 @@ export function PaymentCheckoutClient({
         const response = await fetch(`/api/orders/${encodeURIComponent(orderId)}/payment`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ operationId, walletAmount }),
+          body: JSON.stringify({ operationId, walletAmount, ...(storeContextId ? { storeContextId } : {}) }),
         });
         const payload = await readJson(response);
         if (!response.ok) {
@@ -136,7 +138,7 @@ export function PaymentCheckoutClient({
       const response = await fetch(`/api/payments/${encodeURIComponent(current.publicReference)}/checkout-session`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ operationId, channel }),
+        body: JSON.stringify({ operationId, channel, ...(storeContextId ? { storeContextId } : {}) }),
       });
       const payload = await readJson(response);
       if (!response.ok) throw new Error(safeCheckoutError(response.status, "Payment checkout is unavailable."));

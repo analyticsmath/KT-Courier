@@ -234,3 +234,21 @@ describe("persistent messages", () => {
     ).toBe(false);
   });
 });
+
+describe("selected business conversation", () => {
+  it("uses the exact selected store for list, history, and permission denial", async () => {
+    await listConversations(user, "STORE", orderId, "business");
+    expect(auth.storeAccess).toHaveBeenCalledWith(user.id, "chat", "business");
+    db.platformConversationMessage.findMany.mockResolvedValue([]);
+    await conversationMessages(user, convId, "STORE", undefined, undefined, "business");
+    expect(db.platformConversation.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { AND: [{ id: convId }, { OR: [{ kind: "SUPPORT", storeId: "business" }, { kind: "DELIVERY", order: { storeId: "business" } }] }] },
+    }));
+    auth.storeAccess.mockRejectedValue(Object.assign(new Error("Denied"), { code: "STORE_ACCESS_DENIED" }));
+    await expect(listConversations(user, "STORE", orderId, "foreign")).rejects.toMatchObject({ code: "STORE_ACCESS_DENIED" });
+    await expect(listConversations(user, "personal", orderId, "business")).rejects.toMatchObject({ code: "CHAT_FORBIDDEN" });
+  });
+  it("rejects a store selection on personal support", () => {
+    expect(ConversationSchema.safeParse({ kind: "SUPPORT", subject: "Support request", business: false, storeId: "business" }).success).toBe(false);
+  });
+});

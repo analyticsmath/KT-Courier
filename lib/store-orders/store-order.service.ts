@@ -114,10 +114,15 @@ async function updateOrder(tx: Phase21Database, order: any, patch: Record<string
   if (result.count !== 1) throw new StoreOrderError("STORE_ORDER_CONCURRENCY_CONFLICT", "Store order changed concurrently.", true);
 }
 
-async function authorize(tx: Phase21Database, publicReference: string, actorUserId: string, permission: StoreOrderPermission) {
+async function authorize(tx: Phase21Database, publicReference: string, actorUserId: string, permission: StoreOrderPermission, explicitStoreId?: string) {
   const actor = await prisma.user.findUnique({ where: { id: actorUserId }, select: { id: true, role: true, status: true } });
   if (!actor || actor.status !== "ACTIVE") throw new StoreOrderError("STORE_ORDER_ACCESS_DENIED", "An active store actor is required.");
-  const store = (await storeAccess(actor.id,"orders")).store;
+  let store;
+  try {
+    store = (await (explicitStoreId ? storeAccess(actor.id, "orders", explicitStoreId) : storeAccess(actor.id, "orders"))).store;
+  } catch {
+    throw new StoreOrderError("STORE_ORDER_ACCESS_DENIED", "Store order permission is required.");
+  }
   if (!store) throw new StoreOrderError("STORE_ORDER_ACCESS_DENIED", "Store order permission is required.");
   const order = await lockOrder(tx, publicReference, store.id);
   await requireStoreOrderActor({ actorUserId, storeId: order.storeId, permission });
@@ -130,10 +135,10 @@ export function operationalPolicyBounds(input: Readonly<{ acceptanceWindowSecond
   return input;
 }
 
-export async function beginStoreOrderReview(input: Readonly<{ storeOrderReference: string; actorUserId: string; operationId: string; requestHash: string; testApproval?: TestApproval }>) {
+export async function beginStoreOrderReview(input: Readonly<{ storeOrderReference: string; storeId?: string; actorUserId: string; operationId: string; requestHash: string; testApproval?: TestApproval }>) {
   assertStoreOrderProductionReady("REVIEW", input.testApproval); checkOperation({ operationId: input.operationId, hash: input.requestHash });
   return transaction(async (tx) => {
-    const order = await authorize(tx, input.storeOrderReference, input.actorUserId, "store_orders.review");
+    const order = await authorize(tx, input.storeOrderReference, input.actorUserId, "store_orders.review", input.storeId);
     const prior = await replay(tx, order.id, input.operationId, input.requestHash); if (prior) return prior;
     currentPolicy(order);
     if (order.reviewDeadlineAt && order.reviewDeadlineAt <= new Date()) throw new StoreOrderError("STORE_ORDER_REVIEW_EXPIRED", "The merchant review deadline has passed.");
@@ -146,10 +151,10 @@ export async function beginStoreOrderReview(input: Readonly<{ storeOrderReferenc
   });
 }
 
-export async function confirmStoreOrderLineAvailability(input: Readonly<{ storeOrderReference: string; orderLineId: string; actorUserId: string; availableQuantity: number; reasonCode?: string; operationId: string; requestHash: string; testApproval?: TestApproval }>) {
+export async function confirmStoreOrderLineAvailability(input: Readonly<{ storeOrderReference: string; storeId?: string; orderLineId: string; actorUserId: string; availableQuantity: number; reasonCode?: string; operationId: string; requestHash: string; testApproval?: TestApproval }>) {
   assertStoreOrderProductionReady("AVAILABILITY", input.testApproval); checkOperation({ operationId: input.operationId, hash: input.requestHash });
   return transaction(async (tx) => {
-    const order = await authorize(tx, input.storeOrderReference, input.actorUserId, "store_orders.availability");
+    const order = await authorize(tx, input.storeOrderReference, input.actorUserId, "store_orders.availability", input.storeId);
     const prior = await replay(tx, order.id, input.operationId, input.requestHash); if (prior) return prior;
     assertStoreOrder(["PENDING_STORE_REVIEW", "REVIEWING", "CUSTOMER_ACTION_REQUIRED"].includes(order.acceptanceStatus), "STORE_ORDER_INVALID_STATE", "Availability can only be confirmed before acceptance.");
     const line = order.lines.find((item: any) => item.id === input.orderLineId);
@@ -187,10 +192,10 @@ export async function confirmStoreOrderLineAvailability(input: Readonly<{ storeO
   });
 }
 
-export async function acceptMarketplaceStoreOrder(input: Readonly<{ storeOrderReference: string; actorUserId: string; preparationMinutes: number; pickupInstructions: string; operationId: string; requestHash: string; testApproval?: TestApproval }>) {
+export async function acceptMarketplaceStoreOrder(input: Readonly<{ storeOrderReference: string; storeId?: string; actorUserId: string; preparationMinutes: number; pickupInstructions: string; operationId: string; requestHash: string; testApproval?: TestApproval }>) {
   assertStoreOrderProductionReady("ACCEPTANCE", input.testApproval); checkOperation({ operationId: input.operationId, hash: input.requestHash });
   return transaction(async (tx) => {
-    const order = await authorize(tx, input.storeOrderReference, input.actorUserId, "store_orders.accept");
+    const order = await authorize(tx, input.storeOrderReference, input.actorUserId, "store_orders.accept", input.storeId);
     const prior = await replay(tx, order.id, input.operationId, input.requestHash); if (prior) return prior;
     const policy = currentPolicy(order);
     if (order.reviewDeadlineAt && order.reviewDeadlineAt <= new Date()) throw new StoreOrderError("STORE_ORDER_REVIEW_EXPIRED", "The merchant review deadline has passed.");
@@ -214,11 +219,11 @@ export async function acceptMarketplaceStoreOrder(input: Readonly<{ storeOrderRe
 
 const rejectionReasons = new Set(["STORE_CLOSED", "STORE_CAPACITY_UNAVAILABLE", "STORE_LOCATION_UNAVAILABLE", "ALL_ITEMS_UNAVAILABLE", "COMPLIANCE_RESTRICTION", "SELLER_IDENTITY_INVALID", "OPERATIONAL_EMERGENCY", "STORE_RESPONSE_TIMEOUT", "OTHER_ADMIN_REVIEW_REQUIRED"]);
 
-export async function rejectMarketplaceStoreOrder(input: Readonly<{ storeOrderReference: string; actorUserId?: string; reasonCode: string; note?: string; operationId: string; requestHash: string; timedOut?: boolean; testApproval?: TestApproval }>) {
+export async function rejectMarketplaceStoreOrder(input: Readonly<{ storeOrderReference: string; storeId?: string; actorUserId?: string; reasonCode: string; note?: string; operationId: string; requestHash: string; timedOut?: boolean; testApproval?: TestApproval }>) {
   assertStoreOrderProductionReady("REJECTION", input.testApproval); checkOperation({ operationId: input.operationId, hash: input.requestHash });
   assertStoreOrder(rejectionReasons.has(input.reasonCode), "STORE_ORDER_REJECTION_REASON_INVALID", "A structured rejection reason is required.");
   return transaction(async (tx) => {
-    const order = input.actorUserId ? await authorize(tx, input.storeOrderReference, input.actorUserId, "store_orders.reject") : await lockOrder(tx, input.storeOrderReference);
+    const order = input.actorUserId ? await authorize(tx, input.storeOrderReference, input.actorUserId, "store_orders.reject", input.storeId) : await lockOrder(tx, input.storeOrderReference);
     const prior = await replay(tx, order.id, input.operationId, input.requestHash); if (prior) return prior;
     assertStoreOrder(!["ACCEPTED", "REJECTED", "TIMED_OUT"].includes(order.acceptanceStatus), "STORE_ORDER_REJECTION_INVALID", "An accepted or resolved order cannot be rejected.");
     if (input.timedOut) assertAcceptanceTransition(order.acceptanceStatus, "TIMED_OUT"); else assertAcceptanceTransition(order.acceptanceStatus, "REJECTED");
@@ -270,11 +275,11 @@ export async function updateStoreOrderSubstitutionPreference(input: Readonly<{ s
   });
 }
 
-export async function proposeStoreOrderSubstitution(input: Readonly<{ storeOrderReference: string; issueReference: string; actorUserId: string; substituteOfferReference: string; substituteVariantReference: string; quantity: number; operationId: string; requestHash: string; testApproval?: TestApproval }>) {
+export async function proposeStoreOrderSubstitution(input: Readonly<{ storeOrderReference: string; storeId?: string; issueReference: string; actorUserId: string; substituteOfferReference: string; substituteVariantReference: string; quantity: number; operationId: string; requestHash: string; testApproval?: TestApproval }>) {
   assertStoreOrderProductionReady("SUBSTITUTION", input.testApproval); checkOperation({ operationId: input.operationId, hash: input.requestHash });
   assertStoreOrder(Number.isSafeInteger(input.quantity) && input.quantity > 0, "STORE_ORDER_QUANTITY_INVALID", "Substitute quantity must be a positive integer.");
   return transaction(async (tx) => {
-    const order = await authorize(tx, input.storeOrderReference, input.actorUserId, "store_orders.substitutions");
+    const order = await authorize(tx, input.storeOrderReference, input.actorUserId, "store_orders.substitutions", input.storeId);
     const prior = await replay(tx, order.id, input.operationId, input.requestHash); if (prior) return prior;
     assertStoreOrder(!order.checkoutStoreGroup.paymentPlan || parseMarketplacePaymentPlan(order.checkoutStoreGroup.paymentPlan).mode !== "DEPOSIT_PLUS_COD", "STORE_ORDER_SUBSTITUTION_NOT_PERMITTED", "This cash order requires full store rejection and a deposit refund when goods are unavailable. Start a new checkout for replacement goods.");
     const policy = currentPolicy(order);
@@ -562,10 +567,10 @@ export async function requestMarketplaceStoreOrderCancellation(input: Readonly<{
   });
 }
 
-export async function startStoreOrderPreparation(input: Readonly<{ storeOrderReference: string; actorUserId: string; operationId: string; requestHash: string; testApproval?: TestApproval }>) {
+export async function startStoreOrderPreparation(input: Readonly<{ storeOrderReference: string; storeId?: string; actorUserId: string; operationId: string; requestHash: string; testApproval?: TestApproval }>) {
   assertStoreOrderProductionReady("PREPARATION", input.testApproval); checkOperation({ operationId: input.operationId, hash: input.requestHash });
   return withLedgerRetry(() => transaction(async (tx) => {
-    const order = await authorize(tx, input.storeOrderReference, input.actorUserId, "store_orders.prepare");
+    const order = await authorize(tx, input.storeOrderReference, input.actorUserId, "store_orders.prepare", input.storeId);
     const prior = await replay(tx, order.id, input.operationId, input.requestHash); if (prior) return prior;
     assertStoreOrder(order.acceptanceStatus === "ACCEPTED", "STORE_ORDER_PREPARATION_INVALID", "Preparation requires accepted order evidence.");
     assertPreparationTransition(order.preparationStatus, "PREPARING");
@@ -577,10 +582,10 @@ export async function startStoreOrderPreparation(input: Readonly<{ storeOrderRef
   }));
 }
 
-export async function updateStoreOrderPreparationTime(input: Readonly<{ storeOrderReference: string; actorUserId: string; preparationMinutes: number; reasonCode: string; operationId: string; requestHash: string; testApproval?: TestApproval }>) {
+export async function updateStoreOrderPreparationTime(input: Readonly<{ storeOrderReference: string; storeId?: string; actorUserId: string; preparationMinutes: number; reasonCode: string; operationId: string; requestHash: string; testApproval?: TestApproval }>) {
   assertStoreOrderProductionReady("PREPARATION", input.testApproval); checkOperation({ operationId: input.operationId, hash: input.requestHash });
   return transaction(async (tx) => {
-    const order = await authorize(tx, input.storeOrderReference, input.actorUserId, "store_orders.prepare");
+    const order = await authorize(tx, input.storeOrderReference, input.actorUserId, "store_orders.prepare", input.storeId);
     const prior = await replay(tx, order.id, input.operationId, input.requestHash); if (prior) return prior;
     assertStoreOrder(order.preparationStatus === "PREPARING", "STORE_ORDER_PREPARATION_INVALID", "Preparation time can only change while preparing.");
     const policy = currentPolicy(order);
@@ -594,10 +599,10 @@ export async function updateStoreOrderPreparationTime(input: Readonly<{ storeOrd
   });
 }
 
-export async function markStoreOrderReadyForHandoff(input: Readonly<{ storeOrderReference: string; actorUserId: string; packageEvidence?: Record<string, unknown>; operationId: string; requestHash: string; testApproval?: TestApproval }>) {
+export async function markStoreOrderReadyForHandoff(input: Readonly<{ storeOrderReference: string; storeId?: string; actorUserId: string; packageEvidence?: Record<string, unknown>; operationId: string; requestHash: string; testApproval?: TestApproval }>) {
   assertStoreOrderProductionReady("PREPARATION", input.testApproval); checkOperation({ operationId: input.operationId, hash: input.requestHash });
   return transaction(async (tx) => {
-    const order = await authorize(tx, input.storeOrderReference, input.actorUserId, "store_orders.prepare");
+    const order = await authorize(tx, input.storeOrderReference, input.actorUserId, "store_orders.prepare", input.storeId);
     const prior = await replay(tx, order.id, input.operationId, input.requestHash); if (prior) return prior;
     assertPreparationTransition(order.preparationStatus, "READY_FOR_HANDOFF");
     assertStoreOrder(order.lines.every((line: any) => line.fulfilment && line.fulfilment.confirmedAvailableQuantity + line.fulfilment.resolvedFulfilmentQuantity >= line.quantity && !["UNAVAILABLE", "REFUND_PENDING", "SUBSTITUTION_PROPOSED"].includes(line.fulfilment.status)), "STORE_ORDER_NOT_READY", "Unresolved line availability prevents ready-for-handoff.");
@@ -707,10 +712,10 @@ export async function refreshStoreOrderDriverAssignment(input: Readonly<{ storeO
 function challengeCode(): string { return String(randomInt(100_000, 1_000_000)); }
 function challengeHash(code: string): string { return createHash("sha256").update(`phase21-pickup:${code}`).digest("hex"); }
 
-export async function generateStoreOrderPickupChallenge(input: Readonly<{ storeOrderReference: string; actorUserId: string; operationId: string; requestHash: string; testApproval?: TestApproval }>) {
+export async function generateStoreOrderPickupChallenge(input: Readonly<{ storeOrderReference: string; storeId?: string; actorUserId: string; operationId: string; requestHash: string; testApproval?: TestApproval }>) {
   assertStoreOrderProductionReady("HANDOFF", input.testApproval); checkOperation({ operationId: input.operationId, hash: input.requestHash });
   const handoffResult = await transaction(async (tx) => {
-    const order = await authorize(tx, input.storeOrderReference, input.actorUserId, "store_orders.handoff");
+    const order = await authorize(tx, input.storeOrderReference, input.actorUserId, "store_orders.handoff", input.storeId);
     const prior = await replay(tx, order.id, input.operationId, input.requestHash); if (prior) return prior;
     assertStoreOrder(order.preparationStatus === "READY_FOR_HANDOFF" && order.deliveryBridge?.courierOrderId, "STORE_ORDER_HANDOFF_NOT_READY", "Ready state and a courier bridge are required.");
     const assignment = await prisma.orderAssignment.findFirst({ where: { orderId: order.deliveryBridge.courierOrderId, status: "ACCEPTED", OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] }, select: { id: true, driverProfileId: true } });

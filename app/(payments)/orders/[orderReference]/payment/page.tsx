@@ -21,6 +21,7 @@ import {
   isControlledAcceptancePaymentAuthorized,
   toControlledAcceptanceCents,
 } from "@/lib/payments/controlled-acceptance.service";
+import { PaymentError } from "@/lib/payments/errors";
 import type { CustomerPaymentPageDto } from "@/lib/dto/payment.dto";
 
 async function parcelProvider(page: CustomerPaymentPageDto, userId: string) {
@@ -49,13 +50,20 @@ export const metadata: Metadata = {
 
 export default async function OrderPaymentPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ orderReference: string }>;
+  searchParams?: Promise<{ storeId?: string | string[] }>;
 }) {
   const user = await requireAuth();
   const parsed = CustomerPaymentPageParamsSchema.safeParse(await params);
   if (!parsed.success) notFound();
-  const page = await getCustomerPaymentPage(user, parsed.data.orderReference);
+  const { storeId } = (await searchParams) ?? {};
+  if (storeId !== undefined && (typeof storeId !== "string" || !storeId.trim() || storeId.length > 128)) notFound();
+  const page = await getCustomerPaymentPage(user, parsed.data.orderReference, storeId).catch((error: unknown) => {
+    if (error instanceof PaymentError && ["PAYMENT_PAYER_NOT_AUTHORIZED", "STORE_CONTEXT_AMBIGUOUS"].includes(error.code)) return null;
+    throw error;
+  });
   if (!page) notFound();
   const qaCtx = page.isQaAcceptance
     ? await resolveQaAcceptanceSessionContext(user.id).catch(() => null)
@@ -127,6 +135,7 @@ export default async function OrderPaymentPage({
           <PaymentCheckoutClient
             orderId={page.orderId}
             orderReference={page.orderReference}
+            storeContextId={page.storeId ?? undefined}
             initialPayment={page.payment}
             payableAmount={page.amount}
             walletAvailable={page.walletAvailable}

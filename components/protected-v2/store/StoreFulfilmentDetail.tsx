@@ -15,7 +15,7 @@ export type StoreFulfilmentDetailModel = Readonly<{
   history: readonly Readonly<{ id: string; eventType: string; createdAt: Date }>[];
 }>;
 
-export function StoreFulfilmentDetail({ order }: { order: StoreFulfilmentDetailModel }) {
+export function StoreFulfilmentDetail({ order, storeId }: { order: StoreFulfilmentDetailModel; storeId?: string }) {
   const dateTimeFormat = new Intl.DateTimeFormat("en-ZA", { dateStyle: "medium", timeStyle: "short" });
 
   return (
@@ -38,7 +38,7 @@ export function StoreFulfilmentDetail({ order }: { order: StoreFulfilmentDetailM
             </li>)}
           </ul>
         </OperationalPanel>
-        <StoreFulfilmentActions lines={order.lines} replacements={order.replacements} reference={order.reference} acceptanceStatus={order.acceptanceStatus} preparationStatus={order.preparationStatus} />
+        <StoreFulfilmentActions storeId={storeId} lines={order.lines} replacements={order.replacements} reference={order.reference} acceptanceStatus={order.acceptanceStatus} preparationStatus={order.preparationStatus} />
       </div>
       <OperationalPanel title="Operational activity" padding="compact">
         {order.history.length ? <ActivityTimeline ariaLabel="Store-order operational activity" items={order.history.map((event) => ({ id: event.id, title: event.eventType.replaceAll("_", " "), timestamp: dateTimeFormat.format(event.createdAt) }))} /> : <p className="text-sm text-[var(--eo-text-secondary)]" role="status">No store-safe activity is available.</p>}

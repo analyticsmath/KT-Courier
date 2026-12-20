@@ -24,9 +24,9 @@ export default async function StoreNewDeliveryPage({
   const user = await getCurrentUser();
   if (!user) redirect("/login");
   const [pickupState, repeatPrefill] = await Promise.all([
-    getStorePickupAddress(user.id, "deliveries", storeId),
+    getStorePickupAddress(user.id, "deliveries", access.store.id),
     repeatFrom
-      ? getRepeatDeliveryPrefill(user, repeatFrom, true)
+      ? getRepeatDeliveryPrefill(user, repeatFrom, true, access.store.id)
       : Promise.resolve(null),
   ]);
   if (repeatFrom && !repeatPrefill) notFound();

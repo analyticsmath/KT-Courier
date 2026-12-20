@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   paymentFindUnique: vi.fn(),
   orderFindFirst: vi.fn(),
   resolve: vi.fn(),
+  stores: vi.fn(),
+  memberships: vi.fn(),
 }));
 vi.mock("@/lib/db/prisma", () => ({
   prisma: {
@@ -15,12 +17,15 @@ vi.mock("@/lib/db/prisma", () => ({
       findUnique: mocks.paymentFindUnique,
     },
     order: { findFirst: mocks.orderFindFirst },
+    store: { findMany: mocks.stores },
+    storeEmployeeMembership: { findMany: mocks.memberships },
   },
 }));
 vi.mock("@/lib/services/payment-subject.service", () => ({
   resolveOrderPaymentSubject: mocks.resolve,
 }));
 import {
+  getAuthorizedParcelReturnStoreId,
   getCustomerPaymentPage,
   getCustomerPaymentStatus,
 } from "@/lib/services/payment-customer-query.service";
@@ -36,6 +41,8 @@ const payment = {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.paymentFindFirst.mockResolvedValue(payment);
+  mocks.stores.mockResolvedValue([]);
+  mocks.memberships.mockResolvedValue([]);
 });
 describe("customer payment query service", () => {
   it("returns an owned safe status without internal IDs or provider material", async () =>
@@ -122,5 +129,38 @@ describe("payment page unavailable states", () => {
         "KT-1",
       ),
     ).toMatchObject({ canCheckout: false });
+  });
+});
+
+describe("multi-store parcel payments", () => {
+  const payer = { id: "payer", email: "payer@example.test" };
+  beforeEach(() => {
+    mocks.orderFindFirst.mockResolvedValue({ id: "order-id", orderNumber: "KT-1", storeId: "store-a" });
+    mocks.stores.mockResolvedValue([{ id: "store-a" }, { id: "store-b" }]);
+    mocks.paymentFindUnique.mockResolvedValue({ ...payment, id: "payment-id", userId: "other-employee" });
+  });
+  it("keeps the authorized store context after payment preparation", async () => {
+    await expect(getCustomerPaymentPage(payer, "KT-1", "store-a")).resolves.toMatchObject({
+      storeId: "store-a", preparedPaymentId: "payment-id", canCheckout: true,
+    });
+    await expect(getCustomerPaymentPage(payer, "KT-1")).rejects.toMatchObject({ code: "STORE_CONTEXT_AMBIGUOUS" });
+    await expect(getCustomerPaymentPage(payer, "KT-1", "store-b")).rejects.toMatchObject({ code: "PAYMENT_PAYER_NOT_AUTHORIZED" });
+  });
+  it("recovers the canonical store from a hosted payment callback, not a caller-selected store", async () => {
+    mocks.paymentFindFirst.mockResolvedValue({ order: { storeId: "store-a" } });
+    await expect(getAuthorizedParcelReturnStoreId("payer", payment.publicReference)).resolves.toBe("store-a");
+    expect(mocks.paymentFindFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ publicReference: payment.publicReference, order: expect.objectContaining({ storeId: { not: null }, OR: expect.any(Array) }) }),
+    }));
+    mocks.stores.mockResolvedValue([]);
+    await expect(getAuthorizedParcelReturnStoreId("payer", payment.publicReference)).rejects.toMatchObject({ code: "PAYMENT_PAYER_NOT_AUTHORIZED" });
+    mocks.memberships.mockResolvedValue([{ storeId: "store-a", permissions: ["finance"] }]);
+    await expect(getAuthorizedParcelReturnStoreId("payer", payment.publicReference)).resolves.toBe("store-a");
+    mocks.memberships.mockResolvedValue([{ storeId: "store-a", permissions: ["orders"] }]);
+    await expect(getAuthorizedParcelReturnStoreId("payer", payment.publicReference)).rejects.toMatchObject({ code: "PAYMENT_PAYER_NOT_AUTHORIZED" });
+  });
+  it("never treats a personal parcel as a selected store's financial operation", async () => {
+    mocks.orderFindFirst.mockResolvedValue({ id: "order-id", orderNumber: "KT-1", storeId: null });
+    await expect(getCustomerPaymentPage(payer, "KT-1", "store-a")).resolves.toBeNull();
   });
 });

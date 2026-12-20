@@ -1,3 +1,4 @@
+import { WAYBILL_ELIGIBLE_STATUSES, POD_ELIGIBLE_STATUSES } from "@/lib/constants/order-status";
 import { randomBytes } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
@@ -31,19 +32,6 @@ import {
 import { renderShipmentDocumentPdf } from "./render-pdf";
 
 type DocumentDb = Prisma.TransactionClient | typeof prisma;
-
-const WAYBILL_ALLOWED_STATUSES = new Set([
-  "CONFIRMED",
-  "PICKUP_SCHEDULED",
-  "IN_PROGRESS",
-  "PICKED_UP",
-  "IN_TRANSIT",
-  "DELIVERY_ATTEMPTED",
-  "DELIVERED",
-  "COMPLETED",
-]);
-
-const POD_ALLOWED_STATUSES = new Set(["DELIVERED", "COMPLETED"]);
 
 const DOCUMENT_ORDER_SELECT = Prisma.validator<Prisma.OrderSelect>()({
   id: true,
@@ -168,7 +156,7 @@ async function assertOrderEligibleForDocument(
   type: ShipmentDocumentKind,
 ): Promise<void> {
   if (type === "WAYBILL") {
-    if (!WAYBILL_ALLOWED_STATUSES.has(order.status)) {
+    if (!WAYBILL_ELIGIBLE_STATUSES.has(order.status)) {
       throw new ShipmentDocumentError(
         "WAYBILL_NOT_ELIGIBLE",
         409,
@@ -194,7 +182,7 @@ async function assertOrderEligibleForDocument(
     return;
   }
 
-  if (!POD_ALLOWED_STATUSES.has(order.status) || !order.proofOfDelivery) {
+  if (!POD_ELIGIBLE_STATUSES.has(order.status) || !order.proofOfDelivery) {
     throw new ShipmentDocumentError(
       "POD_PROOF_MISSING",
       409,
@@ -570,7 +558,7 @@ export async function getOrderDocumentAvailability(orderId: string): Promise<Ord
   const waybillDoc = issuedDocs.find((d) => d.type === "WAYBILL") ?? null;
   const podDoc = issuedDocs.find((d) => d.type === "POD") ?? null;
 
-  let waybillEligible = Boolean(order && WAYBILL_ALLOWED_STATUSES.has(order.status));
+  let waybillEligible = Boolean(order && WAYBILL_ELIGIBLE_STATUSES.has(order.status));
   let waybillReason: string | null = null;
   if (!order) {
     waybillEligible = false;
@@ -594,7 +582,7 @@ export async function getOrderDocumentAvailability(orderId: string): Promise<Ord
   }
 
   const podEligible = Boolean(
-    order && POD_ALLOWED_STATUSES.has(order.status) && order.proofOfDelivery,
+    order && POD_ELIGIBLE_STATUSES.has(order.status) && order.proofOfDelivery,
   );
   const podReason = !order
     ? "Order unavailable."

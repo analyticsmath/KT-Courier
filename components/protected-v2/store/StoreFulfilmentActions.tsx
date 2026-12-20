@@ -7,7 +7,7 @@ import styles from "./store-pages.module.css";
 
 type Action = "begin-review" | "accept" | "start-preparation" | "mark-ready" | "reject" | "confirm-availability" | "generate-pickup-code" | "propose-substitution";
 
-export function StoreFulfilmentActions({ reference, acceptanceStatus, preparationStatus, lines, replacements = [] }: Readonly<{ lines: readonly Readonly<{ id: string; title: string; quantity: number; issues?: readonly { publicReference: string; status: string; affectedQuantity: number }[] }>[]; replacements?: readonly { offerReference: string; variantReference: string; label: string }[]; reference: string; acceptanceStatus: string; preparationStatus: string }>) {
+export function StoreFulfilmentActions({ reference, acceptanceStatus, preparationStatus, storeId, lines, replacements = [] }: Readonly<{ lines: readonly Readonly<{ id: string; title: string; quantity: number; issues?: readonly { publicReference: string; status: string; affectedQuantity: number }[] }>[]; replacements?: readonly { offerReference: string; variantReference: string; label: string }[]; reference: string; storeId?: string; acceptanceStatus: string; preparationStatus: string }>) {
   const router = useRouter();
   const operations = useRef(createDriverOperationIdStore());
   const busy = useRef(false);
@@ -21,7 +21,7 @@ export function StoreFulfilmentActions({ reference, acceptanceStatus, preparatio
     busy.current = true;
     setMessage(null); setFailed(false); setSubmitting(action);
     try {
-      const response = await fetch(`/api/store/orders/${encodeURIComponent(reference)}/actions`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, operationId: operations.current.get(action, fields), ...fields }) });
+      const response = await fetch(`/api/store/orders/${encodeURIComponent(reference)}/actions${storeId ? `?storeId=${encodeURIComponent(storeId)}` : ""}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, operationId: operations.current.get(action, fields), ...fields }) });
       const body = await response.json();
       if (!response.ok) {
         setFailed(true);

@@ -580,6 +580,7 @@ export function PublicDeliveryQuoteForm({
                     paymentMethod: selectedPaymentMethod,
                     orderId: v.id,
                     orderNumber: v.orderNumber,
+                    storeId: storeContextId,
                   });
                   bookingCommitted = true;
                   setBookedNextStep({ href: destination, paymentMethod: selectedPaymentMethod });

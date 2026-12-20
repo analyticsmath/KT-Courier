@@ -229,6 +229,32 @@ export async function getOwnedPaymentIdentity(
   });
 }
 
+/** A hosted provider callback identifies a single payment, not a workspace.
+ * Recover only its canonical, currently authorized store context. This does
+ * not authorize a new charge or trust callback parameters as payment proof.
+ */
+export async function getAuthorizedParcelReturnStoreId(payerId: string, publicReference: string): Promise<string | null> {
+  const payment = await prisma.payment.findFirst({
+    where: {
+      publicReference,
+      order: {
+        storeId: { not: null },
+        OR: [
+          { store: { ownerUserId: payerId, status: { notIn: ["SUSPENDED", "DISABLED"] } } },
+          { store: { status: "ACTIVE", employeeMemberships: { some: {
+            userId: payerId, status: "ACTIVE", permissions: { array_contains: ["finance"] },
+          } } } },
+        ],
+      },
+    },
+    select: { order: { select: { storeId: true } } },
+  });
+  const storeId = payment?.order?.storeId;
+  if (!storeId) return null;
+  await assertStoreOrderPaymentVisibility(payerId, storeId, storeId);
+  return storeId;
+}
+
 export async function getCustomerPaymentPage(
   payer: Readonly<{ id: string; email: string }>,
   orderReference: string,
@@ -270,6 +296,7 @@ export async function getCustomerPaymentPage(
     },
   });
   if (!order) return null;
+  if (explicitStoreId?.trim() && !order.storeId) return null;
   if (order.storeId) {
     await assertStoreOrderPaymentVisibility(payer.id, order.storeId, explicitStoreId);
   }
@@ -286,6 +313,7 @@ export async function getCustomerPaymentPage(
       isQaAcceptance: order.isQaAcceptance,
       amount: payment.amount.toFixed(2),
       preparedPaymentId: payment.id,
+      storeId: order.storeId,
       canCheckout,
       checkoutBlockReason: !canCheckout
         ? "This payment was prepared by another authorized payer. They can continue checkout from their own account."

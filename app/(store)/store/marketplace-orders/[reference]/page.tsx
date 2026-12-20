@@ -16,10 +16,13 @@ import { OrderShipmentDocumentsPanel } from "@/components/shipment-documents/Ord
 
 export default async function MarketplaceStoreOrderPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ reference: string }>;
+  searchParams?: Promise<{ storeId?: string }>;
 }) {
-  const access = await requireBusinessPage("/store/marketplace-orders/[reference]");
+  const { storeId } = (await searchParams) ?? {};
+  const access = await requireBusinessPage("/store/marketplace-orders/[reference]", storeId);
   const user = await getCurrentUser();
   if (!user) redirect("/login");
   const { reference } = await params;
@@ -63,7 +66,7 @@ export default async function MarketplaceStoreOrderPage({
         actions={
           <Link
             className="inline-flex min-h-11 items-center rounded-[var(--eo-radius-control)] border border-[var(--eo-line-strong)] px-3 text-sm font-semibold text-[var(--eo-text)]"
-            href="/store/orders"
+            href={`/store/orders?storeId=${encodeURIComponent(access.store.id)}`}
           >
             Back to orders
           </Link>
@@ -100,6 +103,7 @@ export default async function MarketplaceStoreOrderPage({
         </section>
       )}
       <StoreFulfilmentDetail
+        storeId={access.store.id}
         order={{
           reference: order.publicReference,
           acceptanceStatus: order.acceptanceStatus,

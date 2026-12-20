@@ -7,11 +7,13 @@ export function parcelBookingDestination(input: Readonly<{
   paymentMethod: "DIGITAL_ONLY" | "FULL_COD" | "DEPOSIT_PLUS_COD";
   orderId: string;
   orderNumber?: string | null;
+  storeId?: string | null;
 }>): string {
-  const detail = `${input.business ? "/store" : "/account"}/orders/${encodeURIComponent(input.orderId)}`;
+  const storeQuery = input.business && input.storeId ? `?storeId=${encodeURIComponent(input.storeId)}` : "";
+  const detail = `${input.business ? "/store" : "/account"}/orders/${encodeURIComponent(input.orderId)}${storeQuery}`;
   if (input.paymentMethod === "FULL_COD") return detail;
   if (!input.orderNumber?.trim()) return detail;
-  return `/orders/${encodeURIComponent(input.orderNumber)}/payment`;
+  return `/orders/${encodeURIComponent(input.orderNumber)}/payment${storeQuery}`;
 }
 
 

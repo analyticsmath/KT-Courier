@@ -12,6 +12,7 @@ const query = z
     scope: z.enum(["personal", "STORE", "admin"]).default("personal"),
     before: z.string().cuid().optional(),
     after: z.string().cuid().optional(),
+    storeId: z.string().min(1).max(128).optional(),
   })
   .strict();
 export async function GET(
@@ -30,6 +31,7 @@ export async function GET(
         p.data.scope,
         p.data.before,
         p.data.after,
+        p.data.storeId,
       ),
     );
   } catch (e) {
@@ -56,6 +58,7 @@ export async function POST(
         (await c.params).id,
         q.data.scope,
         p.data,
+        q.data.storeId,
       ),
       201,
     );

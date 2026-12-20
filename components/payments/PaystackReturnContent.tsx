@@ -7,11 +7,12 @@ import { OperationalPanel, ProtectedPageHeader } from "@/components/protected-v2
 import { resolvePaystackReturnPresentation } from "@/lib/payment-presentation/paystack-return-presentation";
 import { getCustomerPaymentStatusPresentation } from "@/lib/payment-presentation/payment-status";
 
-export function PaystackReturnContent({ initialPayment, cancelledInBrowser }: {
+export function PaystackReturnContent({ initialPayment, cancelledInBrowser, storeContextId }: {
   initialPayment: CustomerPaymentStatusDto;
   cancelledInBrowser: boolean;
+  storeContextId?: string;
 }) {
-  const payment = useCustomerPaymentPolling(initialPayment);
+  const payment = useCustomerPaymentPolling(initialPayment, storeContextId);
   const view = resolvePaystackReturnPresentation(payment.status, cancelledInBrowser);
   return <>
     <ProtectedPageHeader eyebrow="Secure confirmation" title={view.title} description={payment.orderReference} />
@@ -23,7 +24,7 @@ export function PaystackReturnContent({ initialPayment, cancelledInBrowser }: {
       <p className="text-sm text-[var(--kt-text-muted)]" aria-live="polite">Current payment state: <strong>{getCustomerPaymentStatusPresentation(payment.status).label}</strong></p>
       <div className="flex flex-wrap gap-4 pt-2">
         {payment.subjectType === "MANAGED_MARKETING_REQUEST" ? <Link href="/store/advertising" className="eo-text-link text-sm font-semibold">Return to advertising campaigns</Link> : <>
-        <Link href={`/orders/${encodeURIComponent(payment.orderReference)}/payment`} className="eo-text-link text-sm font-semibold">Payment details</Link>
+        <Link href={`/orders/${encodeURIComponent(payment.orderReference)}/payment${storeContextId ? `?storeId=${encodeURIComponent(storeContextId)}` : ""}`} className="eo-text-link text-sm font-semibold">Payment details</Link>
         <Link href={`/track?reference=${encodeURIComponent(payment.orderReference)}`} className="eo-text-link text-sm font-semibold">
           {payment.status === "SUCCEEDED" ? "Track your delivery" : "View order status"}
         </Link></>}

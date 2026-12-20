@@ -44,6 +44,7 @@ export default async function StoreOrderDetailPage({
     select: { policyMode: true, cashObligation: true, cashCollected: true },
   });
   const access = await storeAccess(user.id, "orders", storeId ?? order.store?.id ?? null);
+  const storeQuery = `?storeId=${encodeURIComponent(access.store.id)}`;
   const canPay =
     access.owner || membershipAllows(access.permissions, "finance");
   const canChat = access.owner || membershipAllows(access.permissions, "chat");
@@ -60,7 +61,7 @@ export default async function StoreOrderDetailPage({
     <ProtectedPageFrame>
       <ProtectedPageHeader
         breadcrumbs={[
-          { label: "Orders", href: "/store/orders" },
+          { label: "Orders", href: `/store/orders${storeQuery}` },
           { label: order.orderNumber },
         ]}
         title={order.orderNumber}
@@ -69,13 +70,13 @@ export default async function StoreOrderDetailPage({
           <>
             <Link
               className="inline-flex min-h-11 items-center rounded-[var(--eo-radius-control)] border border-[var(--eo-line-strong)] px-3 text-sm font-semibold"
-              href="/store/orders"
+              href={`/store/orders${storeQuery}`}
             >
               Back to orders
             </Link>
             <Link
               className="inline-flex min-h-11 items-center rounded-[var(--eo-radius-control)] bg-[var(--eo-signal)] px-3 text-sm font-semibold text-white"
-              href={`/store/new-delivery?repeatFrom=${order.id}`}
+              href={`/store/new-delivery${storeQuery}&repeatFrom=${encodeURIComponent(order.id)}`}
             >
               Create similar
             </Link>
@@ -95,7 +96,7 @@ export default async function StoreOrderDetailPage({
             <CancelOrderButton
               business
               orderId={order.id}
-              redirectTo={storeId ? `/store/orders?storeId=${encodeURIComponent(storeId)}` : "/store/orders"}
+              redirectTo={`/store/orders${storeQuery}`}
               storeContextId={access.store.id}
             />
           </div>
@@ -162,7 +163,7 @@ export default async function StoreOrderDetailPage({
           ) : (
             <Link
               className="inline-flex min-h-11 items-center border rounded-[var(--eo-radius-control)] px-4"
-              href={`/orders/${encodeURIComponent(order.orderNumber)}/payment`}
+              href={`/orders/${encodeURIComponent(order.orderNumber)}/payment${storeQuery}`}
             >
               Review payment
             </Link>
@@ -195,7 +196,7 @@ export default async function StoreOrderDetailPage({
       />
       {canChat && (
         <OperationalPanel title="Delivery chat">
-          <Conversations scope="STORE" deliveryOrderId={order.id} />
+          <Conversations scope="STORE" deliveryOrderId={order.id} storeContextId={access.store.id} />
         </OperationalPanel>
       )}
       <OperationalPanel title="Status activity" padding="compact">

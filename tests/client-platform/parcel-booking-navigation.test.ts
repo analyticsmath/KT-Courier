@@ -59,3 +59,11 @@ describe("dedicated quote-to-booking handoff", () => {
       .toBe("/quote/book?reference=quote_test_123");
   });
 });
+
+it("preserves the selected store across COD, digital and fallback bookings only for business", () => {
+  const booking = { business: true, orderId: "order-a", orderNumber: "KT-1", storeId: "store/a&b" } as const;
+  expect(parcelBookingDestination({ ...booking, paymentMethod: "DIGITAL_ONLY" })).toBe("/orders/KT-1/payment?storeId=store%2Fa%26b");
+  expect(parcelBookingDestination({ ...booking, paymentMethod: "FULL_COD" })).toBe("/store/orders/order-a?storeId=store%2Fa%26b");
+  expect(parcelBookingDestination({ ...booking, paymentMethod: "DEPOSIT_PLUS_COD", orderNumber: null })).toBe("/store/orders/order-a?storeId=store%2Fa%26b");
+  expect(parcelBookingDestination({ ...booking, business: false, paymentMethod: "DIGITAL_ONLY" })).toBe("/orders/KT-1/payment");
+});

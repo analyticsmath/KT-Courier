@@ -24,7 +24,7 @@ afterEach(async () => {
 });
 
 describe("safe customer-initiated payment refresh", () => {
-  async function mount(status: CustomerPaymentStatusDto["status"] = payment.status) {
+  async function mount(status: CustomerPaymentStatusDto["status"] = payment.status, storeContextId?: string) {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     element = document.createElement("div");
     document.body.appendChild(element);
@@ -32,6 +32,7 @@ describe("safe customer-initiated payment refresh", () => {
     await act(async () => root?.render(createElement(PaymentCheckoutClient, {
       orderId: "order-001", orderReference: payment.orderReference,
       initialPayment: { ...payment, status },
+      storeContextId,
       provider: { active: true, environment: "sandbox", blockReason: null },
     })));
   }
@@ -94,6 +95,16 @@ describe("safe customer-initiated payment refresh", () => {
       expect(retry!.disabled).toBe(false);
     },
   );
+
+  it("refreshes a multi-store payment with its selected, encoded store context", async () => {
+    const fetcher = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ payment: { ...payment, status: "SUCCEEDED" } }) });
+    vi.stubGlobal("fetch", fetcher);
+    await mount("PROCESSING", "store/a");
+    const button = Array.from(element!.querySelectorAll("button")).find(item => item.textContent?.includes("Check payment status"));
+    await act(async () => { button!.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+    expect(fetcher).toHaveBeenCalledWith("/api/payments/pay_test_0001?storeId=store%2Fa", { method: "GET", cache: "no-store" });
+    expect(element!.textContent).toContain("Your payment was verified.");
+  });
 
   it("rejects a misbound payment response and never labels it successful", async () => {
     const fetcher = vi.fn().mockResolvedValue({

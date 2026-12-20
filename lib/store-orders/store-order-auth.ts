@@ -59,7 +59,7 @@ export async function requireStoreOrderActor(
     );
   let access;
   try {
-    access = await storeAccess(actor.id, "orders");
+    access = await storeAccess(actor.id, "orders", input.storeId);
   } catch {
     throw new StoreOrderError(
       "STORE_ORDER_ACCESS_DENIED",

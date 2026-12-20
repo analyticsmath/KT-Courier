@@ -45,7 +45,7 @@ export default async function StoreOrdersPage({
         actions={
           <Link
             className="inline-flex min-h-11 items-center rounded-[var(--eo-radius-control)] bg-[var(--eo-signal)] px-4 text-sm font-semibold text-white"
-            href="/store/new-delivery"
+            href={`/store/new-delivery?storeId=${encodeURIComponent(ownedStore.id)}`}
           >
             New delivery
           </Link>
@@ -72,6 +72,7 @@ export default async function StoreOrdersPage({
       </OperationalPanel>      {marketplaceQueue ? (
         <StoreFulfilmentQueue
           queue={marketplaceQueue as unknown as StoreFulfilmentQueueModel}
+          storeId={ownedStore.id}
           title="Marketplace fulfilment"
           description="Review orders and prepare them for courier collection."
         />

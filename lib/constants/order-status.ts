@@ -67,3 +67,11 @@ export const ADMIN_STATUS_FILTER_OPTIONS: Array<{ value: string; label: string }
   { value: "CANCELLED", label: "Cancelled" },
   { value: "FAILED", label: "Failed" },
 ];
+
+// Domain status eligibility only; the document API still verifies payment,
+// issuer configuration, proof and viewer authority before serving a PDF.
+export const WAYBILL_ELIGIBLE_STATUSES: ReadonlySet<string> = new Set([
+  "CONFIRMED", "PICKUP_SCHEDULED", "IN_PROGRESS", "PICKED_UP",
+  "IN_TRANSIT", "DELIVERY_ATTEMPTED", "DELIVERED", "COMPLETED",
+]);
+export const POD_ELIGIBLE_STATUSES: ReadonlySet<string> = new Set(["DELIVERED", "COMPLETED"]);

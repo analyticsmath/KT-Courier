@@ -528,8 +528,9 @@ export async function getRepeatDeliveryPrefill(
   user: AuthenticatedUser,
   orderId: string,
   business = user.role === "STORE",
+  explicitStoreId?: string | null,
 ): Promise<RepeatDeliveryPrefillDto | null> {
-  const order = await getOrder(user, orderId, business);
+  const order = await getOrder(user, orderId, business, explicitStoreId);
   if (!order) return null;
 
   return {

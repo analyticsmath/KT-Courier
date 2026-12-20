@@ -15,11 +15,13 @@ export async function GET(req: NextRequest) {
   if (!["personal", "STORE", "admin"].includes(scope))
     return json({ error: "Invalid conversation scope." }, 422);
   const orderId = req.nextUrl.searchParams.get("orderId") ?? undefined;
+  const storeId = req.nextUrl.searchParams.get("storeId") ?? undefined;
+  if (storeId !== undefined && (!storeId.trim() || storeId.length > 128)) return json({ error: "Invalid store workspace." }, 422);
   if (orderId !== undefined && !z.string().cuid().safeParse(orderId).success)
     return json({ error: "Invalid delivery reference." }, 422);
   try {
     return json({
-      conversations: await listConversations(u, scope as ConversationScope, orderId),
+      conversations: await listConversations(u, scope as ConversationScope, orderId, storeId),
     });
   } catch (e) {
     return failure(e);

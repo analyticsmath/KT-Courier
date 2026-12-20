@@ -21,7 +21,7 @@ function nextAction(row: StoreFulfilmentQueue["needsReview"][number]) {
   return "View operational record";
 }
 
-export function StoreFulfilmentQueue({ queue, limit, title = "Fulfilment queue", description = "Review new orders, prepare accepted orders and manage collections." }: { queue: StoreFulfilmentQueue; limit?: number; title?: string; description?: string }) {
+export function StoreFulfilmentQueue({ queue, limit, storeId, title = "Fulfilment queue", description = "Review new orders, prepare accepted orders and manage collections." }: { queue: StoreFulfilmentQueue; limit?: number; storeId?: string; title?: string; description?: string }) {
   const rows = getPrioritisedStoreFulfilmentRows(queue, limit);
 
   return <div className={styles.scope}>
@@ -37,7 +37,7 @@ export function StoreFulfilmentQueue({ queue, limit, title = "Fulfilment queue",
         <ol aria-label="Marketplace fulfilment queue" className="eo-store-record-list">
           {rows.map((row) => (
             <li key={row.publicReference} className="eo-store-record-list__item">
-              <Link href={`/store/marketplace-orders/${row.publicReference}`} className="eo-store-record-list__link">
+              <Link href={`/store/marketplace-orders/${encodeURIComponent(row.publicReference)}${storeId ? `?storeId=${encodeURIComponent(storeId)}` : ""}`} className="eo-store-record-list__link">
                 <div className="min-w-0">
                   <p className="font-mono text-sm font-semibold">{row.publicReference}</p>
                   <p className="eo-store-record-list__meta">{nextAction(row)}{row.reviewDeadlineAt ? ` · review deadline ${formatTimestamp(row.reviewDeadlineAt)}` : ""}</p>

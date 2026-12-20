@@ -6,7 +6,7 @@ import { getCustomerPaymentStatusPresentation } from "@/lib/payment-presentation
 
 const TERMINAL = new Set(["SUCCEEDED", "FAILED", "CANCELLED", "EXPIRED"]);
 
-export function useCustomerPaymentPolling(initialPayment: CustomerPaymentStatusDto) {
+export function useCustomerPaymentPolling(initialPayment: CustomerPaymentStatusDto, storeContextId?: string) {
   const [payment, setPayment] = useState(initialPayment);
 
   useEffect(() => {
@@ -16,13 +16,14 @@ export function useCustomerPaymentPolling(initialPayment: CustomerPaymentStatusD
       attempts += 1;
       if (attempts > 24) return window.clearInterval(timer);
       try {
-        const response = await fetch(`/api/payments/${encodeURIComponent(payment.publicReference)}`, {
+        const response = await fetch(`/api/payments/${encodeURIComponent(payment.publicReference)}${storeContextId ? `?storeId=${encodeURIComponent(storeContextId)}` : ""}`, {
           cache: "no-store",
           headers: { Accept: "application/json" },
         });
         if (!response.ok) return;
         const payload = await response.json() as { payment?: CustomerPaymentStatusDto };
-        if (!payload.payment) return;
+        if (!payload.payment || payload.payment.publicReference !== payment.publicReference ||
+          payload.payment.orderReference !== payment.orderReference || payload.payment.currency !== payment.currency) return;
         setPayment(payload.payment);
         if (TERMINAL.has(payload.payment.status)) window.clearInterval(timer);
       } catch {
@@ -30,7 +31,7 @@ export function useCustomerPaymentPolling(initialPayment: CustomerPaymentStatusD
       }
     }, 5_000);
     return () => window.clearInterval(timer);
-  }, [payment.publicReference, payment.status]);
+  }, [payment.publicReference, payment.orderReference, payment.currency, payment.status, storeContextId]);
 
   return payment;
 }

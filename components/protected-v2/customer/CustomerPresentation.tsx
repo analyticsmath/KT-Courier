@@ -1,3 +1,4 @@
+import { WAYBILL_ELIGIBLE_STATUSES, POD_ELIGIBLE_STATUSES } from "@/lib/constants/order-status";
 import Link from "next/link";
 import type { OrderDetailDto, OrderSummaryDto } from "@/lib/dto/order.dto";
 import {
@@ -120,12 +121,12 @@ export function CustomerOrderRecords({ orders }: { orders: readonly OrderSummary
             { id: "date", header: "Updated", priority: "secondary", cell: (order) => formatCustomerDateTime(order.updatedAt) ?? "—" },
             { id: "action", header: "", align: "end", priority: "optional", cell: (order) => (
               <div className="inline-flex flex-wrap items-center justify-end gap-2">
-                {["CONFIRMED", "DISPATCHED", "DRIVER_ASSIGNED", "PICKED_UP", "IN_TRANSIT", "DELIVERY_ATTEMPTED", "DELIVERED", "COMPLETED"].includes(order.status) && (
+                {WAYBILL_ELIGIBLE_STATUSES.has(order.status) && (
                   <a href={`/api/orders/${encodeURIComponent(order.id)}/documents/waybill`} className="text-xs font-semibold text-[var(--kt-brand-blue)] underline underline-offset-2">
                     Waybill
                   </a>
                 )}
-                {["DELIVERED", "COMPLETED"].includes(order.status) && (
+                {POD_ELIGIBLE_STATUSES.has(order.status) && (
                   <a href={`/api/orders/${encodeURIComponent(order.id)}/documents/pod`} className="text-xs font-semibold text-[var(--kt-ink-navy)] underline underline-offset-2">
                     POD
                   </a>
@@ -145,10 +146,10 @@ export function CustomerOrderRecords({ orders }: { orders: readonly OrderSummary
             <p className={styles.recordMeta}>Updated {formatCustomerDateTime(order.updatedAt) ?? "—"}</p>
             <div className="flex flex-wrap items-center gap-2">
               <CustomerAction href={`/account/orders/${order.id}`}>View delivery</CustomerAction>
-              {["CONFIRMED", "DISPATCHED", "DRIVER_ASSIGNED", "PICKED_UP", "IN_TRANSIT", "DELIVERY_ATTEMPTED", "DELIVERED", "COMPLETED"].includes(order.status) && (
+              {WAYBILL_ELIGIBLE_STATUSES.has(order.status) && (
                 <a href={`/api/orders/${encodeURIComponent(order.id)}/documents/waybill`} className="text-xs font-semibold text-[var(--kt-brand-blue)] underline underline-offset-2">Waybill PDF</a>
               )}
-              {["DELIVERED", "COMPLETED"].includes(order.status) && (
+              {POD_ELIGIBLE_STATUSES.has(order.status) && (
                 <a href={`/api/orders/${encodeURIComponent(order.id)}/documents/pod`} className="text-xs font-semibold text-[var(--kt-ink-navy)] underline underline-offset-2">POD PDF</a>
               )}
             </div>

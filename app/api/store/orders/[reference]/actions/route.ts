@@ -1,3 +1,4 @@
+import { prisma } from "@/lib/db/prisma";
 import { requireBusinessApi } from "@/lib/client-platform/business-auth";
 import { storeOrderRequestHash } from "@/lib/store-orders/request-hash";
 import { type NextRequest } from "next/server";
@@ -30,8 +31,9 @@ export async function POST(
   request: NextRequest,
   context: { params: Promise<{ reference: string }> },
 ) {
+  const storeId = request.nextUrl.searchParams.get("storeId")?.trim() || undefined;
   const workspaceDenied = await requireBusinessApi(
-    "/api/store/orders/[reference]/actions",
+    "/api/store/orders/[reference]/actions", storeId,
   );
   if (workspaceDenied) return workspaceDenied;
   try {
@@ -41,6 +43,9 @@ export async function POST(
     if (!actor)
       return storeOrderJson({ error: "Authentication is required." }, 401);
     const { reference } = await context.params;
+    if (storeId && !await prisma.marketplaceStoreOrder.findFirst({
+      where: { publicReference: reference, storeId }, select: { id: true },
+    })) return storeOrderJson({ error: "Store order not found in this workspace." }, 404);
     const body = await storeOrderBody(request);
     const action = text(body, "action", 3, 40);
     const operationId = text(body, "operationId", 12, 160);
@@ -50,6 +55,7 @@ export async function POST(
       exactKeys(body, ["action", "operationId"]);
       result = await beginStoreOrderReview({
         storeOrderReference: reference,
+        storeId,
         actorUserId: actor.id,
         operationId,
         requestHash,
@@ -63,6 +69,7 @@ export async function POST(
       ]);
       result = await acceptMarketplaceStoreOrder({
         storeOrderReference: reference,
+        storeId,
         actorUserId: actor.id,
         preparationMinutes: integer(body, "preparationMinutes"),
         pickupInstructions: text(body, "pickupInstructions", 1, 500),
@@ -95,6 +102,7 @@ export async function POST(
       exactKeys(body, ["action", "operationId", "reasonCode", "note"]);
       result = await rejectMarketplaceStoreOrder({
         storeOrderReference: reference,
+        storeId,
         actorUserId: actor.id,
         reasonCode: text(body, "reasonCode", 3, 80),
         note: typeof body.note === "string" ? body.note : undefined,
@@ -111,6 +119,7 @@ export async function POST(
       ]);
       result = await confirmStoreOrderLineAvailability({
         storeOrderReference: reference,
+        storeId,
         actorUserId: actor.id,
         orderLineId: text(body, "orderLineId", 5, 128),
         availableQuantity: integer(body, "availableQuantity"),
@@ -130,6 +139,7 @@ export async function POST(
       ]);
       result = await proposeStoreOrderSubstitution({
         storeOrderReference: reference,
+        storeId,
         actorUserId: actor.id,
         issueReference: text(body, "issueReference", 5, 128),
         substituteOfferReference: text(body, "offerReference", 5, 128),
@@ -142,6 +152,7 @@ export async function POST(
       exactKeys(body, ["action", "operationId"]);
       result = await startStoreOrderPreparation({
         storeOrderReference: reference,
+        storeId,
         actorUserId: actor.id,
         operationId,
         requestHash,
@@ -155,6 +166,7 @@ export async function POST(
       ]);
       result = await updateStoreOrderPreparationTime({
         storeOrderReference: reference,
+        storeId,
         actorUserId: actor.id,
         preparationMinutes: integer(body, "preparationMinutes"),
         reasonCode: text(body, "reasonCode", 3, 80),
@@ -165,6 +177,7 @@ export async function POST(
       exactKeys(body, ["action", "operationId"]);
       result = await markStoreOrderReadyForHandoff({
         storeOrderReference: reference,
+        storeId,
         actorUserId: actor.id,
         operationId,
         requestHash,
@@ -173,6 +186,7 @@ export async function POST(
       exactKeys(body, ["action", "operationId"]);
       result = await generateStoreOrderPickupChallenge({
         storeOrderReference: reference,
+        storeId,
         actorUserId: actor.id,
         operationId,
         requestHash,

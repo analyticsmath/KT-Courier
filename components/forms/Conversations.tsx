@@ -21,14 +21,16 @@ type ConversationProps = {
   scope?: "personal" | "STORE" | "admin";
   initialConversations?: Conversation[];
   deliveryOrderId?: string;
+  storeContextId?: string;
 };
 export function Conversations(props: ConversationProps) {
-  return <ConversationPanel key={`${props.scope ?? "personal"}:${props.deliveryOrderId ?? "support"}`} {...props} />;
+  return <ConversationPanel key={`${props.scope ?? "personal"}:${props.deliveryOrderId ?? "support"}:${props.storeContextId ?? ""}`} {...props} />;
 }
 function ConversationPanel({
   scope = "personal",
   initialConversations = [],
   deliveryOrderId,
+  storeContextId,
 }: ConversationProps) {
   const [conversations, setConversations] = useState(initialConversations),
     [selected, setSelected] = useState<string | undefined>(
@@ -50,7 +52,7 @@ function ConversationPanel({
     const controller = new AbortController();
     async function load() {
       try {
-        const query = new URLSearchParams({ scope, orderId: deliveryOrderId! });
+        const query = new URLSearchParams({ scope, orderId: deliveryOrderId!, ...(scope === "STORE" && storeContextId ? { storeId: storeContextId } : {}) });
         const response = await fetch(`/api/platform/conversations?${query}`, {
           cache: "no-store", signal: controller.signal,
         });
@@ -69,7 +71,7 @@ function ConversationPanel({
     }
     void load();
     return () => controller.abort();
-  }, [deliveryOrderId, scope, loading]);
+  }, [deliveryOrderId, scope, storeContextId, loading]);
   useEffect(() => {
     if (!selected) return;
     const controller = new AbortController();
@@ -78,7 +80,7 @@ function ConversationPanel({
     async function read(initial = false) {
       if (document.hidden && !initial) return;
       try {
-        const query = new URLSearchParams({ scope });
+        const query = new URLSearchParams({ scope, ...(scope === "STORE" && storeContextId ? { storeId: storeContextId } : {}) });
         if (!initial && last.current) query.set("after", last.current);
         const r = await fetch(
           `/api/platform/conversations/${selected}/messages?${query}`,
@@ -110,12 +112,12 @@ function ConversationPanel({
       controller.abort();
       clearInterval(timer);
     };
-  }, [selected, scope]);
+  }, [selected, scope, storeContextId]);
   async function older() {
     if (!selected || !messages.length) return;
     setBusy(true);
     try {
-      const q = new URLSearchParams({ scope, before: messages[0].id });
+      const q = new URLSearchParams({ scope, before: messages[0].id, ...(scope === "STORE" && storeContextId ? { storeId: storeContextId } : {}) });
       const r = await fetch(
         `/api/platform/conversations/${selected}/messages?${q}`,
         { cache: "no-store" },
@@ -145,6 +147,7 @@ function ConversationPanel({
           kind: deliveryOrderId ? "DELIVERY" : "SUPPORT",
           subject: deliveryOrderId ? "Delivery conversation" : subject,
           business: scope === "STORE",
+          ...(scope === "STORE" && storeContextId ? { storeId: storeContextId } : {}),
           ...(deliveryOrderId ? { orderId: deliveryOrderId } : {}),
         }),
       });
@@ -170,7 +173,7 @@ function ConversationPanel({
     if (!pending.current || pending.current.body !== body.trim())
       pending.current = { body: body.trim(), operationId: crypto.randomUUID() };
     try {
-      const q = new URLSearchParams({ scope });
+      const q = new URLSearchParams({ scope, ...(scope === "STORE" && storeContextId ? { storeId: storeContextId } : {}) });
       const r = await fetch(
         `/api/platform/conversations/${selected}/messages?${q}`,
         {

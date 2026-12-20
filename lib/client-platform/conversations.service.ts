@@ -11,9 +11,11 @@ export const ConversationSchema = z
     subject: z.string().trim().min(3).max(150),
     orderId: z.string().cuid().optional(),
     business: z.boolean().default(false),
+    storeId: z.string().min(1).max(128).optional(),
   })
   .strict()
   .superRefine((v, c) => {
+    if (v.storeId && !v.business) c.addIssue({ code: "custom", path: ["storeId"], message: "Select the business scope." });
     if (v.kind === "DELIVERY" && !v.orderId)
       c.addIssue({
         code: "custom",
@@ -47,7 +49,9 @@ async function supportAdmin(user: AuthenticatedUser) {
 async function scopeWhere(
   user: AuthenticatedUser,
   scope: ConversationScope,
+  explicitStoreId?: string,
 ): Promise<Prisma.PlatformConversationWhereInput> {
+  if (explicitStoreId && scope !== "STORE") throw new PlatformError("CHAT_FORBIDDEN", "Store context requires business chat.", 403);
   if (scope === "admin") {
     if (!(await supportAdmin(user)))
       throw new PlatformError(
@@ -58,7 +62,7 @@ async function scopeWhere(
     return { kind: "SUPPORT" };
   }
   if (scope === "STORE") {
-    const a = await storeAccess(user.id, "chat");
+    const a = await (explicitStoreId ? storeAccess(user.id, "chat", explicitStoreId) : storeAccess(user.id, "chat"));
     return {
       OR: [
         { kind: "SUPPORT", storeId: a.store.id },
@@ -94,8 +98,9 @@ export async function listConversations(
   user: AuthenticatedUser,
   scope: ConversationScope,
   orderId?: string,
+  explicitStoreId?: string,
 ) {
-  const owned = await scopeWhere(user, scope);
+  const owned = await scopeWhere(user, scope, explicitStoreId);
   return prisma.platformConversation.findMany({
     where: orderId ? { AND: [owned, { kind: "DELIVERY", orderId }] } : owned,
     select: projection,
@@ -108,9 +113,10 @@ async function allowedConversation(
   id: string,
   scope: ConversationScope,
   tx: Prisma.TransactionClient = prisma,
+  explicitStoreId?: string,
 ) {
   const row = await tx.platformConversation.findFirst({
-    where: { AND: [{ id }, await scopeWhere(user, scope)] },
+    where: { AND: [{ id }, await scopeWhere(user, scope, explicitStoreId)] },
     select: projection,
   });
   if (!row)
@@ -126,8 +132,12 @@ async function allowedConversation(
 export async function canReceiveConversationUpdate(tx: Prisma.TransactionClient, userId: string, conversationId: string) {
   const user = await tx.user.findUnique({ where: { id: userId }, select: { id: true, name: true, email: true, role: true, status: true } });
   if (!user || user.status !== "ACTIVE" || !await tx.platformConversationMember.findUnique({ where: { conversationId_userId: { conversationId, userId } }, select: { id: true } })) return false;
+  // A queued notification is tied to its canonical conversation, not the
+  // user's currently selected workspace. Recheck current chat permission.
+  const conversation = await tx.platformConversation.findFirst({ where: { id: conversationId }, select: { storeId: true } });
+  if (!conversation) return false;
   for (const scope of ["personal", "STORE", "admin"] as const) {
-    try { await allowedConversation(user, conversationId, scope, tx); return true; }
+    try { await allowedConversation(user, conversationId, scope, tx, scope === "STORE" ? conversation.storeId ?? undefined : undefined); return true; }
     catch (error) { if (!(error instanceof PlatformError)) throw error; }
   }
   return false;
@@ -144,7 +154,7 @@ export async function openConversation(
       403,
     );
   const scope: ConversationScope = input.business ? "STORE" : "personal";
-  const a = input.business ? await storeAccess(user.id, "chat") : null;
+  const a = input.business ? await (input.storeId ? storeAccess(user.id, "chat", input.storeId) : storeAccess(user.id, "chat")) : null;
   if (input.kind === "SUPPORT")
     return prisma.platformConversation.create({
       data: {
@@ -198,7 +208,7 @@ export async function openConversation(
     update: {},
     select: projection,
   });
-  return allowedConversation(user, row.id, scope);
+  return allowedConversation(user, row.id, scope, prisma, a?.store.id);
 }
 export async function conversationMessages(
   user: AuthenticatedUser,
@@ -206,13 +216,14 @@ export async function conversationMessages(
   scope: ConversationScope,
   before?: string,
   after?: string,
+  explicitStoreId?: string,
 ) {
   if (before && after)
     throw new PlatformError(
       "CHAT_CURSOR_INVALID",
       "Choose one message cursor.",
     );
-  await allowedConversation(user, id, scope);
+  await allowedConversation(user, id, scope, prisma, explicitStoreId);
   const cursorId = before ?? after;
   const cursor = cursorId
     ? await prisma.platformConversationMessage.findFirst({
@@ -282,11 +293,12 @@ export async function sendConversationMessage(
   id: string,
   scope: ConversationScope,
   input: z.infer<typeof MessageSchema>,
+  explicitStoreId?: string,
 ) {
   input = MessageSchema.parse(input);
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`conversation:${id}`}))`;
-    const conv = await allowedConversation(user, id, scope, tx);
+    const conv = await allowedConversation(user, id, scope, tx, explicitStoreId);
     if (conv.closedAt)
       throw new PlatformError(
         "CONVERSATION_CLOSED",
