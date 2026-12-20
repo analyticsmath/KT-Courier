@@ -1,6 +1,6 @@
 import { beforeEach,describe,it,expect,vi } from "vitest";
 import type { AuthenticatedUser } from "@/types/domain";
-const db=vi.hoisted(()=>({userPermission:{findFirst:vi.fn()},store:{findUnique:vi.fn()},businessSupportAccess:{create:vi.fn(),findFirst:vi.fn(),findMany:vi.fn()},adminActivityLog:{create:vi.fn()},order:{groupBy:vi.fn()},storeEmployeeMembership:{groupBy:vi.fn()},deliveryReview:{aggregate:vi.fn()},managedMarketingRequest:{groupBy:vi.fn()},subscriptionContract:{findMany:vi.fn()},$transaction:vi.fn()}));
+const db=vi.hoisted(()=>({userPermission:{findFirst:vi.fn()},store:{findUnique:vi.fn()},businessSupportAccess:{create:vi.fn(),findFirst:vi.fn(),findMany:vi.fn()},adminActivityLog:{create:vi.fn()},order:{groupBy:vi.fn()},storeEmployeeMembership:{groupBy:vi.fn()},deliveryReview:{aggregate:vi.fn()},marketplaceStoreReview:{aggregate:vi.fn()},marketplaceStoreOrder:{groupBy:vi.fn()},managedMarketingRequest:{groupBy:vi.fn()},subscriptionContract:{findMany:vi.fn()},$transaction:vi.fn()}));
 const permission=vi.hoisted(()=>vi.fn());const access=vi.hoisted(()=>vi.fn());
 vi.mock("@/lib/db/prisma",()=>({prisma:db}));vi.mock("@/lib/auth/permissions",()=>({hasPermission:permission}));vi.mock("@/lib/client-platform/store-access",()=>({storeAccess:access}));
 import { grantBusinessSupportAccess,readBusinessSupportDashboard,listBusinessSupportHistory,SupportAccessSchema } from "@/lib/client-platform/support-access.service";
@@ -12,5 +12,12 @@ describe("audited business support",()=>{
  it("records the real super-admin and access reason",async()=>{await grantBusinessSupportAccess(u,input);expect(db.businessSupportAccess.create.mock.calls[0][0].data).toEqual({...input,actorUserId:"super"});expect(db.adminActivityLog.create.mock.calls[0][0].data.actorUserId).toBe("super");});
  it("requires a meaningful access reason",()=>{expect(SupportAccessSchema.safeParse({...input,reason:"look"}).success).toBe(false);});
  it("scopes the grant to the same actor, store and expiry before reading data",async()=>{db.businessSupportAccess.findFirst.mockResolvedValue(null);await expect(readBusinessSupportDashboard(u,input.storeId,"foreign")).rejects.toMatchObject({code:"SUPPORT_ACCESS_EXPIRED"});expect(db.businessSupportAccess.findFirst.mock.calls[0][0].where).toMatchObject({id:"foreign",storeId:input.storeId,actorUserId:"super"});expect(db.order.groupBy).not.toHaveBeenCalled();});
+ it("separates canonical marketplace seller feedback and order counts from delivery feedback",async()=>{
+  db.businessSupportAccess.findFirst.mockResolvedValue({id:"grant",reason:"Review",createdAt:new Date()});db.order.groupBy.mockResolvedValue([]);db.storeEmployeeMembership.groupBy.mockResolvedValue([]);db.managedMarketingRequest.groupBy.mockResolvedValue([]);db.subscriptionContract.findMany.mockResolvedValue([]);
+  db.deliveryReview.aggregate.mockResolvedValue({_count:{id:4},_avg:{rating:5}});db.marketplaceStoreReview.aggregate.mockResolvedValue({_count:{id:1},_avg:{rating:2}});db.marketplaceStoreOrder.groupBy.mockResolvedValue([{derivedStatus:"DELIVERED",_count:{_all:1}}]);
+  const dashboard=await readBusinessSupportDashboard(u,input.storeId,"grant");
+  expect(dashboard).toMatchObject({reviews:{count:4,rating:5},sellerReviews:{count:1,rating:2},marketplaceOrders:[{status:"DELIVERED",count:1}]});
+  expect(db.marketplaceStoreReview.aggregate).toHaveBeenCalledWith(expect.objectContaining({where:{marketplaceStoreOrder:expect.objectContaining({storeId:input.storeId,operationalScope:"LIVE",isQaAcceptance:false})}}));
+ });
  it("scopes visible access history to the authorized business",async()=>{access.mockResolvedValue({store:{id:input.storeId}});db.businessSupportAccess.findMany.mockResolvedValue([]);await listBusinessSupportHistory("owner");expect(access).toHaveBeenCalledWith("owner","settings");expect(db.businessSupportAccess.findMany.mock.calls[0][0].where.storeId).toBe(input.storeId);});
 });

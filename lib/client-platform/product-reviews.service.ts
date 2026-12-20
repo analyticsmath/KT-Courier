@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db/prisma";
 import { withLedgerRetry } from "@/lib/ledger/retry";
 import { PlatformError } from "./contracts";
+import { recordReviewAlerts, dispatchReviewAlerts } from "./review-alerts";
 import { storeAccess } from "./store-access";
 
 export const ProductReviewSchema = z.object({
@@ -25,18 +26,21 @@ function eligibleLines(customerId: string): Prisma.MarketplaceOrderLineWhereInpu
 
 export async function submitProductReview(customerId: string, raw: z.input<typeof ProductReviewSchema>) {
   const input = ProductReviewSchema.parse(raw);
-  return withLedgerRetry(() => prisma.$transaction(async tx => {
+  const result = await withLedgerRetry(() => prisma.$transaction(async tx => {
     const line = await tx.marketplaceOrderLine.findFirst({
       where: { AND: [{ id: input.orderLineId }, eligibleLines(customerId)] },
       select: { id: true, productReview: { select: { id: true } } },
     });
     if (!line) throw new PlatformError("PRODUCT_REVIEW_NOT_ELIGIBLE", "Only the customer of a delivered, paid item can review it.", 403);
     if (line.productReview) throw new PlatformError("PRODUCT_REVIEW_ALREADY_EXISTS", "This purchased item already has a review.", 409);
-    return tx.marketplaceProductReview.create({
+    const review = await tx.marketplaceProductReview.create({
       data: { orderLineId: line.id, rating: input.rating, body: input.body },
       select: { id: true, rating: true, body: true, createdAt: true },
     });
+    return { review, alerts: await recordReviewAlerts(tx, "product", review, line.id) };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
+  await dispatchReviewAlerts(result.alerts);
+  return result.review;
 }
 
 export async function listMyProductReviewOpportunities(customerId: string) {

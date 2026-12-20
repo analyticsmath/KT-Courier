@@ -1,4 +1,5 @@
 import { requireBusinessPage } from "@/lib/client-platform/business-auth";
+import { listStoreSellerReviews } from "@/lib/client-platform/store-reviews.service";
 import { listStoreProductReviews } from "@/lib/client-platform/product-reviews.service";
 import { listDeliveryReviews } from "@/lib/client-platform/reviews.service";
 import { DeliveryReviews } from "@/components/forms/DeliveryReviews";
@@ -7,7 +8,7 @@ import { ProtectedPageHeader } from "@/components/protected-v2/surfaces/Protecte
 import { OperationalPanel } from "@/components/protected-v2/surfaces/OperationalPanel";
 export default async function Page() {
   const { user } = await requireBusinessPage("/store/reviews");
-  const [reviews, productReviews] = await Promise.all([listDeliveryReviews(user.id, true), listStoreProductReviews(user.id)]);
+  const [reviews, productReviews, sellerReviews] = await Promise.all([listDeliveryReviews(user.id, true), listStoreProductReviews(user.id), listStoreSellerReviews(user.id)]);
   return (
     <ProtectedPageFrame>
       <ProtectedPageHeader
@@ -17,6 +18,11 @@ export default async function Page() {
       />
       <OperationalPanel title="Delivery reviews">
         <DeliveryReviews reviews={reviews} business={true} />
+      </OperationalPanel>
+      <OperationalPanel title="Verified seller reviews" description="Reviews of your store from customers with completed marketplace orders.">
+        <DeliveryReviews business kind="STORE" reviews={sellerReviews.map(review => ({ id: review.id, rating: review.rating, body: review.body, response: review.response,
+          createdAt: review.createdAt.toISOString(), orderNumber: review.marketplaceStoreOrder.publicReference,
+          authorName: review.marketplaceStoreOrder.marketplaceOrder.customer?.name ?? "Customer" }))} />
       </OperationalPanel>
       <OperationalPanel title="Verified product reviews" description="Reviews of items delivered to your marketplace customers.">
         {productReviews.length ? <div className="space-y-3">{productReviews.map(review => <article key={review.id} className="rounded-xl border border-[var(--kt-border)] p-4">

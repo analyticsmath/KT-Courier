@@ -35,7 +35,7 @@ function filterHref(filter: StoreFilter, page = 1) {
   return query ? `/admin/stores?${query}` : "/admin/stores";
 }
 
-export default async function AdminStoresPage({ searchParams }: { searchParams: Promise<{ status?: string; page?: string; period?: string; from?: string; to?: string; bucket?: string; orderPage?: string; search?: string }> }) {
+export default async function AdminStoresPage({ searchParams }: { searchParams: Promise<{ status?: string; page?: string; period?: string; from?: string; to?: string; bucket?: string; orderPage?: string; search?: string; sellerReview?: string; productReview?: string }> }) {
   const user = await requireAdminPagePermission(PERMISSIONS.STORES_READ);
   const filters = await searchParams;
   const search = typeof filters.search === "string" ? filters.search.trim().slice(0, 100) : "";
@@ -52,7 +52,7 @@ export default async function AdminStoresPage({ searchParams }: { searchParams: 
   ]);
   const now = new Date();
   const customRange = parseStoreReportingRange(filters.from, filters.to, now);
-  const metrics = canReadOrderReports ? await getStoreOperationsSnapshot(user, parseDashboardPeriod(filters.period), now, customRange, { bucket: filters.bucket, page: filters.orderPage }) : null;
+  const metrics = canReadOrderReports ? await getStoreOperationsSnapshot(user, parseDashboardPeriod(filters.period), now, customRange, { bucket: filters.bucket, page: filters.orderPage, sellerReview: filters.sellerReview, productReview: filters.productReview }) : null;
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
   if (page > pageCount) redirect(filterHref(selectedFilter, pageCount));
   return <ProtectedPageFrame className="eo-store-directory">
@@ -78,6 +78,7 @@ export default async function AdminStoresPage({ searchParams }: { searchParams: 
     { id: "owner", header: "Owner & contact", priority: "secondary", cell: (store) => <div className="eo-store-contact"><span>{store.ownerUser?.email ? <>{store.ownerUser.email.split("@")[0]}<wbr />@{store.ownerUser.email.split("@").slice(1).join("@")}</> : "Owner unavailable"}</span><small>{store.contactName ?? "Contact not supplied"}</small></div> },
     { id: "state", header: "Account status", priority: "primary", cell: (store) => { const state = getStoreStatusConfig(store.status); return <ProtectedStatus label={state.label} tone={tone(state.variant)} />; } },
     { id: "pickup", header: "Collection setup", priority: "secondary", cell: (store) => <div className="flex flex-col items-start gap-1"><ProtectedStatus label={store.pickupReadiness.checkoutPickupConfigured ? "Saved pickup recorded" : "Pickup setup required"} tone={store.pickupReadiness.checkoutPickupConfigured && store.pickupReadiness.missing.length === 0 ? "success" : "warning"} />{store.pickupReadiness.missing.length > 0 ? <small className="text-xs">{store.pickupReadiness.missing.join(" · ")}</small> : <small className="text-xs">Address evidence recorded; serviceability not yet verified</small>}{store.checkoutBlockers.length > 0 ? <small className="text-xs">Checkout blocked: {store.checkoutBlockers.join(" · ")}</small> : <small className="text-xs">Current publication evidence recorded; final customer route checked at checkout</small>}</div> },
+    { id: "marketplace", header: "Marketplace", priority: "secondary", cell: (store) => <div className="text-sm"><p>{store.productCount} products · {store.marketplaceOrderCount} orders</p><small>{store.sellerRatingAverage === null ? "No verified seller ratings" : `${store.sellerRatingAverage.toFixed(1)}/5 · ${store.sellerRatingCount} reviews`}</small></div> },
     { id: "review", header: "Review", priority: "primary", cell: (store) => <Link href={`/admin/stores/${encodeURIComponent(store.id)}`} className="eo-table-action">{store.status === "PENDING" ? "Review application" : "View store"}</Link> },
     { id: "management", header: "Management", priority: "secondary", cell: (store) => <details className="eo-store-management"><summary>Manage store</summary><div>
       {user.role === "SUPER_ADMIN" ? <Link href={`/admin/business-support/${store.id}`}>Business support</Link> : null}

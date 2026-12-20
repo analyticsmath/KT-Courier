@@ -52,7 +52,7 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
   const canViewTracking = await hasPermission({ userId: user.id, role: user.role, permissionKey: PERMISSIONS.DISPATCH_READ });
   // This page already requires ORDERS_READ. Restrict gallery reads to
   // order-owned delivery-proof objects at the private-media boundary.
-  const [deliveryEvidence, handoverEmails, paymentReadiness, codReadiness, documentAvailability, grantsResult, orderQa] = await Promise.all([
+  const [deliveryEvidence, handoverEmails, paymentReadiness, codReadiness, documentAvailability, grantsResult, orderQa, deliveryReview, driverReview] = await Promise.all([
     listAdminDeliveryEvidence(id),
     listAdminHandoverEmailEvidence(id),
     getCourierPaymentReadiness(id),
@@ -60,6 +60,8 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
     getOrderDocumentAvailability(id),
     listTrackingShareGrants({ user, orderId: id }).catch(() => ({ grants: [] })),
     prisma.order.findUnique({ where: { id }, select: { isQaAcceptance: true, qaAcceptanceRunId: true } }),
+    prisma.deliveryReview.findUnique({ where: { orderId: id }, select: { rating: true, body: true, createdAt: true, response: true } }),
+    prisma.driverReview.findUnique({ where: { orderId: id }, select: { rating: true, body: true, createdAt: true, driver: { select: { displayName: true, driverCode: true } } } }),
   ]);
   const eligible = canAssign || canReassign
     ? await listEligibleDrivers(order.deliveryRegionId ?? null, {
@@ -124,6 +126,10 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
       </>}
     >
       <div className="grid gap-5">
+        {(deliveryReview || driverReview) && <OperationalPanel title="Customer reviews">
+          {deliveryReview && <div className="mb-3"><p className="font-semibold">Delivery experience · {deliveryReview.rating}/5 {deliveryReview.rating <= 2 && "(Low rating)"}</p><p className="text-sm whitespace-pre-wrap">{deliveryReview.body}</p>{deliveryReview.response && <p className="text-sm">Response: {deliveryReview.response}</p>}<small>{formatDateTime(deliveryReview.createdAt)}</small></div>}
+          {driverReview && <div><p className="font-semibold">Driver {driverReview.driver.displayName ?? driverReview.driver.driverCode} · {driverReview.rating}/5 {driverReview.rating <= 2 && "(Low rating)"}</p><p className="text-sm whitespace-pre-wrap">{driverReview.body}</p><small>{formatDateTime(driverReview.createdAt)}</small> <Link className="underline text-sm" href={`/admin/driver-reviews?order=${encodeURIComponent(order.orderNumber)}`}>Driver reviews</Link></div>}
+        </OperationalPanel>}
         <OperationalPanel title="Operational context" description="Customer and store identity is limited to the context needed to work this order.">
           <dl className="eo-detail-grid"><div><dt>Customer</dt><dd>{order.customer?.name ?? order.customer?.email ?? "Not attached"}</dd></div><div><dt>Store</dt><dd>{order.store?.name ?? "Not attached"}</dd></div><div><dt>Pickup</dt><dd>{order.pickupSummary}</dd></div><div><dt>Destination</dt><dd>{order.dropoffSummary}</dd></div><div><dt>Parcel</dt><dd>{order.parcelDescription ?? "No description"} · {order.parcelCount} parcel{order.parcelCount === 1 ? "" : "s"}</dd></div><div><dt>Estimate</dt><dd>{order.priceEstimate === null ? "Unavailable" : `${order.currency} ${order.priceEstimate.toFixed(2)}`}</dd></div></dl>
           {order.customerNote ? <p className="eo-internal-note"><strong>Customer note:</strong> {order.customerNote}</p> : null}

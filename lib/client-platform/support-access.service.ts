@@ -4,6 +4,7 @@ import { hasPermission } from "@/lib/auth/permissions";
 import type { AuthenticatedUser } from "@/types/domain";
 import { PlatformError } from "./contracts";
 import { storeAccess } from "./store-access";
+import { liveStoreReviewOrder } from "./store-review-policy";
 export const SupportAccessSchema = z
   .object({
     storeId: z.string().cuid(),
@@ -92,7 +93,7 @@ export async function readBusinessSupportDashboard(
       "Enter a reason to open a new 15-minute support session.",
       403,
     );
-  const [store, orders, employees, reviews, marketing, contracts] =
+  const [store, orders, employees, reviews, sellerReviews, marketplaceOrders, marketing, contracts] =
     await Promise.all([
       prisma.store.findUnique({
         where: { id: storeId },
@@ -119,6 +120,15 @@ export async function readBusinessSupportDashboard(
         where: { storeId },
         _count: { id: true },
         _avg: { rating: true },
+      }),
+      prisma.marketplaceStoreReview.aggregate({
+        where: { marketplaceStoreOrder: { ...liveStoreReviewOrder, storeId } },
+        _count: { id: true }, _avg: { rating: true },
+      }),
+      prisma.marketplaceStoreOrder.groupBy({
+        by: ["derivedStatus"],
+        where: { ...liveStoreReviewOrder, storeId },
+        _count: { _all: true },
       }),
       prisma.managedMarketingRequest.groupBy({
         by: ["status"],
@@ -150,6 +160,8 @@ export async function readBusinessSupportDashboard(
       count: r._count._all,
     })),
     reviews: { count: reviews._count.id, rating: reviews._avg.rating },
+    sellerReviews: { count: sellerReviews._count.id, rating: sellerReviews._avg.rating },
+    marketplaceOrders: marketplaceOrders.map((r) => ({ status: r.derivedStatus, count: r._count._all })),
     marketing: marketing.map((r) => ({
       status: r.status,
       count: r._count._all,

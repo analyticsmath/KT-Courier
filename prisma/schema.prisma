@@ -10027,6 +10027,7 @@ model MarketplaceStoreOrder {
   checkoutStoreGroup           MarketplaceCheckoutStoreGroup               @relation(fields: [checkoutStoreGroupId], references: [id], onDelete: Restrict, map: "MarketplaceStoreOrder_group_fkey")
   store                        Store                                       @relation(fields: [storeId], references: [id], onDelete: Restrict, map: "MarketplaceStoreOrder_store_fkey")
   lines                        MarketplaceOrderLine[]
+  sellerReview                 MarketplaceStoreReview?
   settlementSnapshots          MarketplaceSettlementSnapshot[]
   settlementJobs               MarketplaceStoreSettlementJob[]
   reconciliationCases          MarketplaceCheckoutReconciliationCase[]
@@ -10086,6 +10087,21 @@ model MarketplaceOrderLine {
   productReview         MarketplaceProductReview?
 
   @@index([marketplaceStoreOrderId])
+}
+
+/// Independent seller-experience rating of a completed paid marketplace store order.
+model MarketplaceStoreReview {
+  id                      String                @id @default(cuid())
+  marketplaceStoreOrderId String                @unique
+  rating                  Int
+  body                    String
+  response                String?
+  respondedByUserId       String?
+  respondedAt             DateTime?
+  createdAt               DateTime              @default(now())
+  marketplaceStoreOrder   MarketplaceStoreOrder @relation(fields: [marketplaceStoreOrderId], references: [id], onDelete: Restrict)
+
+  @@index([createdAt])
 }
 
 /// Verified review of an original purchased item. Ownership and seller identity

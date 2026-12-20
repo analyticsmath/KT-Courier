@@ -97,9 +97,11 @@ export function DeliveryReviewForm({
 export function DeliveryReviews({
   reviews,
   business = false,
+  kind = "DELIVERY",
 }: {
   reviews: Review[];
   business?: boolean;
+  kind?: "DELIVERY" | "STORE";
 }) {
   const router = useRouter();
   const [reply, setReply] = useState<Record<string, string>>({}),
@@ -111,7 +113,7 @@ export function DeliveryReviews({
       const r = await fetch(`/api/store/reviews/${id}/response`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ response: reply[id] }),
+        body: JSON.stringify({ type: kind, response: reply[id] ?? reviews.find(review => review.id === id)?.response ?? "" }),
       });
       const b = await r.json();
       if (!r.ok) throw Error(b.error);
@@ -180,7 +182,7 @@ export function DeliveryReviews({
           </article>
         ))
       ) : (
-        <p>No delivery reviews yet.</p>
+        <p>{kind === "STORE" ? "No verified seller reviews yet." : "No delivery reviews yet."}</p>
       )}
       {error && <p role="alert">{error}</p>}
     </div>

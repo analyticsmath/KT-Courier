@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
+import { liveStoreReviewOrder } from "@/lib/client-platform/store-review-policy";
 import { hasPermission } from "@/lib/auth/permissions";
 import { dashboardWindow } from "@/lib/dashboard-insights/dashboard-period";
 import type { DashboardPeriod } from "@/lib/dashboard-insights/types";
@@ -42,7 +43,7 @@ export async function getStoreOperationsSnapshot(
   period: DashboardPeriod,
   now = new Date(),
   range?: StoreReportingRange | null,
-  selection?: { bucket?: string; page?: string },
+  selection?: { bucket?: string; page?: string; sellerReview?: string; productReview?: string },
 ) {
   const [storesAllowed, ordersAllowed] = await Promise.all([
     hasPermission({ userId: actor.id, role: actor.role, permissionKey: "stores.read" }),
@@ -59,6 +60,8 @@ export async function getStoreOperationsSnapshot(
     label: `${custom.from} – ${custom.to} · Johannesburg`,
   } : defaultWindow;
   const createdAt = { gte: window.start, lte: window.end };
+  const selectedSellerReview = typeof selection?.sellerReview === "string" && /^c[a-z0-9]{24,35}$/.test(selection.sellerReview) ? selection.sellerReview : null;
+  const selectedProductReview = typeof selection?.productReview === "string" && /^c[a-z0-9]{24,35}$/.test(selection.productReview) ? selection.productReview : null;
   const live = { operationalScope: "LIVE", isQaAcceptance: false, marketplaceOrder: { isQaAcceptance: false } } as const;
   const ongoing: Prisma.MarketplaceStoreOrderWhereInput = {
     ...live, createdAt, status: { not: "CANCELLED" }, derivedStatus: { notIn: ["DELIVERED", "REJECTED_OR_CANCELLED"] },
@@ -74,7 +77,7 @@ export async function getStoreOperationsSnapshot(
   const failedPayment: Prisma.PaymentAttemptWhereInput = {
     createdAt, status: "FAILED", payment: { marketplaceCheckout: { isQaAcceptance: false } },
   };
-  const [states, failures, topStoresByPaidSales, topItemsByPaidSales, ratedItems, allStores, pendingStores, approvedStores, totalProducts, unassignedCount, driverAcceptedCount, recentReviews] = await Promise.all([
+  const [states, failures, topStoresByPaidSales, topItemsByPaidSales, ratedItems, allStores, pendingStores, approvedStores, totalProducts, unassignedCount, driverAcceptedCount, recentReviews, recentSellerReviews] = await Promise.all([
     prisma.marketplaceStoreOrder.groupBy({
       by: ["status", "derivedStatus", "financialResolutionStatus"],
       where: { ...live, createdAt },
@@ -122,8 +125,14 @@ export async function getStoreOperationsSnapshot(
     prisma.marketplaceStoreOrder.count({ where: unassigned }),
     prisma.marketplaceStoreOrder.count({ where: driverAccepted }),
     prisma.marketplaceProductReview.findMany({
-      where: { createdAt, orderLine: { marketplaceStoreOrder: live } },
+      where: { ...(selectedProductReview ? { id: selectedProductReview } : { createdAt }), orderLine: { marketplaceStoreOrder: live } },
       select: { id: true, rating: true, body: true, createdAt: true, orderLine: { select: { title: true, marketplaceStoreOrder: { select: { publicReference: true, store: { select: { name: true } } } } } } },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 50,
+    }),
+    prisma.marketplaceStoreReview.findMany({
+      where: { ...(selectedSellerReview ? { id: selectedSellerReview } : { createdAt }), marketplaceStoreOrder: liveStoreReviewOrder },
+      select: { id: true, rating: true, body: true, response: true, createdAt: true,
+        marketplaceStoreOrder: { select: { publicReference: true, store: { select: { name: true } } } } },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 50,
     }),
   ]);
@@ -167,7 +176,7 @@ export async function getStoreOperationsSnapshot(
   })() : null;
   return {
     period, windowLabel: window.label, customRange: custom || null, totalProducts,
-    counts, unassignedCount, driverAcceptedCount, drilldown, recentReviews, totalStoreOrders: states.reduce((sum, row) => sum + row._count._all, 0),
+    counts, unassignedCount, driverAcceptedCount, drilldown, recentReviews, recentSellerReviews, selectedSellerReview, selectedProductReview, totalStoreOrders: states.reduce((sum, row) => sum + row._count._all, 0),
     failedMarketplacePaymentAttempts: failures,
     accountCounts: { total: allStores, pending: pendingStores, active: approvedStores },
     paidTopStores: topStoresByPaidSales.map(row => ({

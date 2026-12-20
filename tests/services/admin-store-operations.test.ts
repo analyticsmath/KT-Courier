@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   $queryRaw: vi.fn(),
   catalogProduct: { count: vi.fn() },
   marketplaceProductReview: { findMany: vi.fn() },
+  marketplaceStoreReview: { findMany: vi.fn() },
   paymentAttempt: { count: vi.fn(), findMany: vi.fn() },
   store: { count: vi.fn(), findMany: vi.fn() },
 }));
@@ -35,6 +36,7 @@ describe("admin store operations are rooted in canonical LIVE orders and verifie
     ]);
     mocks.catalogProduct.count.mockResolvedValue(12);
     mocks.marketplaceProductReview.findMany.mockResolvedValue([]);
+    mocks.marketplaceStoreReview.findMany.mockResolvedValue([]);
     mocks.marketplaceStoreOrder.count.mockResolvedValueOnce(2).mockResolvedValueOnce(1);
     mocks.paymentAttempt.count.mockResolvedValue(2);
     mocks.store.count.mockResolvedValueOnce(10).mockResolvedValueOnce(4).mockResolvedValueOnce(6);

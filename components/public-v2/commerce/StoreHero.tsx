@@ -84,7 +84,7 @@ export function StoreHero({ store, qaMode = false }: StoreHeroProps) {
                   Trading &amp; collection hours: <strong>{store.operatingHoursSummary}</strong>
                 </p>
               )}
-              <div aria-label={store.ratingCount ? `Customer store rating ${store.ratingAverage} out of 5 from ${store.ratingCount} verified delivery reviews` : "No verified store ratings yet"} style={{ fontSize: "0.875rem", marginTop: 6, color: "var(--kt-public-text-muted)" }}>
+              <div aria-label={store.ratingCount ? `Customer store rating ${store.ratingAverage} out of 5 from ${store.ratingCount} verified marketplace seller reviews` : "No verified store ratings yet"} style={{ fontSize: "0.875rem", marginTop: 6, color: "var(--kt-public-text-muted)" }}>
                 {store.ratingCount && store.ratingAverage != null
                   ? <><span aria-hidden="true">★</span> <strong>{store.ratingAverage.toFixed(1)}/5</strong> · {store.ratingCount} verified {store.ratingCount === 1 ? "review" : "reviews"}</>
                   : "No verified store reviews yet"}

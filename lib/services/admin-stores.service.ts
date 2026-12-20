@@ -26,7 +26,7 @@ export interface AdminStoreListOptions {
 }
 
 export interface AdminStoreListResult {
-  data: (AdminStoreListItem & { pickupReadiness: StoreCollectionEvidenceSummary; checkoutBlockers: string[]; isQaAcceptance: boolean })[];
+  data: (AdminStoreListItem & { pickupReadiness: StoreCollectionEvidenceSummary; checkoutBlockers: string[]; isQaAcceptance: boolean; productCount: number; marketplaceOrderCount: number; sellerRatingAverage: number | null; sellerRatingCount: number })[];
   total: number;
 }
 
@@ -43,6 +43,7 @@ export async function listStores(
     ...(search && {
       OR: [
         { name: { contains: search, mode: "insensitive" as const } },
+        { slug: { contains: search, mode: "insensitive" as const } },
         { contactEmail: { contains: search, mode: "insensitive" as const } },
         { contactName: { contains: search, mode: "insensitive" as const } },
       ],
@@ -157,8 +158,33 @@ export async function listStores(
     : checkoutBlocked
       ? mapped.filter((store) => store.checkoutBlockers.length > 0)
       : mapped;
+  const pageRows = needsCompleteInventory ? filtered.slice(skip, skip + pageSize) : filtered;
+  // Restrict aggregate work to the displayed page. Count distinct canonical
+  // products (not variant offers), live marketplace orders, and seller reviews.
+  const metrics = pageRows.length ? await prisma.$queryRaw<Array<{
+    id: string; productCount: number; marketplaceOrderCount: number; sellerRatingAverage: number | null; sellerRatingCount: number;
+  }>>(Prisma.sql`
+    SELECT s.id,
+      (SELECT COUNT(DISTINCT offer."productId")::int FROM "StoreCatalogOffer" offer
+        WHERE offer."storeId" = s.id AND offer.status <> 'ARCHIVED') AS "productCount",
+      (SELECT COUNT(*)::int FROM "MarketplaceStoreOrder" so JOIN "MarketplaceOrder" mo ON mo.id = so."marketplaceOrderId"
+        WHERE so."storeId" = s.id AND so."operationalScope" = 'LIVE' AND NOT so."isQaAcceptance" AND NOT mo."isQaAcceptance") AS "marketplaceOrderCount",
+      reviews.average AS "sellerRatingAverage", COALESCE(reviews.count, 0)::int AS "sellerRatingCount"
+    FROM "Store" s
+    LEFT JOIN LATERAL (
+      SELECT AVG(r.rating)::float8 AS average, COUNT(*)::int AS count
+      FROM "MarketplaceStoreReview" r JOIN "MarketplaceStoreOrder" so ON so.id = r."marketplaceStoreOrderId"
+      JOIN "MarketplaceOrder" mo ON mo.id = so."marketplaceOrderId"
+      WHERE so."storeId" = s.id AND so."operationalScope" = 'LIVE'
+        AND NOT so."isQaAcceptance" AND NOT mo."isQaAcceptance" AND NOT s."isQaAcceptance" AND mo."customerUserId" IS NOT NULL
+    ) reviews ON true
+    WHERE s.id IN (${Prisma.join(pageRows.map(store => store.id))})
+  `) : [];
+  const byId = new Map(metrics.map(row => [row.id, row]));
   return {
-    data: needsCompleteInventory ? filtered.slice(skip, skip + pageSize) : filtered,
+    data: pageRows.map(store => ({ ...store, productCount: byId.get(store.id)?.productCount ?? 0,
+      marketplaceOrderCount: byId.get(store.id)?.marketplaceOrderCount ?? 0,
+      sellerRatingAverage: byId.get(store.id)?.sellerRatingAverage ?? null, sellerRatingCount: byId.get(store.id)?.sellerRatingCount ?? 0 })),
     total: needsCompleteInventory ? filtered.length : total,
   };
 }

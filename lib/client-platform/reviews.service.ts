@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db/prisma";
 import { z } from "zod";
 import { PlatformError } from "./contracts";
+import { recordReviewAlerts, dispatchReviewAlerts } from "./review-alerts";
 import { storeAccess } from "./store-access";
 export const DeliveryReviewSchema = z
   .object({
@@ -24,7 +25,7 @@ export async function submitDeliveryReview(
   input: z.infer<typeof DeliveryReviewSchema>,
 ) {
   input = DeliveryReviewSchema.parse(input);
-  return prisma.$transaction(async (tx) => {
+  const result = await prisma.$transaction(async (tx) => {
     const order = await tx.order.findFirst({
       where: {
         id: input.orderId,
@@ -39,11 +40,14 @@ export async function submitDeliveryReview(
         "You can review your completed deliveries.",
         403,
       );
-    return tx.deliveryReview.create({
+    const review = await tx.deliveryReview.create({
       data: { ...input, authorUserId: userId, storeId: order.storeId },
       select: { id: true, rating: true, body: true, createdAt: true },
     });
+    return { review, alerts: await recordReviewAlerts(tx, "delivery", review, order.id) };
   });
+  await dispatchReviewAlerts(result.alerts);
+  return result.review;
 }
 export async function submitDriverReview(
   userId: string,

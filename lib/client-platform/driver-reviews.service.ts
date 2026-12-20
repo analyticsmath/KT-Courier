@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/db/prisma";
+import { recordReviewAlerts, dispatchReviewAlerts } from "./review-alerts";
 import { PlatformError } from "./contracts";
 import { hasPermission } from "@/lib/auth/permissions";
 import type { AuthenticatedUser } from "@/types/domain";
@@ -14,7 +15,7 @@ export const DriverReviewSchema = z.object({
 /** Only the paying/delivery customer can rate the actual completed driver. */
 export async function submitDriverReview(authorUserId: string, raw: z.input<typeof DriverReviewSchema>) {
   const input = DriverReviewSchema.parse(raw);
-  return prisma.$transaction(async tx => {
+  const result = await prisma.$transaction(async tx => {
     await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "Order" WHERE "id" = ${input.orderId} FOR UPDATE`);
     const order = await tx.order.findFirst({
       where: { id: input.orderId, customerId: authorUserId, status: { in: ["DELIVERED", "COMPLETED"] } },
@@ -36,8 +37,10 @@ export async function submitDriverReview(authorUserId: string, raw: z.input<type
         rating: input.rating, body: input.body },
       select: { id: true, rating: true, body: true, createdAt: true },
     });
-    return created;
+    return { review: created, alerts: await recordReviewAlerts(tx, "driver", created, order.id) };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  await dispatchReviewAlerts(result.alerts);
+  return result.review;
 }
 
 export async function listMyDriverReviewOpportunities(customerId: string) {

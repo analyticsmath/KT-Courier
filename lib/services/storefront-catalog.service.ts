@@ -11,6 +11,7 @@ import { prisma } from "@/lib/db/prisma";
 import { loadStorefrontDocuments, PostgresStorefrontSearchAdapter } from "@/lib/storefront/search/storefront-search-adapter";
 import { StorefrontSearchService } from "@/lib/storefront/search/storefront-search.service";
 import type { StorefrontDocument } from "@/lib/storefront/storefront-types";
+import { liveStoreReviewOrder } from "@/lib/client-platform/store-review-policy";
 import { publicStoreScheduleStatus } from "@/lib/storefront/storefront-editorial-policy";
 
 type CategoryRow = { categoryPublicReference: string; canonicalPath: string; name: string; description: string | null; publicImageReference: string | null; parentPublicReference: string | null; childNavigation: unknown; productCount: number; seoTitle: string | null; seoDescription: string | null; sourceUpdatedAt: Date };
@@ -95,8 +96,8 @@ export async function getStorefrontStore(slug: string) {
   const [products, storeCategories, reviews] = await Promise.all([
     loadStorefrontDocuments({ storeSlug: row.slug, limit: 10000 }),
     getStorefrontStoreCategories(row.slug),
-    prisma.deliveryReview.aggregate({
-      where: { store: { slug: row.slug, status: "ACTIVE" } },
+    prisma.marketplaceStoreReview.aggregate({
+      where: { marketplaceStoreOrder: { ...liveStoreReviewOrder, store: { slug: row.slug, status: "ACTIVE", isQaAcceptance: false } } },
       _avg: { rating: true },
       _count: { rating: true },
     }),

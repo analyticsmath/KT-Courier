@@ -19,6 +19,16 @@ export function StoreOperationsPanel({ snapshot, statusFilter }: { snapshot: Sna
   };
   return (
     <section className="space-y-6">
+      <div id="seller-reviews" className="space-y-3">
+        <h3 className="font-semibold">{snapshot.selectedSellerReview ? "Seller review from alert" : "Recent verified seller reviews"}</h3>
+        {snapshot.selectedSellerReview && <Link href="/admin/stores?status=ALL" className="text-sm underline">View all recent seller reviews</Link>}
+        {snapshot.recentSellerReviews.length ? snapshot.recentSellerReviews.map(review => <article key={review.id} className="rounded border p-3">
+          <p className="text-sm font-semibold">{review.marketplaceStoreOrder.store.name} · {review.rating}/5 {review.rating <= 2 && <span className="text-[var(--kt-red)]">(Low rating)</span>}</p>
+          <p className="text-xs">{review.marketplaceStoreOrder.publicReference} · {review.createdAt.toLocaleDateString("en-ZA", { timeZone: "Africa/Johannesburg" })}</p>
+          <p className="mt-2 whitespace-pre-wrap text-sm">{review.body}</p>
+          {review.response && <p className="mt-2 whitespace-pre-wrap text-sm"><strong>Seller response:</strong> {review.response}</p>}
+        </article>) : <p className="text-sm">{snapshot.selectedSellerReview ? "The selected review was not found." : "No seller reviews in this period."}</p>}
+      </div>
       <div className="space-y-3">
         <div>
           <h2 className="text-xl font-semibold text-[var(--kt-brand-navy)]">Store orders and paid product activity</h2>
@@ -109,12 +119,13 @@ export function StoreOperationsPanel({ snapshot, statusFilter }: { snapshot: Sna
         </div>
       </div>
       <div className="space-y-3">
-        <h3 className="font-semibold">Recent verified product reviews</h3>
+        <h3 className="font-semibold">{snapshot.selectedProductReview ? "Product review from alert" : "Recent verified product reviews"}</h3>
+        {snapshot.selectedProductReview && <Link href="/admin/stores?status=ALL" className="text-sm underline">View all recent product reviews</Link>}
         {snapshot.recentReviews.length ? snapshot.recentReviews.map(review => <article key={review.id} className="rounded border p-3">
           <p className="text-sm font-semibold">{review.orderLine.title} · {review.orderLine.marketplaceStoreOrder.store.name} · {review.rating}/5 {review.rating <= 2 && <span className="text-[var(--kt-red)]">(Low rating)</span>}</p>
           <p className="text-xs">{review.orderLine.marketplaceStoreOrder.publicReference} · {review.createdAt.toLocaleDateString("en-ZA", { timeZone: "Africa/Johannesburg" })}</p>
           <p className="mt-2 whitespace-pre-wrap text-sm">{review.body}</p>
-        </article>) : <p className="text-sm">No product reviews in this period.</p>}
+        </article>) : <p className="text-sm">{snapshot.selectedProductReview ? "The selected review was not found." : "No product reviews in this period."}</p>}
       </div>
       {snapshot.drilldown && <div id="store-order-drilldown" className="space-y-3">
         <h3 className="font-semibold">{LABELS[snapshot.drilldown.bucket]} · {snapshot.drilldown.total} records</h3>

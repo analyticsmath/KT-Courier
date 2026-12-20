@@ -68,6 +68,7 @@ export default async function Page({
       <div className="grid gap-5 md:grid-cols-2">
         {[
           { title: "Deliveries", rows: data.orders },
+          { title: "Marketplace orders", rows: data.marketplaceOrders },
           { title: "Employees", rows: data.employees },
           { title: "Marketing campaigns", rows: data.marketing },
         ].map((s) => (
@@ -83,11 +84,14 @@ export default async function Page({
             {!s.rows.length && <p>No records yet.</p>}
           </OperationalPanel>
         ))}
-        <OperationalPanel title="Reviews">
+        <OperationalPanel title="Delivery reviews">
           <p>
             {data.reviews.count} reviews ·{" "}
             {data.reviews.rating?.toFixed(1) ?? "No rating"}
           </p>
+        </OperationalPanel>
+        <OperationalPanel title="Verified seller reviews">
+          <p>{data.sellerReviews.count} reviews · {data.sellerReviews.rating?.toFixed(1) ?? "No rating"}</p>
         </OperationalPanel>
       </div>
       <OperationalPanel title="Membership contracts">

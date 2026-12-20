@@ -19,6 +19,8 @@ import { expenseCsv, storeExpenses } from "@/lib/client-platform/expenses.servic
 import { getStoreOperationsSnapshot } from "@/lib/services/admin-store-operations.service";
 import { setStoreFeatured, setStoreRecommendation } from "@/lib/services/admin-stores.service";
 import { PromoterProgrammeConfigService } from "@/lib/promoters/programme-config.service";
+import { submitStoreReview, listMyStoreReviewOpportunities, listStoreSellerReviews, replyStoreReview } from "@/lib/client-platform/store-reviews.service";
+import { listStores } from "@/lib/services/admin-stores.service";
 import { submitProductReview } from "@/lib/client-platform/product-reviews.service";
 import { AdvertisingProductionLockedError } from "@/lib/advertising/production-lock";
 
@@ -317,10 +319,26 @@ describe("Section 4 functional gaps verified against isolated PostgreSQL", () =>
     await expect(submitProductReview(buyer.id, reviewInput)).resolves.toMatchObject({ rating: 5 });
     await expect(submitProductReview(buyer.id, reviewInput)).rejects.toMatchObject({ status: 409 });
 
+    const sellerReview = { type: "STORE" as const, storeOrderId: deliveredStoreOrder.id, rating: 2, body: "Verified seller experience." };
+    await expect(listMyStoreReviewOpportunities(buyer.id)).resolves.toContainEqual(expect.objectContaining({ id: deliveredStoreOrder.id }));
+    await expect(submitStoreReview(sellerB.id, sellerReview)).rejects.toMatchObject({ status: 403 });
+    const createdSellerReview = await submitStoreReview(buyer.id, sellerReview);
+    expect(createdSellerReview.rating).toBe(2);
+    await expect(submitStoreReview(buyer.id, sellerReview)).rejects.toMatchObject({ status: 409 });
+    await expect(listStoreSellerReviews(sellerB.id)).resolves.not.toContainEqual(expect.objectContaining({ id: createdSellerReview.id }));
+    await expect(replyStoreReview(sellerB.id, createdSellerReview.id, "Not my store.")).rejects.toMatchObject({ status: 404 });
+    await expect(replyStoreReview(sellerA.id, createdSellerReview.id, "Thank you for your feedback.")).resolves.toMatchObject({ saved: true });
+    await expect(listStoreSellerReviews(sellerA.id)).resolves.toContainEqual(expect.objectContaining({ id: createdSellerReview.id, response: "Thank you for your feedback." }));
+    const sellerAlerts = await prisma.notificationEventIntent.findMany({ where: { sourceAuthority: "ADMIN_ALERT", operationId: { startsWith: "admin-alert:" }, aggregateReference: `store-review:${createdSellerReview.id}` }, select: { eventType: true } });
+    expect(sellerAlerts.map(row => row.eventType).sort()).toEqual(["LOW_RATED_REVIEW", "NEW_REVIEW"]);
+    const directory = await listStores({ search: storeA.slug, page: 1, pageSize: 25 });
+    expect(directory.data).toContainEqual(expect.objectContaining({ id: storeA.id, sellerRatingAverage: 2, sellerRatingCount: 1, marketplaceOrderCount: expect.any(Number) }));
+
     const snapshot = await getStoreOperationsSnapshot(
       { id: admin.id, email: admin.email, name: "Super Admin", role: "SUPER_ADMIN", status: "ACTIVE" },
       "30_DAYS",
     );
+    expect(snapshot.recentSellerReviews).toContainEqual(expect.objectContaining({ id: createdSellerReview.id, rating: 2 }));
     expect(snapshot.paidTopStores.some((s) => s.id === storeA.id && s.merchandise === "450.00")).toBe(true);
     expect(snapshot.paidTopStores.some((s) => s.id === storeB.id)).toBe(false);
 

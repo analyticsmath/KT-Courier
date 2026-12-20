@@ -51,7 +51,7 @@ vi.mock("@/lib/db/prisma", () => {
   return {
     prisma: {
       ...txClient,
-      deliveryReview: { aggregate: mocks.reviewAggregate },
+      marketplaceStoreReview: { aggregate: mocks.reviewAggregate },
       storeOfferModifierGroup: { findMany: mocks.modifierLinksFindMany },
       $transaction: vi.fn(async (fn: (tx: typeof txClient) => Promise<unknown>) => fn(txClient)),
     },
@@ -103,7 +103,7 @@ describe("P1-04 storefront trading hours and zero-friction unregistered seller i
       .mockResolvedValueOnce([]); // getStorefrontStoreCategories
     mocks.storeFindMany.mockResolvedValueOnce([{ slug: "pammy-bakes", operatingHours: sampleHours }]);
     mocks.storeFindUnique.mockResolvedValueOnce({ operatingHours: sampleHours });
-    mocks.reviewAggregate.mockResolvedValueOnce({ _avg: { rating: null }, _count: { rating: 0 } });
+    mocks.reviewAggregate.mockResolvedValueOnce({ _avg: { rating: 4.5 }, _count: { rating: 2 } });
 
     const listed = await listStorefrontStores({ limit: 10 });
     expect(listed).toHaveLength(1);
@@ -112,6 +112,8 @@ describe("P1-04 storefront trading hours and zero-friction unregistered seller i
 
     const detail = await getStorefrontStore("pammy-bakes");
     expect(detail).not.toBeNull();
+    expect(detail).toMatchObject({ ratingAverage: 4.5, ratingCount: 2 });
+    expect(mocks.reviewAggregate).toHaveBeenCalledWith(expect.objectContaining({ where: { marketplaceStoreOrder: expect.objectContaining({ operationalScope: "LIVE", isQaAcceptance: false, store: { slug: "pammy-bakes", status: "ACTIVE", isQaAcceptance: false } }) }}));
     expect(detail?.scheduleStatus).toBe("TRADING_HOURS_CONFIGURED");
     expect((detail as { operatingHoursSummary?: string | null })?.operatingHoursSummary).toContain("08:00");
   });
