@@ -28,10 +28,12 @@ import {
 import {
   AUDIT_RECEIPT_SCHEMA_VERSION,
   REQUIRED_PROTECTED_AUDIT_TABLES,
+  REVIEWED_EMPTY_TABLE_MIGRATION,
   computeAuditReceiptDigest,
   computeProtectedSnapshotDigest,
   evaluateAuditComparison,
   hashAuditHost,
+  verifyAuditReceipt,
 } from "../../services/release-authority/src/audit-receipt.mjs";
 import { createDurableFileStore, createPostgresStore } from "../../services/release-authority/src/store.mjs";
 
@@ -367,6 +369,50 @@ function buildDomainInputs(nowMs, commitSha, receiptReference = `audit-${commitS
     auditReceipt,
   };
 }
+
+test("release authority recomputes reviewed empty-table migration evidence, not a caller's parity claim", () => {
+  const now = Date.parse("2026-12-20T05:30:00Z");
+  const releaseSha = "a".repeat(40);
+  const migration = REVIEWED_EMPTY_TABLE_MIGRATION;
+  const { auditReceipt: receipt } = buildDomainInputs(now, releaseSha);
+  const before = receipt.snapshots.baselineProtected;
+  const after = { ...before, [migration.table]: { count: 0, hash: sha256("") } };
+  receipt.baselineSha = "b".repeat(40);
+  receipt.databaseIdentity.dbObservedAt = receipt.observedAt;
+  const window = { baselineMigrationCount: 144, baselineLatestMigration: migration.previous,
+    baselineDbObservedAt: receipt.baselineAt, candidateMigrationCount: 145,
+    candidateLatestMigration: migration.name, candidateDbObservedAt: receipt.observedAt };
+  Object.assign(receipt.inventory, { auditedTablesCount: Object.keys(after).length,
+    migrationCount: 145, latestMigration: migration.name, baselineMigrationCount: 144,
+    baselineLatestMigration: migration.previous, baselineDbObservedAt: receipt.baselineAt });
+  receipt.snapshots.candidateProtected = after;
+  receipt.snapshots.candidateDigest = computeProtectedSnapshotDigest(after);
+  receipt.provenance.reviewerPrincipal = "security-reviewer-02";
+  receipt.comparison = evaluateAuditComparison(before, after, {
+    releaseSha, migrationWindow: window, documentedChangesAuthorized: true,
+    documentedOperationalChanges: [migration.table], documentedChangeReference: "CHANGE-add-review",
+    documentedChangeReason: "Independently reviewed additive-only migration.",
+    boundedOperationalEvidence: { reviewedAdditiveMigration: {
+      releaseSha, table: migration.table, migrationName: migration.name, checksum: migration.checksum,
+      baselineDigest: receipt.snapshots.baselineDigest, candidateDigest: receipt.snapshots.candidateDigest,
+      finishedAt: new Date(now - 10 * 60_000).toISOString(),
+    } },
+  });
+  receipt.receiptDigest = computeAuditReceiptDigest(receipt);
+  assert.equal(verifyAuditReceipt(receipt, { nowMs: now }).comparison.eligibleForParity, true);
+  for (const mutate of [
+    r => { r.provenance.reviewerPrincipal = null; },
+    r => { r.comparison.boundedOperationalEvidence.reviewedAdditiveMigration.checksum = "f".repeat(64); },
+    r => { r.inventory.migrationCount++; },
+    r => { r.comparison.boundedOperationalEvidence.reviewedAdditiveMigration.finishedAt = r.baselineAt; },
+    r => { r.comparison.boundedOperationalEvidence.reviewedAdditiveMigration.releaseSha = "c".repeat(40); },
+  ]) {
+    const bad = structuredClone(receipt);
+    mutate(bad);
+    bad.receiptDigest = computeAuditReceiptDigest(bad);
+    assert.throws(() => verifyAuditReceipt(bad, { nowMs: now }), /snapshot diff|protected tables changed/i);
+  }
+});
 
 async function exerciseFullServiceLifecycle(store, { name, parcel = false, marketplace = false }) {
   const scoped = parcel || marketplace;

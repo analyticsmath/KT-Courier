@@ -9,6 +9,8 @@ import {
   ALLOWED_OPERATIONAL_PROCESSOR_JOBS,
   ALLOWED_SYSTEM_SETTING_RUNTIME_KEY_PATTERN,
   REQUIRED_PROTECTED_AUDIT_TABLES,
+  REVIEWED_EMPTY_TABLE_MIGRATION,
+  matchesReviewedEmptyTableMigration,
   computeAuditReceiptDigest,
   computeProtectedSnapshotDigest,
   evaluateAuditComparison,
@@ -44,6 +46,47 @@ export type TableAuditSummary = Readonly<{
   count: number;
   hash: string;
 }>;
+
+type ReviewedMigrationWindow = {
+  baselineMigrationCount: number;
+  baselineLatestMigration: string | null;
+  baselineDbObservedAt: string | null;
+  candidateMigrationCount: number;
+  candidateLatestMigration: string | null;
+  candidateDbObservedAt: string | null;
+};
+
+/** Evidence is read from the actual applied-migration journal, not inferred
+ * from the presence of a model in source. No rows or migration state are written.
+ */
+export async function captureReviewedEmptyTableMigration(
+  query: SqlQueryFn, before: Record<string, TableAuditSummary>, after: Record<string, TableAuditSummary>,
+  window: ReviewedMigrationWindow, releaseSha?: string,
+) {
+  const migration = REVIEWED_EMPTY_TABLE_MIGRATION;
+  if (!releaseSha || Object.hasOwn(before, migration.table) || after[migration.table]?.count !== 0 ||
+      window.baselineLatestMigration !== migration.previous || window.candidateLatestMigration !== migration.name ||
+      window.candidateMigrationCount !== window.baselineMigrationCount + 1) return null;
+  let rows: Array<{ checksum: string; finishedAt: string }>;
+  try {
+    rows = await query<{ checksum: string; finishedAt: string }>(
+      `SELECT checksum, finished_at::timestamptz::text AS "finishedAt"
+       FROM "public"."_prisma_migrations"
+       WHERE migration_name = $1 AND finished_at IS NOT NULL
+         AND rolled_back_at IS NULL AND applied_steps_count > 0`, [migration.name],
+    );
+  } catch {
+    return null; // Missing permissions/journal evidence cannot authorize additions.
+  }
+  if (rows.length !== 1) return null;
+  const proof = {
+    releaseSha, table: migration.table, migrationName: migration.name,
+    checksum: rows[0].checksum, finishedAt: rows[0].finishedAt,
+    baselineDigest: computeProtectedSnapshotDigest(before),
+    candidateDigest: computeProtectedSnapshotDigest(after),
+  };
+  return matchesReviewedEmptyTableMigration(proof, before, after, window, releaseSha) ? proof : null;
+}
 
 export type PrivilegeCheckInput = Readonly<{
   role: string;
@@ -694,6 +737,8 @@ async function runCoreReadOnlyIntrospection(
       observedAt: string;
       dbObservedAt?: string | null;
       protectedRows: Record<string, TableAuditSummary>;
+      migrationCount?: number;
+      latestMigration?: string | null;
     } | null;
   },
 ) {
@@ -817,6 +862,15 @@ async function runCoreReadOnlyIntrospection(
       sinceIso,
       options.releaseSha,
     );
+    const additive = await captureReviewedEmptyTableMigration(query, beforeMap, protectedRows, {
+      baselineMigrationCount: options.baseline.migrationCount ?? -1,
+      baselineLatestMigration: options.baseline.latestMigration ?? null,
+      baselineDbObservedAt: options.baseline.dbObservedAt ?? null,
+      candidateMigrationCount: migrationCount,
+      candidateLatestMigration: latestMigration,
+      candidateDbObservedAt: dbIdentity?.dbObservedAt ?? null,
+    }, options.releaseSha);
+    if (additive) boundedOperationalEvidence = { ...boundedOperationalEvidence, reviewedAdditiveMigration: additive };
   }
 
   return {
@@ -1076,6 +1130,8 @@ export async function captureProtectedRowAuditReceipt(options: {
             ? ((verifiedBaseline.databaseIdentity as { dbObservedAt: string }).dbObservedAt)
             : null,
         protectedRows: verifiedBaseline.snapshots.candidateProtected,
+        migrationCount: verifiedBaseline.inventory.migrationCount,
+        latestMigration: verifiedBaseline.inventory.latestMigration,
       }
     : null;
 
@@ -1160,6 +1216,14 @@ export async function captureProtectedRowAuditReceipt(options: {
     documentedChangeReason: options.documentedChangeReason ?? null,
     documentedChangesAuthorized,
     boundedOperationalEvidence: core.boundedOperationalEvidence ?? null,
+    migrationWindow: {
+      baselineMigrationCount: introspectionBaseline?.migrationCount,
+      baselineLatestMigration: introspectionBaseline?.latestMigration,
+      baselineDbObservedAt: introspectionBaseline?.dbObservedAt,
+      candidateMigrationCount: core.inventory.migrationCount,
+      candidateLatestMigration: core.inventory.latestMigration,
+      candidateDbObservedAt: core.databaseMeta.dbObservedAt,
+    },
   });
 
   const body = {
@@ -1203,6 +1267,11 @@ export async function captureProtectedRowAuditReceipt(options: {
       inventoryComplete: core.inventory.inventoryComplete,
       migrationCount: core.inventory.migrationCount,
       latestMigration: core.inventory.latestMigration,
+      ...(introspectionBaseline ? {
+        baselineMigrationCount: introspectionBaseline.migrationCount,
+        baselineLatestMigration: introspectionBaseline.latestMigration,
+        baselineDbObservedAt: introspectionBaseline.dbObservedAt,
+      } : {}),
     },
     snapshots: {
       baselineDigest: verifiedBaseline ? verifiedBaseline.snapshots.candidateDigest : null,

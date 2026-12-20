@@ -3,6 +3,36 @@ import { DIGEST_PATTERN, SAFE_ID_PATTERN, SHA_PATTERN, canonicalBytes, sha256Hex
 
 export const AUDIT_RECEIPT_SCHEMA_VERSION = 1;
 
+// Reviewed additive-only migration. The checksum is of the committed SQL,
+// not a caller-supplied migration name. Existing review records are untouched.
+// A new nonempty table, any other addition, or any removal remains blocked.
+export const REVIEWED_EMPTY_TABLE_MIGRATION = Object.freeze({
+  table: "MarketplaceStoreReview",
+  name: "20261220010000_marketplace_store_reviews",
+  previous: "20261218010000_marketplace_product_reviews",
+  checksum: "ab18e31e70e8f28330738689bab99b9b2a67a96a10c65d560ce575382de6c991",
+});
+const EMPTY_TABLE_DIGEST = createHash("sha256").update("").digest("hex");
+
+export function matchesReviewedEmptyTableMigration(proof, before, after, window, releaseSha) {
+  const migration = REVIEWED_EMPTY_TABLE_MIGRATION;
+  if (!proof || !window || !SHA_PATTERN.test(releaseSha ?? "") ||
+      proof.releaseSha !== releaseSha || proof.table !== migration.table ||
+      proof.migrationName !== migration.name || proof.checksum !== migration.checksum ||
+      proof.baselineDigest !== computeProtectedSnapshotDigest(before) ||
+      proof.candidateDigest !== computeProtectedSnapshotDigest(after) ||
+      Object.hasOwn(before, migration.table) || after[migration.table]?.count !== 0 ||
+      after[migration.table]?.hash !== EMPTY_TABLE_DIGEST ||
+      !Number.isSafeInteger(window.baselineMigrationCount) || window.baselineMigrationCount < 1 ||
+      window.candidateMigrationCount !== window.baselineMigrationCount + 1 ||
+      window.baselineLatestMigration !== migration.previous || window.candidateLatestMigration !== migration.name) return false;
+  const started = Date.parse(window.baselineDbObservedAt ?? "");
+  const finished = Date.parse(proof.finishedAt ?? "");
+  const observed = Date.parse(window.candidateDbObservedAt ?? "");
+  return Number.isFinite(started) && Number.isFinite(finished) && Number.isFinite(observed) &&
+    started < finished && finished <= observed;
+}
+
 export const REQUIRED_PROTECTED_AUDIT_TABLES = Object.freeze([
   "User",
   "Store",
@@ -420,6 +450,11 @@ export function evaluateAuditComparison(beforeProtected, afterProtected, options
   );
   const evidenceFailures = [];
   const unexpectedChangedTables = [];
+  const authorizedEmptyTable = addedTables.length === 1 &&
+    addedTables[0] === REVIEWED_EMPTY_TABLE_MIGRATION.table &&
+    documentedList.includes(REVIEWED_EMPTY_TABLE_MIGRATION.table) &&
+    matchesReviewedEmptyTableMigration(boundedOperationalEvidence?.reviewedAdditiveMigration,
+      beforeProtected, afterProtected, options.migrationWindow, options.releaseSha);
   if (!unchanged) {
     for (const table of changedTables) {
       if (!allowedSet.has(table)) {
@@ -447,9 +482,9 @@ export function evaluateAuditComparison(beforeProtected, afterProtected, options
     documentedChangesAuthorized &&
     Boolean(documentedChangeReference) &&
     Boolean(documentedChangeReason) &&
-    addedTables.length === 0 &&
+    (addedTables.length === 0 || authorizedEmptyTable) &&
     removedTables.length === 0 &&
-    changedTables.length > 0 &&
+    (changedTables.length > 0 || authorizedEmptyTable) &&
     unexpectedChangedTables.length === 0 &&
     evidenceFailures.length === 0;
 
@@ -629,6 +664,14 @@ export function verifyAuditReceipt(receipt, expected = {}) {
       documentedChangeReason: receipt.comparison?.documentedChangeReason,
       documentedChangesAuthorized,
       boundedOperationalEvidence: receipt.comparison?.boundedOperationalEvidence ?? null,
+      migrationWindow: {
+        baselineMigrationCount: inv.baselineMigrationCount,
+        baselineLatestMigration: inv.baselineLatestMigration,
+        baselineDbObservedAt: inv.baselineDbObservedAt,
+        candidateMigrationCount: inv.migrationCount,
+        candidateLatestMigration: inv.latestMigration,
+        candidateDbObservedAt: dbId.dbObservedAt,
+      },
     });
 
     if (

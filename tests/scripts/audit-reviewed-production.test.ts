@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { describe, expect, it } from "vitest";
 import {
   REQUIRED_PROTECTED_AUDIT_TABLES,
   buildAuditReceiptDigest,
   captureBoundedOperationalEvidence,
+  captureReviewedEmptyTableMigration,
   compareProtectedRowAudits,
   computeDeterministicBoundedTableHashWithQuery,
   evaluatePostgreSqlLeastPrivilege,
@@ -12,6 +14,58 @@ import {
   resolveAuditTransactionTimeout,
   sanitizeAuditOutputForConsole,
 } from "@/scripts/audit-reviewed-production";
+import { REVIEWED_EMPTY_TABLE_MIGRATION } from "@/services/release-authority/src/audit-receipt.mjs";
+
+describe("protected data audit of the verified seller-review additive migration", () => {
+  it("captures real applied migration evidence, preserves the old order, and refuses nonempty or unreviewed additions", async () => {
+    const db = new PGlite();
+    try {
+      const migration = REVIEWED_EMPTY_TABLE_MIGRATION;
+      const sql = readFileSync(new URL("../../prisma/migrations/20261220010000_marketplace_store_reviews/migration.sql", import.meta.url), "utf8");
+      expect(createHash("sha256").update(sql).digest("hex")).toBe(migration.checksum);
+      await db.exec(`CREATE TABLE "MarketplaceStoreOrder" (id text PRIMARY KEY, amount int);
+        INSERT INTO "MarketplaceStoreOrder" VALUES ('a',450);
+        CREATE TABLE "_prisma_migrations" (migration_name text, checksum text, finished_at timestamptz, rolled_back_at timestamptz, applied_steps_count int);`);
+      const query = async <T>(statement: string, params: unknown[] = []): Promise<T[]> => (await db.query<T>(statement, params)).rows;
+      const order = () => computeDeterministicBoundedTableHashWithQuery(query, "MarketplaceStoreOrder", true);
+      const before = { MarketplaceStoreOrder: await order() };
+      await db.exec(sql);
+      await db.query('INSERT INTO "_prisma_migrations" VALUES ($1,$2,$3,NULL,1)', [migration.name, migration.checksum, "2026-12-20T04:00:00Z"]);
+      const snapshot = async () => ({ MarketplaceStoreOrder: await order(), MarketplaceStoreReview: await computeDeterministicBoundedTableHashWithQuery(query, migration.table, true) });
+      const after = await snapshot();
+      expect(after.MarketplaceStoreOrder).toEqual(before.MarketplaceStoreOrder);
+      const window = { baselineMigrationCount: 144, baselineLatestMigration: migration.previous, baselineDbObservedAt: "2026-12-20T03:00:00Z",
+        candidateMigrationCount: 145, candidateLatestMigration: migration.name, candidateDbObservedAt: "2026-12-20T05:00:00Z" };
+      const sha = "a".repeat(40);
+      const proof = await captureReviewedEmptyTableMigration(query, before, after, window, sha);
+      expect(proof?.checksum).toBe(migration.checksum);
+      const options = { releaseSha: sha, migrationWindow: window,
+        documentedOperationalChanges: [migration.table], documentedChangeReference: "CHANGE-add-review",
+        documentedChangeReason: "Reviewed exact additive migration, preserved historical orders.", documentedChangesAuthorized: true,
+        boundedOperationalEvidence: { reviewedAdditiveMigration: proof } };
+      expect(evaluateAuditComparison(before, after, options)).toMatchObject({ eligibleForParity: true, unchanged: false, addedTables: [migration.table] });
+      expect(evaluateAuditComparison(before, after, { ...options, documentedChangesAuthorized: false }).eligibleForParity).toBe(false);
+      expect(evaluateAuditComparison(before, after, { ...options, documentedOperationalChanges: [] }).eligibleForParity).toBe(false);
+      expect(evaluateAuditComparison(before, after, { ...options, releaseSha: "b".repeat(40) }).eligibleForParity).toBe(false);
+      expect(evaluateAuditComparison(before, after, { ...options, migrationWindow: { ...window, candidateMigrationCount: 146 } }).eligibleForParity).toBe(false);
+      expect(evaluateAuditComparison(before, after, { ...options, migrationWindow: { ...window, baselineDbObservedAt: "2026-12-20T04:30:00Z" } }).eligibleForParity).toBe(false);
+      expect(evaluateAuditComparison(before, { ...after, OtherTable: after.MarketplaceStoreReview }, options).eligibleForParity).toBe(false);
+      expect(evaluateAuditComparison(before, { MarketplaceStoreReview: after.MarketplaceStoreReview }, options).eligibleForParity).toBe(false);
+      await db.exec(`UPDATE "MarketplaceStoreOrder" SET amount=900 WHERE id='a'`);
+      expect(evaluateAuditComparison(before, await snapshot(), options).eligibleForParity).toBe(false);
+      await db.exec(`UPDATE "MarketplaceStoreOrder" SET amount=450 WHERE id='a'; UPDATE "_prisma_migrations" SET checksum='wrong'`);
+      expect(await captureReviewedEmptyTableMigration(query, before, after, window, sha)).toBeNull();
+      await db.query('UPDATE "_prisma_migrations" SET checksum=$1, rolled_back_at=now()', [migration.checksum]);
+      expect(await captureReviewedEmptyTableMigration(query, before, after, window, sha)).toBeNull();
+      await db.exec(`UPDATE "_prisma_migrations" SET rolled_back_at=NULL;
+        INSERT INTO "MarketplaceStoreReview" (id, "marketplaceStoreOrderId", rating, body) VALUES ('r','a',5,'Sample review')`);
+      const nonempty = await snapshot();
+      expect(await captureReviewedEmptyTableMigration(query, before, nonempty, window, sha)).toBeNull();
+      expect(evaluateAuditComparison(before, nonempty, options).eligibleForParity).toBe(false);
+      expect(evaluateAuditComparison(after, nonempty, options).eligibleForParity).toBe(false);
+    } finally { await db.close(); }
+  }, 30_000);
+});
 
 describe("escalation inbox audit evidence (PostgreSQL)", () => {
   it("accepts only exact append-only projections of newly recorded escalations, preserving every historical row", async () => {

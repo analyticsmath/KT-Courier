@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { describe, expect, it, vi } from "vitest";
 import { verifyProductionParityRemote } from "@/lib/production-readiness/verification-adapters.server";
@@ -7,7 +8,9 @@ import { createReleaseAuthorityHandler } from "@/services/release-authority/src/
 import { collectVerifiedReleaseContext } from "@/services/release-authority/src/collectors.mjs";
 import {
   REQUIRED_PROTECTED_AUDIT_TABLES,
+  REVIEWED_EMPTY_TABLE_MIGRATION,
   computeAuditReceiptDigest,
+  verifyAuditReceipt,
 } from "@/services/release-authority/src/audit-receipt.mjs";
 import { createPostgresStore } from "@/services/release-authority/src/store.mjs";
 
@@ -41,6 +44,31 @@ describe("release-authority Postgres store, read-only audit verification, and pa
     queryDeploymentId: "266e4ccf-ac8e-4bff-8362-a925597debe0",
     releaseAuthorityDeploymentId: "d931ef12-ad8c-4188-aa79-a087ce91260d",
   };
+
+  it("captures the reviewed additive seller migration through the actual read-only audit receipt workflow", async () => {
+    const db = new PGlite();
+    const migration = REVIEWED_EMPTY_TABLE_MIGRATION;
+    try {
+      await seedIsolatedApplicationDb(db);
+      await db.exec(`ALTER TABLE "_prisma_migrations" ADD COLUMN checksum text,
+        ADD COLUMN rolled_back_at timestamptz, ADD COLUMN applied_steps_count int;
+        UPDATE "_prisma_migrations" SET migration_name='${migration.previous}';`);
+      const common = { executor: db, asRole: "kt_audit_ro", classification: "isolated_test" as const,
+        deployments, auditorPrincipal: "ops-auditor-01" };
+      const baseline = await captureProtectedRowAuditReceipt({ ...common, releaseSha: "b".repeat(40) });
+      await db.exec(readFileSync(new URL("../../prisma/migrations/20261220010000_marketplace_store_reviews/migration.sql", import.meta.url), "utf8"));
+      await db.query('INSERT INTO "_prisma_migrations" (id,migration_name,finished_at,checksum,applied_steps_count) VALUES ($1,$2,clock_timestamp(),$3,1)',
+        ["review-migration", migration.name, migration.checksum]);
+      await db.exec('GRANT SELECT ON "MarketplaceStoreReview" TO kt_audit_ro');
+      const candidate = await captureProtectedRowAuditReceipt({ ...common, releaseSha, baselineReceipt: baseline,
+        reviewerPrincipal: "database-reviewer-02", documentedOperationalChanges: [migration.table],
+        documentedChangeReference: "CHG-seller-review", documentedChangeReason: "Independently verified additive migration." });
+      expect(candidate.databaseIdentity.leastPrivilegeVerified).toBe(true);
+      expect(candidate.comparison).toMatchObject({ eligibleForParity: true, addedTables: [migration.table], changedTables: [] });
+      expect(candidate.inventory).toMatchObject({ baselineMigrationCount: 1, migrationCount: 2, latestMigration: migration.name });
+      expect(verifyAuditReceipt(candidate).comparison.eligibleForParity).toBe(true);
+    } finally { await db.close(); }
+  }, 30_000);
 
   it("requires a scoped Railway OAuth workspace-viewer credential instead of a generic API token", async () => {
     const fetchImpl = vi.fn();
