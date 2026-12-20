@@ -38,6 +38,8 @@ const baseFacts = (
   currentGlobalPolicyRevision: 1,
   hasApprovedSellerIdentity: false,
   sellerIdentityStatus: "NOT_STARTED",
+  businessContactReady: true,
+  operatingHoursConfigured: true,
   pickup: null,
   activeInventoryLocations: 0,
   draftOrActiveProducts: 0,
@@ -110,6 +112,7 @@ describe("store onboarding 5-state projection", () => {
         publishedOffers: 1,
         sellableOffers: 1,
         liveStorefrontProducts: 1,
+        ownerPreparedOffers: 1,
         hasActiveOperationalPolicy: true,
         hasActiveCommissionPlan: false,
       }),
@@ -118,6 +121,21 @@ describe("store onboarding 5-state projection", () => {
     expect(res.ownerActionBlockers).toEqual([]);
     expect(res.adminReviewBlockers.length).toBeGreaterThanOrEqual(2);
     expect(res.nextAction.actor).toBe("ADMIN");
+    expect(res.nextAction.label).toBe("Awaiting KT Couriers admin approval");
+  });
+
+  it("routes missing contacts and trading hours to the owner rather than telling them to wait for approval", () => {
+    const res = deriveStoreOnboardingProjection(baseFacts({
+      storeStatus: "ACTIVE", sellerIdentityStatus: "APPROVED", hasApprovedSellerIdentity: true,
+      businessContactReady: false, operatingHoursConfigured: false, pickup: validPickup,
+      activeInventoryLocations: 1, draftOrActiveProducts: 1, sellableOffers: 1,
+    }));
+    expect(res.ownerActionBlockers).toEqual(expect.arrayContaining([
+      "Save a business phone or email in Store settings.",
+      "Confirm the actual trading and courier collection hours in Store settings.",
+    ]));
+    expect(res.nextAction).toMatchObject({ actor: "OWNER", href: "/store/profile#business-profile" });
+    expect(res.stages[0].status).toBe("ACTION_REQUIRED");
   });
 
   it("shows SHOP_LIVE only when active store satisfies full certification, revision parity, and sellable offer proof", () => {
@@ -165,6 +183,7 @@ describe("store onboarding 5-state projection", () => {
     expect(res.shopStateLabel).toBe("Shop LIVE");
     expect(res.readyForCheckout).toBe(true);
     expect(res.blockers).toEqual([]);
+    expect(res.nextAction.href).toBe("/shop/stores/pammy-bakes");
   });
 
   it("shows SHOP_PAUSED when approved certification becomes stale after readiness revision change or suspension", () => {

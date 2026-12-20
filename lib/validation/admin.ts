@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { StoreOperatingHoursSchema } from "@/lib/qa-acceptance/operating-hours";
 
 // ─── Admin user update ────────────────────────────────────────────────────────
 
@@ -30,6 +31,7 @@ export const AdminStoreUpdateSchema = z.object({
   city: z.string().max(100).trim().optional(),
   province: z.string().max(100).trim().optional(),
   postalCode: z.string().max(20).trim().optional(),
+  operatingHours: StoreOperatingHoursSchema.optional(),
 }).strict();
 
 export type AdminStoreUpdateInput = z.infer<typeof AdminStoreUpdateSchema>;

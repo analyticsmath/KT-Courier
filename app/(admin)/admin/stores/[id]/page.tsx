@@ -9,6 +9,8 @@ import { getStoreDetail } from "@/lib/services/admin-stores.service";
 import { getStorePickupAddressForStore } from "@/lib/services/store-addresses.service";
 import { vendorReviewChecklist } from "@/lib/admin/vendor-review-checklist";
 import { getStoreCommissionReadiness } from "@/lib/admin/store-commission-readiness";
+import { StoreOperatingHoursEditor } from "@/components/admin/StoreOperatingHoursEditor";
+import { formatStoreOperatingHoursSummary } from "@/lib/qa-acceptance/operating-hours";
 import { StoreAccountApproval } from "@/components/admin/StoreAccountApproval";
 import { StoreAccountStatusActions } from "@/components/admin/StoreAccountStatusActions";
 import { StoreCheckoutCertificationPanel } from "@/components/admin/StoreCheckoutCertificationPanel";
@@ -267,6 +269,11 @@ export default async function AdminStoreDossier({ params }: { params: Promise<{ 
         </OperationalPanel>
       </div>
     ) : null}
+    <OperationalPanel title="Trading and collection hours" description="Record the store owner's actual trading and collection schedule. Saving hours does not authorize checkout.">
+      {canUpdate ? <StoreOperatingHoursEditor storeId={store.id} initialHours={store.operatingHours} /> : (
+        <p className="text-sm">{formatStoreOperatingHoursSummary(store.operatingHours).summary ?? "Trading hours have not been supplied."}</p>
+      )}
+    </OperationalPanel>
     <div id="checkout-certification">
       <OperationalPanel title="Independent checkout and route certification"
         description="Store certification requires two authorized reviewers (both holding stores.approve and orders.read) and evidence matching the mapped collection address, coverage region and active service versions.">

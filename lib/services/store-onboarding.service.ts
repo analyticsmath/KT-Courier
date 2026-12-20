@@ -1,5 +1,7 @@
 import { evaluateLiveCommerceActivation } from "@/lib/runtime/commercial-release-authority.server";
 import { prisma } from "@/lib/db/prisma";
+import { parseStoreOperatingHours } from "@/lib/qa-acceptance/operating-hours";
+import { marketplaceStoreHref, marketplaceStoresHref } from "@/lib/public-marketplace/routes";
 import { getGlobalCommercePolicyRevision } from "@/lib/admin/commerce-readiness-revision";
 import { describeStoreCheckoutBlockers } from "@/lib/admin/store-checkout-blockers";
 import { describeStoreCollectionEvidence } from "@/lib/admin/store-pickup-readiness";
@@ -93,6 +95,8 @@ export interface StoreOnboardingFacts {
   currentGlobalPolicyRevision: number;
   hasApprovedSellerIdentity: boolean;
   sellerIdentityStatus: "APPROVED" | "PENDING_REVIEW" | "REJECTED" | "NOT_STARTED";
+  businessContactReady: boolean;
+  operatingHoursConfigured: boolean;
   pickup: StorePickupAddressCandidate | null;
   activeInventoryLocations: number;
   draftOrActiveProducts: number;
@@ -286,7 +290,7 @@ export function deriveStoreOnboardingProjection(
       "Your business application is awaiting KT Couriers approval. While it is reviewed, you can submit your legal seller identity, save your collection address, create stock locations, and prepare product drafts.";
   } else if (storeCertifiedForCheckout && !facts.marketplaceCheckoutAvailable) {
     shopState = "SHOP_PAUSED";
-    shopStateSummary = "Your store setup and checkout certification are complete. Public purchasing is awaiting platform-wide marketplace activation by KT Couriers; you do not need to repeat your store setup.";
+    shopStateSummary = "Your checkout certification is current. Public purchasing is awaiting platform-wide marketplace activation by KT Couriers; do not repeat your checkout certification.";
   } else if (storeCertifiedForCheckout && !storefrontPublished) {
     shopState = "SHOP_PAUSED";
     shopStateSummary = "Your store is certified, but its public listing is not active. KT Couriers needs to verify or rebuild the storefront publication.";
@@ -321,6 +325,12 @@ export function deriveStoreOnboardingProjection(
     } else {
       ownerActionBlockers.push("Submit legal seller identity and supporting document (unregistered sole traders are supported).");
     }
+  }
+  if (!facts.businessContactReady) {
+    ownerActionBlockers.push("Save a business phone or email in Store settings.");
+  }
+  if (!facts.operatingHoursConfigured) {
+    ownerActionBlockers.push("Confirm the actual trading and courier collection hours in Store settings.");
   }
   if (!pickupConfigured) {
     ownerActionBlockers.push(
@@ -404,11 +414,12 @@ export function deriveStoreOnboardingProjection(
   }
 
   // Build 4 stages
-  const stage1Done = facts.storeStatus === "ACTIVE" && facts.hasApprovedSellerIdentity;
+  const businessProfileReady = facts.businessContactReady && facts.operatingHoursConfigured;
+  const stage1Done = facts.storeStatus === "ACTIVE" && facts.hasApprovedSellerIdentity && businessProfileReady;
   const stage1Status: StoreOnboardingStageStatus = stage1Done
     ? "COMPLETE"
     : facts.sellerIdentityStatus === "REJECTED" ||
-        facts.sellerIdentityStatus === "NOT_STARTED"
+        facts.sellerIdentityStatus === "NOT_STARTED" || !businessProfileReady
       ? "ACTION_REQUIRED"
       : "WAITING_ADMIN";
 
@@ -447,7 +458,9 @@ export function deriveStoreOnboardingProjection(
         ? "Business account active and legal seller identity approved."
         : facts.sellerIdentityStatus === "NOT_STARTED" || facts.sellerIdentityStatus === "REJECTED"
           ? "Submit your legal owner name, optional trading name, VAT status, and private supporting document."
-          : "Waiting for KT Couriers administrator review.",
+          : !businessProfileReady
+            ? "Confirm business contacts and trading hours in Store settings."
+            : "Waiting for KT Couriers administrator review.",
       items: [
         {
           label: "Store account status",
@@ -470,13 +483,27 @@ export function deriveStoreOnboardingProjection(
                 ? "Needs correction & resubmission"
                 : "Not submitted yet",
         },
+        {
+          label: "Business contact",
+          done: facts.businessContactReady,
+          detail: facts.businessContactReady ? "Business phone or email recorded" : "Add a business phone or email",
+        },
+        {
+          label: "Trading & collection hours",
+          done: facts.operatingHoursConfigured,
+          detail: facts.operatingHoursConfigured ? "Schedule saved" : "Confirm actual trading hours",
+        },
       ],
-      actionLabel: facts.hasApprovedSellerIdentity
+      actionLabel: !businessProfileReady && (facts.hasApprovedSellerIdentity || facts.sellerIdentityStatus === "PENDING_REVIEW")
+        ? "Complete business profile"
+        : facts.hasApprovedSellerIdentity
         ? "View seller identity"
         : facts.sellerIdentityStatus === "PENDING_REVIEW"
           ? "Review submitted identity"
           : "Submit legal seller identity",
-      actionHref: "/store/profile#seller-identity",
+      actionHref: !businessProfileReady && (facts.hasApprovedSellerIdentity || facts.sellerIdentityStatus === "PENDING_REVIEW")
+        ? "/store/profile#business-profile"
+        : "/store/profile#seller-identity",
     },
     {
       id: "pickup_inventory",
@@ -635,10 +662,12 @@ export function deriveStoreOnboardingProjection(
     nextAction = {
       label: "View public shop listing",
       description: "Your store is live. Add more products or manage daily fulfilment orders.",
-      href: "/store/catalog/products/new",
+      href: facts.isQaAcceptanceStore
+        ? `/shop/qa/stores/${encodeURIComponent(facts.storeSlug)}`
+        : marketplaceStoreHref(facts.storeSlug) ?? marketplaceStoresHref(),
       actor: "NONE",
     };
-  } else if (storeCertifiedForCheckout) {
+  } else if (storeCertifiedForCheckout && businessProfileReady) {
     nextAction = facts.marketplaceCheckoutAvailable
       ? { label: "Await storefront publication", description: "Your store is certified. KT Couriers must verify the public listing; no further seller setup is required.", href: "/store/support", actor: "ADMIN" }
       : { label: "Await platform activation", description: "Your store is certified. KT Couriers must activate marketplace checkout; no further seller setup is required.", href: "/store/support", actor: "ADMIN" };
@@ -654,6 +683,13 @@ export function deriveStoreOnboardingProjection(
       description:
         "Upload your verification document and submit your legal owner/trading details in Store settings.",
       href: "/store/profile#seller-identity",
+      actor: "OWNER",
+    };
+  } else if (!businessProfileReady) {
+    nextAction = {
+      label: "Complete business contact & trading hours",
+      description: "Add contact details and confirm the actual shop and collection schedule.",
+      href: "/store/profile#business-profile",
       actor: "OWNER",
     };
   } else if (!pickupConfigured) {
@@ -679,7 +715,7 @@ export function deriveStoreOnboardingProjection(
       href: "/store/catalog/products/new",
       actor: "OWNER",
     };
-  } else if (facts.ownerPreparedOffers > 0) {
+  } else if (facts.sellableOffers === 0 && facts.ownerPreparedOffers > 0) {
     nextAction = {
       label: "Awaiting KT Couriers review & publication",
       description:
@@ -760,6 +796,9 @@ export async function getStoreOnboardingByStoreId(
       name: true,
       status: true,
       isQaAcceptance: true,
+      contactEmail: true,
+      contactPhone: true,
+      operatingHours: true,
       commerceReadinessRevision: true,
       defaultPickupAddress: true,
       savedAddresses: { where: { type: "PICKUP" } },
@@ -1030,6 +1069,8 @@ export async function getStoreOnboardingByStoreId(
     currentGlobalPolicyRevision,
     hasApprovedSellerIdentity,
     sellerIdentityStatus,
+    businessContactReady: Boolean(store.contactEmail?.trim() || store.contactPhone?.trim()),
+    operatingHoursConfigured: Boolean(parseStoreOperatingHours(store.operatingHours)),
     pickup,
     activeInventoryLocations,
     draftOrActiveProducts,

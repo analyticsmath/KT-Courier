@@ -11,8 +11,9 @@ const dependencies = vi.hoisted(() => ({
   storeUpsert: vi.fn(),
   projectionFindUnique: vi.fn(),
   readinessNotice: vi.fn(),
+  initialReadinessNotice: vi.fn(),
 }));
-vi.mock("@/lib/notifications/store-readiness-notice", () => ({ recordStoreReadinessLossInTx: dependencies.readinessNotice }));
+vi.mock("@/lib/notifications/store-readiness-notice", () => ({ recordStoreReadinessLossInTx: dependencies.readinessNotice, recordStoreInitialReadinessNoticeInTx: dependencies.initialReadinessNotice }));
 vi.mock("@/lib/db/prisma", () => ({
   prisma: {
     $transaction: async (work: (tx: unknown) => Promise<unknown>) =>
@@ -175,11 +176,14 @@ test("atomically records one actionable notice when an actual live store loses c
   expect(dependencies.readinessNotice).toHaveBeenCalledTimes(1);
 });
 
-test("does not notify for a never-live store or an isolated QA store", async () => {
+test("initial approved but incomplete store receives a first setup notice; QA remains isolated", async () => {
   const row = { id: "store", slug: "tea-store", name: "Tea Store", ownerUserId: "owner", status: "ACTIVE", commerceReadinessRevision: 2, updatedAt: new Date(), defaultPickupAddress: null, savedAddresses: [] };
   dependencies.storeFindUnique.mockResolvedValueOnce(row).mockResolvedValueOnce({ ...row, isQaAcceptance: true });
   await rebuildStorefrontStoreDocument("store");
   dependencies.projectionFindUnique.mockResolvedValueOnce({ publicStatus: "ACTIVE", projectionVersion: 5 });
   await rebuildStorefrontStoreDocument("store");
   expect(dependencies.readinessNotice).not.toHaveBeenCalled();
+  expect(dependencies.initialReadinessNotice).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.objectContaining({
+    storeId: "store", ownerUserId: "owner", projectionVersion: 1,
+  }));
 });

@@ -1,5 +1,5 @@
 import { sellableStoreOfferWhere } from "@/lib/storefront/store-live-authority";
-import { recordStoreReadinessLossInTx } from "@/lib/notifications/store-readiness-notice";
+import { recordStoreInitialReadinessNoticeInTx, recordStoreReadinessLossInTx } from "@/lib/notifications/store-readiness-notice";
 import { describeStoreCheckoutBlockers } from "@/lib/admin/store-checkout-blockers";
 import { getStoreCommissionReadiness } from "@/lib/admin/store-commission-readiness";
 import { prisma } from "@/lib/db/prisma";
@@ -109,8 +109,9 @@ export async function rebuildStorefrontStoreDocument(storeId: string, transactio
       now,
     };
     const active = isStorePubliclyCheckoutReady(readiness);
-    // Store-row lock above makes the transition and notification atomic with
-    // publication. Ordinary rebuilds and never-live stores do not emit alerts.
+    // Store-row lock above makes notices atomic with publication. Initial
+    // incomplete setup is deduplicated per owner/store; later live-to-ineligible
+    // transitions use their distinct projection versions.
     const previous = !active && !store.isQaAcceptance
       ? await tx.storefrontStoreDocument.findUnique({ where: { storeId }, select: { publicStatus: true, projectionVersion: true } })
       : null;
@@ -150,6 +151,11 @@ export async function rebuildStorefrontStoreDocument(storeId: string, transactio
       await recordStoreReadinessLossInTx(tx, {
         storeId, ownerUserId: store.ownerUserId,
         projectionVersion: previous.projectionVersion + 1,
+        reasons: describeStoreCheckoutBlockers({ ...readiness, publishedOfferCount: effectiveDocumentsCount }),
+      });
+    } else if (!active && !store.isQaAcceptance && store.status === "ACTIVE" && store.ownerUserId && !checkoutCertification) {
+      await recordStoreInitialReadinessNoticeInTx(tx, {
+        storeId, ownerUserId: store.ownerUserId, projectionVersion: (previous?.projectionVersion ?? 0) + 1,
         reasons: describeStoreCheckoutBlockers({ ...readiness, publishedOfferCount: effectiveDocumentsCount }),
       });
     }

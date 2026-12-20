@@ -62,6 +62,7 @@ export default async function StoreProfilePage() {
       </OperationalPanel>
       <OperationalPanel title="Store photos"><StoreBrandingUploader /></OperationalPanel>
       {sellerIdentity ? <div id="seller-identity"><OperationalPanel title="Legal seller identity"><p>{sellerIdentity.currentIdentity ? `Approved version: ${sellerIdentity.currentIdentity.identityVersion}` : "Seller identity requires independent review before checkout."}</p><StoreSellerIdentityForm currentReference={sellerIdentity.currentIdentity?.publicReference ?? null} /><ul className="mt-4 space-y-2">{sellerIdentity.proposals.map(item => <li key={item.reference}>{item.input.identityVersion} · {item.status.replaceAll("_", " ")}{/^PMO-[a-f0-9-]{36}$/.test(item.input.sourceEvidenceReference) ? <a className="ml-3 underline" href={`/api/private-media/${encodeURIComponent(item.input.sourceEvidenceReference)}`}>Download submitted document</a> : null}</li>)}</ul></OperationalPanel></div> : null}
+      <div id="business-profile">
       <OperationalPanel
         title="Store identity"
         description="These details identify your business and its main contact. Your login email is shown separately."
@@ -72,6 +73,7 @@ export default async function StoreProfilePage() {
           userEmail={profile?.user.email ?? ""}
         />
       </OperationalPanel>
+      </div>
       <div id="pickup-address">
         <OperationalPanel
           title="Pickup address"

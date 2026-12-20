@@ -2,7 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { describe, expect, it, vi } from "vitest";
 import { currentRequiredSourceRecipient } from "@/lib/notifications/current-source-recipient";
 import { requiredDomainDefinition } from "@/lib/notifications/required-domain-definitions";
-import { recordStoreReadinessLossInTx, resolveStoreReadinessNoticePayload, storeReadinessNoticeOperationId } from "@/lib/notifications/store-readiness-notice";
+import { initialStoreReadinessNoticeOperationId, recordStoreInitialReadinessNoticeInTx, recordStoreReadinessLossInTx, resolveStoreReadinessNoticePayload, storeReadinessNoticeOperationId } from "@/lib/notifications/store-readiness-notice";
 
 const { alert } = vi.hoisted(() => ({ alert: vi.fn() }));
 vi.mock("@/lib/notifications/admin-alert-dispatch.service", () => ({ recordAdminAlertIntentInTx: alert }));
@@ -17,6 +17,21 @@ describe("store readiness notification", () => {
     await recordStoreReadinessLossInTx(db, { storeId: "store-1", ownerUserId: "owner", projectionVersion: 7, reasons: ["Collection address changed"] });
     expect(alert).toHaveBeenCalledWith(db, expect.objectContaining({ eventType: "STORE_READINESS_BLOCKER", aggregateReference: operationId, adminPath: "/admin/stores/store-1/readiness" }));
     expect(createMany).toHaveBeenCalledWith({ skipDuplicates: true, data: [{ sourceAuthority: "STORE_READINESS", eventType: "STORE_CHECKOUT_READINESS_LOST", aggregateReference: "store-1", operationId, safePayload: { ownerUserId: "owner", projectionVersion: 7, reason: "Collection address changed" } }] });
+  });
+  it("deduplicates the initial incomplete notice independently of later projection versions", async () => {
+    alert.mockClear();
+    const createMany = vi.fn().mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+    const db = toDb({ notificationEventIntent: { createMany } });
+    const input = { storeId: "store-1", ownerUserId: "owner", projectionVersion: 1, reasons: ["Collection address missing"] };
+    await recordStoreInitialReadinessNoticeInTx(db, input);
+    await recordStoreInitialReadinessNoticeInTx(db, { ...input, projectionVersion: 8 });
+    const op = initialStoreReadinessNoticeOperationId(input.storeId, input.ownerUserId);
+    expect(createMany.mock.calls.map(args => args[0].data[0].operationId)).toEqual([op, op]);
+    expect(alert).toHaveBeenCalledOnce();
+    expect(await resolveStoreReadinessNoticePayload(toDb({
+      storefrontStoreDocument: { findUnique: vi.fn().mockResolvedValue({ projectionVersion: 8, store: { ownerUserId: "owner", isQaAcceptance: false, name: "Tea Store" } }) },
+    }), { aggregateReference: input.storeId, operationId: op, safePayload: { ownerUserId: input.ownerUserId, projectionVersion: 1, reason: input.reasons[0] } }))
+      .toEqual({ storeOwnerUserId: "owner", storeName: "Tea Store", reason: "Collection address missing" });
   });
   it("still alerts administrators when there is no owning account", async () => {
     const createMany = vi.fn();

@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { parseStoreOperatingHours, type StoreOperatingHours } from "@/lib/qa-acceptance/operating-hours";
 import { prisma } from "@/lib/db/prisma";
 import { rebuildStorefrontStoreDocument } from "@/lib/services/storefront-store.service";
 import { enforceGovernedModuleOrFallback } from "@/lib/governance/module-activation";
@@ -215,6 +216,7 @@ export async function getStoreDetail(id: string) {
     contactName: store.contactName,
     contactEmail: store.contactEmail,
     contactPhone: store.contactPhone,
+    operatingHours: parseStoreOperatingHours(store.operatingHours),
     addressLine1: store.addressLine1,
     addressLine2: store.addressLine2,
     city: store.city,
@@ -261,6 +263,7 @@ export interface AdminUpdateStoreInput {
   city?: string;
   province?: string;
   postalCode?: string;
+  operatingHours?: StoreOperatingHours;
 }
 
 export async function adminUpdateStore(
@@ -279,6 +282,7 @@ export async function adminUpdateStore(
       ...(input.city !== undefined && { city: input.city || null }),
       ...(input.province !== undefined && { province: input.province || null }),
       ...(input.postalCode !== undefined && { postalCode: input.postalCode || null }),
+      ...(input.operatingHours !== undefined && { operatingHours: input.operatingHours as Prisma.InputJsonValue }),
      },
   });
 }
