@@ -94,7 +94,7 @@ test("separate observable disposable jobs, strict browser plan and final manifes
   assert.equal(workflow.jobs["release-status"].if, "always()");
   assert.equal(workflow.jobs["phase2-automated"].if, "always()");
   assert.deepEqual(workflow.jobs["phase2-automated"].needs, ["quality", "postgres", "redis-and-recovery", "recovery", "browser", "qa-operational", "browser-mobile-keyboard"]);
-  assert.equal(workflow.jobs.postgres.services.postgres.env.POSTGRES_DB, "kt_launch_test");
+  assertCiPostgresProfile(workflow.jobs.postgres, "storefront16", 16);
   assert.equal(workflow.env.KT_NETWORK_DISABLED, "true");
   assert.equal(workflow.env.PAYSTACK_ACTIVE, "false");
   assert.match(source, /certification-command\.mjs test:e2e -- --project=chromium --phase1-catalog/);
@@ -513,15 +513,7 @@ test("strict CI receipt verification rejects missing, narrowed, skipped, flaky, 
 
 test("storefront integration stays on a strict disposable PostgreSQL service and fails receipt validation on unsafe config", () => {
   const job = ciWorkflow.jobs["storefront-integration"];
-  const postgres = job.services.postgres;
-  assert.equal(postgres.image, "public.ecr.aws/docker/library/postgres:16-alpine");
-  assert.deepEqual(postgres.env, {
-    POSTGRES_USER: "disposable",
-    POSTGRES_PASSWORD: "disposable_only",
-    POSTGRES_DB: "kt_launch_test",
-  });
-  assert.deepEqual(postgres.ports, ["5432:5432"]);
-  assert.match(postgres.options, /pg_isready -U disposable -d kt_launch_test/);
+  assertCiPostgresProfile(job, "storefront16", 16);
   assert.equal(job.env.DATABASE_URL, "postgresql://disposable:disposable_only@localhost:5432/kt_launch_test?schema=public");
   assert.equal(job.env.DIRECT_URL, job.env.DATABASE_URL);
   assert.equal(job.env.KT_RUNTIME_ENV, "e2e");
@@ -622,10 +614,8 @@ test("PostgreSQL 18 payment and storefront evidence runs inside the modernized C
   assert.match(compose, /kt_couriers_postgres_baselined_clean:\$\{POSTGRES_DATA_VOLUME_TARGET:-\/var\/lib\/postgresql\/data\}/);
 
   const storefrontJob = ciWorkflow.jobs["storefront-integration"];
-  assert.equal(storefrontJob.services.postgres.image, "public.ecr.aws/docker/library/postgres:16-alpine");
-  assert.equal(storefrontJob.services.postgres18.image, "public.ecr.aws/docker/library/postgres:18-alpine");
-  assert.deepEqual(storefrontJob.services.postgres18.ports, ["5433:5432"]);
-  assert.equal(storefrontJob.services.postgres18.env.POSTGRES_DB, "kt_launch_test_pg18");
+  assertCiPostgresProfile(storefrontJob, "storefront16", 16);
+  assertCiPostgresProfile(storefrontJob, "storefront18", 18);
   const pg18Migrate = storefrontJob.steps.findIndex((step) => step.name === "Migrate isolated PostgreSQL 18 storefront database");
   const pg18Integration = storefrontJob.steps.findIndex((step) => step.name === "Run storefront integration suite on PostgreSQL 18");
   const pg18Receipt = storefrontJob.steps.findIndex((step) => step.run === "node scripts/verify-ci-stage-receipt.mjs postgres18Storefront");
@@ -822,4 +812,19 @@ test("all mandatory integration container pulls use the Docker Official Images p
     assert.ok(refs.every(ref => ref.startsWith("public.ecr.aws/docker/library/")),
       `Unqualified or Docker Hub container reference in ${relativePath}`);
   }
+});
+
+function assertCiPostgresProfile(job, profile, major) {
+  assert.equal(job.services, undefined, "No pre-step registry pull outside recovery policy");
+  const start = job.steps.findIndex(step => step.run === `node scripts/start-ci-postgres.mjs ${profile}`);
+  const install = job.steps.findIndex(step => step.run === "npm ci");
+  assert.ok(start >= 0 && install > start, "Provision before migrations and tests");
+  assert.equal(job.steps[start].env.POSTGRES_IMAGE, `public.ecr.aws/docker/library/postgres:${major}-alpine`);
+  assert.equal(job.steps[start].if, undefined);
+}
+
+test("all direct PostgreSQL jobs provision their original versions and database profiles before running tests", () => {
+  assertCiPostgresProfile(ciWorkflow.jobs.quality, "quality", 16);
+  assertCiPostgresProfile(ciWorkflow.jobs["release-critical-verification"], "release-critical", 16);
+  assertCiPostgresProfile(ciWorkflow.jobs["phase-1-financial-concurrency-integration"], "quality", 16);
 });

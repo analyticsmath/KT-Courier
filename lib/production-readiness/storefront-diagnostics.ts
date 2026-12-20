@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db/prisma";
+import { inspectStoreCertificationReview, storeCertificationReviewSelect } from "./store-certification-review";
 
 export type StorefrontEligibilityDiagnostic = Readonly<{
   totalStores: number;
@@ -69,13 +70,7 @@ export async function diagnoseStorefrontProjectionEligibility(
         status: true,
         isQaAcceptance: true,
         checkoutCertification: {
-          select: {
-            status: true,
-            preparedByUserId: true,
-            approvedByUserId: true,
-            approvedAt: true,
-            expiresAt: true,
-          },
+          select: storeCertificationReviewSelect,
         },
         storefrontDocument: {
           select: {
@@ -94,34 +89,9 @@ export async function diagnoseStorefrontProjectionEligibility(
     return null;
   }
 
-  const publicProductDocumentsActive =
-    typeof client.storefrontProductDocument?.count === "function"
-      ? await client.storefrontProductDocument
-          .count({
-            where: {
-              publicStatus: "ACTIVE",
-              store: {
-                status: "ACTIVE",
-                isQaAcceptance: false,
-                checkoutCertification: {
-                  is: {
-                    status: "APPROVED",
-                    approvedAt: { not: null },
-                    expiresAt: { gt: now },
-                  },
-                },
-                storefrontDocument: {
-                  is: { publicStatus: "ACTIVE" },
-                },
-              },
-            },
-          })
-          .catch(() => 0)
-      : 0;
-
   let activeDbStores = 0;
   let nonQaActiveStores = 0;
-  let publiclyCertifiedActiveStores = 0;
+  const publiclyCertifiedStoreIds: string[] = [];
   let missingCertification = 0;
   let certificationNotApproved = 0;
   let certificationSelfApproved = 0;
@@ -150,18 +120,16 @@ export async function diagnoseStorefrontProjectionEligibility(
       missingCertification += 1;
       reasons.push("MISSING_CHECKOUT_CERTIFICATION");
     } else {
-      if (cert.status !== "APPROVED" || !cert.approvedAt) {
+      const review = inspectStoreCertificationReview(cert, now);
+      if (!review.approved) {
         certificationNotApproved += 1;
-        reasons.push(`CERTIFICATION_${cert.status || "UNAPPROVED"}`);
+        reasons.push(cert.status === "APPROVED" ? "CERTIFICATION_APPROVAL_TIME_INVALID" : `CERTIFICATION_${cert.status || "UNAPPROVED"}`);
       }
-      if (
-        !cert.approvedByUserId ||
-        cert.approvedByUserId === cert.preparedByUserId
-      ) {
+      if (!review.independent) {
         certificationSelfApproved += 1;
         reasons.push("CERTIFICATION_INDEPENDENT_APPROVER_MISSING");
       }
-      if (new Date(cert.expiresAt) <= now) {
+      if (!review.current) {
         certificationExpired += 1;
         reasons.push("CERTIFICATION_EXPIRED");
       }
@@ -178,7 +146,7 @@ export async function diagnoseStorefrontProjectionEligibility(
     }
 
     if (reasons.length === 0) {
-      publiclyCertifiedActiveStores += 1;
+      publiclyCertifiedStoreIds.push(store.id);
     } else if (sampleStores.length < 10) {
       sampleStores.push({
         storeId: store.id,
@@ -189,10 +157,15 @@ export async function diagnoseStorefrontProjectionEligibility(
     }
   }
 
+  const publiclyCertifiedActiveStores = publiclyCertifiedStoreIds.length;
+  const publicProductDocumentsActive = publiclyCertifiedActiveStores > 0 && typeof client.storefrontProductDocument?.count === "function"
+    ? await client.storefrontProductDocument.count({ where: { publicStatus: "ACTIVE", storeId: { in: publiclyCertifiedStoreIds } } }).catch(() => 0)
+    : 0;
+
   const summary =
     nonQaActiveStores === publiclyCertifiedActiveStores
       ? `${publiclyCertifiedActiveStores}/${nonQaActiveStores} non-QA active stores are publicly certified and projected.`
-      : `${nonQaActiveStores} active non-QA DB stores vs ${publiclyCertifiedActiveStores} publicly certified stores: ${missingCertification} missing StoreCheckoutCertification, ${certificationNotApproved} pending/unapproved certification, ${certificationExpired} expired certification, ${projectionMissingOrInactive} missing/inactive StorefrontStoreDocument, ${zeroPublishedOffers} with zero published offers.`;
+      : `${nonQaActiveStores} active non-QA DB stores vs ${publiclyCertifiedActiveStores} publicly certified stores: ${missingCertification} missing StoreCheckoutCertification, ${certificationNotApproved} pending/unapproved certification, ${certificationSelfApproved} missing independent approval, ${certificationExpired} expired certification, ${projectionMissingOrInactive} missing/inactive StorefrontStoreDocument, ${zeroPublishedOffers} with zero published offers.`;
 
   return Object.freeze({
     totalStores: stores.length,

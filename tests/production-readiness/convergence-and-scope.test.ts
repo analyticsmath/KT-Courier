@@ -140,6 +140,7 @@ describe("P3-FIX-04 & §8 Convergence DTO, Storefront Eligibility Diagnostics, a
     expect(diag?.nonQaActiveStores).toBe(3);
     expect(diag?.publiclyCertifiedActiveStores).toBe(1);
     expect(diag?.publicProductDocumentsActive).toBe(12);
+    expect(mockDb.storefrontProductDocument.count).toHaveBeenCalledWith({ where: { publicStatus: "ACTIVE", storeId: { in: ["st-ok"] } } });
     expect(diag?.blockingReasons).toEqual({
       missingCertification: 1,
       certificationNotApproved: 1,

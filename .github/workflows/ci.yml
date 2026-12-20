@@ -29,20 +29,6 @@ jobs:
   quality:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    services:
-      postgres:
-        image: public.ecr.aws/docker/library/postgres:16-alpine
-        env:
-          POSTGRES_USER: kt_courier_test
-          POSTGRES_PASSWORD: test_password
-          POSTGRES_DB: kt_courier_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U kt_courier_test -d kt_courier_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
     env:
       DATABASE_URL: postgresql://kt_courier_test:test_password@localhost:5432/kt_courier_test?schema=public
       DIRECT_URL: postgresql://kt_courier_test:test_password@localhost:5432/kt_courier_test?schema=public
@@ -59,13 +45,17 @@ jobs:
         with:
           node-version: "24.22.3"
           cache: npm
+      - name: Start isolated PostgreSQL 16 (quality)
+        run: node scripts/start-ci-postgres.mjs quality
+        env:
+          POSTGRES_IMAGE: public.ecr.aws/docker/library/postgres:16-alpine
 
       - name: Install dependencies
         run: npm ci
 
       - name: Verify exact-source CI and Vercel deployment controls
         run: |
-          node --test scripts/production-certification-workflow.test.mjs
+          node --test scripts/production-certification-workflow.test.mjs scripts/start-ci-postgres.test.mjs
           node --test scripts/critical-skip-closure.test.mjs scripts/phase2-engineering-verification.test.mjs scripts/ci-aggregate-gate.test.mjs
 
       - name: Prove isolated bounded capacity guardrails
@@ -328,20 +318,6 @@ jobs:
     name: Phase 1 Release-Critical Verification (Paystack, Invariants, Security, Processors, Refunds)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    services:
-      postgres:
-        image: public.ecr.aws/docker/library/postgres:16-alpine
-        env:
-          POSTGRES_USER: kt_courier_test
-          POSTGRES_PASSWORD: test_password
-          POSTGRES_DB: kt_launch_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U kt_courier_test -d kt_launch_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
     env:
       DATABASE_URL: postgresql://kt_courier_test:test_password@localhost:5432/kt_launch_test?schema=public
       DIRECT_URL: postgresql://kt_courier_test:test_password@localhost:5432/kt_launch_test?schema=public
@@ -354,6 +330,10 @@ jobs:
         with:
           node-version: "24.22.3"
           cache: npm
+      - name: Start isolated PostgreSQL 16 (release-critical)
+        run: node scripts/start-ci-postgres.mjs release-critical
+        env:
+          POSTGRES_IMAGE: public.ecr.aws/docker/library/postgres:16-alpine
       - run: npm ci
       - name: Generate Prisma client
         run: npx prisma generate
@@ -383,20 +363,6 @@ jobs:
     name: Phase 1 PostgreSQL Webhook Concurrency Integration
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    services:
-      postgres:
-        image: public.ecr.aws/docker/library/postgres:16-alpine
-        env:
-          POSTGRES_USER: kt_courier_test
-          POSTGRES_PASSWORD: test_password
-          POSTGRES_DB: kt_courier_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U kt_courier_test -d kt_courier_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
     env:
       DATABASE_URL: postgresql://kt_courier_test:test_password@localhost:5432/kt_courier_test?schema=public
       DIRECT_URL: postgresql://kt_courier_test:test_password@localhost:5432/kt_courier_test?schema=public
@@ -409,6 +375,10 @@ jobs:
         with:
           node-version: "24.22.3"
           cache: npm
+      - name: Start isolated PostgreSQL 16 (quality)
+        run: node scripts/start-ci-postgres.mjs quality
+        env:
+          POSTGRES_IMAGE: public.ecr.aws/docker/library/postgres:16-alpine
       - run: npm ci
       - name: Generate Prisma client
         run: npx prisma generate
@@ -886,27 +856,6 @@ jobs:
   storefront-integration:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    services:
-      postgres:
-        image: public.ecr.aws/docker/library/postgres:16-alpine
-        env:
-          POSTGRES_USER: disposable
-          POSTGRES_PASSWORD: disposable_only
-          POSTGRES_DB: kt_launch_test
-        ports: ['5432:5432']
-        options: >-
-          --health-cmd "pg_isready -U disposable -d kt_launch_test"
-          --health-interval 5s --health-timeout 5s --health-retries 10
-      postgres18:
-        image: public.ecr.aws/docker/library/postgres:18-alpine
-        env:
-          POSTGRES_USER: disposable
-          POSTGRES_PASSWORD: disposable_only
-          POSTGRES_DB: kt_launch_test_pg18
-        ports: ['5433:5432']
-        options: >-
-          --health-cmd "pg_isready -U disposable -d kt_launch_test_pg18"
-          --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       DATABASE_URL: postgresql://disposable:disposable_only@localhost:5432/kt_launch_test?schema=public
       DIRECT_URL: postgresql://disposable:disposable_only@localhost:5432/kt_launch_test?schema=public
@@ -925,6 +874,14 @@ jobs:
         with:
           node-version: "24.22.3"
           cache: npm
+      - name: Start isolated PostgreSQL 16 (storefront16)
+        run: node scripts/start-ci-postgres.mjs storefront16
+        env:
+          POSTGRES_IMAGE: public.ecr.aws/docker/library/postgres:16-alpine
+      - name: Start isolated PostgreSQL 18 (storefront18)
+        run: node scripts/start-ci-postgres.mjs storefront18
+        env:
+          POSTGRES_IMAGE: public.ecr.aws/docker/library/postgres:18-alpine
       - run: npm ci
       - name: Generate Prisma client for disposable PostgreSQL
         run: npx prisma generate

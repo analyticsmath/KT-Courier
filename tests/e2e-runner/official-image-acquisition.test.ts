@@ -9,6 +9,7 @@ const ok = { status: 0 };
 describe("isolated CI official-image acquisition", () => {
   it("recognizes the actual ECR failure and includes the earning-runner project IDs", () => {
     expect(isTransientDockerProvisioningFailure(throttled.stderr)).toBe(true);
+    expect(isTransientDockerProvisioningFailure("Error response from daemon: toomanyrequests: Data limit exceeded")).toBe(true);
     for (const project of ["kt-couriers-store-earning-abc", "kt-couriers-driver-earning-abc", "kt-couriers-ci-phase75-dispatch-abc"]) {
       expect(isDisposableImageAcquisition(["pull", "db"], project)).toBe(true);
       expect(isDisposableImageAcquisition(["up", "-d", "db"], project)).toBe(false);

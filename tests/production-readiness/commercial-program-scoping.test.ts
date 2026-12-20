@@ -272,7 +272,7 @@ describe("Commission coverage scoping across active business accounts vs commerc
         where: expect.objectContaining({
           status: "ACTIVE",
           isQaAcceptance: false,
-          checkoutCertification: { is: { status: "APPROVED", approvedAt: { not: null }, expiresAt: { gt: expect.any(Date) } } },
+          checkoutCertification: { is: { status: "APPROVED", approvedAt: { not: null, lte: expect.any(Date) }, expiresAt: { gt: expect.any(Date) } } },
           storefrontDocument: { is: { publicStatus: "ACTIVE", publishedOfferCount: { gt: 0 } } },
         }),
       }),
@@ -280,7 +280,7 @@ describe("Commission coverage scoping across active business accounts vs commerc
   });
 
   it("blocks only marketplace commission coverage when a commercially eligible non-QA seller lacks an active STORE subtotal plan", async () => {
-    db.store.findMany.mockResolvedValue([{ id: "eligible-seller-1" }]);
+    db.store.findMany.mockResolvedValue([{ id: "eligible-seller-1", checkoutCertification: { status: "APPROVED", preparedByUserId: "maker", approvedByUserId: "reviewer", approvedAt: new Date("2026-11-02T00:00:00Z"), expiresAt: new Date("2027-01-01T00:00:00Z") } }]);
     db.commissionPlan.findMany.mockResolvedValue([
       {
         subjectType: "COURIER_ORDER",

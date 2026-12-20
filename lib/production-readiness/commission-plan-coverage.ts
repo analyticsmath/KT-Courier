@@ -1,3 +1,5 @@
+import { hasCurrentIndependentStoreReview, storeCertificationReviewSelect, type StoreCertificationReview } from "./store-certification-review";
+
 type CommissionDecimalLike = { toString(): string } | string | number;
 
 type CommissionRuleCandidate = Readonly<{
@@ -237,11 +239,11 @@ type MarketplaceEligibilityStoreReader = Readonly<{
       where?: {
         status?: "ACTIVE";
         isQaAcceptance?: boolean;
-        checkoutCertification?: { is?: { status: "APPROVED"; approvedAt: { not: null }; expiresAt: { gt: Date } } };
+        checkoutCertification?: { is?: { status: "APPROVED"; approvedAt: { not: null; lte: Date }; expiresAt: { gt: Date } } };
         storefrontDocument?: { is?: { publicStatus: "ACTIVE"; publishedOfferCount: { gt: number } } };
       };
-      select?: { id?: true };
-    }) => Promise<Array<{ id: string }>>;
+      select: { id: true; checkoutCertification: { select: typeof storeCertificationReviewSelect } };
+    }) => Promise<Array<{ id: string; checkoutCertification: StoreCertificationReview | null }>>;
     count?: (args: { where?: { status?: "ACTIVE"; isQaAcceptance?: boolean } }) => Promise<number>;
   };
 }>;
@@ -264,10 +266,10 @@ export async function loadCommerciallyEligibleMarketplaceStoreIds(
       where: {
         status: "ACTIVE",
         isQaAcceptance: false,
-        checkoutCertification: { is: { status: "APPROVED", approvedAt: { not: null }, expiresAt: { gt: now } } },
+        checkoutCertification: { is: { status: "APPROVED", approvedAt: { not: null, lte: now }, expiresAt: { gt: now } } },
         storefrontDocument: { is: { publicStatus: "ACTIVE", publishedOfferCount: { gt: 0 } } },
       },
-      select: { id: true },
+      select: { id: true, checkoutCertification: { select: storeCertificationReviewSelect } },
     }),
     typeof db.store.count === "function"
       ? db.store.count({ where: { status: "ACTIVE", isQaAcceptance: false } })
@@ -275,7 +277,7 @@ export async function loadCommerciallyEligibleMarketplaceStoreIds(
   ]);
 
   return {
-    commerciallyEligibleStoreIds: [...new Set(eligibleStores.map((store) => store.id))],
+    commerciallyEligibleStoreIds: [...new Set(eligibleStores.filter(store => hasCurrentIndependentStoreReview(store.checkoutCertification, now)).map(store => store.id))],
     activeBusinessAccountCount,
   };
 }

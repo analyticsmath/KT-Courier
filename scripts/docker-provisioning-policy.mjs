@@ -2,7 +2,7 @@
 export function isTransientDockerProvisioningFailure(output) {
   const value = String(output ?? "");
   if (/error TS\d+|failed to compile|EINTEGRITY|ERESOLVE|EUSAGE|lockfile.*(?:invalid|out of sync)|certificate.*(?:invalid|expired)|unauthorized|authentication required|denied:|no space left|out of memory|oomkill|exit code: 137|AssertionError|migration.*(?:failed|error)|P30\d{2}/i.test(value)) return false;
-  return /\btoomanyrequests:\s*(?:rate exceeded|too many requests|you have reached)|\b429 Too Many Requests\b|npm (?:ERR!|error) (?:code|network read) (?:ECONNRESET|ETIMEDOUT|EAI_AGAIN|ECONNREFUSED)|registry-1\.docker\.io[^\n]*?(?:502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout)|(?:failed to (?:resolve source metadata|fetch|copy)|error response from daemon)[^\n]*(?:502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout|connection reset by peer|i\/o timeout)|failed to receive status:\s*rpc error:\s*code = Unavailable desc = error reading from server:\s*EOF\b/i.test(value);
+  return /\btoomanyrequests:\s*(?:rate exceeded|data limit exceeded|too many requests|you have reached)|\b429 Too Many Requests\b|npm (?:ERR!|error) (?:code|network read) (?:ECONNRESET|ETIMEDOUT|EAI_AGAIN|ECONNREFUSED)|registry-1\.docker\.io[^\n]*?(?:502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout)|(?:failed to (?:resolve source metadata|fetch|copy)|error response from daemon)[^\n]*(?:502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout|connection reset by peer|i\/o timeout)|failed to receive status:\s*rpc error:\s*code = Unavailable desc = error reading from server:\s*EOF\b/i.test(value);
 }
 
 export function isDisposableImageAcquisition(args, projectName) {
