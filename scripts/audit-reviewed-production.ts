@@ -271,12 +271,114 @@ async function tableExistsInPublic(query: SqlQueryFn, tableName: string): Promis
   return rows[0]?.exists === true;
 }
 
+// Run in the same repeatable-read snapshot as the table hashes. Only counts,
+// hashes and the target SHA are retained. No payment or user identifiers leave it.
+async function captureIsolatedAcceptanceEvidence(
+  query: SqlQueryFn,
+  before: Record<string, TableAuditSummary>,
+  after: Record<string, TableAuditSummary>,
+  since: string,
+  releaseSha: string,
+  includeCart: boolean,
+) {
+  const history: Record<string, TableAuditSummary> = {};
+  const appendOnly = ["LedgerJournal", "LedgerEntry", "PaymentReleaseProvenance", "PaystackSandboxVerification"];
+  if (includeCart) appendOnly.push("MarketplaceCart");
+  for (const name of appendOnly) {
+    const partition = await computeDeterministicBoundedTableHashWithQuery(query, name, true, since);
+    if (partition.count !== before[name].count || partition.hash !== before[name].hash) return null;
+    history[name] = partition;
+  }
+  const journals = after.LedgerJournal.count - before.LedgerJournal.count;
+  if (journals < 1 || journals > 100) return null;
+  const accounts = await query<{ valid: boolean }>(`
+    SELECT (count(*) = 2 AND count(DISTINCT a.code) = 2 AND bool_and(
+      w."ownerType" = 'PLATFORM' AND w."ownerId" = 'platform-sandbox-acceptance'
+      AND w.currency = 'ZAR' AND a.currency = 'ZAR' AND a.status = 'ACTIVE'
+      AND a."currentBalance" = totals.amount AND
+      ((a.code = 'PLATFORM-SANDBOX-ACCEPTANCE-CASH-CLEARING-ZAR' AND a.purpose = 'CASH_CLEARING'
+        AND a.category = 'ASSET' AND a."debitTotal" = totals.amount AND a."creditTotal" = 0)
+       OR (a.code = 'PLATFORM-SANDBOX-ACCEPTANCE-FUNDS-HELD-ZAR' AND a.purpose = 'HELD'
+        AND a.category = 'LIABILITY' AND a."creditTotal" = totals.amount AND a."debitTotal" = 0))
+    )) AS valid
+    FROM "LedgerAccount" a JOIN "Wallet" w ON w.id = a."walletId"
+    CROSS JOIN (SELECT sum(amount) AS amount FROM "PaymentReleaseProvenance"
+      WHERE "providerEnvironment" = 'SANDBOX' AND "subjectNamespace" = 'platform-sandbox-acceptance') totals
+    WHERE a."updatedAt" >= ($1::timestamptz AT TIME ZONE 'UTC')`,
+    [since]);
+  if (accounts[0]?.valid !== true) return null;
+
+  const rows = await query<{
+    paymentReference: string; attemptReference: string; ledgerJournalId: string;
+    providerReference: string; paymentCreatedAt: Date; providerConfirmedAt: Date;
+    releaseSha: string; deploymentId: string | null; resultDigest: string;
+    draft: boolean; observedAt: string | null; draftDigest: string | null;
+  }>(`
+    SELECT s.reference AS "paymentReference", s."attemptReference", s."ledgerJournalId",
+      s."providerReference", (s."createdAt" AT TIME ZONE 'UTC') AS "paymentCreatedAt", (s."verifiedAt" AT TIME ZONE 'UTC') AS "providerConfirmedAt",
+      s."releaseSha", s."deploymentId", p."resultDigest",
+      d.value->'evidence'->>'observedAt' AS "observedAt", d.value->>'provenanceDigest' AS "draftDigest",
+      (d.value->>'verificationMode' = 'SERVER_VERIFIED' AND d.value->>'status' = 'DRAFT'
+        AND d.value->>'authorId' = s."actorUserId" AND d.value->>'approverId' IS NULL
+        AND d.value->>'approvedAt' IS NULL AND d.value->'evidence'->>'kind' = 'SANDBOX'
+        AND d.value->'evidence'->>'key' = 'payment_integration_acceptance'
+        AND d.value->'evidence'->>'provider' = 'PAYSTACK' AND d.value->'evidence'->>'amount' = '10.00'
+        AND d.value->'evidence'->>'currency' = 'ZAR' AND d.value->'evidence'->>'releaseSha' = s."releaseSha"
+        AND d."updatedAt" >= ($1::timestamptz AT TIME ZONE 'UTC')) AS draft
+    FROM "PaystackSandboxVerification" s
+    JOIN "LedgerJournal" j ON j.id = s."ledgerJournalId"
+    JOIN "PaymentReleaseProvenance" p ON p."sandboxVerificationId" = s.id AND p."ledgerJournalId" = j.id
+    LEFT JOIN "SystemSetting" d ON d.key = 'production_acceptance_live_paid_order_acceptance'
+      AND d.value->'evidence'->>'paymentReference' = s.reference
+    WHERE s."createdAt" >= ($1::timestamptz AT TIME ZONE 'UTC')
+      AND j."createdAt" >= ($1::timestamptz AT TIME ZONE 'UTC')
+      AND p."createdAt" >= ($1::timestamptz AT TIME ZONE 'UTC')
+      AND s.status = 'SUCCEEDED' AND s."providerDomain" = 'test' AND s."verifiedAt" IS NOT NULL
+      AND s."amountCents" = 1000 AND s.currency = 'ZAR' AND s."failureCode" IS NULL
+      AND p."paymentReference" = s.reference AND p."attemptId" = s."attemptReference"
+      AND p."providerReference" = s."providerReference" AND p."paymentId" IS NULL
+      AND p."releaseSha" = s."releaseSha" AND p."deploymentId" IS NOT DISTINCT FROM s."deploymentId"
+      AND p."paymentCreatedAt" = s."createdAt" AND p."providerConfirmedAt" = s."verifiedAt"
+      AND p."subjectType" = 'SANDBOX_ACCEPTANCE' AND p."subjectNamespace" = 'platform-sandbox-acceptance'
+      AND p.provider = 'PAYSTACK' AND p."providerEnvironment" = 'SANDBOX' AND p.amount = 10 AND p.currency = 'ZAR'
+      AND j.type = 'EXTERNAL_PAYMENT_RECEIPT' AND j."reversalOfJournalId" IS NULL
+      AND j."totalDebits" = 10 AND j."totalCredits" = 10 AND j.currency = 'ZAR'
+      AND j.metadata->>'sandboxAcceptance' = 'true' AND j.metadata->>'providerDomain' = 'test'
+      AND j.metadata->>'paymentReference' = s.reference AND j.metadata->>'releaseSha' = s."releaseSha"
+      AND (SELECT count(*) = 2 AND count(DISTINCT e.direction) = 2 AND bool_and(
+        e.amount = 10 AND e."createdAt" >= ($1::timestamptz AT TIME ZONE 'UTC')
+        AND a."updatedAt" >= ($1::timestamptz AT TIME ZONE 'UTC') AND
+        ((e.direction = 'DEBIT' AND a.code = 'PLATFORM-SANDBOX-ACCEPTANCE-CASH-CLEARING-ZAR'
+           AND e."lineCode" = 'SANDBOX_PAYSTACK_CASH_CLEARING')
+        OR (e.direction = 'CREDIT' AND a.code = 'PLATFORM-SANDBOX-ACCEPTANCE-FUNDS-HELD-ZAR'
+           AND e."lineCode" = 'SANDBOX_PAYSTACK_FUNDS_HELD')))
+        FROM "LedgerEntry" e JOIN "LedgerAccount" a ON a.id = e."accountId" WHERE e."journalId" = j.id)
+    LIMIT 101`, [since]);
+  if (rows.length !== journals) return null;
+  const { computeSandboxProvenanceDigest } = await import("../lib/payments/sandbox-acceptance.service");
+  let matchingDrafts = 0;
+  for (const row of rows) {
+    if (computeSandboxProvenanceDigest({
+      ...row, provider: "PAYSTACK", providerEnvironment: "SANDBOX", subjectType: "SANDBOX_ACCEPTANCE",
+      subjectNamespace: "platform-sandbox-acceptance", amount: "10.00", currency: "ZAR",
+    }) !== row.resultDigest) return null;
+    if (row.draft && row.releaseSha === releaseSha && row.observedAt === new Date(row.providerConfirmedAt).toISOString()
+      && row.draftDigest === createHash("sha256").update(`${releaseSha}:${row.paymentReference}:${row.observedAt}`).digest("hex")) {
+      matchingDrafts++;
+    }
+  }
+  if (matchingDrafts !== 1) return null;
+  return { mode: "VERIFIED_SANDBOX_DRAFT", releaseSha, history, verifiedJournals: journals,
+    baselineDigest: computeProtectedSnapshotDigest(before), candidateDigest: computeProtectedSnapshotDigest(after) };
+}
+
 export async function captureBoundedOperationalEvidence(
   query: SqlQueryFn,
   changedTables: readonly string[],
   baselineProtected: Record<string, TableAuditSummary>,
   candidateProtected: Record<string, TableAuditSummary>,
   sinceIso: string,
+  releaseSha?: string,
 ): Promise<Record<string, unknown> | null> {
   const targets = ["OperationalProcessorRun", "SystemSetting", "PaymentReconciliationCase", "NotificationEventIntent", "NotificationInboxItem", "MarketplaceCart"];
   const changedTargets = targets.filter((t) => changedTables.includes(t));
@@ -570,6 +672,16 @@ export async function captureBoundedOperationalEvidence(
     }
   }
 
+  const settings = evidence.SystemSetting as { disallowedKeys?: string[] } | undefined;
+  if (releaseSha && settings?.disallowedKeys?.length === 1 &&
+      settings.disallowedKeys[0] === "production_acceptance_live_paid_order_acceptance" &&
+      ["LedgerAccount", "LedgerJournal", "LedgerEntry", "PaymentReleaseProvenance", "PaystackSandboxVerification"]
+        .every(table => changedTables.includes(table))) {
+    const proof = await captureIsolatedAcceptanceEvidence(
+      query, baselineProtected, candidateProtected, sinceIso, releaseSha, changedTables.includes("MarketplaceCart"),
+    );
+    if (proof) evidence.sandboxWindow = proof;
+  }
   return Object.keys(evidence).length > 0 ? evidence : null;
 }
 
@@ -577,6 +689,7 @@ async function runCoreReadOnlyIntrospection(
   query: SqlQueryFn,
   options?: {
     asRole?: string;
+    releaseSha?: string;
     baseline?: {
       observedAt: string;
       dbObservedAt?: string | null;
@@ -702,6 +815,7 @@ async function runCoreReadOnlyIntrospection(
       beforeMap,
       protectedRows,
       sinceIso,
+      options.releaseSha,
     );
   }
 
@@ -971,7 +1085,7 @@ export async function captureProtectedRowAuditReceipt(options: {
     try {
       core = await runCoreReadOnlyIntrospection(
         async <T>(sql: string, params: unknown[] = []) => (await exec.query(sql, params)).rows as T[],
-        { asRole: options.asRole, baseline: introspectionBaseline },
+        { asRole: options.asRole, baseline: introspectionBaseline, releaseSha: options.releaseSha },
       );
       await exec.query("COMMIT");
     } catch (error) {
@@ -1001,7 +1115,7 @@ export async function captureProtectedRowAuditReceipt(options: {
         async (tx) =>
           runCoreReadOnlyIntrospection(
             <T>(sql: string, params: unknown[] = []) => tx.$queryRawUnsafe<T[]>(sql, ...params),
-            { asRole: options.asRole, baseline: introspectionBaseline },
+            { asRole: options.asRole, baseline: introspectionBaseline, releaseSha: options.releaseSha },
           ),
         { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: transactionTimeoutMs },
       );
@@ -1040,6 +1154,7 @@ export async function captureProtectedRowAuditReceipt(options: {
       options.reviewerPrincipal !== options.auditorPrincipal,
   );
   const comparison = evaluateAuditComparison(baselineProtected, core.protectedRows, {
+    releaseSha: options.releaseSha,
     documentedOperationalChanges: options.documentedOperationalChanges ?? [],
     documentedChangeReference: options.documentedChangeReference ?? null,
     documentedChangeReason: options.documentedChangeReason ?? null,

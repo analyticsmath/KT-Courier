@@ -143,6 +143,33 @@ const DISALLOWED_COMPANION_CART_CHANGE_TABLES = Object.freeze([
   "PaymentMethodPolicy",
 ]);
 
+// A payment evidence draft is never a runtime heartbeat. Consider the two
+// changes together only for an independently documented sandbox window.
+function matchesSandboxWindow(proof, before, after, changed, releaseSha) {
+  if (!proof || proof.mode !== "VERIFIED_SANDBOX_DRAFT" ||
+      !SHA_PATTERN.test(releaseSha ?? "") || proof.releaseSha !== releaseSha ||
+      proof.baselineDigest !== computeProtectedSnapshotDigest(before) ||
+      proof.candidateDigest !== computeProtectedSnapshotDigest(after)) return false;
+  const n = proof.verifiedJournals;
+  if (!Number.isSafeInteger(n) || n < 1 || n > 100) return false;
+  const allowed = new Set(["SystemSetting", "MarketplaceCart", "OperationalProcessorRun", "LedgerAccount",
+    "LedgerJournal", "LedgerEntry", "PaystackSandboxVerification", "PaymentReleaseProvenance",
+    "NotificationEventIntent", "NotificationInboxItem", "PaymentReconciliationCase"]);
+  if (changed.some(name => !allowed.has(name))) return false;
+  for (const table of ["LedgerAccount", "SystemSetting"]) {
+    if (!changed.includes(table) || !before[table] || before[table].count !== after[table]?.count) return false;
+  }
+  const append = ["LedgerJournal", "LedgerEntry", "PaystackSandboxVerification", "PaymentReleaseProvenance"];
+  if (changed.includes("MarketplaceCart")) append.push("MarketplaceCart");
+  return append.every(name => {
+    const prior = proof.history?.[name];
+    if (!changed.includes(name) || !prior || !before[name] || !after[name] ||
+        prior.count !== before[name].count || prior.hash !== before[name].hash) return false;
+    const delta = after[name].count - before[name].count;
+    return name === "MarketplaceCart" ? delta > 0 : delta === (name === "LedgerEntry" ? 2 * n : n);
+  });
+}
+
 function verifyTableOperationalEvidence(table, evidence, beforeSummary, afterSummary, context) {
   if (!evidence || typeof evidence !== "object" || Array.isArray(evidence)) {
     return `${table}:EVIDENCE_MISSING`;
@@ -179,9 +206,11 @@ function verifyTableOperationalEvidence(table, evidence, beforeSummary, afterSum
     }
     const touchedKeys = Array.isArray(evidence.touchedKeys) ? evidence.touchedKeys : [];
     const disallowedKeys = Array.isArray(evidence.disallowedKeys) ? evidence.disallowedKeys : [];
+    const verifiedDraft = context.sandboxWindow && disallowedKeys.length === 1 &&
+      disallowedKeys[0] === "production_acceptance_live_paid_order_acceptance";
     if (
-      disallowedKeys.length > 0 ||
-      touchedKeys.length === 0 ||
+      !Array.isArray(evidence.touchedKeys) || !Array.isArray(evidence.disallowedKeys) ||
+      (!verifiedDraft && (disallowedKeys.length > 0 || touchedKeys.length === 0)) ||
       !touchedKeys.every((key) => typeof key === "string" && ALLOWED_SYSTEM_SETTING_RUNTIME_KEY_PATTERN.test(key))
     ) {
       return "SystemSetting:DISALLOWED_SETTING_KEY";
@@ -260,14 +289,15 @@ function verifyTableOperationalEvidence(table, evidence, beforeSummary, afterSum
 
   if (table === "MarketplaceCart") {
     const changedSet = new Set(context.changedTables ?? []);
-    if (DISALLOWED_COMPANION_CART_CHANGE_TABLES.some((companion) => changedSet.has(companion))) {
+    if (DISALLOWED_COMPANION_CART_CHANGE_TABLES.some((companion) => changedSet.has(companion) &&
+        !(companion === "LedgerJournal" && context.sandboxWindow))) {
       return "MarketplaceCart:COMPANION_COMMERCE_TABLE_CHANGED";
     }
     if (
       actualDelta <= 0 ||
       evidence.countDelta !== actualDelta ||
       !Number.isInteger(evidence.verifiedEmptyGuestCartsCount) ||
-      evidence.verifiedEmptyGuestCartsCount < actualDelta ||
+      evidence.verifiedEmptyGuestCartsCount !== actualDelta ||
       evidence.disallowedTouchedRowsCount !== 0 ||
       evidence.allOwnerTypeGuest !== true ||
       evidence.allStatusActive !== true ||
@@ -385,6 +415,9 @@ export function evaluateAuditComparison(beforeProtected, afterProtected, options
   const allowedSet = new Set(
     documentedList.filter((t) => DOCUMENTED_OPERATIONAL_SET.has(t) || EVIDENCE_BOUND_SET.has(t)),
   );
+  const sandboxWindow = matchesSandboxWindow(
+    boundedOperationalEvidence?.sandboxWindow, beforeProtected, afterProtected, changedTables, options.releaseSha,
+  );
   const evidenceFailures = [];
   const unexpectedChangedTables = [];
   if (!unchanged) {
@@ -399,7 +432,7 @@ export function evaluateAuditComparison(beforeProtected, afterProtected, options
           boundedOperationalEvidence?.[table],
           beforeProtected[table],
           afterProtected[table],
-          { changedTables, beforeProtected },
+          { changedTables, beforeProtected, sandboxWindow },
         );
         if (failure) {
           unexpectedChangedTables.push(table);
@@ -590,6 +623,7 @@ export function verifyAuditReceipt(receipt, expected = {}) {
         prov.reviewerPrincipal !== prov.auditorPrincipal,
     );
     const recomputed = evaluateAuditComparison(baselineProtected, candidateProtected, {
+      releaseSha: receipt.releaseSha,
       documentedOperationalChanges: receipt.comparison?.documentedOperationalChanges ?? [],
       documentedChangeReference: receipt.comparison?.documentedChangeReference,
       documentedChangeReason: receipt.comparison?.documentedChangeReason,
