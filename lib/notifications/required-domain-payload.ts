@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { NotificationPolicyError } from "./contracts";
 import { resolveOperationalDomainPayload } from "./operational-domain-payload";
+import { resolveStoreReadinessNoticePayload } from "./store-readiness-notice";
 import { resolveCourierCashPayload } from "./courier-cash-payload";
 import { canReceiveConversationUpdate } from "@/lib/client-platform/conversations.service";
 import { describeCourierOrderPaymentSplitFromDb } from "@/lib/services/courier-payment-split-summary";
@@ -20,6 +21,10 @@ export async function resolveRequiredDomainPayload(db: Prisma.TransactionClient,
     return resolveCourierCashPayload(db, intent);
   }
   if (["DISPATCH", "WITHDRAWAL", "STORE_EARNINGS", "DRIVER_EARNINGS"].includes(intent.sourceAuthority)) return resolveOperationalDomainPayload(db, intent);
+  if (intent.sourceAuthority === "STORE_READINESS") {
+    if (intent.eventType !== "STORE_CHECKOUT_READINESS_LOST") return unsupported();
+    return resolveStoreReadinessNoticePayload(db, intent);
+  }
   if (intent.sourceAuthority === "CONVERSATION") {
     if (intent.eventType !== "CONVERSATION_MESSAGE_RECEIVED" || typeof raw.sourceEventId !== "string" || typeof raw.recipientUserId !== "string") return invalid();
     requireOperation(intent, `conversation-message-notification:${raw.sourceEventId}:${raw.recipientUserId}`);

@@ -79,12 +79,13 @@ it("keeps cash checks on the core launch and keeps store events on a combined di
   const cash = ["COURIER_CASH_COLLECTED", "COURIER_CASH_COLLECTION_FAILED"]
     .map(eventType => ({ ...required[0], eventType }));
   const store = { ...required[1], sourceAuthority: "STORE_ORDERS", eventType: "STORE_ORDER_RECEIVED" };
-  const events = [...required, ...cash, store];
+  const storeReadiness = { ...store, sourceAuthority: "STORE_READINESS", eventType: "STORE_CHECKOUT_READINESS_LOST" };
+  const events = [...required, ...cash, store, storeReadiness];
   for (const profile of [null, "CORE_LAUNCH_V1", "INVALID", "FULL_COMMERCIAL_SCOPE"]) {
     expect(partitionLaunchNotifications(events, profile)).toEqual({ required: events, deferred: [] });
   }
   expect(partitionLaunchNotifications(events, "MARKETPLACE_DIGITAL_V1"))
-    .toEqual({ required: [...required, store], deferred: cash });
+    .toEqual({ required: [...required, store, storeReadiness], deferred: cash });
   expect(partitionLaunchNotifications(events, "PARCEL_DIGITAL_V1"))
-    .toEqual({ required, deferred: [...cash, store] });
+    .toEqual({ required, deferred: [...cash, store, storeReadiness] });
 });

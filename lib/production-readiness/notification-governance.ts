@@ -165,7 +165,7 @@ export function partitionLaunchNotifications<T extends NotificationDomain>(
   for (const domain of definitions) {
     const cash = domain.sourceAuthority === "COURIER_ORDER"
       && ["COURIER_CASH_COLLECTED", "COURIER_CASH_COLLECTION_FAILED"].includes(domain.eventType);
-    const marketplace = ["MARKETPLACE", "STORE_ORDERS"].includes(domain.sourceAuthority);
+    const marketplace = ["MARKETPLACE", "STORE_ORDERS", "STORE_READINESS"].includes(domain.sourceAuthority);
     if ((digital && cash) || (parcelOnly && marketplace)) deferred.push(domain);
     else required.push(domain);
   }

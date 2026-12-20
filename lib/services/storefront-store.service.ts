@@ -1,4 +1,6 @@
 import { sellableStoreOfferWhere } from "@/lib/storefront/store-live-authority";
+import { recordStoreReadinessLossInTx } from "@/lib/notifications/store-readiness-notice";
+import { describeStoreCheckoutBlockers } from "@/lib/admin/store-checkout-blockers";
 import { getStoreCommissionReadiness } from "@/lib/admin/store-commission-readiness";
 import { prisma } from "@/lib/db/prisma";
 import { Prisma } from "@prisma/client";
@@ -16,7 +18,7 @@ export async function rebuildStorefrontStoreDocument(storeId: string, transactio
     await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "Store" WHERE "id" = ${storeId} FOR UPDATE`);
     const store = await tx.store.findUnique({
       where: { id: storeId },
-      select: { id: true, slug: true, name: true, status: true, isQaAcceptance: true, commerceReadinessRevision: true, updatedAt: true, defaultPickupAddress: true, savedAddresses: { where: { type: "PICKUP" } } },
+      select: { id: true, slug: true, name: true, status: true, ownerUserId: true, isQaAcceptance: true, commerceReadinessRevision: true, updatedAt: true, defaultPickupAddress: true, savedAddresses: { where: { type: "PICKUP" } } },
     });
     if (!store) return;
 
@@ -92,7 +94,7 @@ export async function rebuildStorefrontStoreDocument(storeId: string, transactio
     const pickup = selectStorePickupAddress(store.id, store.defaultPickupAddress, store.savedAddresses);
     const effectiveDocumentsCount =
       sellableOfferCount === null ? documents.length : Math.min(documents.length, sellableOfferCount);
-    const active = isStorePubliclyCheckoutReady({
+    const readiness = {
       status: store.status,
       name: store.name,
       documentsCount: effectiveDocumentsCount,
@@ -105,7 +107,13 @@ export async function rebuildStorefrontStoreDocument(storeId: string, transactio
       currentGlobalPolicyRevision: globalPolicyRevision,
       isQaAcceptanceStore: Boolean((store as { isQaAcceptance?: boolean }).isQaAcceptance),
       now,
-    });
+    };
+    const active = isStorePubliclyCheckoutReady(readiness);
+    // Store-row lock above makes the transition and notification atomic with
+    // publication. Ordinary rebuilds and never-live stores do not emit alerts.
+    const previous = !active && !store.isQaAcceptance
+      ? await tx.storefrontStoreDocument.findUnique({ where: { storeId }, select: { publicStatus: true, projectionVersion: true } })
+      : null;
     await tx.storefrontStoreDocument.upsert({
       where: { storeId },
       create: {
@@ -138,7 +146,14 @@ export async function rebuildStorefrontStoreDocument(storeId: string, transactio
         projectionVersion: { increment: 1 },
       },
     });
-    };
+    if (previous?.publicStatus === "ACTIVE") {
+      await recordStoreReadinessLossInTx(tx, {
+        storeId, ownerUserId: store.ownerUserId,
+        projectionVersion: previous.projectionVersion + 1,
+        reasons: describeStoreCheckoutBlockers({ ...readiness, publishedOfferCount: effectiveDocumentsCount }),
+      });
+    }
+  };
   if (transaction) await work(transaction);
   else await prisma.$transaction(work);
 }

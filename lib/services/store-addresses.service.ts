@@ -108,10 +108,12 @@ function updateAddressData(input: StorePickupAddressInput) {
   };
 }
 
-function storeAddressData(input: StorePickupAddressInput) {
+function storeAddressData(input: StorePickupAddressInput, current: Pick<Store, "contactName" | "contactPhone">) {
   return {
-    contactName: input.contactName ?? null,
-    contactPhone: input.contactPhone ?? null,
+    // Collection contacts belong to the Address. Preserve independently
+    // maintained business contacts; only populate a legacy missing field.
+    ...(!current.contactName?.trim() && input.contactName?.trim() ? { contactName: input.contactName.trim() } : {}),
+    ...(!current.contactPhone?.trim() && input.contactPhone?.trim() ? { contactPhone: input.contactPhone.trim() } : {}),
     addressLine1: input.line1,
     addressLine2: input.suburb?.trim() || input.line2 || null,
     city: input.city ?? null,
@@ -211,7 +213,7 @@ export async function upsertStorePickupAddressForStore(
     await tx.store.update({
       where: { id: store.id },
       data: {
-        ...storeAddressData(input),
+        ...storeAddressData(input, current),
         defaultPickupAddressId: address.id,
         ...(locationChanged ? { featured: false, commerceReadinessRevision: { increment: 1 } } : {}),
       },

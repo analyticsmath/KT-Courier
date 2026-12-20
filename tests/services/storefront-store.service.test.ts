@@ -9,7 +9,10 @@ const dependencies = vi.hoisted(() => ({
   storeCatalogOfferCount: vi.fn(),
   queryRaw: vi.fn(),
   storeUpsert: vi.fn(),
+  projectionFindUnique: vi.fn(),
+  readinessNotice: vi.fn(),
 }));
+vi.mock("@/lib/notifications/store-readiness-notice", () => ({ recordStoreReadinessLossInTx: dependencies.readinessNotice }));
 vi.mock("@/lib/db/prisma", () => ({
   prisma: {
     $transaction: async (work: (tx: unknown) => Promise<unknown>) =>
@@ -23,7 +26,7 @@ vi.mock("@/lib/db/prisma", () => ({
         systemSetting: { findUnique: dependencies.systemSettingFindUnique },
         storeCatalogOffer: { count: dependencies.storeCatalogOfferCount },
         $queryRaw: dependencies.queryRaw,
-        storefrontStoreDocument: { upsert: dependencies.storeUpsert },
+        storefrontStoreDocument: { upsert: dependencies.storeUpsert, findUnique: dependencies.projectionFindUnique },
       }),
     store: { findUnique: dependencies.storeFindUnique },
     storeCheckoutCertification: { findUnique: dependencies.certificationFindUnique },
@@ -34,7 +37,7 @@ vi.mock("@/lib/db/prisma", () => ({
     systemSetting: { findUnique: dependencies.systemSettingFindUnique },
     storeCatalogOffer: { count: dependencies.storeCatalogOfferCount },
     $queryRaw: dependencies.queryRaw,
-    storefrontStoreDocument: { upsert: dependencies.storeUpsert },
+    storefrontStoreDocument: { upsert: dependencies.storeUpsert, findUnique: dependencies.projectionFindUnique },
   },
 }));
 import { rebuildStorefrontStoreDocument } from "@/lib/services/storefront-store.service";
@@ -69,6 +72,7 @@ const validCert = () => ({
 beforeEach(() => {
   vi.clearAllMocks();
   dependencies.certificationFindUnique.mockResolvedValue(null);
+  dependencies.projectionFindUnique.mockResolvedValue(null);
   dependencies.sellerIdentityFindFirst.mockResolvedValue({
     status: "APPROVED",
     effectiveFrom: new Date(Date.now() - 60_000),
@@ -153,4 +157,29 @@ test("store service marks store ineligible on revision drift, missing commission
   dependencies.storeCatalogOfferCount.mockResolvedValueOnce(0);
   await rebuildStorefrontStoreDocument("store");
   expect(dependencies.storeUpsert.mock.calls[0][0].create).toMatchObject({ publicStatus: "INELIGIBLE" });
+});
+
+
+test("atomically records one actionable notice when an actual live store loses checkout readiness", async () => {
+  dependencies.storeFindUnique.mockResolvedValue({ id: "store", slug: "tea-store", name: "Tea Store", ownerUserId: "owner", status: "ACTIVE", isQaAcceptance: false, commerceReadinessRevision: 2, updatedAt: new Date(), defaultPickupAddress: pickup, savedAddresses: [pickup] });
+  dependencies.certificationFindUnique.mockResolvedValue(validCert());
+  dependencies.projectionFindUnique.mockResolvedValueOnce({ publicStatus: "ACTIVE", projectionVersion: 5 });
+  await rebuildStorefrontStoreDocument("store");
+  expect(dependencies.readinessNotice).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+    storeId: "store", ownerUserId: "owner", projectionVersion: 6,
+    reasons: expect.arrayContaining(["Store catalog, pricing, pickup, or commercial readiness changed since certification"]),
+  });
+  expect(dependencies.storeUpsert.mock.calls[0][0].update.publicStatus).toBe("INELIGIBLE");
+  dependencies.projectionFindUnique.mockResolvedValueOnce({ publicStatus: "INELIGIBLE", projectionVersion: 6 });
+  await rebuildStorefrontStoreDocument("store");
+  expect(dependencies.readinessNotice).toHaveBeenCalledTimes(1);
+});
+
+test("does not notify for a never-live store or an isolated QA store", async () => {
+  const row = { id: "store", slug: "tea-store", name: "Tea Store", ownerUserId: "owner", status: "ACTIVE", commerceReadinessRevision: 2, updatedAt: new Date(), defaultPickupAddress: null, savedAddresses: [] };
+  dependencies.storeFindUnique.mockResolvedValueOnce(row).mockResolvedValueOnce({ ...row, isQaAcceptance: true });
+  await rebuildStorefrontStoreDocument("store");
+  dependencies.projectionFindUnique.mockResolvedValueOnce({ publicStatus: "ACTIVE", projectionVersion: 5 });
+  await rebuildStorefrontStoreDocument("store");
+  expect(dependencies.readinessNotice).not.toHaveBeenCalled();
 });

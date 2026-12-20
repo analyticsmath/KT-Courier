@@ -79,6 +79,23 @@ describe("store pickup pointer integrity", () => {
     expect(mock.createAddress).not.toHaveBeenCalled();
   });
 
+  it("keeps independently saved business contacts when the collection contact is changed or cleared", async () => {
+    mock.current.mockResolvedValue({ id: "store-own", status: "ACTIVE", contactName: "Business manager", contactPhone: "+27110000001", defaultPickupAddressId: "address-old", defaultPickupAddress: previous });
+    mock.lookup.mockResolvedValue(previous);
+    await upsertStorePickupAddressForStore("store-own", "merchant", { ...input, contactName: "Warehouse", contactPhone: null });
+    expect(mock.updateAddress).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ contactName: "Warehouse", contactPhone: null }) }));
+    expect(mock.updateStore.mock.calls[0][0].data).not.toHaveProperty("contactName");
+    expect(mock.updateStore.mock.calls[0][0].data).not.toHaveProperty("contactPhone");
+    expect(mock.revoke).not.toHaveBeenCalled();
+  });
+  it("can populate missing legacy contact fields without clearing a saved contact", async () => {
+    mock.current.mockResolvedValue({ id: "store-own", status: "PENDING", contactName: null, contactPhone: "+27110000001", defaultPickupAddressId: "address-old", defaultPickupAddress: previous });
+    mock.lookup.mockResolvedValue(previous);
+    await upsertStorePickupAddressForStore("store-own", "merchant", { ...input, contactName: "Warehouse", contactPhone: "+27820000002" });
+    expect(mock.updateStore.mock.calls[0][0].data).toMatchObject({ contactName: "Warehouse" });
+    expect(mock.updateStore.mock.calls[0][0].data).not.toHaveProperty("contactPhone");
+  });
+
   it("never updates a default address that belongs to another store", async () => {
     mock.current.mockResolvedValue({ id: "store-own", status: "PENDING",
       defaultPickupAddressId: "address-old", defaultPickupAddress: { ...previous, storeId: "other-store" } });
