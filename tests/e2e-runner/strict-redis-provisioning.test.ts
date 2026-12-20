@@ -3,6 +3,7 @@ import { startRedisWithPortRetry } from "../../scripts/run-strict-redis-integrat
 
 const image = "public.ecr.aws/docker/library/redis:7-alpine";
 const mirror = "mirror.gcr.io/library/redis:7-alpine";
+const upstream = "docker.io/library/redis:7-alpine";
 const ok = { status: 0 };
 const missing = { status: 1, stderr: "No such image" };
 const throttled = { status: 1, stderr: "docker: toomanyrequests: Rate exceeded" };
@@ -32,14 +33,31 @@ describe("strict Redis certification provisioning", () => {
     expect(getArgs(f.runDocker).map(args => args[0])).toEqual(["image", "run", "stop", "run"]);
     expect(f.wait).toHaveBeenCalledTimes(1);
   });
-  it("fails closed when both registries remain throttled after bounded acquisition retries", async () => {
+  it("fails closed when all three official registries remain throttled after bounded acquisition retries", async () => {
     const f = fixture();
     f.runDocker.mockReturnValueOnce(missing).mockReturnValue(throttled);
     await expect(startRedisWithPortRetry(f)).rejects.toThrow("Unable to acquire disposable Redis image");
-    expect(f.runDocker).toHaveBeenCalledTimes(7);
+    expect(getArgs(f.runDocker)).toEqual([
+      ["image", "inspect", image],
+      ...Array.from({ length: 3 }, () => [["pull", image], ["pull", mirror], ["pull", upstream]]).flat(),
+    ]);
     expect(f.sleep.mock.calls.map(([ms]) => ms)).toEqual([5000, 10000]);
     expect(f.wait).not.toHaveBeenCalled();
     expect(getArgs(f.runDocker).some(args => args[0] === "run")).toBe(false);
+  });
+  it("uses the exact upstream Docker Official Image when both caches are unavailable", async () => {
+    const f = fixture();
+    f.runDocker.mockReturnValueOnce(missing).mockReturnValueOnce(throttled)
+      .mockReturnValueOnce({ status: 1, stderr: "manifest unknown" })
+      .mockReturnValueOnce(ok).mockReturnValueOnce(ok).mockReturnValueOnce(ok);
+    const result = await startRedisWithPortRetry(f);
+    expect(getArgs(f.runDocker)).toEqual([
+      ["image", "inspect", image], ["pull", image], ["pull", mirror], ["pull", upstream],
+      ["image", "tag", upstream, image],
+      ["run", "--pull=never", "--rm", "-d", "--name", result.containerName, "-p", "127.0.0.1:33301:6379", image],
+    ]);
+    expect(f.wait).toHaveBeenCalledWith("redis://127.0.0.1:33301", 20000);
+    expect(f.sleep).not.toHaveBeenCalled();
   });
   it("does not fall back for authentication errors", async () => {
     const f = fixture();

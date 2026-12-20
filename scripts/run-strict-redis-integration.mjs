@@ -58,8 +58,8 @@ export async function startRedisWithPortRetry({
   }
 
   // Reuse the repository's allowlisted official-image acquisition policy:
-  // local cache, public ECR, official GCR cache on transient failures, bounded
-  // retries. `docker run --pull=never` cannot perform an unprotected second pull.
+  // local cache, public ECR, official GCR cache and exact Docker Hub upstream
+  // on transient failures, bounded retries. `docker run --pull=never` cannot perform an unprotected second pull.
   const acquired = acquireDisposableOfficialImage(REDIS_IMAGE, runDocker, sleep,
     (attempt) => report(`Transient Redis image acquisition failure on attempt ${attempt}/3; retrying provisioning only.`));
   if (acquired.status !== 0) throw new Error(`Unable to acquire disposable Redis image: ${output(acquired)}`);

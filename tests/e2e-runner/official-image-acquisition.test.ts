@@ -32,7 +32,7 @@ describe("isolated CI official-image acquisition", () => {
     expect(acquireDisposableOfficialImage(image, docker, vi.fn(), vi.fn()).status).toBe(0);
     expect(docker.mock.calls.map(args => args[0])).toEqual([["image", "inspect", image], ["pull", image], ["pull", mirror], ["image", "tag", mirror, image]]);
   });
-  it("does not substitute on unauthorized or custom images; fails closed if neither registry responds", () => {
+  it("does not substitute on unauthorized or custom images; fails closed if all registries fail", () => {
     expect(officialImageMirror("untrusted.example/postgres:16-alpine")).toBeNull();
     const docker = vi.fn().mockReturnValueOnce(missing).mockReturnValueOnce({ status: 1, stderr: "unauthorized" });
     expect(acquireDisposableOfficialImage(image, docker, vi.fn(), vi.fn()).status).toBe(1);
@@ -52,8 +52,8 @@ describe("isolated CI official-image acquisition", () => {
       ["pull", upstream], ["image", "tag", upstream, primary],
     ]);
   });
-  it("does not bypass an alternate registry security error", () => {
-    const forbidden = { status: 1, stderr: "unauthorized" };
+  it.each(["unauthorized", "unauthorized: manifest unknown", "certificate expired: manifest unknown", "EINTEGRITY: name unknown"])("does not bypass alternate registry security error %s", (stderr) => {
+    const forbidden = { status: 1, stderr };
     const docker = vi.fn().mockReturnValueOnce(missing).mockReturnValueOnce(throttled).mockReturnValueOnce(forbidden);
     expect(acquireDisposableOfficialImage(image, docker, vi.fn(), vi.fn())).toEqual(forbidden);
     expect(docker).toHaveBeenCalledTimes(3);
