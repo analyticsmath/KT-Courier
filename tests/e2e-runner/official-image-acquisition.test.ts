@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { acquireDisposableOfficialImage, isDisposableImageAcquisition, isTransientDockerProvisioningFailure, officialImageMirror, prepareDisposableComposeStart } from "../../scripts/docker-provisioning-policy.mjs";
+import { acquireDisposableOfficialImage, isDisposableImageAcquisition, isTransientDockerProvisioningFailure, officialImageMirror, prepareDisposableComposeStart, buildDisposableWithOfficialNodeFallback, splitDisposableMigratorBuild } from "../../scripts/docker-provisioning-policy.mjs";
 
 const image = "public.ecr.aws/docker/library/postgres:16-alpine";
 const mirror = "mirror.gcr.io/library/postgres:16-alpine";
@@ -80,5 +80,41 @@ describe("isolated CI official-image acquisition", () => {
       expect(prepareDisposableComposeStart(command, "kt-couriers-phase10-payment-disposable-123-456", { db: image }, docker, vi.fn(), vi.fn())).toEqual({ args: command });
     }
     expect(docker).not.toHaveBeenCalled();
+  });
+});
+
+describe("disposable Node base image build recovery", () => {
+  const command = ["build", "migrate"];
+  const registryError = { status: 1, stderr: "failed to solve: public.ecr.aws/docker/library/node:24-bookworm-slim: failed to resolve source metadata: 429 Too Many Requests - toomanyrequests: Data limit exceeded" };
+  it("recovers a throttled BuildKit FROM lookup via an explicitly allowlisted official image", () => {
+    const execute = vi.fn().mockReturnValueOnce(registryError).mockReturnValueOnce(ok);
+    expect(buildDisposableWithOfficialNodeFallback(command, execute)).toEqual(ok);
+    expect(execute.mock.calls.map(call => call[0])).toEqual([
+      command, ["build", "--build-arg", "KT_NODE_BASE_IMAGE=mirror.gcr.io/library/node:24-bookworm-slim", "migrate"],
+    ]);
+  });
+  it("falls back to official Docker Hub if the cache misses the exact tag", () => {
+    const execute = vi.fn().mockReturnValueOnce(registryError).mockReturnValueOnce({ status: 1, stderr: "manifest unknown" }).mockReturnValueOnce(ok);
+    expect(buildDisposableWithOfficialNodeFallback(command, execute)).toEqual(ok);
+    expect(execute.mock.calls[2][0]).toEqual(["build", "--build-arg", "KT_NODE_BASE_IMAGE=docker.io/library/node:24-bookworm-slim", "migrate"]);
+  });
+  it.each(["unauthorized", "certificate expired", "EINTEGRITY", "failed to compile"])("does not retry or substitute a failed build on %s", stderr => {
+    const fatal = { status: 1, stderr: registryError.stderr + "\n" + stderr };
+    const execute = vi.fn().mockReturnValue(fatal);
+    expect(buildDisposableWithOfficialNodeFallback(command, execute)).toEqual(fatal);
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+  it("does not substitute for a non-Node dependency failure", () => {
+    const unrelated = { status: 1, stderr: "429 Too Many Requests at npm registry" };
+    const execute = vi.fn().mockReturnValue(unrelated);
+    expect(buildDisposableWithOfficialNodeFallback(command, execute)).toEqual(unrelated);
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+  it("separates image provisioning from exactly one migration operation only for disposable projects", () => {
+    const original = ["run", "--build", "--rm", "migrate"];
+    expect(splitDisposableMigratorBuild(original, "kt-couriers-ci-phase75-pricing-123")).toEqual({ build: command, run: ["run", "--rm", "migrate"] });
+    expect(splitDisposableMigratorBuild(original, "kt-couriers")).toBeNull();
+    expect(splitDisposableMigratorBuild(original, "production")).toBeNull();
+    expect(splitDisposableMigratorBuild(["run", "--build", "--rm", "seed"], "kt-couriers-ci-phase75-pricing-123")).toBeNull();
   });
 });

@@ -94,7 +94,7 @@ for (const width of [1440, 390]) test(`store saved pin to parcel booking at ${wi
   expect(saved.status).toBe("PENDING");
   expect(saved.scheduledFor?.toISOString()).toBe(booked.request().postDataJSON().scheduledFor);
   expect(await prisma.payment.count({ where: { orderId: order.id, status: "SUCCEEDED" } })).toBe(0);
-  await expect(page).toHaveURL(new RegExp(`/orders/${encodeURIComponent(order.orderNumber)}/payment$`));
+  await expect(page).toHaveURL(url => url.pathname === `/orders/${encodeURIComponent(order.orderNumber)}/payment` && url.searchParams.get("storeId") === store.id);
   const replay = await page.request.post(`/api/public/delivery-quotes/${dto.id}/book`, { headers: { origin: process.env.E2E_BASE_URL!, "X-KT-Workspace": "STORE", "X-KT-Store-Id": store.id }, data: booked.request().postDataJSON() });
   expect(replay.status(), await replay.text()).toBe(200);
   expect((await replay.json()).id).toBe(order.id);

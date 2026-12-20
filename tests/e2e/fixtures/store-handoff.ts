@@ -17,9 +17,10 @@ export async function completeSyntheticStoreHandoff(page: Page, reference: strin
   expect(generic.status()).not.toBe(200);
   await login(page, storeEmail);
   await page.goto(`/store/marketplace-orders/${reference}`);
-  const issued = page.waitForResponse(response => response.url().endsWith(`/api/store/orders/${reference}/actions`) && response.request().postDataJSON().action === "generate-pickup-code");
+  const issued = page.waitForResponse(response => new URL(response.url()).pathname === `/api/store/orders/${reference}/actions` && response.request().method() === "POST" && response.request().postDataJSON().action === "generate-pickup-code");
   await page.getByRole("button", { name: "Generate store pickup code", exact: true }).click();
   const response = await issued; expect(response.status(), await response.text()).toBe(200);
+  expect(new URL(response.url()).searchParams.get("storeId")).toBe(baseline.storeId);
   const code = (await response.json()).result.pickupCode as string;
   expect(code).toMatch(/^\d{6}$/);
   await expect(page.getByRole("status").filter({ hasText: "Store pickup code:" })).toContainText(code);

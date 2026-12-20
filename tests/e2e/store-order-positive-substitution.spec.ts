@@ -29,8 +29,9 @@ for (const width of [1440, 390]) test(`native owned replacement approval and exa
   const proposalForm = page.getByRole("form", { name: /Propose replacement for/ });
   await proposalForm.getByLabel("Replacement item", { exact: true }).selectOption("off_headphones");
   await proposalForm.getByLabel("Replacement quantity", { exact: true }).fill("1");
-  const proposalResponse = page.waitForResponse(r => r.url().endsWith(`/api/store/orders/${f.storeReference}/actions`) && r.request().method() === "POST");
+  const proposalResponse = page.waitForResponse(r => new URL(r.url()).pathname === `/api/store/orders/${f.storeReference}/actions` && r.request().method() === "POST" && r.request().postDataJSON().action === "propose-substitution");
   await proposalForm.getByRole("button", { name: "Propose replacement", exact: true }).click(); const proposed = await proposalResponse; expect(proposed.status(), await proposed.text()).toBe(200);
+  expect(new URL(proposed.url()).searchParams.get("storeId")).toBe(f.baseline.storeId);
   const proposal = (await proposed.json()).result;
   const reserved = await storeControl(f.storeReference);
   expect(reserved.proposals).toEqual([expect.objectContaining({ status: "PROPOSED", reservation: { status: "ACTIVE" } })]);

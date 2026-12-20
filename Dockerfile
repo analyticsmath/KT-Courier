@@ -1,4 +1,5 @@
-FROM public.ecr.aws/docker/library/node:24-bookworm-slim AS base
+ARG KT_NODE_BASE_IMAGE=public.ecr.aws/docker/library/node:24-bookworm-slim
+FROM ${KT_NODE_BASE_IMAGE} AS base
 WORKDIR /app
 
 ARG HTTP_PROXY

@@ -25,7 +25,8 @@ const dockerEnv = readFileSync(path.join(root, ".env.docker.example"), "utf8").r
 
 describe("Docker infrastructure configuration", () => {
   it("uses a hardened production runner image", () => {
-    expect(dockerfile).toMatch(/FROM public\.ecr\.aws\/docker\/library\/node:24-bookworm-slim AS base/);
+    expect(dockerfile).toContain("ARG KT_NODE_BASE_IMAGE=public.ecr.aws/docker/library/node:24-bookworm-slim");
+    expect(dockerfile).toContain("FROM ${KT_NODE_BASE_IMAGE} AS base");
     expect(dockerfile).toMatch(/FROM base AS runner/);
     expect(dockerfile).toMatch(/USER nextjs/);
     expect(dockerfile).toMatch(/CMD \["node", "server\.js"\]/);

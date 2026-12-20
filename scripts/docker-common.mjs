@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import process from "node:process";
-import { prepareDisposableComposeStart, isDisposableImageAcquisition, runBoundedImageAcquisition } from "./docker-provisioning-policy.mjs";
+import { prepareDisposableComposeStart, isDisposableImageAcquisition, runBoundedImageAcquisition, buildDisposableWithOfficialNodeFallback, splitDisposableMigratorBuild } from "./docker-provisioning-policy.mjs";
 
 export const composeFileArgs = ["-f", "compose.yml", "-f", "compose.dev.yml"];
 export const normalComposeProject = "kt-couriers";
@@ -155,6 +155,11 @@ export function runDocker(args, options = {}) {
 }
 
 export function runCompose(args, options = {}) {
+  const split = splitDisposableMigratorBuild(args, options.projectName);
+  if (split) {
+    const build = runCompose(split.build, options);
+    return build.status === 0 ? runCompose(split.run, { ...options, provisioningRetry: false }) : build;
+  }
   // Acquire only immutable test dependencies before Compose starts any
   // services. This handles registry throttling without replaying mutations.
   if (options.env) {
@@ -165,13 +170,13 @@ export function runCompose(args, options = {}) {
     if (prepared.failure) return prepared.failure;
     args = prepared.args;
   }
-  const execute = () => runDocker(composeArgs(args, options), {
+  const execute = (command = args) => runDocker(composeArgs(command, options), {
     ...options,
     provisioningRetry: false,
     env: options.env ?? composeEnv(),
   });
   return options.provisioningRetry !== false && isDisposableImageAcquisition(args, options.projectName)
-    ? executeImageAcquisition(execute)
+    ? executeImageAcquisition(() => buildDisposableWithOfficialNodeFallback(args, execute))
     : execute();
 }
 

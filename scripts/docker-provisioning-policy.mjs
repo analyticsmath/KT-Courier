@@ -86,3 +86,35 @@ export function prepareDisposableComposeStart(args, projectName, images, docker,
   return { args: onlyPreparedServices && !args.some(value => value === "--pull" || value.startsWith("--pull="))
     ? ["up", "--pull", "never", ...args.slice(1)] : args };
 }
+
+// The migration and seed image use the same root Dockerfile as the runtime.
+// BuildKit resolves FROM metadata independently of a docker image tag, so the
+// Postgres/Redis pre-pull protection alone cannot protect this build.
+export function buildDisposableWithOfficialNodeFallback(args, execute) {
+  const primary = execute(args);
+  if (primary.status === 0 || primary.signal || primary.error || args[0] !== "build") return primary;
+  const failure = `${primary.stdout || ""}\n${primary.stderr || ""}`;
+  const nodeRegistryFailure = failure.split("\n").some(line =>
+    /public\.ecr\.aws\/(?:v2\/)?docker\/library\/node(?:[:/]|$)/i.test(line) &&
+    /429|toomanyrequests|failed to resolve source metadata|failed to copy|failed to fetch/i.test(line));
+  if (!nodeRegistryFailure || !isTransientDockerProvisioningFailure(failure)) return primary;
+  for (const image of ["mirror.gcr.io/library/node:24-bookworm-slim", "docker.io/library/node:24-bookworm-slim"]) {
+    const alternate = execute(["build", "--build-arg", `KT_NODE_BASE_IMAGE=${image}`, ...args.slice(1)]);
+    if (alternate.status === 0 || alternate.signal || alternate.error) return alternate;
+    const output = `${alternate.stdout || ""}\n${alternate.stderr || ""}`;
+    if (isPermanentDockerProvisioningFailure(output) ||
+        (!isTransientDockerProvisioningFailure(output) && !/manifest unknown|manifest[^\n]*not found|not found: manifest|name unknown/i.test(output))) {
+      return alternate;
+    }
+  }
+  return primary;
+}
+
+// Never retry the migration itself. Separate the pre-existing combined
+// Compose command into an acquisition step and a single database operation.
+export function splitDisposableMigratorBuild(args, projectName) {
+  return isDisposableImageAcquisition(["build"], projectName) &&
+    args.length === 4 && args.join(" ") === "run --build --rm migrate"
+    ? { build: ["build", "migrate"], run: ["run", "--rm", "migrate"] }
+    : null;
+}
