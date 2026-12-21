@@ -21,6 +21,13 @@ export async function runCustomerParcelLoyaltyBatch(input: {
 
   // Includes newly completed parcels/marketplace orders and prior earnings with updated refund
   // or delivery state; ensures cancelled orders reverse earned points.
+  const marketplaceFulfilled = Prisma.sql`(
+    mo."status" = 'CONFIRMED' AND mo."cashRequired" = 0
+    AND EXISTS (SELECT 1 FROM "MarketplaceStoreOrder" s WHERE s."marketplaceOrderId" = mo."id")
+    AND NOT EXISTS (SELECT 1 FROM "MarketplaceStoreOrder" s WHERE s."marketplaceOrderId" = mo."id"
+      AND (s."operationalScope" <> 'LIVE' OR s."status" <> 'SETTLED' OR s."derivedStatus" <> 'DELIVERED'
+        OR s."financialResolutionStatus" NOT IN ('UNCHANGED', 'REFUND_COMPLETED')))
+  )`;
   const candidates = await prisma.$queryRaw<Array<{ paymentId: string; customerUserId: string }>>(Prisma.sql`
     WITH candidates AS (
       SELECT p."id" AS "paymentId", o."customerId" AS "customerUserId", p."createdAt" AS "createdAt"
@@ -67,14 +74,23 @@ export async function runCustomerParcelLoyaltyBatch(input: {
         AND p."status" = 'SUCCEEDED'
         AND p."providerConfirmedAt" IS NOT NULL
         AND p."successLedgerJournalId" IS NOT NULL
-        AND p."successWebhookEventId" IS NOT NULL
+        AND (p."successWebhookEventId" IS NOT NULL OR
+          (p."provider" = 'PAYSTACK' AND p."reconciliationStatus" = 'RESOLVED'
+           AND p."metadata"->>'verifiedVia' = 'PAYSTACK_VERIFY_API'
+           AND EXISTS (SELECT 1 FROM "PaymentStatusHistory" h
+             WHERE h."paymentId" = p."id" AND h."attemptId" = p."successfulAttemptId"
+               AND h."reasonCode" = 'PAYSTACK_VERIFY_API_CONFIRMED' AND h."toStatus" = 'SUCCEEDED')))
         AND p."successfulAttemptId" IS NOT NULL
         AND u."role" = 'CUSTOMER' AND u."status" = 'ACTIVE'
         AND (
-          (earning."paymentId" IS NULL AND mo."status" = 'CONFIRMED')
+          (earning."paymentId" IS NULL AND ${marketplaceFulfilled})
           OR
           (earning."paymentId" IS NOT NULL AND
-            (p."updatedAt" > earning."updatedAt" OR mo."createdAt" > earning."updatedAt"))
+            (p."updatedAt" > earning."updatedAt" OR mo."createdAt" > earning."updatedAt"
+              OR (earning."recognizedPoints" > 0 AND NOT ${marketplaceFulfilled})
+              OR EXISTS (SELECT 1 FROM "MarketplaceStoreOrder" s
+                JOIN "MarketplaceStoreOrderHistory" h ON h."marketplaceStoreOrderId" = s."id"
+                WHERE s."marketplaceOrderId" = mo."id" AND h."createdAt" > earning."updatedAt")))
         )
     )
     SELECT "paymentId", "customerUserId"

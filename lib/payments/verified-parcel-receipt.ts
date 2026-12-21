@@ -25,11 +25,24 @@ export async function hasRecoveredParcelReceipt(tx: Prisma.TransactionClient, pa
   return payment !== null && matchesRecoveredParcelReceipt(payment);
 }
 
+export async function hasRecoveredMarketplaceReceipt(tx: Prisma.TransactionClient, paymentId: string) {
+  const payment = await tx.payment.findUnique({ where: { id: paymentId }, include: evidence });
+  return payment !== null && matchesRecoveredMarketplaceReceipt(payment);
+}
+
 export function matchesRecoveredParcelReceipt(p: Receipt): boolean {
+  return p.subjectType === "COURIER_ORDER" && Boolean(p.orderId) && matchesRecoveredReceipt(p);
+}
+
+export function matchesRecoveredMarketplaceReceipt(p: Receipt): boolean {
+  return p.subjectType === "MARKETPLACE_CHECKOUT" && Boolean(p.marketplaceCheckoutId) && Boolean(p.marketplaceOrderId) && !p.orderId && matchesRecoveredReceipt(p);
+}
+
+function matchesRecoveredReceipt(p: Receipt): boolean {
   const a = p.successfulAttempt;
   const j = p.successLedgerJournal;
   const h = p.statusHistory[0];
-  if (p.subjectType !== "COURIER_ORDER" || !p.orderId || p.isQaAcceptance || p.qaAcceptanceRunId ||
+  if (p.isQaAcceptance || p.qaAcceptanceRunId ||
       p.provider !== "PAYSTACK" || p.status !== "SUCCEEDED" || p.currency !== "ZAR" ||
       !p.providerConfirmedAt || !p.succeededAt || p.reconciliationStatus !== "RESOLVED" ||
       p.successWebhookEventId || fields(p.metadata)?.verifiedVia !== "PAYSTACK_VERIFY_API" ||

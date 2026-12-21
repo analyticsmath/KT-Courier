@@ -1,4 +1,4 @@
-import { hasRecoveredParcelReceipt } from "@/lib/payments/verified-parcel-receipt";
+import { hasRecoveredMarketplaceReceipt, hasRecoveredParcelReceipt } from "@/lib/payments/verified-parcel-receipt";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { withLedgerRetry } from "@/lib/ledger/retry";
@@ -7,6 +7,7 @@ import {
   centsToZar, earnedCustomerPoints, remainingEligibleCustomerLoyaltyCents,
 } from "@/lib/rewards/customer-reward-policy";
 import { reconcileLoyaltyPointBalance } from "@/lib/rewards/customer-loyalty-reconciliation";
+import { isMarketplaceLoyaltyFulfilled } from "@/lib/rewards/marketplace-loyalty-completion";
 import { isCanonicalCustomerPaymentReceipt } from "@/lib/rewards/customer-financial-evidence";
 import {
   emitAdminAlertNonBlocking,
@@ -89,9 +90,23 @@ export async function reconcileCompletedParcelLoyalty(customerUserId: string, pa
         (total, line) => total.plus(line.includedTaxAmount ?? new Prisma.Decimal(0)),
         new Prisma.Decimal(0),
       );
-      completed = payment.marketplaceOrder.status === "CONFIRMED";
-      originalOrderReference = payment.marketplaceOrder.publicReference;
-      targetUpdatedAt = payment.marketplaceOrder.createdAt;
+      // The payment, parent order and every store group are read under the
+      // same transaction; confirmation alone is not completion.
+      await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "MarketplaceOrder" WHERE "id" = ${payment.marketplaceOrder.id} FOR UPDATE`);
+      await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "MarketplaceStoreOrder" WHERE "marketplaceOrderId" = ${payment.marketplaceOrder.id} ORDER BY "id" FOR UPDATE`);
+      const order = await tx.marketplaceOrder.findUniqueOrThrow({
+        where: { id: payment.marketplaceOrder.id },
+        select: { status: true, cashRequired: true, publicReference: true, createdAt: true, storeOrders: {
+          select: { status: true, derivedStatus: true, financialResolutionStatus: true, operationalScope: true,
+            history: { orderBy: { createdAt: "desc" }, take: 1, select: { createdAt: true } } },
+        } },
+      });
+      completed = isMarketplaceLoyaltyFulfilled({ orderStatus: order.status, cashRequired: order.cashRequired, groups: order.storeOrders });
+      originalOrderReference = order.publicReference;
+      targetUpdatedAt = order.storeOrders.reduce((latest, group) => {
+        const at = group.history[0]?.createdAt;
+        return at && at > latest ? at : latest;
+      }, order.createdAt);
     } else {
       throw new Error("Payment subject type is not eligible for customer loyalty points.");
     }
@@ -112,8 +127,10 @@ export async function reconcileCompletedParcelLoyalty(customerUserId: string, pa
         webhook.provider === payment.provider && webhook.sourceAddressVerified &&
         webhook.signatureVerified && webhook.merchantVerified && webhook.amountVerified &&
         webhook.providerDataVerified && webhook.merchantReference === attempt?.merchantReference
-      : payment.subjectType === "COURIER_ORDER" && payment.provider === "PAYSTACK" &&
-        !payment.successWebhookEventId && await hasRecoveredParcelReceipt(tx, paymentId);
+      : payment.provider === "PAYSTACK" && !payment.successWebhookEventId && (
+        payment.subjectType === "COURIER_ORDER" ? await hasRecoveredParcelReceipt(tx, paymentId) :
+        payment.subjectType === "MARKETPLACE_CHECKOUT" && await hasRecoveredMarketplaceReceipt(tx, paymentId)
+      );
     if (payment.status !== "SUCCEEDED" || !payment.providerConfirmedAt || !payment.succeededAt
       || !journal || journal.type !== "EXTERNAL_PAYMENT_RECEIPT"
       || journal.currency !== payment.currency || journal.correlationId !== payment.publicReference

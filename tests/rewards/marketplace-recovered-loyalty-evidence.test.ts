@@ -1,0 +1,36 @@
+import { Prisma } from "@prisma/client";
+import { describe, expect, it } from "vitest";
+import { matchesRecoveredMarketplaceReceipt, matchesRecoveredParcelReceipt } from "@/lib/payments/verified-parcel-receipt";
+
+const amount = new Prisma.Decimal(100);
+const now = new Date();
+const receipt = {
+  id: "payment", publicReference: "pay_x", orderId: null, marketplaceCheckoutId: "checkout", marketplaceOrderId: "marketplace",
+  subjectType: "MARKETPLACE_CHECKOUT", provider: "PAYSTACK", currency: "ZAR", status: "SUCCEEDED", amount,
+  isQaAcceptance: false, qaAcceptanceRunId: null, providerConfirmedAt: now, succeededAt: now, reconciliationStatus: "RESOLVED",
+  successWebhookEventId: null, successfulAttemptId: "attempt", successLedgerJournalId: "journal", metadata: { verifiedVia: "PAYSTACK_VERIFY_API" },
+  successfulAttempt: { id: "attempt", paymentId: "payment", provider: "PAYSTACK", providerEnvironment: "PRODUCTION", status: "SUCCEEDED",
+    providerStatusCode: "success", providerConfirmedAt: now, completedAt: now, publicReference: "att_x", merchantReference: "merchant", providerReference: "123", amount, currency: "ZAR" },
+  successLedgerJournal: { id: "journal", reference: "LJ-1", type: "EXTERNAL_PAYMENT_RECEIPT", correlationId: "pay_x", sourceReference: "PAYSTACK:PAYMENT:PAY_X:COMPLETE", currency: "ZAR", totalDebits: amount, totalCredits: amount,
+    metadata: { providerPaymentId: "123", provider: "PAYSTACK", paymentReference: "pay_x", attemptReference: "att_x", webhookEventReference: "verify:merchant" },
+    entries: [
+      { direction: "DEBIT", amount, account: { code: "PLATFORM-CASH-CLEARING-ZAR", purpose: "CASH_CLEARING", category: "ASSET" } },
+      { direction: "CREDIT", amount, account: { code: "PLATFORM-CUSTOMER-FUNDS-HELD-ZAR", purpose: "HELD", category: "LIABILITY" } },
+    ] },
+  statusHistory: [{ paymentId: "payment", attemptId: "attempt", reasonCode: "PAYSTACK_VERIFY_API_CONFIRMED", actorType: "PROVIDER", toStatus: "SUCCEEDED", metadata: { providerPaymentId: "123", ledgerJournalReference: "LJ-1" } }],
+};
+const check = (value: unknown) => matchesRecoveredMarketplaceReceipt(value as Parameters<typeof matchesRecoveredMarketplaceReceipt>[0]);
+describe("marketplace verified recovery loyalty evidence", () => {
+  it("recognises the exact provider recovery ledger receipt for the finalized marketplace order", () => {
+    expect(check(receipt)).toBe(true);
+    expect(matchesRecoveredParcelReceipt(receipt as unknown as Parameters<typeof matchesRecoveredParcelReceipt>[0])).toBe(false);
+  });
+  it("does not accept a marker alone, wrong binding, sandbox or previously present invalid webhook", () => {
+    expect(check({ ...receipt, marketplaceOrderId: null })).toBe(false);
+    expect(check({ ...receipt, orderId: "parcel" })).toBe(false);
+    expect(check({ ...receipt, statusHistory: [] })).toBe(false);
+    expect(check({ ...receipt, isQaAcceptance: true })).toBe(false);
+    expect(check({ ...receipt, successWebhookEventId: "event" })).toBe(false);
+    expect(check({ ...receipt, successfulAttempt: { ...receipt.successfulAttempt, amount: new Prisma.Decimal(90) } })).toBe(false);
+  });
+});

@@ -45,6 +45,9 @@ describe("manual customer loyalty reconciliation processor", () => {
     expect(query.sql).toContain('NOT o."isQaAcceptance"');
     expect(query.sql).toContain('NOT mo."isQaAcceptance"');
     expect(query.sql).toContain('mc."isQaAcceptance" OR mc."qaAcceptanceRunId" IS NOT NULL');
+    expect(query.sql).toContain(`s."derivedStatus" <> 'DELIVERED'`);
+    expect(query.sql).toContain('earning."recognizedPoints" > 0');
+    expect(query.sql).toContain('"MarketplaceStoreOrderHistory"');
   });
 
   it("only reports aggregate adjustments; one invalid source never blocks other customers", async () => {
