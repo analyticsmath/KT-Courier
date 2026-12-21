@@ -431,7 +431,7 @@ export function requirePaymentBeforeCourierProgress(
 }
 
 export async function assertCourierOrderTransitionFundingInTx(
-  tx: Pick<Prisma.TransactionClient, "order">,
+  tx: Pick<Prisma.TransactionClient, "order" | "ledgerJournal">,
   orderId: string,
   toStatus: string,
 ): Promise<CourierPaymentReadiness | null> {
