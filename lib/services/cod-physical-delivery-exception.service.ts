@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
+import { QA_ACCEPTANCE_PLATFORM_ACCOUNTS } from "@/lib/qa-acceptance/config";
+import { ensureQaPlatformSandboxAccountsInTx } from "@/lib/qa-acceptance/ledger";
 import { hasPermission } from "@/lib/auth/permissions";
 import { PERMISSIONS } from "@/lib/auth/permission-keys";
 import { prisma } from "@/lib/db/prisma";
@@ -19,7 +21,7 @@ export const COD_UNCOLLECTED_RECEIVABLE_ACCOUNT_CODE = "PLATFORM-COD-UNCOLLECTED
 export const COD_UNCOLLECTED_SUSPENSE_ACCOUNT_CODE = "PLATFORM-COD-UNCOLLECTED-SHORTAGE-SUSPENSE-ZAR";
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
-async function ensureShortageReceivableAccounts(tx: Prisma.TransactionClient) {
+async function ensureShortageReceivableAccounts(tx: Prisma.TransactionClient, isQa: boolean) {
   const chartSetting = await tx.systemSetting?.findUnique?.({
     where: { key: "cod.shortage_receivable_accounting_enabled" },
     select: { type: true, value: true },
@@ -30,7 +32,7 @@ async function ensureShortageReceivableAccounts(tx: Prisma.TransactionClient) {
       "Finance chart-of-accounts mapping for uncollected COD shortage receivable/suspense is disabled.",
     );
   }
-  const platformWallet = await ensureWalletForOwner(
+  const platformWallet = isQa ? (await ensureQaPlatformSandboxAccountsInTx(tx)).wallet : await ensureWalletForOwner(
     { ownerType: "PLATFORM", ownerId: "platform", currency: "ZAR" },
     tx,
   );
@@ -38,7 +40,7 @@ async function ensureShortageReceivableAccounts(tx: Prisma.TransactionClient) {
     ensureLedgerAccount(
       {
         walletId: platformWallet.id,
-        code: COD_UNCOLLECTED_RECEIVABLE_ACCOUNT_CODE,
+        code: isQa ? QA_ACCEPTANCE_PLATFORM_ACCOUNTS.codUncollectedReceivableCode : COD_UNCOLLECTED_RECEIVABLE_ACCOUNT_CODE,
         purpose: "COD_UNCOLLECTED_RECEIVABLE",
         category: "ASSET",
         currency: "ZAR",
@@ -48,7 +50,7 @@ async function ensureShortageReceivableAccounts(tx: Prisma.TransactionClient) {
     ensureLedgerAccount(
       {
         walletId: platformWallet.id,
-        code: COD_UNCOLLECTED_SUSPENSE_ACCOUNT_CODE,
+        code: isQa ? QA_ACCEPTANCE_PLATFORM_ACCOUNTS.codUncollectedSuspenseCode : COD_UNCOLLECTED_SUSPENSE_ACCOUNT_CODE,
         purpose: "COD_UNCOLLECTED_SUSPENSE",
         category: "LIABILITY",
         currency: "ZAR",
@@ -132,7 +134,7 @@ export async function reviewCodPhysicalDeliveryException(actor: AuthenticatedUse
     await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "Order" WHERE "id" = ${orderId} FOR UPDATE`);
     const rows = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`SELECT "id" FROM "CashOnDelivery" WHERE "orderId" = ${orderId} FOR UPDATE`);
     if (rows.length !== 1) throw new CodPhysicalDeliveryExceptionError("NOT_COD_ORDER", "This order has no cash obligation.");
-    const cod = await tx.cashOnDelivery.findUniqueOrThrow({ where: { id: rows[0].id }, include: { order: { select: { currentDriverProfileId: true } } } });
+    const cod = await tx.cashOnDelivery.findUniqueOrThrow({ where: { id: rows[0].id }, include: { order: { select: { currentDriverProfileId: true, isQaAcceptance: true } } } });
     const operationId = `physical-review:${input.operationId}`;
     const prior = await tx.cashOnDeliveryEvent.findUnique({ where: { operationId } });
     if (prior) {
@@ -169,7 +171,7 @@ export async function reviewCodPhysicalDeliveryException(actor: AuthenticatedUse
     let shortageJournalReference: string | null = null;
 
     if (input.decision === "VERIFY" && resultStatus === "VERIFIED_CASH_OUTSTANDING" && cashOutstandingDecimal.greaterThan(0)) {
-      const { receivableAccount, suspenseAccount } = await ensureShortageReceivableAccounts(tx);
+      const { receivableAccount, suspenseAccount } = await ensureShortageReceivableAccounts(tx, Boolean(cod.isQaAcceptance || cod.order.isQaAcceptance));
       const journal = await postLedgerJournalWithinTransaction(tx, {
         idempotencyKey: `cod-physical-shortage:${cod.id}`,
         type: "GENERAL",
@@ -276,7 +278,7 @@ export async function resolveCodPhysicalDeliveryShortage(
         if (rows.length !== 1) {
           throw new CodPhysicalDeliveryExceptionError("NOT_COD_ORDER", "This order has no cash obligation.");
         }
-        const cod = await tx.cashOnDelivery.findUniqueOrThrow({ where: { id: rows[0].id } });
+        const cod = await tx.cashOnDelivery.findUniqueOrThrow({ where: { id: rows[0].id }, include: { order: { select: { isQaAcceptance: true } } } });
         const operationId = `physical-resolve:${input.operationId}`;
         const prior = await tx.cashOnDeliveryEvent.findUnique({ where: { operationId } });
         if (prior) {
@@ -366,7 +368,27 @@ export async function resolveCodPhysicalDeliveryShortage(
           );
         }
 
-        const { receivableAccount, suspenseAccount } = await ensureShortageReceivableAccounts(tx);
+        const { receivableAccount, suspenseAccount } = await ensureShortageReceivableAccounts(tx, Boolean(cod.isQaAcceptance || cod.order.isQaAcceptance));
+        // Do not clear a different order's shortage, a reversed receipt, or a
+        // legacy misposted QA/commercial journal against another ledger lane.
+        const original = await tx.ledgerJournal.findUnique({
+          where: { id: cod.suspenseJournalId },
+          include: { entries: true, reversalJournal: { select: { id: true } } },
+        });
+        if (!original || original.reversalOfJournalId || original.reversalJournal ||
+            original.type !== "GENERAL" || original.currency !== "ZAR" ||
+            original.idempotencyKey !== `cod-physical-shortage:${cod.id}` ||
+            original.correlationId !== cod.publicReference ||
+            original.sourceReference !== `cod:${cod.publicReference}:uncollected-shortage`.toUpperCase() ||
+            original.entries.length !== 2 || !original.totalDebits.equals(shortageAmount) ||
+            !original.totalCredits.equals(shortageAmount) ||
+            !original.entries.some(e => e.accountId === receivableAccount.id && e.direction === "DEBIT" &&
+              e.lineCode === "COD_UNCOLLECTED_SHORTAGE_RECEIVABLE" && e.amount.equals(shortageAmount)) ||
+            !original.entries.some(e => e.accountId === suspenseAccount.id && e.direction === "CREDIT" &&
+              e.lineCode === "COD_UNCOLLECTED_SHORTAGE_SUSPENSE" && e.amount.equals(shortageAmount))) {
+          throw new CodPhysicalDeliveryExceptionError("SHORTAGE_ACCOUNTING_EVIDENCE_INVALID",
+            "Original shortage ledger evidence is missing, reversed, or in a different ledger namespace. Refer it for independent finance reconciliation.");
+        }
         const clearJournal = await postLedgerJournalWithinTransaction(tx, {
           idempotencyKey: `cod-physical-shortage-clear:${cod.id}`,
           type: "GENERAL",

@@ -7,6 +7,8 @@ import { assertMarketplaceCashJournals } from "@/lib/marketplace-checkout/paymen
 import { assertDriverCashCapacityForAssignment } from "@/lib/services/driver-cash-capacity.service";
 import { postLedgerJournalWithinTransaction } from "@/lib/services/ledger-posting.service";
 import { ensureLedgerAccount, ensureWalletForOwner } from "@/lib/services/wallet-account.service";
+import { QA_ACCEPTANCE_PLATFORM_ACCOUNTS } from "@/lib/qa-acceptance/config";
+import { COD_UNCOLLECTED_RECEIVABLE_ACCOUNT_CODE, COD_UNCOLLECTED_SUSPENSE_ACCOUNT_CODE, reportCodPhysicalDeliveryException, reviewCodPhysicalDeliveryException, resolveCodPhysicalDeliveryShortage } from "@/lib/services/cod-physical-delivery-exception.service";
 import { getCourierPaymentReadiness } from "@/lib/services/courier-payment-readiness.service";
 import { describeCourierOrderPaymentSplitFromDb } from "@/lib/services/courier-payment-split-summary";
 import { resolveCourierCashPayload } from "@/lib/notifications/courier-cash-payload";
@@ -496,5 +498,35 @@ describe("P2-COD: R249 50/50 split, R900+R124.50 limit, and multi-order partial/
       await tx.order.update({ where: { id: seeded.order.id }, data: { isQaAcceptance: true } });
       await tx.cashOnDelivery.update({ where: { id: collected.id }, data: { isQaAcceptance: true } });
     });
+
+    // The same QA lane must also cover the exceptional uncollected-cash
+    // report, independent review and finance clearing. No commercial account
+    // may be opened or mutated by a synthetic shortage.
+    const [reviewer, resolver] = await Promise.all([
+      db.user.create({ data: { email: `codb-qa-reviewer-${tag}@example.test`, role: "SUPER_ADMIN", status: "ACTIVE", emailVerifiedAt: new Date() } }),
+      db.user.create({ data: { email: `codb-qa-resolver-${tag}@example.test`, role: "SUPER_ADMIN", status: "ACTIVE", emailVerifiedAt: new Date() } }),
+    ]);
+    const actor = (u: typeof reviewer): AuthenticatedUser => ({ id: u.id, email: u.email, name: u.name ?? "Disposable finance reviewer", role: "SUPER_ADMIN", status: "ACTIVE" });
+    const shortage = await seedPaidDepositCodOrder("qa-shortage", "115.00", true, { customerId: customer.id, driverProfileId: driver.id });
+    const assignment = await db.orderAssignment.findFirstOrThrow({ where: { orderId: shortage.order.id, driverProfileId: driver.id, status: "ACCEPTED" } });
+    const mediaRef = `PMO-${randomUUID()}`, evidenceRef = `POD-${randomUUID()}`;
+    await db.privateMediaObject.create({ data: { publicReference: mediaRef, ownerType: "PROOF_OF_DELIVERY", ownerId: shortage.order.id, purpose: "POD_EVIDENCE", status: "READY", storageProvider: "LOCAL", storageKey: `disposable/${mediaRef}`, originalFileName: "evidence.png", declaredMimeType: "image/png", detectedMimeType: "image/png", byteSize: 12, checksum: "a".repeat(64), createdByUserId: driverUser.id } });
+    await db.deliveryProofEvidence.create({ data: { publicReference: evidenceRef, orderId: shortage.order.id, assignmentId: assignment.id, driverProfileId: driver.id, createdByUserId: driverUser.id, storageProvider: "LOCAL", storageReference: mediaRef, contentType: "image/png", byteSize: 12, privateVisibility: true, status: "READY", validatedAt: new Date() } });
+    const commercialShortageAccounts = () => db.ledgerAccount.findMany({
+      where: { code: { in: [COD_UNCOLLECTED_RECEIVABLE_ACCOUNT_CODE, COD_UNCOLLECTED_SUSPENSE_ACCOUNT_CODE] } },
+      select: { id: true, currentBalance: true }, orderBy: { id: "asc" },
+    });
+    const beforeCommercial = await commercialShortageAccounts();
+    await reportCodPhysicalDeliveryException(adminUser, shortage.order.id, { operationId: `qa-report-${tag}`, reason: "Synthetic uncollected QA delivery", evidenceReference: evidenceRef });
+    await expect(reviewCodPhysicalDeliveryException(actor(reviewer), shortage.order.id, { operationId: `qa-review-${tag}`, decision: "VERIFY", reason: "Synthetic independently reviewed evidence" })).resolves.toMatchObject({ status: "VERIFIED_CASH_OUTSTANDING", cashOutstanding: "57.50" });
+    const open = await db.cashOnDelivery.findUniqueOrThrow({ where: { orderId: shortage.order.id } });
+    const shortageJournal = await db.ledgerJournal.findUniqueOrThrow({ where: { id: open.suspenseJournalId! }, include: { entries: { include: { account: { include: { wallet: true } } } } } });
+    expect(shortageJournal.entries.every(e => e.account.wallet.isQaIsolated)).toBe(true);
+    expect(shortageJournal.entries.map(e => e.account.code).sort()).toEqual([QA_ACCEPTANCE_PLATFORM_ACCOUNTS.codUncollectedReceivableCode, QA_ACCEPTANCE_PLATFORM_ACCOUNTS.codUncollectedSuspenseCode].sort());
+    await expect(resolveCodPhysicalDeliveryShortage(actor(resolver), shortage.order.id, { operationId: `qa-resolve-${tag}`, resolution: "RECOVERED", evidenceReference: "SYNTHETIC_TEST_RECEIPT", reason: "Synthetic independently reviewed QA recovery" })).resolves.toMatchObject({ status: "PHYSICAL_DELIVERY_SHORTAGE_RECOVERED", cashOutstanding: "0.00" });
+    expect(await commercialShortageAccounts()).toEqual(beforeCommercial);
+    const cleared = await db.cashOnDelivery.findUniqueOrThrow({ where: { id: open.id } });
+    const clearingJournal = await db.ledgerJournal.findUniqueOrThrow({ where: { id: cleared.adjustmentJournalId! }, include: { entries: { include: { account: { include: { wallet: true } } } } } });
+    expect(clearingJournal.entries.every(e => e.account.wallet.isQaIsolated)).toBe(true);
   });
 });

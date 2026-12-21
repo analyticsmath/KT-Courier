@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   hasPermission: vi.fn(),
   postLedgerJournalWithinTransaction: vi.fn(),
   ensureWalletForOwner: vi.fn(),
+  ensureQaPlatformSandboxAccountsInTx: vi.fn(),
   ensureLedgerAccount: vi.fn(),
   recordAdminAlertIntentInTx: vi.fn(),
   tx: {
@@ -27,6 +28,7 @@ const mocks = vi.hoisted(() => ({
     adminActivityLog: {
       create: vi.fn(),
     },
+    ledgerJournal: { findUnique: vi.fn() },
     systemSetting: {
       findUnique: vi.fn(),
     },
@@ -50,12 +52,17 @@ vi.mock("@/lib/services/wallet-account.service", () => ({
   ensureLedgerAccount: mocks.ensureLedgerAccount,
 }));
 
+vi.mock("@/lib/qa-acceptance/ledger", () => ({
+  ensureQaPlatformSandboxAccountsInTx: mocks.ensureQaPlatformSandboxAccountsInTx,
+}));
+
 vi.mock("@/lib/db/prisma", () => ({
   prisma: {
     $transaction: async (cb: (tx: typeof mocks.tx) => Promise<unknown>) => cb(mocks.tx),
   },
 }));
 
+import { QA_ACCEPTANCE_PLATFORM_ACCOUNTS } from "@/lib/qa-acceptance/config";
 import {
   COD_UNCOLLECTED_RECEIVABLE_ACCOUNT_CODE,
   COD_UNCOLLECTED_SUSPENSE_ACCOUNT_CODE,
@@ -94,6 +101,18 @@ describe("COD Physical Delivery Uncollected Shortage Accounting (C07)", () => {
     mocks.tx.$queryRaw.mockResolvedValue([{ id: "cod-1" }]);
     mocks.tx.systemSetting.findUnique.mockResolvedValue(null);
     mocks.ensureWalletForOwner.mockResolvedValue({ id: "wallet-platform" });
+    mocks.ensureQaPlatformSandboxAccountsInTx.mockResolvedValue({ wallet: { id: "wallet-qa" } });
+    const amount = new Prisma.Decimal("185.50");
+    mocks.tx.ledgerJournal.findUnique.mockResolvedValue({
+      id: "jrnl-shortage-1", type: "GENERAL", currency: "ZAR",
+      idempotencyKey: "cod-physical-shortage:cod-1", correlationId: "COD-TEST-1",
+      sourceReference: "COD:COD-TEST-1:UNCOLLECTED-SHORTAGE",
+      totalDebits: amount, totalCredits: amount, reversalJournal: null, reversalOfJournalId: null,
+      entries: [
+        { accountId: `acc-${COD_UNCOLLECTED_RECEIVABLE_ACCOUNT_CODE}`, direction: "DEBIT", amount, lineCode: "COD_UNCOLLECTED_SHORTAGE_RECEIVABLE" },
+        { accountId: `acc-${COD_UNCOLLECTED_SUSPENSE_ACCOUNT_CODE}`, direction: "CREDIT", amount, lineCode: "COD_UNCOLLECTED_SHORTAGE_SUSPENSE" },
+      ],
+    });
     mocks.ensureLedgerAccount.mockImplementation(async (input: { code: string; category: string }) => ({
       id: `acc-${input.code}`,
       code: input.code,
@@ -174,6 +193,45 @@ describe("COD Physical Delivery Uncollected Shortage Accounting (C07)", () => {
     });
   });
 
+  it("posts and clears QA physical shortages only in the QA account namespace", async () => {
+    const cod = {
+      id: "cod-1", publicReference: "COD-TEST-1", status: "READY_FOR_COLLECTION",
+      isQaAcceptance: false, order: { isQaAcceptance: true, currentDriverProfileId: "driver-1" },
+      reconciliationStatus: "PHYSICAL_DELIVERY_REVIEW_PENDING",
+      cashObligation: new Prisma.Decimal("185.50"), cashCollected: new Prisma.Decimal(0),
+      remittanceDiscrepancy: new Prisma.Decimal(0), suspenseJournalId: null,
+    };
+    mocks.tx.cashOnDelivery.findUniqueOrThrow.mockResolvedValue(cod);
+    mocks.tx.cashOnDeliveryEvent.findUnique.mockResolvedValue(null);
+    mocks.tx.cashOnDeliveryEvent.findFirst.mockResolvedValue({ id: "report", actorUserId: reporter.id, safeEvidence: { evidenceReference: "POD-1" } });
+    mocks.postLedgerJournalWithinTransaction.mockResolvedValue({ id: "jrnl-shortage-1", reference: "JRN-QA" });
+    await reviewCodPhysicalDeliveryException(reviewer, "order-1", { operationId: "qa-review-0001", decision: "VERIFY", reason: "Synthetic QA shortage" });
+    expect(mocks.ensureWalletForOwner).not.toHaveBeenCalled();
+    const accounts = QA_ACCEPTANCE_PLATFORM_ACCOUNTS;
+    expect(mocks.ensureLedgerAccount).toHaveBeenCalledWith(expect.objectContaining({ walletId: "wallet-qa", code: accounts.codUncollectedReceivableCode }), mocks.tx);
+    expect(mocks.ensureLedgerAccount).toHaveBeenCalledWith(expect.objectContaining({ walletId: "wallet-qa", code: accounts.codUncollectedSuspenseCode }), mocks.tx);
+    const posted = mocks.postLedgerJournalWithinTransaction.mock.calls[0][1];
+    expect(posted.entries.map((e: { accountId: string }) => e.accountId)).toEqual([`acc-${accounts.codUncollectedReceivableCode}`, `acc-${accounts.codUncollectedSuspenseCode}`]);
+    mocks.tx.cashOnDelivery.findUniqueOrThrow.mockResolvedValue({
+      ...cod, reconciliationStatus: "PHYSICAL_DELIVERY_VERIFIED", suspenseJournalId: "jrnl-shortage-1",
+      remittanceDiscrepancy: new Prisma.Decimal("185.50"),
+    });
+    mocks.tx.cashOnDeliveryEvent.findFirst.mockResolvedValue({ id: "review", actorUserId: reviewer.id });
+    const resolution = { operationId: "qa-resolve-0001", resolution: "RECOVERED" as const, reason: "Synthetic QA recovery", evidenceReference: "QA-RECEIPT" };
+    // A historical commercial receipt must not be cleared in the QA lane.
+    await expect(resolveCodPhysicalDeliveryShortage(resolver, "order-1", resolution)).rejects.toMatchObject({ code: "SHORTAGE_ACCOUNTING_EVIDENCE_INVALID" });
+    expect(mocks.postLedgerJournalWithinTransaction).toHaveBeenCalledTimes(1);
+    const amount = new Prisma.Decimal("185.50");
+    mocks.tx.ledgerJournal.findUnique.mockResolvedValue({
+      id: "jrnl-shortage-1", type: "GENERAL", currency: "ZAR", idempotencyKey: "cod-physical-shortage:cod-1",
+      correlationId: "COD-TEST-1", sourceReference: "COD:COD-TEST-1:UNCOLLECTED-SHORTAGE",
+      totalDebits: amount, totalCredits: amount, reversalJournal: null, reversalOfJournalId: null,
+      entries: posted.entries.map((entry: object) => ({ ...entry, amount })),
+    });
+    await expect(resolveCodPhysicalDeliveryShortage(resolver, "order-1", resolution)).resolves.toMatchObject({ status: "PHYSICAL_DELIVERY_SHORTAGE_RECOVERED" });
+    expect(mocks.postLedgerJournalWithinTransaction.mock.calls[1][1].entries.map((e: { accountId: string }) => e.accountId)).toEqual([`acc-${accounts.codUncollectedSuspenseCode}`, `acc-${accounts.codUncollectedReceivableCode}`]);
+  });
+
   it("does not post a shortage journal when cash was already collected or when decision is REJECT", async () => {
     mocks.tx.cashOnDelivery.findUniqueOrThrow.mockResolvedValue({
       id: "cod-1",
@@ -249,6 +307,7 @@ describe("COD Physical Delivery Uncollected Shortage Accounting (C07)", () => {
       remittanceDiscrepancy: new Prisma.Decimal("185.50"),
       suspenseJournalId: "jrnl-shortage-1",
       adjustmentJournalId: null,
+      order: { isQaAcceptance: false },
     });
     mocks.tx.cashOnDeliveryEvent.findUnique.mockResolvedValue(null);
     mocks.tx.cashOnDeliveryEvent.findFirst.mockResolvedValue({
