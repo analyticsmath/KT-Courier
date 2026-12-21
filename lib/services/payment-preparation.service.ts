@@ -170,7 +170,7 @@ export async function prepareOrderPayment(
       ) {
         throw new PaymentError("PAYMENT_CONCURRENCY_CONFLICT", "Payment policy changed. Reload before preparing payment.");
       }
-      if (freshSubject.amount.lt("1.00")) throw new PaymentError("PAYMENT_INVALID_AMOUNT", "Paystack requires at least R1.00. Pay the entire amount with wallet or choose another order.");
+      if (freshSubject.amount.toDecimal().lt("1.00")) throw new PaymentError("PAYMENT_INVALID_AMOUNT", "Paystack requires at least R1.00. Pay the entire amount with wallet or choose another order.");
       const qaOrder =
         typeof tx.order?.findUnique === "function"
           ? await tx.order.findUnique({ where: { id: subject.subjectId }, select: { isQaAcceptance: true, qaAcceptanceRunId: true } })
