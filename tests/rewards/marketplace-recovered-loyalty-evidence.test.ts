@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
-import { describe, expect, it } from "vitest";
-import { matchesRecoveredMarketplaceReceipt, matchesRecoveredParcelReceipt } from "@/lib/payments/verified-parcel-receipt";
+import { describe, expect, it, vi } from "vitest";
+import { hasVerifiedRecoveryReceiptForNotification, matchesRecoveredMarketplaceReceipt, matchesRecoveredParcelReceipt } from "@/lib/payments/verified-parcel-receipt";
 
 const amount = new Prisma.Decimal(100);
 const now = new Date();
@@ -17,13 +17,25 @@ const receipt = {
       { direction: "DEBIT", amount, account: { code: "PLATFORM-CASH-CLEARING-ZAR", purpose: "CASH_CLEARING", category: "ASSET" } },
       { direction: "CREDIT", amount, account: { code: "PLATFORM-CUSTOMER-FUNDS-HELD-ZAR", purpose: "HELD", category: "LIABILITY" } },
     ] },
-  statusHistory: [{ paymentId: "payment", attemptId: "attempt", reasonCode: "PAYSTACK_VERIFY_API_CONFIRMED", actorType: "PROVIDER", toStatus: "SUCCEEDED", metadata: { providerPaymentId: "123", ledgerJournalReference: "LJ-1" } }],
+  statusHistory: [{ id: "history-1", paymentId: "payment", attemptId: "attempt", reasonCode: "PAYSTACK_VERIFY_API_CONFIRMED", actorType: "PROVIDER", toStatus: "SUCCEEDED", metadata: { providerPaymentId: "123", ledgerJournalReference: "LJ-1" } }],
 };
 const check = (value: unknown) => matchesRecoveredMarketplaceReceipt(value as Parameters<typeof matchesRecoveredMarketplaceReceipt>[0]);
 describe("marketplace verified recovery loyalty evidence", () => {
   it("recognises the exact provider recovery ledger receipt for the finalized marketplace order", () => {
     expect(check(receipt)).toBe(true);
     expect(matchesRecoveredParcelReceipt(receipt as unknown as Parameters<typeof matchesRecoveredParcelReceipt>[0])).toBe(false);
+  });
+  it("validates the durable notification even before marketplace finalization or after webhook backfill", async () => {
+    const findUnique = vi.fn().mockResolvedValue({ ...receipt, marketplaceOrderId: null });
+    const tx = { payment: { findUnique } } as unknown as Prisma.TransactionClient;
+    expect(await hasVerifiedRecoveryReceiptForNotification(tx, receipt.id, "history-1")).toBe(true);
+    expect(await hasVerifiedRecoveryReceiptForNotification(tx, receipt.id, "fake")).toBe(false);
+    findUnique.mockResolvedValue({ ...receipt, successWebhookEventId: "event" });
+    expect(await hasVerifiedRecoveryReceiptForNotification(tx, receipt.id, "history-1")).toBe(true);
+    findUnique.mockResolvedValue({ ...receipt, successfulAttempt: { ...receipt.successfulAttempt, providerEnvironment: "SANDBOX" } });
+    expect(await hasVerifiedRecoveryReceiptForNotification(tx, receipt.id, "history-1")).toBe(false);
+    findUnique.mockResolvedValue({ ...receipt, successLedgerJournal: { ...receipt.successLedgerJournal, totalCredits: new Prisma.Decimal(1) } });
+    expect(await hasVerifiedRecoveryReceiptForNotification(tx, receipt.id, "history-1")).toBe(false);
   });
   it("does not accept a marker alone, wrong binding, sandbox or previously present invalid webhook", () => {
     expect(check({ ...receipt, marketplaceOrderId: null })).toBe(false);

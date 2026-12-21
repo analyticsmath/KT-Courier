@@ -785,7 +785,7 @@ export async function recoverPaystackAttemptViaVerify(input: {
           });
         }
 
-        await tx.paymentStatusHistory.create({
+        const recoveryHistory = await tx.paymentStatusHistory.create({
           data: {
             paymentId: freshPayment.id,
             attemptId: freshAttempt.id,
@@ -821,6 +821,21 @@ export async function recoverPaystackAttemptViaVerify(input: {
               lateOrderState.parcelCancellationResolution?.status === "PENDING_PAYMENT_RESOLUTION" ||
               lateOrderState.parcelCancellationResolution?.status?.startsWith("COMPLETED")),
         );
+
+        if (!hasPendingOrCompletedCancel && !freshPayment.isQaAcceptance && freshAttempt.providerEnvironment === "PRODUCTION") {
+          const operationId = `payment-verify-recovery-notification:${freshPayment.id}`;
+          await tx.notificationEventIntent.upsert({
+            where: { operationId },
+            update: {},
+            create: {
+              sourceAuthority: "PAYMENT",
+              eventType: "PAYMENT_SUCCEEDED_VERIFIED",
+              aggregateReference: freshPayment.publicReference,
+              operationId,
+              safePayload: { verificationSource: "PAYSTACK_VERIFY_API", sourceEventId: recoveryHistory.id },
+            },
+          });
+        }
 
         let postCommitAlert: AdminAlertEventInput | null = null;
 

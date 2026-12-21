@@ -200,6 +200,7 @@ async function appendVerifiedPaymentEventWithinTransaction(
     webhookEventId: string;
     webhookEventReference: string;
     verifiedAt: Date;
+    verifyRecoveryBackfill?: boolean;
   }>,
 ): Promise<{ publicReference: string }> {
   if (!input.payment.successfulAttemptId || !input.payment.successWebhookEventId || input.payment.successfulAttemptId !== input.attemptId || input.payment.successWebhookEventId !== input.webhookEventId || input.payment.currency !== "ZAR" || input.payment.amount.lessThanOrEqualTo(0)) {
@@ -234,6 +235,11 @@ async function appendVerifiedPaymentEventWithinTransaction(
       schemaVersion: VERIFIED_PAYMENT_EVENT_SCHEMA_VERSION,
     },
   });
+  // A verified API receipt may already have queued the same customer notification.
+  if (input.verifyRecoveryBackfill && await tx.notificationEventIntent.findUnique({
+    where: { operationId: `payment-verify-recovery-notification:${input.payment.id}` },
+    select: { id: true },
+  })) return { publicReference: created.publicReference };
   await tx.notificationEventIntent.upsert({
     where: { operationId: `payment-verified-notification:${eventIdentity}` },
     update: {},
@@ -862,6 +868,7 @@ export async function applyPaystackWebhookEvent(
             webhookEventId: resolvedEvent.id,
             webhookEventReference: resolvedEvent.publicReference,
             verifiedAt: now,
+            verifyRecoveryBackfill: true,
           });
           const journal = await tx.ledgerJournal.findUnique({
             where: { id: freshPayment.successLedgerJournalId },

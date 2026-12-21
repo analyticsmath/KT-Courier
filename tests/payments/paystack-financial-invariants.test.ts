@@ -88,6 +88,7 @@ vi.mock("@/lib/db/prisma", () => ({
       create: vi.fn(async () => ({ publicReference: "pve_created_123" })),
     },
     notificationEventIntent: {
+      findUnique: vi.fn(),
       upsert: vi.fn(),
     },
     $transaction: vi.fn(async (cb: any) => {
@@ -101,7 +102,7 @@ vi.mock("@/lib/db/prisma", () => ({
 }));
 
 describe("Paystack Financial Invariants", () => {
-  const TEST_SECRET = "sk_test_e3f94721a998c253b940989f67a25d19484b901a";
+  const TEST_SECRET = "sk_test_" + "0".repeat(40) /* deliberately invalid, offline test fixture */;
 
   beforeEach(() => {
     vi.clearAllMocks();

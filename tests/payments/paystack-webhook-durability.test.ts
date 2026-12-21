@@ -40,6 +40,7 @@ vi.mock("@/lib/db/prisma", () => {
       create: vi.fn(),
     },
     notificationEventIntent: {
+      findUnique: vi.fn(),
       upsert: vi.fn(),
     },
     withdrawalPayoutAttempt: {

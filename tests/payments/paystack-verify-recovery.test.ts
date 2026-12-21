@@ -132,6 +132,7 @@ describe("Paystack Verify API authoritative recovery (PAY-04..06)", () => {
     mocks.webhookFindFirst.mockResolvedValue(null);
     mocks.attemptFindUnique.mockResolvedValue(baseAttempt);
     mocks.paymentFindUnique.mockResolvedValue(basePayment);
+    mocks.paymentStatusHistoryCreate.mockResolvedValue({ id: "verify-history-1" });
     mocks.ledgerAccountFindMany.mockResolvedValue([
       { id: "acc-cash", code: "PLATFORM-CASH-CLEARING-ZAR", purpose: "CASH_CLEARING", category: "ASSET" },
       { id: "acc-held", code: "PLATFORM-CUSTOMER-FUNDS-HELD-ZAR", purpose: "HELD", category: "LIABILITY" },
@@ -156,9 +157,11 @@ describe("Paystack Verify API authoritative recovery (PAY-04..06)", () => {
   });
 
   it("posts canonical receipt journal and confirms order when Paystack Verify proves exact ZAR success without forging webhook signature", async () => {
+    mocks.attemptFindUnique.mockResolvedValue({ ...baseAttempt, providerEnvironment: "PRODUCTION" });
     const mockClient = {
       verifyTransaction: vi.fn().mockResolvedValue({
         id: 999111,
+        domain: "live",
         status: "success",
         reference: "kt_ref_1",
         amount: 15000,
@@ -175,6 +178,13 @@ describe("Paystack Verify API authoritative recovery (PAY-04..06)", () => {
     expect(res.recovered).toBe(true);
     expect(res.outcome).toBe("SETTLED_VIA_VERIFY");
     expect(res.ledgerJournalReference).toBe("JRN-1");
+    expect(mocks.notificationUpsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { operationId: "payment-verify-recovery-notification:pay-1" },
+      create: expect.objectContaining({
+        eventType: "PAYMENT_SUCCEEDED_VERIFIED",
+        safePayload: { verificationSource: "PAYSTACK_VERIFY_API", sourceEventId: "verify-history-1" },
+      }),
+    }));
     expect(mocks.postLedger).toHaveBeenCalled();
     expect(mocks.activateCod).toHaveBeenCalled();
     expect(mocks.confirmCourier).toHaveBeenCalledWith(txMock, {

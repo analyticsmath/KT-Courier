@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { hasVerifiedRecoveryReceiptForNotification } from "@/lib/payments/verified-parcel-receipt";
 import { NotificationPolicyError } from "./contracts";
 import { resolveOperationalDomainPayload } from "./operational-domain-payload";
 import { resolveStoreReadinessNoticePayload } from "./store-readiness-notice";
@@ -192,6 +193,12 @@ export async function resolveRequiredDomainPayload(db: Prisma.TransactionClient,
     if ((payment.marketplaceCheckoutId && !checkout) || (payment.orderId && !order) || (checkout && checkout.customerUserId !== payment.userId) || (order && order.customerId !== payment.userId)) return invalid();
     const recipient = { customerUserId: payment.userId, checkoutReference: checkout?.publicReference ?? null };
     if (intent.eventType === "PAYMENT_SUCCEEDED_VERIFIED" && intent.sourceAuthority === "PAYMENT") {
+      if (raw.verificationSource === "PAYSTACK_VERIFY_API") {
+        if (typeof raw.sourceEventId !== "string") return invalid();
+        requireOperation(intent, `payment-verify-recovery-notification:${payment.id}`);
+        if (!await hasVerifiedRecoveryReceiptForNotification(db, payment.id, raw.sourceEventId)) return invalid();
+        return { ...recipient, paymentReference: payment.publicReference, amount: payment.amount.toFixed(2) };
+      }
       const evidence = await db.paymentVerifiedEventIntent.findUnique({ where: { paymentId: payment.id } });
       if (!evidence || !["SUCCEEDED"].includes(payment.status) || payment.successfulAttemptId !== evidence.successfulAttemptId || payment.successWebhookEventId !== evidence.webhookEventId || !payment.successLedgerJournalId || !payment.amount.equals(evidence.amount) || payment.currency !== evidence.currency || intent.operationId !== `payment-verified-notification:${evidence.eventIdentity}`) return invalid();
       return { ...recipient, paymentReference: payment.publicReference, amount: payment.amount.toFixed(2) };

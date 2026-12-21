@@ -167,6 +167,7 @@ describe("Paystack stale attempt reconciliation path & governance", () => {
       { id: "acc-held", code: "PLATFORM-CUSTOMER-FUNDS-HELD-ZAR", purpose: "HELD", category: "LIABILITY" },
     ]);
     mocks.postLedger.mockResolvedValue({ id: "jrn-179", reference: "JRN-179" });
+    mocks.paymentStatusHistoryCreate.mockResolvedValue({ id: "verify-history-179" });
     mocks.orderFindUnique.mockResolvedValue({
       id: "ord-179",
       orderNumber: "KT-2026-136446",

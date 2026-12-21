@@ -87,6 +87,7 @@ vi.mock("@/lib/db/prisma", () => ({
       create: vi.fn(async () => ({ id: "pve_id", publicReference: "pve_created_123" })),
     },
     notificationEventIntent: {
+      findUnique: vi.fn(),
       upsert: vi.fn(),
     },
     operationalProcessorRun: {
@@ -126,7 +127,7 @@ vi.mock("@/lib/db/prisma", () => ({
 }));
 
 describe("Paystack 24 Deterministic Contract Test Suite", () => {
-  const TEST_SECRET = "sk_test_e3f94721a998c253b940989f67a25d19484b901a";
+  const TEST_SECRET = "sk_test_" + "0".repeat(40) /* deliberately invalid, offline test fixture */;
 
   beforeEach(() => {
     vi.resetAllMocks();
@@ -382,6 +383,27 @@ describe("Paystack 24 Deterministic Contract Test Suite", () => {
     expect(prisma.paymentAttempt.findUnique).toHaveBeenCalledWith({ where: { merchantReference: "atm_bg_1" }, include: { payment: true } });
     expect(result.outcome).toBe("APPLIED");
     expect(prisma.paymentAttempt.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ providerReference: "atm_bg_1" }) }));
+  });
+
+  it.each([true, false])("backfills verified webhook without duplicating recovery notice (already queued: %s)", async (alreadyQueued) => {
+    const payment = { id: "pay_recovered", publicReference: "pay_ref_recovered", subjectType: "COURIER_ORDER", orderId: "ord_recovered", amount: new Prisma.Decimal("250.00"), currency: "ZAR", status: "SUCCEEDED", userId: "usr_1", successfulAttemptId: "att_recovered", successLedgerJournalId: "journal_recovered", successWebhookEventId: null, metadata: { verifiedVia: "PAYSTACK_VERIFY_API" } };
+    const attempt = { id: "att_recovered", publicReference: "atm_recovered", providerReference: "998877", provider: "PAYSTACK", amount: payment.amount, currency: "ZAR", status: "SUCCEEDED", payment };
+    vi.mocked(prisma.paymentAttempt.findUnique).mockResolvedValue(attempt as never);
+    vi.mocked(prisma.payment.findUnique).mockResolvedValue(payment as never);
+    vi.mocked(prisma.order.findUnique).mockResolvedValue({ id: payment.orderId, orderNumber: "KT-RECOVERED" } as never);
+    vi.mocked(prisma.ledgerJournal.findUnique).mockResolvedValue({ reference: "JNL-RECOVERED" } as never);
+    vi.mocked(prisma.notificationEventIntent.findUnique).mockResolvedValue(alreadyQueued ? { id: "notice" } as never : null);
+    const client = { verifyTransaction: vi.fn(async () => ({ status: true, data: { id: 998877, status: "success", amount: 25000, currency: "ZAR", reference: "atm_recovered" } })) } as unknown as PaystackClient;
+    const result = await applyPaystackWebhookEvent({
+      rawPayload: { event: "charge.success", data: { id: 998877, status: "success", reference: "atm_recovered", amount: 25000, currency: "ZAR" } },
+      clientOverride: client, secretKey: TEST_SECRET,
+      eventRecord: { id: "pwe_recovered", publicReference: "pwe_ref_recovered" },
+    });
+    expect(result.outcome).toBe("APPLIED");
+    expect(prisma.paymentVerifiedEventIntent.create).toHaveBeenCalledOnce();
+    expect(prisma.notificationEventIntent.findUnique).toHaveBeenCalledWith({ where: { operationId: "payment-verify-recovery-notification:pay_recovered" }, select: { id: true } });
+    expect(prisma.notificationEventIntent.upsert).toHaveBeenCalledTimes(alreadyQueued ? 0 : 1);
+    expect(prisma.ledgerJournal.create).not.toHaveBeenCalled();
   });
 
   // 13. Currency mismatch rejection (non-ZAR)
