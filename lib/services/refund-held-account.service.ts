@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { ensureLedgerAccount, ensureLedgerAccountInTx, ensureWalletForOwner, ensureWalletForOwnerInTx } from "./wallet-account.service";
-import { ensureWalletAvailableAccountInTx } from "./wallet-spending.service";
+import { ensureWalletAvailableAccountInTx } from "./spending-wallet-account.service";
 
 export const GUEST_REFUND_HELD_CODE = "PLATFORM-GUEST-REFUND-HELD-ZAR";
 

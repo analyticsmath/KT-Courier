@@ -23,7 +23,7 @@ export default async function CustomerWalletPage() {
           kind={walletState === "EMPTY" ? "empty" : "unavailable"}
           title={walletState === "EMPTY" ? "No wallet credits yet" : "Wallet records are unavailable"}
           description={walletState === "EMPTY"
-            ? "Your wallet appears when a qualifying refund or redeemed loyalty credit is recorded. Payments are listed separately."
+            ? "Your wallet appears when a qualifying refund, referral reward or redeemed loyalty credit is recorded. Payments are listed separately."
             : "Your wallet records cannot be read right now. Please contact support."}
         />
       ) : <>
@@ -63,7 +63,7 @@ export default async function CustomerWalletPage() {
           ]}
         />
       </OperationalPanel>
-      <OperationalPanel title="Wallet boundary"><p className="text-sm leading-6 text-[var(--eo-text-secondary)]">Your wallet receives qualifying refunds and redeemed loyalty credits, and can be spent on parcel bookings and marketplace store orders. Customer wallets cannot be directly topped up, transferred between accounts, or withdrawn as cash.</p></OperationalPanel>
+      <OperationalPanel title="Wallet boundary"><p className="text-sm leading-6 text-[var(--eo-text-secondary)]">Your wallet receives qualifying refunds, referral rewards and redeemed loyalty credits, and can be spent on parcel bookings and marketplace store orders. An authorized Super Admin can add eligible wallet credit. Customers cannot directly top up, transfer between accounts, or withdraw wallet funds as cash.</p></OperationalPanel>
     </CustomerPage>
   );
 }

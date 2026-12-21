@@ -5,7 +5,7 @@ const m = vi.hoisted(() => ({
   transaction: vi.fn(), findOperator: vi.fn(), findEvent: vi.fn(), findStore: vi.fn(),
   findSetting: vi.fn(), findJournal: vi.fn(), updateEvent: vi.fn(), audit: vi.fn(),
   inspect: vi.fn(), policy: vi.fn(), wallet: vi.fn(), account: vi.fn(), post: vi.fn(),
-  findPending: vi.fn(), countPending: vi.fn(), rotate: vi.fn(), findAutomaticActor: vi.fn(),
+  findAvailable: vi.fn(), findPending: vi.fn(), countPending: vi.fn(), rotate: vi.fn(), findAutomaticActor: vi.fn(),
 }));
 const tx = {
   user: { findUnique: m.findOperator },
@@ -13,6 +13,7 @@ const tx = {
   store: { findUnique: m.findStore },
   systemSetting: { findUnique: m.findSetting },
   ledgerJournal: { findUnique: m.findJournal },
+  ledgerAccount: { findUnique: m.findAvailable },
   adminActivityLog: { create: m.audit },
 };
 vi.mock("@/lib/db/prisma", () => ({ prisma: {
@@ -67,6 +68,7 @@ beforeEach(() => {
   m.audit.mockResolvedValue({});
   m.findStore.mockResolvedValue({ id: "store-1", ownerUserId: "store-owner-1" });
   m.findJournal.mockResolvedValue(null);
+  m.findAvailable.mockResolvedValue(null);
   m.findPending.mockResolvedValue([]);
   m.countPending.mockResolvedValue(0);
   m.rotate.mockResolvedValue({ count: 1 });
@@ -119,6 +121,16 @@ describe("verified ordinary first-paid-order referral wallet award", () => {
     }));
     expect(m.account).not.toHaveBeenCalledWith(tx, expect.objectContaining({
       purpose: "OWNER_WITHDRAWABLE",
+    }));
+  });
+
+  it("credits a pre-existing store wallet liability provisioned by refunds without recreating its legacy account code", async () => {
+    m.findEvent.mockResolvedValue({ ...event(), referralCode: { ...event().referralCode, ownerType: "STORE", ownerId: "store-1" } });
+    m.findAvailable.mockResolvedValue({ id: "existing-referral-ledger", code: "STORE-STORE1-REFERRAL-ZAR", category: "LIABILITY", status: "ACTIVE", allowNegative: false });
+    await awardVerifiedOrdinaryReferral(command());
+    expect(m.account).not.toHaveBeenCalledWith(tx, expect.objectContaining({ purpose: "STORE_REFERRAL_WALLET_AVAILABLE" }));
+    expect(m.post).toHaveBeenCalledWith(tx, expect.objectContaining({
+      entries: expect.arrayContaining([expect.objectContaining({ accountId: "existing-referral-ledger", direction: "CREDIT", amount: "5.00" })]),
     }));
   });
 

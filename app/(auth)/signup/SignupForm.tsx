@@ -27,6 +27,7 @@ interface FieldErrors {
   phone?: string;
   password?: string;
   confirmPassword?: string;
+  referralCode?: string;
   _root?: string;
 }
 
@@ -34,8 +35,7 @@ export function SignupForm({ promotersOpen = false }: { promotersOpen?: boolean 
   const router = useRouter();
   const searchParams = useSearchParams();
   const returnUrl = safeAuthReturnUrl(searchParams.get("returnUrl"));
-  const ordinaryReferral = searchParams.get("ref")?.trim().toUpperCase() ?? "";
-  const referralCode = /^KTR-[A-F0-9]{24}$/.test(ordinaryReferral) ? ordinaryReferral : null;
+  const [ordinaryReferral, setOrdinaryReferral] = useState(searchParams.get("ref")?.trim().toUpperCase() ?? "");
   const promoterToken = searchParams.get("promoter_token");
   const [skipPromoter, setSkipPromoter] = useState(false);
   const invitationToken=searchParams.get("invite");
@@ -59,6 +59,11 @@ export function SignupForm({ promotersOpen = false }: { promotersOpen?: boolean 
     event.preventDefault();
     setFieldErrors({});
     setRootError("");
+    const referralCode = ordinaryReferral.trim().toUpperCase();
+    if ((accountType === "customer" || accountType === "store") && referralCode && !/^KTR-[A-F0-9]{24}$/.test(referralCode)) {
+      setFieldErrors({ referralCode: "Enter a valid KT referral code, or leave the field blank." });
+      return;
+    }
     setLoading(true);
 
     const form = new FormData(event.currentTarget);
@@ -180,6 +185,13 @@ export function SignupForm({ promotersOpen = false }: { promotersOpen?: boolean 
           </div>
         )}
         <AuthErrorSummary fieldErrors={fieldErrors} message={rootError} />
+        {(accountType === "customer" || accountType === "store") && <AuthTextField
+          id="referral_code" name="referralCode" label="Referral code (optional)"
+          value={ordinaryReferral} error={fieldErrors.referralCode}
+          onChange={event => setOrdinaryReferral(event.target.value)}
+          autoComplete="off" autoCapitalize="characters" spellCheck={false}
+          hint="Use the code shared with you when registering, or leave blank."
+        />}
         {accountType !== "store" ? (
           <>
             {accountType === "customer" && (

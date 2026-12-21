@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { ensureWalletAvailableAccountInTx } from "@/lib/services/spending-wallet-account.service";
 import { Prisma, SystemSettingType } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { withLedgerRetry } from "@/lib/ledger/retry";
@@ -159,14 +160,10 @@ async function awardOrdinaryReferral(input: Readonly<{
     });
     if (!amount) throw new OrdinaryReferralAwardError("NOT_ELIGIBLE", "The configured referral amount cannot be awarded.");
 
-    const wallet = await ensureWalletForOwnerInTx(tx, { ownerType: owner.ownerType, ownerId: owner.ownerId, currency: "ZAR" });
-    const ownerHash = referenceHash(owner.ownerId).slice(0, 24);
-    const available = await ensureLedgerAccountInTx(tx, {
-      walletId: wallet.id,
-      code: owner.ownerType === "CUSTOMER" ? `CUSTOMER-${ownerHash}-WALLET-ZAR` : `STORE-${ownerHash}-REFERRAL-ZAR`,
-      purpose: owner.ownerType === "CUSTOMER" ? "CUSTOMER_WALLET_AVAILABLE" : "STORE_REFERRAL_WALLET_AVAILABLE",
-      category: "LIABILITY", currency: "ZAR",
-    });
+    // Refunds, spending and referrals must resolve the same ledger purpose.
+    // A pre-existing legacy store account code is valid if the account itself
+    // is canonical. Never attempt to create a second account for that balance.
+    const available = await ensureWalletAvailableAccountInTx(tx, owner);
     const platformWallet = await ensureWalletForOwnerInTx(tx, {
       ownerType: "PLATFORM", ownerId: "platform", currency: "ZAR",
     });
