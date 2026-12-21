@@ -10,8 +10,8 @@ export async function GET(request: Request) {
   const headers = { "Cache-Control": "private, no-store, max-age=0" };
   if (q.length < 2 || q.length > 120) return NextResponse.json([], { headers });
   const [products, categories] = await Promise.all([
-    prisma.product.findMany({ where: { title: { contains: q, mode: "insensitive" } }, select: { id: true, title: true }, orderBy: [{ title: "asc" }, { id: "asc" }], take: 25 }),
+    prisma.product.findMany({ where: { name: { contains: q, mode: "insensitive" } }, select: { id: true, name: true }, orderBy: [{ name: "asc" }, { id: "asc" }], take: 25 }),
     prisma.catalogCategory.findMany({ where: { name: { contains: q, mode: "insensitive" } }, select: { id: true, name: true }, orderBy: [{ name: "asc" }, { id: "asc" }], take: 25 }),
   ]);
-  return NextResponse.json([...products.map(row => ({ id: row.id, label: row.title, kind: "PRODUCT" })), ...categories.map(row => ({ id: row.id, label: row.name, kind: "CATEGORY" }))], { headers });
+  return NextResponse.json([...products.map(row => ({ id: row.id, label: row.name, kind: "PRODUCT" })), ...categories.map(row => ({ id: row.id, label: row.name, kind: "CATEGORY" }))], { headers });
 }
