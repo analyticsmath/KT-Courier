@@ -59,12 +59,12 @@ export async function reconcileCustomerCashback(customerId: string, paymentId: s
   return withLedgerRetry(() => prisma.$transaction(async tx => {
     const previous = await tx.customerCashbackEvaluation.findUnique({ where: { paymentId }, include: { offer: true, recoveries: true } });
     if (previous && previous.userId !== customerId) throw new Error("Cashback owner mismatch.");
-    const { payment, vatAmount, completed, verifiedCashAmount } = await readCustomerRewardEvidenceInTx(tx, customerId, paymentId, Boolean(previous?.awardJournalId));
+    const { payment, completed, externalPaidAmount, externalVatAmount } = await readCustomerRewardEvidenceInTx(tx, customerId, paymentId, Boolean(previous?.awardJournalId));
     if (payment.userId !== customerId || !payment.succeededAt || payment.provider !== "PAYSTACK" || payment.successfulAttempt?.providerEnvironment !== "PRODUCTION" || (payment.successWebhookEvent && payment.successWebhookEvent.environment !== "PRODUCTION")) throw new Error("Commercial verified payment evidence required.");
     const disputes = await tx.paymentDispute.findMany({ where: { paymentId }, select: { status: true } });
     const disputedLoss = disputes.some(dispute => dispute.status === "LOST");
     const pendingDispute = disputes.some(dispute => !["WON", "LOST", "CANCELLED"].includes(dispute.status));
-    const basis = cashbackBasis(payment.amount.plus(verifiedCashAmount), vatAmount, payment.totalRefundedAmount);
+    const basis = cashbackBasis(externalPaidAmount, externalVatAmount, payment.totalRefundedAmount);
     if (pendingDispute || payment.totalRefundReservedAmount.gt(0)) {
       return "DEFERRED" as const;
     }

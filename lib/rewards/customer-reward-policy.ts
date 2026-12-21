@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 /**
  * Owner-approved Phase 3 customer incentives. These functions are deterministic
  * policy checks only; they neither post money nor entitle an unverified order.
@@ -62,6 +63,17 @@ export function validateCustomerRewardPolicy(policy: CustomerRewardPolicy): Cust
     throw new Error("Commercial policy exceeds its approved range.");
   }
   return Object.freeze({ ...policy });
+}
+
+/** Allocate the frozen tax snapshot to the actually paid non-wallet share.
+ * With cash pending, the denominator still includes the agreed cash balance.
+ * Never count wallet-funded tax or award points on tax. */
+export function allocateExternalRewardVat(vat: Prisma.Decimal, paid: Prisma.Decimal, gross: Prisma.Decimal): Prisma.Decimal {
+  if ([vat, paid, gross].some(value => !value.isFinite() || value.lt(0)) || vat.gt(gross) || paid.gt(gross)) {
+    throw new Error("VAT or paid amount exceeds original reward funding.");
+  }
+  if (paid.isZero() || gross.isZero()) return new Prisma.Decimal(0);
+  return vat.mul(paid).div(gross).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
 }
 
 /**

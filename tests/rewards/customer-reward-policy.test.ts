@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { describe, expect, it } from "vitest";
 import { SystemSettingType } from "@/types/db";
 import { validateSettingValue } from "@/lib/validation/admin-settings";
@@ -5,7 +6,7 @@ import { SYSTEM_SETTING_CATALOG } from "@/lib/settings/catalog";
 import {
   centsToZar, DEFAULT_CUSTOMER_REWARD_POLICY, earnedCustomerPoints,
   firstStoreWelcomeDiscount, loyaltyWalletConversion,
-  remainingEligibleCustomerLoyaltyCents, ordinaryReferralReward, validateCustomerRewardPolicy, zarToCents,
+  allocateExternalRewardVat, remainingEligibleCustomerLoyaltyCents, ordinaryReferralReward, validateCustomerRewardPolicy, zarToCents,
 } from "@/lib/rewards/customer-reward-policy";
 
 describe("owner-controlled Phase 3 customer incentives", () => {
@@ -75,6 +76,13 @@ describe("owner-controlled Phase 3 customer incentives", () => {
     expect(() => earnedCustomerPoints({ ...evidence, vatZar: "103.00" })).toThrow();
   });
 
+  it("allocates tax without counting wallet funding as externally paid value", () => {
+    const d = (value: string) => new Prisma.Decimal(value);
+    expect(allocateExternalRewardVat(d("15.00"), d("57.50"), d("115.00")).toFixed(2)).toBe("7.50");
+    expect(allocateExternalRewardVat(d("15.00"), d("0.00"), d("115.00")).toFixed(2)).toBe("0.00");
+    expect(allocateExternalRewardVat(d("15.00"), d("2.00"), d("115.00")).toFixed(2)).toBe("0.26");
+    expect(() => allocateExternalRewardVat(d("15.00"), d("116.00"), d("115.00"))).toThrow();
+  });
   it("redeems only exact point blocks, never more than available, with wallet balance remaining nonwithdrawable", () => {
     expect(loyaltyWalletConversion({
       availablePoints: 275n, requestedPoints: 200n, conversionPoints: 100, conversionWalletZar: "2.00",

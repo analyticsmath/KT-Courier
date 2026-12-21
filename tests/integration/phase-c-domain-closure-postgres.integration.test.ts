@@ -462,6 +462,10 @@ describe("Phase C domain closure on isolated PostgreSQL (CR-129..155)", { timeou
       expect(await inspectOrdinaryReferralEligibility(event.id)).toMatchObject({ eligible: false, reason: "INCOMPLETE_FULFILMENT" });
       await prisma.order.update({ where: { id: order.id }, data: { status: "DELIVERED" } });
       expect(await inspectOrdinaryReferralEligibility(event.id)).toMatchObject({ eligible: true, qualifyingPaymentId: payment.id });
+      if (role === "CUSTOMER") {
+        expect(await reconcileCompletedParcelLoyalty(target.id, payment.id)).toMatchObject({ status: "NOT_ELIGIBLE", recognizedPoints: "0" });
+        expect(await prisma.customerLoyaltyEarning.findUnique({ where: { paymentId: payment.id } })).toBeNull();
+      }
       const award = await awardVerifiedOrdinaryReferral({ referralEventId: event.id, actorUserId: admin.id, operationId: `wallet-ref-award-${role}-${tag}` });
       expect(award).toMatchObject({ status: "CREDITED", amountZar: "5.00", qualifyingPaymentId: payment.id });
     }

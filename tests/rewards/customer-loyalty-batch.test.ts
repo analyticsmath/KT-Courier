@@ -51,6 +51,9 @@ describe("manual customer loyalty reconciliation processor", () => {
     expect(query.sql).toContain('"MarketplaceStoreOrderDeliveryBridge"');
     expect(query.sql).toContain('cash."cashReconciled" = cash."cashObligation"');
     expect(query.sql).toContain('cash."updatedAt" > earning."updatedAt"');
+    expect(query.sql.match(/p\."provider" = 'MANUAL'/g)).toHaveLength(2);
+    expect(query.sql).toContain('cash."cashObligation" > 0 OR earning."paymentId" IS NOT NULL');
+    expect(query.sql).toContain('mo."cashRequired" > 0 OR earning."paymentId" IS NOT NULL');
   });
 
   it("only reports aggregate adjustments; one invalid source never blocks other customers", async () => {

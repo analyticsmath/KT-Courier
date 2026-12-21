@@ -23,16 +23,16 @@ export async function reconcileCompletedParcelLoyalty(customerUserId: string, pa
   let pendingAlert: AdminAlertEventInput | null = null;
   const result = await withLedgerRetry(() => prisma.$transaction(async tx => {
     pendingAlert = null;
-    const { payment, vatAmount, completed, verifiedCashAmount, originalOrderReference, targetUpdatedAt } = await readCustomerRewardEvidenceInTx(tx, customerUserId, paymentId);
+    const { payment, completed, verifiedCashAmount, originalOrderReference, targetUpdatedAt, externalDigitalAmount, walletPaidAmount, externalPaidAmount, externalVatAmount: vatAmount, externalRefundedAmount, externalReservedRefundAmount } = await readCustomerRewardEvidenceInTx(tx, customerUserId, paymentId);
 
     // Includes refund reservations so an in-flight refund does not temporarily
     // create redeemable points; replay after refund confirmation/release.
-    const refunded = payment.totalRefundedAmount.add(payment.totalRefundReservedAmount);
+    const refunded = externalRefundedAmount.add(externalReservedRefundAmount);
     const prior = await tx.customerLoyaltyEarning.findUnique({ where: { paymentId } });
     if (prior && prior.userId !== customerUserId) throw new Error("Loyalty source belongs to a different customer.");
     const pointsPerZar = prior?.pointsPerZar ?? (await loadCustomerRewardPolicy(tx)).pointsPerZar;
     const expected = earnedCustomerPoints({
-      providerPaidZar: payment.amount.plus(verifiedCashAmount).toFixed(2),
+      providerPaidZar: externalPaidAmount.toFixed(2),
       vatZar: vatAmount.toFixed(2),
       refundedProviderZar: refunded.toFixed(2),
       paymentVerified: true, orderCompleted: completed, pointsPerZar,
@@ -64,7 +64,7 @@ export async function reconcileCompletedParcelLoyalty(customerUserId: string, pa
     const data = {
       recognizedPoints: expected, pointsPerZar,
       eligibleBasisAmount: new Prisma.Decimal(centsToZar(remainingEligibleCustomerLoyaltyCents({
-        providerPaidZar: payment.amount.plus(verifiedCashAmount).toFixed(2),
+        providerPaidZar: externalPaidAmount.toFixed(2),
         vatZar: vatAmount.toFixed(2),
         refundedProviderZar: refunded.toFixed(2),
       }))),
@@ -86,7 +86,8 @@ export async function reconcileCompletedParcelLoyalty(customerUserId: string, pa
       policySnapshot: {
         pointsPerZar, verifiedPaymentReference: payment.publicReference,
         originalOrderReference,
-        digitalPaidZar: payment.amount.toFixed(2),
+        digitalPaidZar: externalDigitalAmount.toFixed(2),
+        walletPaidZar: walletPaidAmount.toFixed(2),
         verifiedCashZar: verifiedCashAmount.toFixed(2),
         vatZar: vatAmount.toFixed(2),
         settledOrReservedRefundZar: refunded.toFixed(2), completed,

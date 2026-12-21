@@ -1,4 +1,4 @@
-import { createHmac, randomInt, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomInt, randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { Prisma } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -64,6 +64,7 @@ import { openRefundReconciliationCase } from "@/lib/services/refund-provider-exe
 import { adjustCustomerLoyaltyPoints } from "@/lib/rewards/customer-loyalty-admin.service";
 import { redeemCustomerLoyaltyPoints } from "@/lib/rewards/customer-loyalty-redemption.service";
 import { reconcileCompletedParcelLoyalty } from "@/lib/rewards/customer-parcel-loyalty.service";
+import { runCustomerParcelLoyaltyBatch } from "@/lib/rewards/customer-loyalty-batch";
 import { awardVerifiedOrdinaryReferral } from "@/lib/rewards/ordinary-referral-award.service";
 import { DeliveryConfigurationSchema } from "@/lib/client-platform/contracts";
 import { PaystackAdapter } from "@/lib/payments/providers/paystack/paystack-adapter";
@@ -1685,8 +1686,14 @@ describe("KT Couriers Targeted Audit Remediation Closure (PostgreSQL + Providers
     ).rejects.toThrow();
 
     const firstCod = await bookCodOrder("DEPOSIT_PLUS_COD");
-    await payOrderViaVerify(firstCod.id);
     const firstCodRow = await prisma.cashOnDelivery.findUniqueOrThrow({ where: { orderId: firstCod.id } });
+    await creditCustomerWalletBySuperAdmin({
+      actorUserId: superAdminUser.id, customerUserId: customerUser.id,
+      amount: firstCodRow.digitalRequired.toFixed(2), reason: "Fund COD deposit loyalty regression",
+      operationId: `aud-wallet-cod-${t}`,
+    });
+    const { paymentRow: walletCodPayment } = await payOrderViaVerify(firstCod.id, customerUser, { walletAmount: firstCodRow.digitalRequired.toFixed(2) });
+    expect(walletCodPayment.provider).toBe("MANUAL");
     const firstCashDue = firstCodRow.cashObligation.toFixed(2);
     await prisma.order.update({ where: { id: firstCod.id }, data: { deliveryRegionId: gautengRegion.id } });
     const offer1 = await offerAssignment(adminUser.id, firstCod.id, { driverProfileId: driver.id });
@@ -1799,7 +1806,7 @@ describe("KT Couriers Targeted Audit Remediation Closure (PostgreSQL + Providers
         declaredMimeType: "image/png",
         detectedMimeType: "image/png",
         byteSize: 128,
-        checksum: "a".repeat(64),
+        checksum: createHash("sha256").update(`disposable-slip-${t}`).digest("hex"),
         purpose: "DRIVER_CASH_DEPOSIT_RECEIPT",
         ownerType: "DRIVER",
         ownerId: driver.id,
@@ -1837,6 +1844,9 @@ describe("KT Couriers Targeted Audit Remediation Closure (PostgreSQL + Providers
     expect(await adminManualDeliveryComplete(digitalOrder.id, adminUser.id, UserRole.ADMIN, { recipientName: "Recipient", reason: "Verified digital delivery correction" })).toEqual({ ok: true });
     expect((await prisma.order.findUniqueOrThrow({ where: { id: digitalOrder.id } })).status).toBe("DELIVERED");
 
+    expect(await reconcileCompletedParcelLoyalty(customerUser.id, walletCodPayment.id)).toMatchObject({
+      status: "NOT_ELIGIBLE", recognizedPoints: "0",
+    });
     // Independent finance confirmation reconciles cash -> UNBLOCKS new COD assignment!
     await reviewDriverDeposit(superAdminUser, deposit.id, {
       decision: "CONFIRM",
@@ -1845,6 +1855,16 @@ describe("KT Couriers Targeted Audit Remediation Closure (PostgreSQL + Providers
       note: "Verified on FNB statement",
     });
 
+    // Only the actually paid and independently reconciled cash, not the
+    // wallet-funded deposit, is eligible for commercial loyalty.
+    const expectedCashPoints = BigInt(new Prisma.Decimal(firstCashDue).floor().toFixed(0));
+    await runCustomerParcelLoyaltyBatch({ mode: "APPLY", batchSize: 200 });
+    expect(await prisma.customerLoyaltyEarning.findUnique({ where: { paymentId: walletCodPayment.id } })).toMatchObject({
+      recognizedPoints: expectedCashPoints, eligibleBasisAmount: new Prisma.Decimal(firstCashDue),
+    });
+    expect(await reconcileCompletedParcelLoyalty(customerUser.id, walletCodPayment.id)).toMatchObject({
+      status: "REPLAYED", recognizedPoints: expectedCashPoints.toString(),
+    });
     const summaryCleared = await driverCashSummary(driverUser.id);
     expect(summaryCleared.overdueRemittance.newCodAssignmentsBlocked).toBe(false);
     expect(summaryCleared.overdueRemittance.overdueCount).toBe(0);

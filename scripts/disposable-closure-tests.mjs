@@ -33,6 +33,7 @@ files.push("tests/phase-b/privacy-dsar-retention-postgres.test.ts", "tests/phase
 files.push("tests/integration/catalog-product-import.integration.test.ts");
 files.push("tests/integration/ordinary-referral-queue.integration.test.ts");
 files.push("tests/integration/ordinary-referral-signup.integration.test.ts");
+files.push("tests/integration/customer-loyalty-persisted.integration.test.ts");
 files.push("tests/integration/report-cancellation-postgres.integration.test.ts");
 files.push("tests/integration/promotion-expiry-postgres.integration.test.ts");
 files.push("tests/integration/advertising-click-binding-postgres.integration.test.ts");
