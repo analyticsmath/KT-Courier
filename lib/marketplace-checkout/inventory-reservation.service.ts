@@ -10,6 +10,7 @@ export type MarketplaceReservationRepository = Readonly<{
   lockLevelsInStableOrder(levelIds: readonly string[]): Promise<readonly InventoryLevelState[]>;
   findActiveReservation(checkoutId: string): Promise<MarketplaceReservationState | null>;
   lockReservationForRelease(checkoutId: string, reservationId: string): Promise<Readonly<{ reservation: MarketplaceReservationState; paymentStatus: string | null; paymentOutcomeKnown: boolean }> | null>;
+  releaseWalletReservation(checkoutId: string, reason: string): Promise<void>;
   createReservation(input: MarketplaceReservationState): Promise<MarketplaceReservationState>;
   updateReservation(id: string, patch: Partial<MarketplaceReservationState>): Promise<MarketplaceReservationState>;
   applyLevelReservation(levelId: string, quantityDelta: number): Promise<void>;
@@ -68,6 +69,8 @@ async function releaseLockedReservation(repository: MarketplaceReservationReposi
       if (expiryTime) return null;
       throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "Reservation cannot be released while payment outcome is uncertain.");
     }
+    // The wallet and stock releases must commit or roll back together.
+    await repository.releaseWalletReservation(current.checkoutId, input.reason);
     const items = uniqueSorted(current.items); await repository.lockLevelsInStableOrder(items.map((item) => item.inventoryLevelId));
     for (const item of items) { await repository.applyLevelReservation(item.inventoryLevelId, -item.quantity); await repository.appendMovement({ inventoryItemReference: item.inventoryItemReference, locationReference: item.locationReference, levelId: item.inventoryLevelId, type: "RESERVATION_RELEASE", quantityDelta: 0, operationId: `${input.operationId}:${item.inventoryLevelId}`, reasonCode: input.reason }); }
     const status = input.reason === "CHECKOUT_EXPIRED" ? "EXPIRED" : "RELEASED";

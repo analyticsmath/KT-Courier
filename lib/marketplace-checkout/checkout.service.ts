@@ -35,7 +35,6 @@ import { onVerifiedMarketplacePaymentSucceededInProduction } from "@/lib/marketp
 import { PaymentError } from "@/lib/payments/errors";
 import type { PaymentChannel } from "@/lib/payments/providers/payment-provider-adapter";
 import { isPaystackEftChannelApproved } from "@/lib/payments/providers/paystack/paystack-config";
-import { releaseWalletSpendWithinTransaction } from "@/lib/services/wallet-spending.service";
 import { withSerializableRetry } from "@/lib/db/serializable-retry";
 import type { CartOwner } from "@/lib/marketplace-checkout/cart.service";
 import {
@@ -890,25 +889,6 @@ export async function cancelMarketplaceCheckout(input: {
     paymentStatus,
     paymentOutcomeKnown,
   });
-
-  // Release any reserved split wallet funds only when provider outcome is conclusively non-succeeded
-  const meta = checkout.payment?.metadata as Record<string, unknown> | null;
-  if (paymentOutcomeKnown && released.status === "RELEASED" && meta?.walletAmount && meta?.walletSplit) {
-    const ownerType = (meta.walletOwnerType as "CUSTOMER" | "STORE") || "CUSTOMER";
-    const ownerId = (meta.walletOwnerId as string) || (checkout.customerUserId ?? "");
-    await releaseWalletSpendWithinTransaction(prisma, {
-      owner: { ownerType, ownerId },
-      amount: String(meta.walletAmount),
-      operationId: `cancel:${input.operationId}`,
-      subject: {
-        subjectType: "MARKETPLACE_CHECKOUT",
-        subjectId: checkout.id,
-        subjectReference: checkout.publicReference,
-      },
-      reason: "Marketplace checkout cancelled",
-      actorUserId: input.owner.type === "CUSTOMER" ? input.owner.userId : undefined,
-    });
-  }
 
   return Object.freeze({ released: true, status: released.status });
 }

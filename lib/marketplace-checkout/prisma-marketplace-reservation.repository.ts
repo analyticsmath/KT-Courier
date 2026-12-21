@@ -8,6 +8,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { withSerializableRetry } from "@/lib/db/serializable-retry";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
+import { releaseMarketplaceWalletReservationInTx } from "@/lib/services/marketplace-wallet-release.service";
 import { MarketplaceCheckoutError } from "@/lib/marketplace-checkout/errors";
 import type { MarketplaceReservationRepository, MarketplaceReservationState, ReservationLine } from "@/lib/marketplace-checkout/inventory-reservation.service";
 
@@ -56,14 +57,20 @@ export function createPrismaMarketplaceReservationRepository(database: any = pri
       // Inspect both bindings while checkout + reservation are locked, rather
       // than accepting a caller's old payment status or an ACTIVE snapshot.
       await client.$queryRaw(Prisma.sql`SELECT "id" FROM "Payment" WHERE "marketplaceCheckoutId" = ${checkoutId} OR "id" = ${row.paymentId ?? ""} ORDER BY "id" FOR UPDATE`);
-      const payments = await client.payment.findMany({ where: { OR: [{ marketplaceCheckoutId: checkoutId }, ...(row.paymentId ? [{ id: row.paymentId }] : [])] }, select: { id: true, status: true } });
+      await client.$queryRaw(Prisma.sql`SELECT pa."id" FROM "PaymentAttempt" pa JOIN "Payment" p ON p."id" = pa."paymentId" WHERE p."marketplaceCheckoutId" = ${checkoutId} OR p."id" = ${row.paymentId ?? ""} ORDER BY pa."id" FOR UPDATE OF pa`);
+      const payments = await client.payment.findMany({ where: { OR: [{ marketplaceCheckoutId: checkoutId }, ...(row.paymentId ? [{ id: row.paymentId }] : [])] }, select: { id: true, status: true, marketplaceCheckoutId: true, subjectType: true, attempts: { select: { status: true } } } });
       const checkout = await client.marketplaceCheckout.findUnique({ where: { id: checkoutId }, select: { status: true } });
       const terminalFailures = ["FAILED", "CANCELLED", "EXPIRED"];
-      const unsafe = payments.find((payment: any) => !terminalFailures.includes(payment.status));
+      const unsafe = payments.find((payment: any) => !terminalFailures.includes(payment.status) || payment.attempts.some((attempt: { status: string }) => !terminalFailures.includes(attempt.status)));
       const paymentStatus = unsafe?.status ?? payments[0]?.status ?? null;
       const noPaymentAuthority = !!checkout && ["READY_FOR_REVIEW", "RESERVED", "CANCELLED", "EXPIRED"].includes(checkout.status) && row.status === "ACTIVE" && !row.paymentId;
-      const paymentBindingFound = !row.paymentId || payments.some((payment: any) => payment.id === row.paymentId);
+      const paymentBindingFound = (!row.paymentId || payments.some((payment: any) => payment.id === row.paymentId)) && payments.every((payment: any) => payment.marketplaceCheckoutId === checkoutId && payment.subjectType === "MARKETPLACE_CHECKOUT");
       return { reservation: state(row), paymentStatus, paymentOutcomeKnown: paymentBindingFound && !unsafe && (payments.length > 0 || noPaymentAuthority) };
+    },
+    releaseWalletReservation: async (checkoutId, reason) => {
+      const tx = transactions.getStore();
+      if (!tx) throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "Wallet release requires an active transaction.");
+      await releaseMarketplaceWalletReservationInTx(tx, checkoutId, reason);
     },
     createReservation: async (input) => {
       const tx = transactions.getStore();

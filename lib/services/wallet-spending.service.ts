@@ -456,6 +456,26 @@ export async function ensurePlatformCustomerFundsHeldAccountInTx(
   });
 }
 
+/** A client operation ID is not authority to replay a different owner's or order's
+ * financial posting. Preserve legitimate retries without accepting a collision. */
+function assertWalletSpendReplay(
+  journal: { metadata: unknown; totalDebits: Prisma.Decimal; totalCredits: Prisma.Decimal },
+  input: { owner: WalletOwner; amount: string; operationId: string; subject: WalletSpendSubject; fromReserved?: boolean },
+  category: "WALLET_SPEND_RESERVATION" | "WALLET_SPEND_RELEASE" | "WALLET_SPEND_CONSUMPTION",
+): void {
+  const meta = journal.metadata && typeof journal.metadata === "object" && !Array.isArray(journal.metadata)
+    ? journal.metadata as Record<string, unknown> : {};
+  const amount = new Prisma.Decimal(input.amount);
+  if (meta.category !== category || meta.operationId !== input.operationId ||
+      meta.ownerType !== input.owner.ownerType || meta.ownerId !== input.owner.ownerId ||
+      meta.subjectType !== input.subject.subjectType || meta.subjectId !== input.subject.subjectId ||
+      meta.subjectReference !== input.subject.subjectReference || typeof meta.amount !== "string" ||
+      !new Prisma.Decimal(meta.amount).eq(amount) || !journal.totalDebits.eq(amount) || !journal.totalCredits.eq(amount) ||
+      (category === "WALLET_SPEND_CONSUMPTION" && meta.fromReserved !== input.fromReserved)) {
+    throw new LedgerError("LEDGER_IDEMPOTENCY_CONFLICT", "Wallet operation is already bound to different financial evidence.");
+  }
+}
+
 export async function reserveWalletSpendWithinTransaction(
   tx: Prisma.TransactionClient,
   input: {
@@ -476,6 +496,7 @@ export async function reserveWalletSpendWithinTransaction(
     where: { idempotencyKey },
   });
   if (existing) {
+    assertWalletSpendReplay(existing, input, "WALLET_SPEND_RESERVATION");
     return { journalId: existing.id, amount: input.amount, replayed: true };
   }
 
@@ -550,6 +571,7 @@ export async function releaseWalletSpendWithinTransaction(
     where: { idempotencyKey },
   });
   if (existing) {
+    assertWalletSpendReplay(existing, input, "WALLET_SPEND_RELEASE");
     return { journalId: existing.id, amount: input.amount, replayed: true };
   }
 
@@ -624,9 +646,9 @@ export async function consumeWalletSpendWithinTransaction(
   const idempotencyKey = `wallet-consume:${input.operationId}`;
   const existing = await tx.ledgerJournal.findUnique({
     where: { idempotencyKey },
-    select: { id: true, reference: true },
   });
   if (existing) {
+    assertWalletSpendReplay(existing, input, "WALLET_SPEND_CONSUMPTION");
     return {
       journalId: existing.id,
       journalReference: existing.reference,
