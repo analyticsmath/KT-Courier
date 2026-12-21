@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { NotificationPolicyError } from "./contracts";
+import { verifiedCodCollectionReceipt } from "@/lib/payments/verified-cod-collection-receipt";
 
 type CashIntent = Readonly<{
   eventType: string;
@@ -28,7 +29,7 @@ export async function resolveCourierCashPayload(
     where: { operationId: source },
     include: {
       cashOnDelivery: {
-        include: { order: { select: { id: true, customerId: true, orderNumber: true } } },
+        include: { order: { select: { id: true, customerId: true, orderNumber: true, isQaAcceptance: true } } },
       },
     },
   });
@@ -41,17 +42,8 @@ export async function resolveCourierCashPayload(
     if (!event.safeReasonCode) return invalid();
     return recipient;
   }
-  if (!cod.collectionOperationId || source !== `collection:${cod.collectionOperationId}`
-    || !cod.collectionJournalId || !cod.collectedAt || cod.cashCollected.lessThanOrEqualTo(0)) return invalid();
-  const journal = await db.ledgerJournal.findUnique({
-    where: { id: cod.collectionJournalId },
-    include: { reversalJournal: { select: { id: true } } },
-  });
-  if (!journal || journal.reversalJournal || journal.type !== "GENERAL" || journal.currency !== "ZAR"
-    || journal.idempotencyKey !== `cod-collect:${cod.collectionOperationId}`
-    || journal.sourceReference !== `cod:${cod.publicReference}:collection`.toUpperCase()
-    || journal.correlationId !== cod.publicReference
-    || !journal.totalDebits.equals(cod.cashCollected)
-    || !journal.totalCredits.equals(cod.cashCollected)) return invalid();
-  return { ...recipient, amount: cod.cashCollected.toFixed(2) };
+  if (!cod.collectionOperationId || source !== `collection:${cod.collectionOperationId}`) return invalid();
+  const receipt = await verifiedCodCollectionReceipt(db, cod, Boolean(cod.isQaAcceptance || cod.order.isQaAcceptance));
+  if (!receipt) return invalid();
+  return { ...recipient, amount: receipt.amount.toFixed(2) };
 }

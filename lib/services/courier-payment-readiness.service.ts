@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db/prisma";
 import { Prisma } from "@prisma/client";
 import { OrderTransitionError } from "@/lib/orders/order-state-machine";
+import { verifiedCodCollectionReceipt } from "@/lib/payments/verified-cod-collection-receipt";
 import { verifiedSplitWalletReceipt } from "@/lib/payments/verified-split-wallet-receipt";
 import { isHighRiskCashPolicyEvidence } from "@/lib/settings/high-risk-region-policy";
 
@@ -60,6 +61,7 @@ type CourierOrderPaymentEvidence = {
   payments: readonly PaymentEvidence[];
   cashOnDelivery: CodEvidence | null;
   splitWalletReceipt?: { amount: Prisma.Decimal; journalId: string } | null;
+  cashCollectionReceipt?: { amount: Prisma.Decimal; journalId: string } | null;
   marketplaceStoreOrderBridge: {
     storeOrder: { marketplaceOrder: { payment: PaymentEvidence } };
   } | null;
@@ -177,7 +179,8 @@ export function classifyCourierPayment(evidence: CourierOrderPaymentEvidence): C
         reasonMessage: "Approved full cash-on-delivery obligation; cash balance due on delivery.",
       });
     }
-    if (outstanding.isZero() && ["COLLECTED", "RECONCILED", "UNDER_RECONCILIATION"].includes(cod.status ?? "")) {
+    if (outstanding.isZero() && ["COLLECTED", "RECONCILED", "UNDER_RECONCILIATION"].includes(cod.status ?? "") &&
+        evidence.cashCollectionReceipt?.amount.equals(collected)) {
       return Object.freeze({
         status: cod.status === "RECONCILED" ? "CASH_RECONCILED" : "CASH_COLLECTED",
         dispatchEligible: true,
@@ -229,7 +232,8 @@ export function classifyCourierPayment(evidence: CourierOrderPaymentEvidence): C
       const isCashCollectedOrReconciled =
         ["COLLECTED", "UNDER_RECONCILIATION", "RECONCILED"].includes(cod.status ?? "") &&
         collected.greaterThan(0) &&
-        remainingCash.isZero();
+        remainingCash.isZero() &&
+        evidence.cashCollectionReceipt?.amount.equals(collected);
       if (
         (!isAwaitingCollection && !isCashCollectedOrReconciled) ||
         !cod.paymentId || !payment.id || cod.paymentId !== payment.id ||
@@ -327,9 +331,12 @@ export async function listCourierPaymentReadiness(
     select: {
       id: true,
       pricingSnapshot: true,
+      isQaAcceptance: true,
       cashOnDelivery: {
         select: {
           paymentId: true,
+          isQaAcceptance: true, publicReference: true, collectorDriverId: true, collectedAt: true,
+          collectionOperationId: true, collectionJournalId: true,
           policyMode: true, digitalRequired: true, digitalPaid: true, cashObligation: true, cashCollected: true, status: true,
           events: {
             where: { eventType: { in: ["DEPOSIT_VERIFIED", "COMMITTED"] } },
@@ -372,7 +379,11 @@ export async function listCourierPaymentReadiness(
       }
       splitWalletReceipt = await proof;
     }
-    const readiness = classifyCourierPayment({ ...order, splitWalletReceipt });
+    const cod = order.cashOnDelivery;
+    const cashCollectionReceipt = cod && ["COLLECTED", "UNDER_RECONCILIATION", "RECONCILED"].includes(cod.status)
+      ? await verifiedCodCollectionReceipt(db, cod, Boolean(cod.isQaAcceptance || order.isQaAcceptance))
+      : null;
+    const readiness = classifyCourierPayment({ ...order, splitWalletReceipt, cashCollectionReceipt });
     return [order.id, !order.payments.length && payment
       ? Object.freeze({ ...readiness, paymentScope: "MARKETPLACE_CHECKOUT" as const })
       : readiness] as const;

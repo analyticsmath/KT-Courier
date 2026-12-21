@@ -7,7 +7,11 @@ import { assertMarketplaceCashJournals } from "@/lib/marketplace-checkout/paymen
 import { assertDriverCashCapacityForAssignment } from "@/lib/services/driver-cash-capacity.service";
 import { postLedgerJournalWithinTransaction } from "@/lib/services/ledger-posting.service";
 import { ensureLedgerAccount, ensureWalletForOwner } from "@/lib/services/wallet-account.service";
-import { recordCashCollection } from "@/lib/services/cash-on-delivery.service";
+import { getCourierPaymentReadiness } from "@/lib/services/courier-payment-readiness.service";
+import { describeCourierOrderPaymentSplitFromDb } from "@/lib/services/courier-payment-split-summary";
+import { resolveCourierCashPayload } from "@/lib/notifications/courier-cash-payload";
+import { ensureQaPlatformSandboxAccountsInTx } from "@/lib/qa-acceptance/ledger";
+import { assertCashReadyForDeliveryWithinTransaction, recordCashCollection } from "@/lib/services/cash-on-delivery.service";
 import {
   driverCashSummary,
   listCashRemittanceBatches,
@@ -97,7 +101,9 @@ describe("P2-COD: R249 50/50 split, R900+R124.50 limit, and multi-order partial/
     }
   });
 
-  async function seedPaidDepositCodOrder(suffix: string, total = "249.00", assignAccepted = true) {
+  async function seedPaidDepositCodOrder(suffix: string, total = "249.00", assignAccepted = true, qa?: { customerId: string; driverProfileId: string }) {
+    const orderCustomerId = qa?.customerId ?? customerId;
+    const orderDriverId = qa?.driverProfileId ?? driverProfileId;
     const split = new Prisma.Decimal(total).mul("0.5").toDecimalPlaces(2).toFixed(2);
     const cash = new Prisma.Decimal(total).sub(split).toFixed(2);
     const order = await db.order.create({
@@ -107,7 +113,8 @@ describe("P2-COD: R249 50/50 split, R900+R124.50 limit, and multi-order partial/
         status: "CONFIRMED",
         deliveryType: "SAME_DAY",
         currency: "ZAR",
-        customerId,
+        customerId: orderCustomerId,
+        isQaAcceptance: Boolean(qa),
       },
     });
     createdOrderIds.push(order.id);
@@ -116,7 +123,7 @@ describe("P2-COD: R249 50/50 split, R900+R124.50 limit, and multi-order partial/
         await tx.orderAssignment.create({
           data: {
             orderId: order.id,
-            driverProfileId,
+            driverProfileId: orderDriverId,
             status: "ACCEPTED",
             activeOrderGuard: order.id,
             assignedByAdminId: adminId,
@@ -126,19 +133,21 @@ describe("P2-COD: R249 50/50 split, R900+R124.50 limit, and multi-order partial/
         });
         await tx.order.update({
           where: { id: order.id },
-          data: { currentDriverProfileId: driverProfileId, status: "IN_TRANSIT" },
+          data: { currentDriverProfileId: orderDriverId, status: "IN_TRANSIT" },
         });
       });
     }
     const payment = await db.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('p2-codb-platform'))`;
+      const sandbox = qa ? await ensureQaPlatformSandboxAccountsInTx(tx) : null;
       const pw = await ensureWalletForOwner({ ownerType: "PLATFORM", ownerId: "platform", currency: "ZAR" }, tx);
-      const cashClearing = await ensureLedgerAccount({ walletId: pw.id, code: "PLATFORM-CASH-CLEARING-ZAR", purpose: "CASH_CLEARING", category: "ASSET", currency: "ZAR" }, tx);
-      const held = await ensureLedgerAccount({ walletId: pw.id, code: "PLATFORM-CUSTOMER-FUNDS-HELD-ZAR", purpose: "HELD", category: "LIABILITY", currency: "ZAR" }, tx);
+      const cashClearing = sandbox?.cashClearing ?? await ensureLedgerAccount({ walletId: pw.id, code: "PLATFORM-CASH-CLEARING-ZAR", purpose: "CASH_CLEARING", category: "ASSET", currency: "ZAR" }, tx);
+      const held = sandbox?.fundsHeld ?? await ensureLedgerAccount({ walletId: pw.id, code: "PLATFORM-CUSTOMER-FUNDS-HELD-ZAR", purpose: "HELD", category: "LIABILITY", currency: "ZAR" }, tx);
       const p = await tx.payment.create({
         data: {
           publicReference: `PAY-CODB-${tag}-${suffix}`,
-          userId: customerId,
+          userId: orderCustomerId,
+          isQaAcceptance: Boolean(qa),
           orderId: order.id,
           subjectType: "COURIER_ORDER",
           provider: "PAYSTACK",
@@ -204,6 +213,7 @@ describe("P2-COD: R249 50/50 split, R900+R124.50 limit, and multi-order partial/
           digitalRequired: split,
           digitalPaid: split,
           cashObligation: cash,
+          isQaAcceptance: Boolean(qa),
           status: "READY_FOR_COLLECTION",
         },
       });
@@ -246,6 +256,9 @@ describe("P2-COD: R249 50/50 split, R900+R124.50 limit, and multi-order partial/
     await recordCashCollection({ orderId: o1.order.id, collectorDriverId: driverProfileId, actorUserId: driverUserId, amount: "124.50", operationId: `col1-${tag}` });
     await recordCashCollection({ orderId: o2.order.id, collectorDriverId: driverProfileId, actorUserId: driverUserId, amount: "124.50", operationId: `col2-${tag}` });
     expect((await driverCashSummary(driverUserId)).totals.held).toBe("249.00");
+    await expect(db.$transaction(tx => assertCashReadyForDeliveryWithinTransaction(tx, o1.order.id, driverProfileId))).resolves.toBeUndefined();
+    expect(await getCourierPaymentReadiness(o1.order.id, db)).toMatchObject({ status: "CASH_COLLECTED", cashDue: "0.00", amount: "249.00" });
+    expect(await describeCourierOrderPaymentSplitFromDb(db, o1.order.id)).toMatchObject({ cashDueZar: "0.00", cashCollectedZar: "124.50" });
 
     // Verify R900 held + R124.50 new COD assignment is DENIED at R1000 limit
     const largeHold = await seedPaidDepositCodOrder("03-hold", "1302.00"); // R651.00 cash
@@ -448,5 +461,40 @@ describe("P2-COD: R249 50/50 split, R900+R124.50 limit, and multi-order partial/
     await expect(
       db.$transaction((tx) => assertDriverCashCapacityForAssignment(tx, driverProfileId, extraCod.order.id)),
     ).resolves.toBeUndefined();
+  });
+
+  it("accepts real isolated QA cash custody in the POD guard, readiness and delayed notifications without touching commercial funds", async () => {
+    const [customer, driverUser] = await Promise.all([
+      db.user.create({ data: { email: `codb-qa-cus-${tag}@example.test`, role: "CUSTOMER", status: "ACTIVE", emailVerifiedAt: new Date(), isQaAcceptance: true } }),
+      db.user.create({ data: { email: `codb-qa-drv-${tag}@example.test`, role: "DRIVER", status: "ACTIVE", emailVerifiedAt: new Date(), isQaAcceptance: true } }),
+    ]);
+    const driver = await db.driverProfile.create({ data: { userId: driverUser.id, driverCode: `CODBQA${tag}`.slice(0, 20), status: "ACTIVE", active: true, isQaAcceptance: true, cashLimitAmount: new Prisma.Decimal("1000.00") } });
+    const commercialHeld = await db.ledgerAccount.findUniqueOrThrow({ where: { code: "PLATFORM-CUSTOMER-FUNDS-HELD-ZAR" } });
+    const seeded = await seedPaidDepositCodOrder("qa", "115.00", true, { customerId: customer.id, driverProfileId: driver.id });
+    expect(await getCourierPaymentReadiness(seeded.order.id, db)).toMatchObject({ status: "DEPOSIT_PAID_CASH_DUE", cashDue: "57.50" });
+    const operationId = `qa-collect-${tag}`;
+    await expect(db.$transaction(tx => assertCashReadyForDeliveryWithinTransaction(tx, seeded.order.id, driver.id))).rejects.toMatchObject({ code: "COD_COLLECTION_REQUIRED" });
+    const collected = await recordCashCollection({ orderId: seeded.order.id, collectorDriverId: driver.id, actorUserId: driverUser.id, amount: "57.50", operationId });
+    await expect(db.$transaction(tx => assertCashReadyForDeliveryWithinTransaction(tx, seeded.order.id, driver.id))).resolves.toBeUndefined();
+    expect(await getCourierPaymentReadiness(seeded.order.id, db)).toMatchObject({ status: "CASH_COLLECTED", amount: "115.00", cashDue: "0.00", dispatchEligible: true });
+    const summary = await describeCourierOrderPaymentSplitFromDb(db, seeded.order.id);
+    expect(summary).toMatchObject({ cashDueZar: "0.00", cashCollectedZar: "57.50", depositPaidZar: "57.50" });
+    expect(summary?.acceptanceBody).not.toContain("cash is due");
+    const intent = await db.notificationEventIntent.findUniqueOrThrow({ where: { operationId: `courier-cash:collection:${operationId}` } });
+    expect(await db.$transaction(tx => resolveCourierCashPayload(tx, intent))).toMatchObject({ customerUserId: customer.id, amount: "57.50" });
+    const journal = await db.ledgerJournal.findUniqueOrThrow({ where: { id: collected.collectionJournalId! }, include: { entries: { include: { account: { include: { wallet: true } } } } } });
+    expect(journal.entries.every(entry => entry.account.wallet.isQaIsolated)).toBe(true);
+    expect((await db.ledgerAccount.findUniqueOrThrow({ where: { id: commercialHeld.id } })).currentBalance.equals(commercialHeld.currentBalance)).toBe(true);
+    // Synthetic inconsistent lane evidence must not be accepted by any reader.
+    await db.$transaction(async tx => {
+      await tx.order.update({ where: { id: seeded.order.id }, data: { isQaAcceptance: false } });
+      await tx.cashOnDelivery.update({ where: { id: collected.id }, data: { isQaAcceptance: false } });
+      await expect(assertCashReadyForDeliveryWithinTransaction(tx, seeded.order.id, driver.id)).rejects.toMatchObject({ code: "COD_COLLECTION_REQUIRED" });
+      expect(await getCourierPaymentReadiness(seeded.order.id, tx)).toMatchObject({ status: "RECONCILIATION_REQUIRED", dispatchEligible: false });
+      await expect(describeCourierOrderPaymentSplitFromDb(tx, seeded.order.id)).resolves.toBeNull();
+      await expect(resolveCourierCashPayload(tx, intent)).rejects.toThrow();
+      await tx.order.update({ where: { id: seeded.order.id }, data: { isQaAcceptance: true } });
+      await tx.cashOnDelivery.update({ where: { id: collected.id }, data: { isQaAcceptance: true } });
+    });
   });
 });

@@ -20,21 +20,45 @@ const query = (order: Record<string, unknown>, journal: ReturnType<typeof splitJ
   order: { findMany: vi.fn().mockResolvedValue([order]) }, ledgerJournal: { findUnique: vi.fn().mockResolvedValue(journal) },
 });
 const base = { id: "order-1", payments: [], cashOnDelivery: null, marketplaceStoreOrderBridge: null };
+function collectedQuery(order: Record<string, unknown>, amountZar: string) {
+  const amount = new Prisma.Decimal(amountZar);
+  const cod = {
+    ...order.cashOnDelivery as object,
+    publicReference: "COD-1", collectorDriverId: "driver-1",
+    collectionOperationId: "op-1", collectionJournalId: "cash-journal",
+    collectedAt: new Date(), cashCollected: amount, cashObligation: amount,
+  };
+  const journal = {
+    id: "cash-journal", type: "GENERAL", currency: "ZAR",
+    sourceReference: "COD:COD-1:COLLECTION", correlationId: "COD-1",
+    idempotencyKey: "cod-collect:op-1",
+    totalDebits: amount, totalCredits: amount, reversalOfJournalId: null, reversalJournal: null,
+    entries: [
+      { direction: "DEBIT", lineCode: "DRIVER_CASH_CUSTODY", amount, account: { code: "DRIVER-COD-CASH-DRIVER1", purpose: "CASH_CLEARING", category: "ASSET", currency: "ZAR", wallet: { ownerType: "DRIVER", ownerId: "driver-1", isQaIsolated: false } } },
+      { direction: "CREDIT", lineCode: "CUSTOMER_FUNDS_HELD", amount, account: { code: "PLATFORM-CUSTOMER-FUNDS-HELD-ZAR", purpose: "HELD", category: "LIABILITY", currency: "ZAR", wallet: { ownerType: "PLATFORM", ownerId: "platform", isQaIsolated: false } } },
+    ],
+  };
+  return { order: { findMany: vi.fn().mockResolvedValue([{ ...order, cashOnDelivery: cod }]) }, ledgerJournal: { findUnique: vi.fn().mockResolvedValue(journal) } };
+}
+
 describe("courier payment readiness", () => {
   it("treats a canonical settled parcel payment as eligible", async () => { const db = query({ ...base, payments: [payment] }); const result = await getCourierPaymentReadiness("order-1", db as never); expect(result).toMatchObject({ status: "PAID", dispatchEligible: true, paymentReference: "pay_123" }); });
   it("blocks a successful provider status without financial ledger posting", async () => { const db = query({ ...base, payments: [{ ...payment, successLedgerJournalId: null }] }); expect(await getCourierPaymentReadiness("order-1", db as never)).toMatchObject({ status: "RECONCILIATION_REQUIRED", dispatchEligible: false }); });
   it("blocks not-yet-paid online parcel payments", async () => { const db = query({ ...base, payments: [{...payment, status:"REQUIRES_ACTION",successLedgerJournalId:null}] }); expect(await getCourierPaymentReadiness("order-1", db as never)).toMatchObject({ status: "PAYMENT_REQUIRED", dispatchEligible: false }); });
   it("does not misrepresent authorised full COD as paid, but permits dispatch", async () => { const db = query({ ...base, cashOnDelivery:{ policyMode:"FULL_COD", digitalRequired:{toNumber:()=>0}, cashObligation:{toFixed:()=>"170.00"},cashCollected:{toFixed:()=>"0.00"},status:"READY_FOR_COLLECTION"} }); expect(await getCourierPaymentReadiness("order-1", db as never)).toMatchObject({ status: "CASH_DUE_ON_DELIVERY", dispatchEligible:true }); });
   it("shows no cash outstanding once the driver records the entire full COD fee", async () => {
-    const db = query({ ...base, cashOnDelivery: {
-      policyMode: "FULL_COD", digitalRequired: { toNumber: () => 0 },
-      cashObligation: { toFixed: () => "179.00" },
-      cashCollected: { toFixed: () => "179.00" }, status: "COLLECTED",
-    } });
+    const db = collectedQuery({ ...base, cashOnDelivery: {
+      policyMode: "FULL_COD", digitalRequired: { toNumber: () => 0 }, status: "COLLECTED",
+    } }, "179.00");
     expect(await getCourierPaymentReadiness("order-1", db as never)).toMatchObject({
       status: "CASH_COLLECTED", dispatchEligible: true, cashDue: "0.00",
       amount: "179.00",
     });
+  });
+  it("blocks readiness when a full collected amount lacks a custody journal", async () => {
+    const db = collectedQuery({ ...base, cashOnDelivery: { policyMode: "FULL_COD", digitalRequired: new Prisma.Decimal(0), status: "COLLECTED" } }, "179.00");
+    db.ledgerJournal.findUnique.mockResolvedValue(null);
+    expect(await getCourierPaymentReadiness("order-1", db as never)).toMatchObject({ status: "RECONCILIATION_REQUIRED", dispatchEligible: false });
   });
   it("blocks dispatch if driver reported failed cash collection", async () => {
     const db = query({ ...base, cashOnDelivery: {
@@ -85,7 +109,7 @@ describe("courier payment readiness", () => {
         select: expect.objectContaining({ events: expect.objectContaining({ take: 2 }) }),
       }) }),
     }));
-    const collected = query({ ...base, payments, cashOnDelivery: { ...cashOnDelivery, status: "COLLECTED", cashCollected: { toFixed: () => "85.00" } } });
+    const collected = collectedQuery({ ...base, payments, cashOnDelivery: { ...cashOnDelivery, status: "COLLECTED" } }, "85.00");
     expect(await getCourierPaymentReadiness("order-1", collected as never)).toMatchObject({ status: "CASH_COLLECTED", dispatchEligible: true });
   });
   it("requires verified digital deposit for mixed COD", async () => { const db=query({...base,cashOnDelivery:{policyMode:"DEPOSIT_PLUS_COD",digitalRequired:{toNumber:()=>85},cashObligation:{toFixed:()=>"85.00"}}}); expect(await getCourierPaymentReadiness("order-1",db as never)).toMatchObject({status:"PAYMENT_REQUIRED",dispatchEligible:false}); });
@@ -201,7 +225,7 @@ describe("admin courier progress payment gate", () => {
       ["UNDER_RECONCILIATION", "CASH_COLLECTED"],
       ["RECONCILED", "CASH_RECONCILED"],
     ] as const) {
-      const db = query({
+      const db = collectedQuery({
         ...base,
         payments: [{ ...payment, amount: { toFixed: () => "85.00" } }],
         cashOnDelivery: {
@@ -213,7 +237,7 @@ describe("admin courier progress payment gate", () => {
           cashObligation: { toFixed: () => "85.00" },
           cashCollected: { toFixed: () => "85.00" },
         },
-      });
+      }, "85.00");
       expect(await getCourierPaymentReadiness("order-1", db as never)).toMatchObject({
         status: expectedStatus,
         dispatchEligible: true,
@@ -317,7 +341,7 @@ describe("courier payment notification amounts", () => {
   const cod = {
     policyMode: "DEPOSIT_PLUS_COD", status: "READY_FOR_COLLECTION", paymentId: captured.id,
     authoritativePayable: new Prisma.Decimal("170.00"), digitalRequired: new Prisma.Decimal("85.00"),
-    digitalPaid: new Prisma.Decimal("85.00"), cashObligation: new Prisma.Decimal("85.00"),
+    digitalPaid: new Prisma.Decimal("85.00"), cashObligation: new Prisma.Decimal("85.00"), cashCollected: new Prisma.Decimal("0.00"),
     events: [{ eventType: "DEPOSIT_VERIFIED", safeEvidence: { walletJournalId: "posted-wallet-consume-journal", walletAmount: "25.00", providerAmount: "60.00" } }],
   };
   it("certifies the exact consumed wallet and provider amounts, not the original quote", async () => {

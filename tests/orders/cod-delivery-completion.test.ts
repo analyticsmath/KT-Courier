@@ -13,14 +13,14 @@ const complete = {
   cashCollected: new Prisma.Decimal(50),
   cashObligation: new Prisma.Decimal(50),
   collectorDriverId: "driver",
-  status: "COLLECTED",
+  status: "COLLECTED", isQaAcceptance: false, order: { isQaAcceptance: false },
   publicReference: "COD-1", collectionJournalId: "journal", collectedAt: new Date(), collectionOperationId: "operation",
 };
 beforeEach(() => {
   vi.resetAllMocks();
   db.$queryRaw.mockResolvedValue([{ id: "cod" }]);
   db.cashOnDelivery.findUnique.mockResolvedValue(complete);
-  db.ledgerJournal.findUnique.mockResolvedValue({ type: "GENERAL", currency: "ZAR", idempotencyKey: "cod-collect:operation", sourceReference: "COD:COD-1:COLLECTION", correlationId: "COD-1", totalDebits: new Prisma.Decimal(50), totalCredits: new Prisma.Decimal(50), reversalJournal: null, entries: [{ direction: "DEBIT", lineCode: "DRIVER_CASH_CUSTODY", amount: new Prisma.Decimal(50), account: { code: "DRIVER-COD-CASH-DRIVER" } }, { direction: "CREDIT", lineCode: "CUSTOMER_FUNDS_HELD", amount: new Prisma.Decimal(50), account: { code: "PLATFORM-CUSTOMER-FUNDS-HELD-ZAR" } }] });
+  db.ledgerJournal.findUnique.mockResolvedValue({ id: "journal", reversalOfJournalId: null, type: "GENERAL", currency: "ZAR", idempotencyKey: "cod-collect:operation", sourceReference: "COD:COD-1:COLLECTION", correlationId: "COD-1", totalDebits: new Prisma.Decimal(50), totalCredits: new Prisma.Decimal(50), reversalJournal: null, entries: [{ direction: "DEBIT", lineCode: "DRIVER_CASH_CUSTODY", amount: new Prisma.Decimal(50), account: { code: "DRIVER-COD-CASH-DRIVER", purpose: "CASH_CLEARING", category: "ASSET", currency: "ZAR", wallet: { ownerType: "DRIVER", ownerId: "driver", isQaIsolated: false } } }, { direction: "CREDIT", lineCode: "CUSTOMER_FUNDS_HELD", amount: new Prisma.Decimal(50), account: { code: "PLATFORM-CUSTOMER-FUNDS-HELD-ZAR", purpose: "HELD", category: "LIABILITY", currency: "ZAR", wallet: { ownerType: "PLATFORM", ownerId: "platform", isQaIsolated: false } } }] });
 });
 const tx = db as unknown as Prisma.TransactionClient;
 describe("COD completion money checks", () => {

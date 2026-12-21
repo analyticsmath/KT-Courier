@@ -1,3 +1,4 @@
+import { verifiedCodCollectionReceipt } from "@/lib/payments/verified-cod-collection-receipt";
 import { verifiedSplitWalletReceipt } from "@/lib/payments/verified-split-wallet-receipt";
 import { assertMarketplaceDigitalFunding, marketplaceDigitalReceiptInclude } from "@/lib/marketplace-checkout/payment-funding";
 import { isHighRiskCashPolicyEvidence } from "@/lib/settings/high-risk-region-policy";
@@ -628,13 +629,11 @@ export async function recordCashCollectionFailure(input: { orderId: string; coll
 export async function assertCashReadyForDeliveryWithinTransaction(tx: Prisma.TransactionClient, orderId: string, driverProfileId: string) {
   const rows = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`SELECT "id" FROM "CashOnDelivery" WHERE "orderId" = ${orderId} FOR UPDATE`);
   if (!rows.length) return;
-  const cod = await tx.cashOnDelivery.findUnique({ where: { orderId } });
+  const cod = await tx.cashOnDelivery.findUnique({ where: { orderId }, include: { order: { select: { isQaAcceptance: true } } } });
   if (cod?.reconciliationStatus === "PHYSICAL_DELIVERY_REVIEW_PENDING") throw new CashOnDeliveryError("COD_REVIEW_REQUIRED", "Complete the independent physical-delivery review before delivery completion.");
   if (!cod || !cod.digitalPaid.equals(cod.digitalRequired) || !cod.cashCollected.equals(cod.cashObligation) || cod.collectorDriverId !== driverProfileId || !["COLLECTED", "RECONCILED", "UNDER_RECONCILIATION"].includes(cod.status)) {
     throw new CashOnDeliveryError("COD_COLLECTION_REQUIRED", "Record the exact required cash and verified online deposit before completing this delivery.");
   }
-  const journal = cod.collectionJournalId && cod.collectionOperationId && cod.collectedAt ? await tx.ledgerJournal.findUnique({ where: { id: cod.collectionJournalId }, include: { entries: { include: { account: true } }, reversalJournal: true } }) : null;
-  const debit = journal?.entries?.filter(entry => entry.direction === "DEBIT" && entry.lineCode === "DRIVER_CASH_CUSTODY" && entry.account.code === reference("DRIVER-COD-CASH", driverProfileId) && entry.amount.equals(cod.cashObligation));
-  const credit = journal?.entries?.filter(entry => entry.direction === "CREDIT" && entry.lineCode === "CUSTOMER_FUNDS_HELD" && entry.account.code === "PLATFORM-CUSTOMER-FUNDS-HELD-ZAR" && entry.amount.equals(cod.cashObligation));
-  if (!journal || journal.reversalJournal || journal.type !== "GENERAL" || journal.currency !== "ZAR" || journal.idempotencyKey !== `cod-collect:${cod.collectionOperationId}` || journal.sourceReference !== `cod:${cod.publicReference}:collection`.toUpperCase() || journal.correlationId !== cod.publicReference || !journal.totalDebits.equals(cod.cashObligation) || !journal.totalCredits.equals(cod.cashObligation) || journal.entries.length !== 2 || debit?.length !== 1 || credit?.length !== 1) throw new CashOnDeliveryError("COD_COLLECTION_REQUIRED", "The cash collection ledger evidence is missing, reversed or inconsistent. Refer it for reconciliation.");
+  const proof = await verifiedCodCollectionReceipt(tx, cod, Boolean(cod.isQaAcceptance || cod.order.isQaAcceptance));
+  if (!proof) throw new CashOnDeliveryError("COD_COLLECTION_REQUIRED", "The cash collection ledger evidence is missing, reversed or inconsistent. Refer it for reconciliation.");
 }

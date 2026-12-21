@@ -5,7 +5,7 @@ import { prepareRequiredDomainNotifications, reviewRequiredDomainNotification } 
 import { publishCustomerOrderIntent } from "@/lib/notifications/customer-order-publication";
 
 describe("courier cash notifications", () => {
-  async function fixture(collected = true) {
+  async function fixture(collected = true, qa = false, receiptQa = qa) {
     const db = createNotificationMemoryDb({
       user: [{ id: "buyer", role: "CUSTOMER", email: "buyer@example.test", status: "ACTIVE", emailVerifiedAt: new Date() }],
     });
@@ -22,12 +22,14 @@ describe("courier cash notifications", () => {
       eventType: collected ? "COLLECTED" : "COLLECTION_FAILED",
       safeReasonCode: collected ? null : "INSUFFICIENT_CASH",
       cashOnDelivery: {
-        id: "cod", orderId: "order", publicReference: "COD-1",
+        id: "cod", orderId: "order", publicReference: "COD-1", isQaAcceptance: qa,
+        status: collected ? "COLLECTED" : "COLLECTION_FAILED", collectorDriverId: "driver-1",
+        cashObligation: new Prisma.Decimal("89.50"),
         collectionOperationId: collected ? "cash-op" : null,
         collectionJournalId: collected ? "cash-journal" : null,
         collectedAt: collected ? new Date() : null,
         cashCollected: new Prisma.Decimal(collected ? "89.50" : "0.00"),
-        order: { id: "order", customerId: "buyer", orderNumber: "KT-1" },
+        order: { id: "order", customerId: "buyer", orderNumber: "KT-1", isQaAcceptance: qa },
       },
     };
     db.cashOnDeliveryEvent = { findUnique: vi.fn(async (args: { where: { operationId: string } }) =>
@@ -36,7 +38,16 @@ describe("courier cash notifications", () => {
       id: "cash-journal", type: "GENERAL", currency: "ZAR",
       idempotencyKey: "cod-collect:cash-op", sourceReference: "COD:COD-1:COLLECTION",
       correlationId: "COD-1", totalDebits: new Prisma.Decimal("89.50"),
-      totalCredits: new Prisma.Decimal("89.50"), reversalJournal: null as { id: string } | null,
+      totalCredits: new Prisma.Decimal("89.50"), reversalJournal: null as { id: string } | null, reversalOfJournalId: null,
+      entries: [
+        {direction: "DEBIT", lineCode: "DRIVER_CASH_CUSTODY", amount: new Prisma.Decimal("89.50"),
+          account: {code: "DRIVER-COD-CASH-DRIVER1", purpose: "CASH_CLEARING", category: "ASSET", currency: "ZAR",
+            wallet: {ownerType: "DRIVER", ownerId: "driver-1", isQaIsolated: receiptQa}}},
+        {direction: "CREDIT", lineCode: "CUSTOMER_FUNDS_HELD", amount: new Prisma.Decimal("89.50"),
+          account: {code: receiptQa ? "PLATFORM-SANDBOX-ACCEPTANCE-FUNDS-HELD-ZAR" : "PLATFORM-CUSTOMER-FUNDS-HELD-ZAR",
+            purpose: "HELD", category: "LIABILITY", currency: "ZAR",
+            wallet: {ownerType: "PLATFORM", ownerId: receiptQa ? "platform-sandbox-acceptance" : "platform", isQaIsolated: receiptQa}}},
+      ],
     };
     db.ledgerJournal = { findUnique: vi.fn(async () => journal) };
     await prepareRequiredDomainNotifications(db);
@@ -86,6 +97,14 @@ describe("courier cash notifications", () => {
     journal.reversalJournal = { id: "reversal" };
     expect(await publishCustomerOrderIntent(db, "intent")).toBe("RECONCILIATION");
     expect(db.__state.notificationDelivery).toHaveLength(0);
+  });
+
+  it("publishes only a matching isolated QA collection, never a commercial receipt for QA", async () => {
+    const qa = await fixture(true, true);
+    expect(await publishCustomerOrderIntent(qa.db, "intent")).toBe("PUBLISHED");
+    const wrongLane = await fixture(true, true, false);
+    expect(await publishCustomerOrderIntent(wrongLane.db, "intent")).toBe("RECONCILIATION");
+    expect(wrongLane.db.__state.notificationDelivery).toHaveLength(0);
   });
 
   it("does not confirm cash when the journal belongs to another collection", async () => {
