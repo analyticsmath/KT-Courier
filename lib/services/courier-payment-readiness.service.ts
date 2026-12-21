@@ -26,6 +26,7 @@ export type CourierPaymentReadiness = Readonly<{
   status: CourierPaymentState;
   dispatchEligible: boolean;
   paymentReference: string | null;
+  /** Verified funding total when dispatch-eligible; otherwise the observed payment row amount (not confirmed). */
   amount: string | null;
   /** A linked marketplace payment covers the whole checkout, not just this delivery. */
   paymentScope?: "MARKETPLACE_CHECKOUT";

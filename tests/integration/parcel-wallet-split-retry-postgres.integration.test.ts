@@ -26,6 +26,7 @@ import {
 } from "@/lib/services/wallet-spending.service";
 import { postLedgerJournalWithinTransaction } from "@/lib/services/ledger-posting.service";
 import { getCourierPaymentReadiness } from "@/lib/services/courier-payment-readiness.service";
+import { describeCourierOrderPaymentSplitFromDb } from "@/lib/services/courier-payment-split-summary";
 import { createPayableOrder } from "./payment-fixtures";
 
 const hasDatabase = Boolean(process.env.DATABASE_URL);
@@ -496,7 +497,10 @@ describeReal("§5.1 Parcel partial-wallet retry, concurrency, webhook, and reser
     expect(consumeJournals[0].totalDebits.toFixed(2)).toBe("40.00");
     expect(consumeJournals[0].totalCredits.toFixed(2)).toBe("40.00");
 
-    // Order is CONFIRMED and dispatchEligible
+    // Order readiness displays the full verified funding, whereas the Payment
+    // row and provider receipt deliberately retain only the external charge.
+    const ledgerFundedTotal = receiptJournals[0].totalDebits.add(consumeJournals[0].totalDebits).toFixed(2);
+    expect(ledgerFundedTotal).toBe("115.00");
     const finalOrder = await prisma.order.findUniqueOrThrow({ where: { id: order.id } });
     expect(finalOrder.status).toBe("CONFIRMED");
     const readiness = await getCourierPaymentReadiness(order.id);
@@ -504,8 +508,24 @@ describeReal("§5.1 Parcel partial-wallet retry, concurrency, webhook, and reser
       status: "PAID",
       dispatchEligible: true,
       paymentReference: prepared.publicReference,
-      amount: "75.00",
+      amount: ledgerFundedTotal,
+      cashDue: null,
     });
+    expect(readiness.amount).toBe(finalOrder.priceEstimate?.toFixed(2));
+
+    const summary = await describeCourierOrderPaymentSplitFromDb(prisma, order.id, prepared.publicReference);
+    expect(summary).toMatchObject({
+      mode: "DIGITAL_ONLY",
+      paymentReference: prepared.publicReference,
+      totalZar: ledgerFundedTotal,
+      depositPaidZar: ledgerFundedTotal,
+      walletPaidZar: "40.00",
+      providerPaidZar: "75.00",
+      cashDueZar: "0.00",
+    });
+    expect(summary?.paymentConfirmedBody).toContain("R40.00 wallet + R75.00 online");
+    // A bad payment reference must not fall back to an actual successful receipt.
+    await expect(describeCourierOrderPaymentSplitFromDb(prisma, order.id, "unrelated-payment-reference")).resolves.toBeNull();
   });
 
   it("6. releases wallet reservation on conclusive provider failure/cancellation and preserves full-wallet and provider-only flows", async () => {
