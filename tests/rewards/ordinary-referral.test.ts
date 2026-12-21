@@ -99,6 +99,20 @@ describe("ordinary referral signup authority and anti-abuse", () => {
     expect(mocks.eventCreate).not.toHaveBeenCalled();
   });
 
+  it("rejects isolated targets and only resolves non-QA referral owners", async () => {
+    mocks.userFindUnique.mockResolvedValueOnce({
+      id: "new-user", role: "CUSTOMER", email: "qa@example.test", isQaAcceptance: true,
+    });
+    await expect(bindOrdinaryReferralAtSignup(tx as never, {
+      code, targetUserId: "new-user", targetType: "CUSTOMER",
+    })).rejects.toMatchObject({ code: "INVALID_TARGET" });
+    expect(mocks.eventCreate).not.toHaveBeenCalled();
+    await createOrdinaryReferralCode({ ownerType: "CUSTOMER", userId: "owner-user" });
+    expect(mocks.userFindFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ role: "CUSTOMER", isQaAcceptance: false }),
+    }));
+  });
+
   it("prevents a second attribution for a registered person", async () => {
     mocks.eventFindFirst.mockResolvedValueOnce({ id: "existing" });
     await expect(bindOrdinaryReferralAtSignup(tx as never, { code, targetUserId: "new-user", targetType: "CUSTOMER" }))
@@ -124,7 +138,7 @@ describe("ordinary referral signup authority and anti-abuse", () => {
     await createOrdinaryReferralCode({ ownerType: "STORE", userId: "owner-user", storeId: "owned-store" });
     expect(mocks.storeFindFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
       id: "owned-store", ownerUserId: "owner-user", status: "ACTIVE",
-      ownerUser: { status: "ACTIVE", role: { in: ["CUSTOMER", "STORE"] } },
+      isQaAcceptance: false, ownerUser: { status: "ACTIVE", role: { in: ["CUSTOMER", "STORE"] }, isQaAcceptance: false },
     }) }));
   });
 });

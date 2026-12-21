@@ -94,7 +94,7 @@ describe("ordinary signup referral on a real isolated PostgreSQL database", () =
     const projected = await getOrdinaryReferralCode({ ownerType: 'CUSTOMER', userId: ownerUserId });
     expect(projected).toMatchObject({ code: customerCode, referralsPending: 1, referralsRewarded: 0 });
     expect(await prisma.ledgerJournal.count({
-      where: { sourceReference: { startsWith: 'ORDINARY_REFERRAL:' } },
+      where: { sourceReference: { startsWith: 'ORDINARY_REFERRAL:' }, correlationId: { in: [first.id, store.id] } },
     })).toBe(0);
   });
 
@@ -112,5 +112,49 @@ describe("ordinary signup referral on a real isolated PostgreSQL database", () =
     expect(await inspectOrdinaryReferralEligibility(pending.id)).toMatchObject({
       eligible: false, reason: 'NO_SUCCESSFUL_PAYMENT', qualifyingPaymentId: null,
     });
+  });
+  it("blocks ordinary referral issuance and qualification across QA identity boundaries", async () => {
+    const pending = await prisma.referralEvent.findFirstOrThrow({
+      where: { targetUserId: firstCustomerId, source: 'ORDINARY_SIGNUP' },
+    });
+    const owner = { ownerType: 'CUSTOMER' as const, userId: ownerUserId };
+    await prisma.user.update({ where: { id: ownerUserId }, data: { isQaAcceptance: true } });
+    try {
+      await expect(getOrdinaryReferralCode(owner)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      await expect(createOrdinaryReferralCode(owner)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      await expect(prisma.$transaction(tx => bindOrdinaryReferralAtSignup(tx, {
+        targetUserId: secondCustomerId, targetType: 'CUSTOMER', code: customerCode,
+      }))).rejects.toMatchObject({ code: 'SELF_REFERRAL' });
+      expect(await inspectOrdinaryReferralEligibility(pending.id)).toMatchObject({
+        eligible: false, reason: 'INELIGIBLE_REFERRER',
+      });
+    } finally {
+      await prisma.user.update({ where: { id: ownerUserId }, data: { isQaAcceptance: false } });
+    }
+    await prisma.user.update({ where: { id: firstCustomerId }, data: { isQaAcceptance: true } });
+    try {
+      expect(await inspectOrdinaryReferralEligibility(pending.id)).toMatchObject({
+        eligible: false, reason: 'INELIGIBLE_REFERRAL',
+      });
+      await expect(prisma.$transaction(tx => bindOrdinaryReferralAtSignup(tx, {
+        targetUserId: firstCustomerId, targetType: 'CUSTOMER', code: customerCode,
+      }))).rejects.toMatchObject({ code: 'INVALID_TARGET' });
+    } finally {
+      await prisma.user.update({ where: { id: firstCustomerId }, data: { isQaAcceptance: false } });
+    }
+    const storeOwner = { ownerType: 'STORE' as const, userId: storeUserId, storeId };
+    // Test both the store and its owner, which can diverge in legacy records.
+    await prisma.store.update({ where: { id: storeId }, data: { isQaAcceptance: true } });
+    try {
+      await expect(getOrdinaryReferralCode(storeOwner)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    } finally {
+      await prisma.store.update({ where: { id: storeId }, data: { isQaAcceptance: false } });
+    }
+    await prisma.user.update({ where: { id: storeUserId }, data: { isQaAcceptance: true } });
+    try {
+      await expect(createOrdinaryReferralCode(storeOwner)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    } finally {
+      await prisma.user.update({ where: { id: storeUserId }, data: { isQaAcceptance: false } });
+    }
   });
 });

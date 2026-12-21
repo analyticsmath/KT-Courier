@@ -47,11 +47,11 @@ export async function inspectOrdinaryReferralEligibility(
   const event = await db.referralEvent.findUnique({
     where: { id: referralEventId },
     include: { referralCode: true, targetUser: {
-      select: { id: true, role: true, status: true, email: true, phone: true, createdAt: true },
+      select: { id: true, role: true, status: true, email: true, phone: true, createdAt: true, isQaAcceptance: true },
     } },
   });
   if (!event || event.source !== ORDINARY_REFERRAL_SOURCE || event.status !== "PENDING" ||
-      !event.targetUserId || !event.targetUser || event.targetUser.status !== "ACTIVE" ||
+      !event.targetUserId || !event.targetUser || event.targetUser.isQaAcceptance || event.targetUser.status !== "ACTIVE" ||
       event.targetUser.role !== event.targetType ||
       !event.referralCode.isActive ||
       !["CUSTOMER", "STORE"].includes(event.referralCode.ownerType) ||
@@ -62,11 +62,11 @@ export async function inspectOrdinaryReferralEligibility(
   }
   const referrer = event.referralCode.ownerType === "CUSTOMER"
     ? await db.user.findFirst({ where: {
-        id: event.referralCode.ownerId, status: "ACTIVE", role: "CUSTOMER",
+        id: event.referralCode.ownerId, status: "ACTIVE", role: "CUSTOMER", isQaAcceptance: false,
       }, select: { id: true, email: true, phone: true } })
     : await db.store.findFirst({ where: {
-        id: event.referralCode.ownerId, status: "ACTIVE",
-        ownerUser: { status: "ACTIVE", role: { in: ["CUSTOMER", "STORE"] } },
+        id: event.referralCode.ownerId, status: "ACTIVE", isQaAcceptance: false,
+        ownerUser: { status: "ACTIVE", role: { in: ["CUSTOMER", "STORE"] }, isQaAcceptance: false },
       }, select: { ownerUser: { select: { id: true, email: true, phone: true } } } })
       .then(row => row?.ownerUser ?? null);
   if (!referrer || referrer.id === event.targetUserId ||

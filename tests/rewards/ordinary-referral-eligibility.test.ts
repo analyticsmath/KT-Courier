@@ -58,6 +58,16 @@ describe("read-only ordinary referral payout eligibility preflight", () => {
     expect(m.firstPayment).not.toHaveBeenCalled();
   });
 
+  it("does not qualify a QA target or select an isolated recipient even with a successful live payment", async () => {
+    m.event.mockResolvedValueOnce({ ...event(), targetUser: { ...event().targetUser, isQaAcceptance: true } });
+    expect((await inspectOrdinaryReferralEligibility("event-1")).reason).toBe("INELIGIBLE_REFERRAL");
+    expect(m.firstPayment).not.toHaveBeenCalled();
+    await inspectOrdinaryReferralEligibility("event-1");
+    expect(m.referrer).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ isQaAcceptance: false }),
+    }));
+  });
+
   it("looks up only the earliest successful customer-owned order and never posts money", async () => {
     const result = await inspectOrdinaryReferralEligibility("event-1");
     expect(result).toEqual({
@@ -114,7 +124,7 @@ describe("read-only ordinary referral payout eligibility preflight", () => {
     });
     expect((await inspectOrdinaryReferralEligibility("event-1")).eligible).toBe(true);
     expect(m.store).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ id: "store-1", status: "ACTIVE", ownerUser: { status: "ACTIVE", role: { in: ["CUSTOMER", "STORE"] } } }),
+      where: expect.objectContaining({ id: "store-1", status: "ACTIVE", isQaAcceptance: false, ownerUser: { status: "ACTIVE", role: { in: ["CUSTOMER", "STORE"] }, isQaAcceptance: false } }),
     }));
   });
 });

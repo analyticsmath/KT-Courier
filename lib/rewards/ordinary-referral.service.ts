@@ -42,7 +42,7 @@ async function resolveOwner(db: Db, input: OrdinaryReferralOwner) {
   }
   if (input.ownerType === "CUSTOMER") {
     const user = await db.user.findFirst({
-      where: { id: input.userId, role: "CUSTOMER", status: "ACTIVE" },
+      where: { id: input.userId, role: "CUSTOMER", status: "ACTIVE", isQaAcceptance: false },
       select: { id: true },
     });
     if (!user) throw new OrdinaryReferralError("FORBIDDEN", "An active customer is required.");
@@ -51,8 +51,8 @@ async function resolveOwner(db: Db, input: OrdinaryReferralOwner) {
   if (!input.storeId) throw new OrdinaryReferralError("FORBIDDEN", "An owned store is required.");
   const store = await db.store.findFirst({
     where: {
-      id: input.storeId, ownerUserId: input.userId, status: "ACTIVE",
-      ownerUser: { role: { in: ["CUSTOMER", "STORE"] }, status: "ACTIVE" },
+      id: input.storeId, ownerUserId: input.userId, status: "ACTIVE", isQaAcceptance: false,
+      ownerUser: { role: { in: ["CUSTOMER", "STORE"] }, status: "ACTIVE", isQaAcceptance: false },
     },
     select: { id: true },
   });
@@ -131,9 +131,9 @@ export async function bindOrdinaryReferralAtSignup(
 ) {
   const code = normalizeOrdinaryReferralCode(input.code);
   const target = await db.user.findUnique({
-    where: { id: input.targetUserId }, select: { id: true, email: true, phone: true, role: true },
+    where: { id: input.targetUserId }, select: { id: true, email: true, phone: true, role: true, isQaAcceptance: true },
   });
-  if (!target || target.role !== input.targetType) {
+  if (!target || target.isQaAcceptance || target.role !== input.targetType) {
     throw new OrdinaryReferralError("INVALID_TARGET", "Referral signup identity is invalid.");
   }
   const referral = await db.referralCode.findUnique({
@@ -147,13 +147,13 @@ export async function bindOrdinaryReferralAtSignup(
   }
   const referrer = referral.ownerType === "CUSTOMER"
     ? await db.user.findFirst({
-        where: { id: referral.ownerId, role: "CUSTOMER", status: "ACTIVE" },
+        where: { id: referral.ownerId, role: "CUSTOMER", status: "ACTIVE", isQaAcceptance: false },
         select: { id: true, email: true, phone: true },
       })
     : await db.store.findFirst({
         where: {
-          id: referral.ownerId, status: "ACTIVE",
-          ownerUser: { role: { in: ["CUSTOMER", "STORE"] }, status: "ACTIVE" },
+          id: referral.ownerId, status: "ACTIVE", isQaAcceptance: false,
+          ownerUser: { role: { in: ["CUSTOMER", "STORE"] }, status: "ACTIVE", isQaAcceptance: false },
         },
         select: { ownerUser: { select: { id: true, email: true, phone: true } } },
       }).then(row => row?.ownerUser ?? null);
