@@ -9,6 +9,7 @@ import { postLedgerJournalWithinTransaction } from "@/lib/services/ledger-postin
 import { ensureLedgerAccount, ensureWalletForOwner } from "@/lib/services/wallet-account.service";
 import { QA_ACCEPTANCE_PLATFORM_ACCOUNTS } from "@/lib/qa-acceptance/config";
 import { COD_UNCOLLECTED_RECEIVABLE_ACCOUNT_CODE, COD_UNCOLLECTED_SUSPENSE_ACCOUNT_CODE, reportCodPhysicalDeliveryException, reviewCodPhysicalDeliveryException, resolveCodPhysicalDeliveryShortage } from "@/lib/services/cod-physical-delivery-exception.service";
+import { createPromoterQualificationAuthorities } from "@/lib/promoters/qualification-authorities";
 import { getCourierPaymentReadiness } from "@/lib/services/courier-payment-readiness.service";
 import { describeCourierOrderPaymentSplitFromDb } from "@/lib/services/courier-payment-split-summary";
 import { resolveCourierCashPayload } from "@/lib/notifications/courier-cash-payload";
@@ -548,4 +549,22 @@ describe("P2-COD: R249 50/50 split, R900+R124.50 limit, and multi-order partial/
     const clearingJournal = await db.ledgerJournal.findUniqueOrThrow({ where: { id: cleared.adjustmentJournalId! }, include: { entries: { include: { account: { include: { wallet: true } } } } } });
     expect(clearingJournal.entries.every(e => e.account.wallet.isQaIsolated)).toBe(true);
   });
+
+  it("qualifies a delivered KT50 COD parcel only after exact bank reconciliation", async () => {
+    const seeded = await seedPaidDepositCodOrder("kt50-settlement", "42.00");
+    await recordCashCollection({ orderId: seeded.order.id, collectorDriverId: driverProfileId, actorUserId: driverUserId, amount: seeded.cash, operationId: `kt50-collection-${tag}` });
+    // Isolated delivered fixture: this case observes the financial authority,
+    // not the separate GPS, OTP and POD transition exercised by driver QA.
+    const deliveredAt = new Date(Date.now() - 1000);
+    await db.order.update({ where: { id: seeded.order.id }, data: { status: "DELIVERED", priceEstimate: "42.00", statusHistory: { create: { status: "DELIVERED", createdAt: deliveredAt } } } });
+    const authority = createPromoterQualificationAuthorities(db);
+    expect(await authority.courierOrder(seeded.order.id, customerId)).toBeNull();
+    const reconciled = await reconcileCashCollection({ orderId: seeded.order.id, actorUserId: adminId, operationId: `kt50-remittance-${tag}`, receivedAmount: seeded.cash, evidenceReference: "SYNTHETIC_KT50_BANK_RECEIPT" });
+    expect(await authority.courierOrder(seeded.order.id, customerId)).toMatchObject({ id: seeded.order.id, paymentId: seeded.payment.id, completedAt: reconciled.reconciledAt });
+    const original = reconciled.reconciliationJournalId;
+    await db.cashOnDelivery.update({ where: { id: reconciled.id }, data: { reconciliationJournalId: null } });
+    expect(await authority.courierOrder(seeded.order.id, customerId)).toBeNull();
+    await db.cashOnDelivery.update({ where: { id: reconciled.id }, data: { reconciliationJournalId: original } });
+  });
+
 });

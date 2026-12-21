@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
+import { MarketplaceCheckoutError } from "@/lib/marketplace-checkout/errors";
+import { verifiedCustomerCashInTx, verifiedMarketplaceCustomerCashInTx } from "@/lib/rewards/customer-cash-evidence";
+
+vi.mock("@/lib/rewards/customer-cash-evidence", () => ({
+  verifiedCustomerCashInTx: vi.fn(),
+  verifiedMarketplaceCustomerCashInTx: vi.fn(),
+}));
 import { createPromoterQualificationAuthorities } from "@/lib/promoters/qualification-authorities";
 
 describe("canonical KT50 qualification authority", () => {
@@ -29,7 +36,7 @@ describe("canonical KT50 qualification authority", () => {
     const findFirst = vi.fn().mockResolvedValue(null);
     const db = { marketplaceOrder: { findFirst } } as unknown as Prisma.TransactionClient;
     expect(await createPromoterQualificationAuthorities(db).marketplaceOrder("order", "customer")).toBeNull();
-    expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ status: "CONFIRMED", cashRequired: 0, storeOrders: { some: {}, every: { status: "SETTLED", derivedStatus: "DELIVERED", operationalScope: "LIVE" } } }) }));
+    expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ status: "CONFIRMED", storeOrders: { some: {}, every: { status: "SETTLED", derivedStatus: "DELIVERED", operationalScope: "LIVE" } } }) }));
   });
 
   it("fails closed for a store settlement without canonical earning evidence", async () => {
@@ -52,4 +59,55 @@ it("links business activity to the verified customer profile and checks both cha
   expect(findMarket).toHaveBeenCalledOnce();
   findProfile.mockResolvedValue(null);
   expect(await authority.businessOrder("parcel", "business", "COURIER")).toBeNull();
+});
+
+
+describe("KT50 qualifying COD evidence", () => {
+  const decimal = (n: number) => new Prisma.Decimal(n);
+  const deliveredAt = new Date("2026-12-10"), reconciledAt = new Date("2026-12-12");
+  const payment = { id: "payment", amount: decimal(50), successLedgerJournalId: "journal" };
+  const cash = { status: "COLLECTED", reconciledAt: null, digitalRequired: decimal(50), cashObligation: decimal(50) };
+  const parent = { id: "market", paymentId: payment.id, grandTotal: decimal(100), digitalRequired: decimal(50), cashRequired: decimal(50), payment, storeOrders: [{ id: "group" }] };
+
+  it("waits for exact courier custody and bank receipts and records the later settlement date", async () => {
+    const order = { id: "order", priceEstimate: decimal(100), payments: [payment], cashOnDelivery: cash, statusHistory: [{ createdAt: deliveredAt }] };
+    const findFirst = vi.fn().mockResolvedValue(order);
+    const db = { order: { findFirst } } as unknown as Prisma.TransactionClient;
+    const authority = createPromoterQualificationAuthorities(db);
+    expect(await authority.courierOrder("order", "customer")).toBeNull();
+    findFirst.mockResolvedValue({ ...order, cashOnDelivery: { ...cash, status: "RECONCILED", reconciledAt } });
+    vi.mocked(verifiedCustomerCashInTx).mockRejectedValueOnce(new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "invalid journal"));
+    expect(await authority.courierOrder("order", "customer")).toBeNull();
+    vi.mocked(verifiedCustomerCashInTx).mockRejectedValueOnce(new Error("database connection lost"));
+    await expect(authority.courierOrder("order", "customer")).rejects.toThrow("database connection lost");
+    vi.mocked(verifiedCustomerCashInTx).mockResolvedValueOnce({ complete: true, amount: decimal(50), updatedAt: reconciledAt });
+    expect(await authority.courierOrder("order", "customer")).toMatchObject({ completedAt: reconciledAt, paymentId: payment.id });
+    expect(verifiedCustomerCashInTx).toHaveBeenLastCalledWith(db, expect.objectContaining({ orderId: "order", payment, authoritativeTotal: decimal(100), cashRequired: decimal(50) }));
+  });
+
+  it("admits marketplace COD only for the verified single-group settled purchase", async () => {
+    const findFirst = vi.fn().mockResolvedValue(parent);
+    const findMany = vi.fn().mockResolvedValue([{ marketplaceStoreOrderId: "group", settledAt: reconciledAt }]);
+    const db = { marketplaceOrder: { findFirst }, marketplaceSettlementSnapshot: { findMany } } as unknown as Prisma.TransactionClient;
+    const authority = createPromoterQualificationAuthorities(db);
+    vi.mocked(verifiedMarketplaceCustomerCashInTx).mockResolvedValueOnce(null);
+    expect(await authority.marketplaceOrder("market", "customer")).toBeNull();
+    vi.mocked(verifiedMarketplaceCustomerCashInTx).mockResolvedValueOnce({ complete: true, amount: decimal(50), updatedAt: reconciledAt });
+    expect(await authority.marketplaceOrder("market", "customer")).toMatchObject({ id: "market", paymentId: payment.id, completedAt: reconciledAt });
+    findFirst.mockResolvedValue({ ...parent, storeOrders: [{ id: "group" }, { id: "other" }] });
+    expect(await authority.marketplaceOrder("market", "customer")).toBeNull();
+  });
+
+  it("requires the vendor group's original COD settlement, even when the buyer is a guest", async () => {
+    const snapshot = { id: "snapshot", marketplaceStoreOrderId: "group", sourcePaymentId: payment.id, storeEarningReference: "earning", settledAt: reconciledAt, marketplaceStoreOrder: { marketplaceOrder: parent } };
+    const findFirst = vi.fn().mockResolvedValue(snapshot);
+    const db = { marketplaceSettlementSnapshot: { findFirst }, storeEarning: { findFirst: vi.fn().mockResolvedValue({ id: "earning", amount: decimal(80), accrualLedgerJournalId: "earning-journal" }) } } as unknown as Prisma.TransactionClient;
+    const authority = createPromoterQualificationAuthorities(db);
+    vi.mocked(verifiedMarketplaceCustomerCashInTx).mockResolvedValueOnce(null);
+    expect(await authority.storeSettlement("group", "store")).toBeNull();
+    vi.mocked(verifiedMarketplaceCustomerCashInTx).mockResolvedValueOnce({ complete: true, amount: decimal(50), updatedAt: reconciledAt });
+    expect(await authority.storeSettlement("group", "store")).toMatchObject({ id: "group", paymentId: payment.id, completedAt: reconciledAt });
+    findFirst.mockResolvedValue({ ...snapshot, sourcePaymentId: "different-payment" });
+    expect(await authority.storeSettlement("group", "store")).toBeNull();
+  });
 });
