@@ -1,5 +1,5 @@
 import { requireAuth } from "@/lib/auth/guards";
-import { listDeliveryReviews } from "@/lib/client-platform/reviews.service";
+import { listDeliveryReviews, listMyDeliveryReviewOpportunities } from "@/lib/client-platform/reviews.service";
 import { listMyDriverReviewOpportunities, listMyDriverReviews } from "@/lib/client-platform/driver-reviews.service";
 import { listMyProductReviews, listMyProductReviewOpportunities } from "@/lib/client-platform/product-reviews.service";
 import { listMyStoreReviewOpportunities, listMyStoreReviews } from "@/lib/client-platform/store-reviews.service";
@@ -11,8 +11,9 @@ import { ProtectedPageHeader } from "@/components/protected-v2/surfaces/Protecte
 import { OperationalPanel } from "@/components/protected-v2/surfaces/OperationalPanel";
 export default async function Page() {
   const user = await requireAuth();
-  const [reviews, opportunities, driverReviews, productOpportunities, productReviews, sellerOpportunities, sellerReviews] = await Promise.all([
+  const [reviews, deliveryOpportunities, opportunities, driverReviews, productOpportunities, productReviews, sellerOpportunities, sellerReviews] = await Promise.all([
     listDeliveryReviews(user.id, false),
+    user.role === "CUSTOMER" ? listMyDeliveryReviewOpportunities(user.id) : Promise.resolve([]),
     user.role === "CUSTOMER" ? listMyDriverReviewOpportunities(user.id) : Promise.resolve([]),
     user.role === "CUSTOMER" ? listMyDriverReviews(user.id) : Promise.resolve([]),
     user.role === "CUSTOMER" ? listMyProductReviewOpportunities(user.id) : Promise.resolve([]),
@@ -28,6 +29,7 @@ export default async function Page() {
         description="Reviews from completed deliveries and business responses."
       />
       <OperationalPanel title="Delivery reviews">
+        {user.role === "CUSTOMER" && <ProductReviewSubmission kind="DELIVERY" opportunities={deliveryOpportunities.map(order => ({ id: order.id, title: order.orderNumber, storeName: "", reference: order.orderNumber }))} />}
         <DeliveryReviews reviews={reviews} business={false} />
       </OperationalPanel>
       {user.role === "CUSTOMER" && <OperationalPanel title="Rate your marketplace seller" description="Rate the store separately from the products and courier.">

@@ -4,6 +4,7 @@ const db = vi.hoisted(() => ({
   deliveryReview: { create: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() },
   adminActivityLog: { create: vi.fn() },
   $transaction: vi.fn(),
+  $queryRaw: vi.fn(),
 }));
 const access = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/db/prisma", () => ({ prisma: db }));
@@ -14,6 +15,7 @@ import {
   listDeliveryReviews,
   DeliveryReviewSchema,
 } from "@/lib/client-platform/reviews.service";
+import { eligibleCourierReviewOrder, liveDeliveryReview } from "@/lib/client-platform/courier-review-policy";
 const input = {
   orderId: "corder12345678901234567890",
   rating: 5,
@@ -38,8 +40,7 @@ describe("delivery reviews", () => {
     await submitDeliveryReview("customer", input);
     expect(db.order.findFirst.mock.calls[0][0].where).toEqual({
       id: input.orderId,
-      customerId: "customer",
-      status: { in: ["DELIVERED", "COMPLETED"] },
+      ...eligibleCourierReviewOrder("customer"),
     });
     expect(db.deliveryReview.create.mock.calls[0][0].data.authorUserId).toBe(
       "customer",
@@ -52,11 +53,16 @@ describe("delivery reviews", () => {
     ).rejects.toMatchObject({ status: 403 });
     expect(db.deliveryReview.create).not.toHaveBeenCalled();
   });
+  it("gives duplicate reviews an explicit conflict without creating an extra review", async () => {
+    db.order.findFirst.mockResolvedValue({ id: input.orderId, deliveryReview: { id: "existing" } });
+    await expect(submitDeliveryReview("customer", input)).rejects.toMatchObject({ code: "REVIEW_ALREADY_EXISTS", status: 409 });
+    expect(db.deliveryReview.create).not.toHaveBeenCalled();
+  });
   it("scopes review lists to the business and review module", async () => {
     await listDeliveryReviews("employee", true);
     expect(access).toHaveBeenCalledWith("employee", "reviews");
     expect(db.deliveryReview.findMany.mock.calls[0][0].where).toEqual({
-      storeId: "business-1",
+      ...liveDeliveryReview, storeId: "business-1",
     });
   });
   it("does not reply to another business's review", async () => {
@@ -66,7 +72,7 @@ describe("delivery reviews", () => {
     ).rejects.toMatchObject({ status: 404 });
     expect(db.deliveryReview.updateMany.mock.calls[0][0].where).toEqual({
       id: "foreign",
-      storeId: "business-1",
+      ...liveDeliveryReview, storeId: "business-1",
     });
   });
   it("audits the actual replying employee", async () => {

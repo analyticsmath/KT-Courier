@@ -9,6 +9,7 @@ describe("Workstream 5: Post-Fulfilment Reviews & Store Employee RBAC", () => {
   describe("Post-Fulfilment Review Gates", () => {
     it("rejects delivery reviews for uncompleted orders (e.g. IN_TRANSIT)", async () => {
       const mockTx = {
+        $queryRaw: vi.fn(),
         order: {
           findFirst: vi.fn().mockResolvedValue(null), // because status: { in: ["DELIVERED", "COMPLETED"] }
         },
@@ -38,6 +39,7 @@ describe("Workstream 5: Post-Fulfilment Reviews & Store Employee RBAC", () => {
 
     it("accepts delivery review when order is DELIVERED or COMPLETED", async () => {
       const mockTx = {
+        $queryRaw: vi.fn(),
         order: {
           findFirst: vi.fn().mockResolvedValue({
             id: "cjld2cjxh0000qzrmn831i7rn",
@@ -71,13 +73,18 @@ describe("Workstream 5: Post-Fulfilment Reviews & Store Employee RBAC", () => {
 
     it("accepts driver review for completed delivery with assigned driver", async () => {
       const mockTx = {
+        $queryRaw: vi.fn(),
         order: {
           findFirst: vi.fn().mockResolvedValue({
             id: "cjld2cjxh0000qzrmn831i7rn",
-            currentDriverProfileId: "driver-profile-1",
+
           }),
         },
+        orderAssignment: {
+          findMany: vi.fn().mockResolvedValue([{ driverProfileId: "driver-profile-1", driverProfile: { isQaAcceptance: false, user: { isQaAcceptance: false } } }]),
+        },
         driverReview: {
+          findUnique: vi.fn().mockResolvedValue(null),
           create: vi.fn().mockResolvedValue({
             id: "drev-1",
             rating: 5,

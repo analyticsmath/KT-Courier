@@ -1,3 +1,5 @@
+import { eligibleCourierReviewOrder, liveDriverReview, liveCourierReviewOrder, liveReviewDriver } from "./courier-review-policy";
+import { withLedgerRetry } from "@/lib/ledger/retry";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/db/prisma";
@@ -15,19 +17,19 @@ export const DriverReviewSchema = z.object({
 /** Only the paying/delivery customer can rate the actual completed driver. */
 export async function submitDriverReview(authorUserId: string, raw: z.input<typeof DriverReviewSchema>) {
   const input = DriverReviewSchema.parse(raw);
-  const result = await prisma.$transaction(async tx => {
+  const result = await withLedgerRetry(() => prisma.$transaction(async tx => {
     await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "Order" WHERE "id" = ${input.orderId} FOR UPDATE`);
     const order = await tx.order.findFirst({
-      where: { id: input.orderId, customerId: authorUserId, status: { in: ["DELIVERED", "COMPLETED"] } },
+      where: { id: input.orderId, ...eligibleCourierReviewOrder(authorUserId) },
       select: { id: true },
     });
     if (!order) throw new PlatformError("DRIVER_REVIEW_NOT_ELIGIBLE",
       "Only the customer of a completed delivery may review its driver.", 403);
     const completed = await tx.orderAssignment.findMany({
       where: { orderId: order.id, status: "COMPLETED" },
-      select: { driverProfileId: true }, take: 2,
+      select: { driverProfileId: true, driverProfile: { select: { isQaAcceptance: true, user: { select: { isQaAcceptance: true } } } } }, take: 2,
     });
-    if (completed.length !== 1) throw new PlatformError("DRIVER_REVIEW_DRIVER_UNVERIFIED",
+    if (completed.length !== 1 || completed[0].driverProfile.isQaAcceptance || completed[0].driverProfile.user.isQaAcceptance) throw new PlatformError("DRIVER_REVIEW_DRIVER_UNVERIFIED",
       "The completing courier cannot be established from delivery records.", 409);
     const existing = await tx.driverReview.findUnique({ where: { orderId: order.id } });
     if (existing) throw new PlatformError("DRIVER_REVIEW_ALREADY_EXISTS",
@@ -38,23 +40,23 @@ export async function submitDriverReview(authorUserId: string, raw: z.input<type
       select: { id: true, rating: true, body: true, createdAt: true },
     });
     return { review: created, alerts: await recordReviewAlerts(tx, "driver", created, order.id) };
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
   await dispatchReviewAlerts(result.alerts);
   return result.review;
 }
 
 export async function listMyDriverReviewOpportunities(customerId: string) {
   const orders = await prisma.order.findMany({
-    where: { customerId, status: { in: ["DELIVERED", "COMPLETED"] },
+    where: { ...eligibleCourierReviewOrder(customerId),
       driverReview: null, assignments: { some: { status: "COMPLETED" } } },
     select: { id: true, orderNumber: true,
       assignments: { where: { status: "COMPLETED" }, select: {
-        driverProfileId: true, driverProfile: { select: { displayName: true, driverCode: true } },
+        driverProfileId: true, driverProfile: { select: { displayName: true, driverCode: true, isQaAcceptance: true, user: { select: { isQaAcceptance: true } } } },
       }, take: 2 } },
     orderBy: { createdAt: "desc" }, take: 30,
   });
   // Display no potentially incorrect driver when multiple completion claims exist.
-  return orders.filter(order => order.assignments.length === 1).map(order => ({
+  return orders.filter(order => order.assignments.length === 1 && !order.assignments[0].driverProfile.isQaAcceptance && !order.assignments[0].driverProfile.user.isQaAcceptance).map(order => ({
     orderId: order.id, orderNumber: order.orderNumber,
     driverName: order.assignments[0].driverProfile.displayName ?? order.assignments[0].driverProfile.driverCode,
   }));
@@ -62,7 +64,7 @@ export async function listMyDriverReviewOpportunities(customerId: string) {
 
 export async function listMyDriverReviews(customerId: string) {
   return prisma.driverReview.findMany({
-    where: { authorUserId: customerId },
+    where: { ...liveDriverReview, authorUserId: customerId },
     select: { id: true, rating: true, body: true, createdAt: true,
       order: { select: { orderNumber: true } },
       driver: { select: { displayName: true, driverCode: true } } },
@@ -118,7 +120,10 @@ export async function getAdminDriverReviewOverview(actor: AuthenticatedUser, raw
   const from = filters.from ? southAfricanDayStart(filters.from) : null;
   const to = filters.to ? southAfricanDayStart(filters.to) : null;
   const where: Prisma.DriverReviewWhereInput = {
-    ...(filters.orderNumber ? { order: { orderNumber: { contains: filters.orderNumber, mode: "insensitive" } } } : {}),
+    ...liveDriverReview,
+    order: { ...liveCourierReviewOrder,
+      ...(filters.orderNumber ? { orderNumber: { contains: filters.orderNumber, mode: "insensitive" } } : {}) },
+    driver: liveReviewDriver,
     ...(filters.driverId ? { driverProfileId: filters.driverId } : {}),
     ...(filters.customerId ? { authorUserId: filters.customerId } : {}),
     ...(filters.rating ? { rating: filters.rating } : {}),
@@ -128,8 +133,8 @@ export async function getAdminDriverReviewOverview(actor: AuthenticatedUser, raw
   const page = filters.page ?? 1;
   const pageSize = 40;
   const [summary, ratings, latest, filteredTotal] = await Promise.all([
-    prisma.driverReview.aggregate({ _count: { _all: true }, _avg: { rating: true } }),
-    prisma.driverReview.groupBy({ by: ["driverProfileId"], _count: { _all: true },
+    prisma.driverReview.aggregate({ where: liveDriverReview, _count: { _all: true }, _avg: { rating: true } }),
+    prisma.driverReview.groupBy({ where: liveDriverReview, by: ["driverProfileId"], _count: { _all: true },
       _avg: { rating: true }, orderBy: { _count: { driverProfileId: "desc" } }, take: 20 }),
     prisma.driverReview.findMany({ where, orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: pageSize, skip: (page - 1) * pageSize,

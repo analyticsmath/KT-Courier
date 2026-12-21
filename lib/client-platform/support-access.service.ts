@@ -1,3 +1,4 @@
+import { liveDeliveryReview } from "./courier-review-policy";
 import { z } from "zod";
 import { prisma } from "@/lib/db/prisma";
 import { hasPermission } from "@/lib/auth/permissions";
@@ -117,7 +118,7 @@ export async function readBusinessSupportDashboard(
         _count: { _all: true },
       }),
       prisma.deliveryReview.aggregate({
-        where: { storeId },
+        where: { ...liveDeliveryReview, storeId },
         _count: { id: true },
         _avg: { rating: true },
       }),

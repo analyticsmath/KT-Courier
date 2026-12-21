@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/db/prisma";
+import { submitDeliveryReview, listDeliveryReviews, listMyDeliveryReviewOpportunities } from "@/lib/client-platform/reviews.service";
 import { submitDriverReview, getAdminDriverReviewOverview, listMyDriverReviewOpportunities } from "@/lib/client-platform/driver-reviews.service";
 
 const runId = randomUUID();
@@ -9,6 +10,7 @@ describe("real courier reviews are exclusively for customer-owned completed deli
   afterAll(async () => {
     if (!ids.order) return;
     await prisma.$transaction(async tx => {
+      await tx.deliveryReview.deleteMany({ where: { orderId: ids.order } });
       await tx.driverReview.deleteMany({ where: { orderId: ids.order } });
       await tx.orderAssignment.deleteMany({ where: { orderId: ids.order } });
       await tx.order.delete({ where: { id: ids.order } });
@@ -66,6 +68,19 @@ describe("real courier reviews are exclusively for customer-owned completed deli
         currentDriverProfileId: null,
       } });
     });
+    // QA test orders must not generate commercial feedback or alerts.
+    await prisma.order.update({ where: { id: order.id }, data: { isQaAcceptance: true } });
+    await expect(submitDriverReview(customer.id, entry)).rejects.toMatchObject({ code: "DRIVER_REVIEW_NOT_ELIGIBLE" });
+    await expect(submitDeliveryReview(customer.id, entry)).rejects.toMatchObject({ code: "REVIEW_NOT_ELIGIBLE" });
+    expect(await listMyDriverReviewOpportunities(customer.id)).toEqual([]);
+    expect(await listMyDeliveryReviewOpportunities(customer.id)).toEqual([]);
+    await prisma.order.update({ where: { id: order.id }, data: { isQaAcceptance: false } });
+    expect(await listMyDeliveryReviewOpportunities(customer.id)).toEqual([{ id: order.id, orderNumber: order.orderNumber }]);
+    const review = await submitDeliveryReview(customer.id, entry);
+    expect(await listMyDeliveryReviewOpportunities(customer.id)).toEqual([]);
+    expect(review.rating).toBe(5);
+    await expect(submitDeliveryReview(customer.id, entry)).rejects.toMatchObject({ code: "REVIEW_ALREADY_EXISTS" });
+    expect(await listDeliveryReviews(customer.id)).toEqual(expect.arrayContaining([expect.objectContaining({ id: review.id })]));
     const opportunities = await listMyDriverReviewOpportunities(customer.id);
     expect(opportunities).toEqual(expect.arrayContaining([
       expect.objectContaining({ orderId: order.id, driverName: "Disposable tested driver" }),
@@ -93,5 +108,14 @@ describe("real courier reviews are exclusively for customer-owned completed deli
     } as never, { orderNumber: order.orderNumber, rating: 1 });
     expect(mismatch.filteredTotal).toBe(0);
     expect(mismatch.recent).toHaveLength(0);
+    // Historic QA feedback should also be excluded from commercial reports.
+    await prisma.order.update({ where: { id: order.id }, data: { isQaAcceptance: true } });
+    const isolated = await getAdminDriverReviewOverview({
+      id: admin.id, role: "SUPER_ADMIN", status: "ACTIVE", email: admin.email, name: null,
+    } as never, { orderNumber: order.orderNumber });
+    expect(isolated.filteredTotal).toBe(0);
+    expect(isolated.recent).toHaveLength(0);
+    expect(isolated.mostReviewed.find(row => row.driverId === driver.id)).toBeUndefined();
+    expect(await listDeliveryReviews(customer.id)).toEqual([]);
   });
 });

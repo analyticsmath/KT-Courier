@@ -1,5 +1,6 @@
 import { LiveDeliveryStatusRefresh } from "@/components/tracking/LiveDeliveryStatusRefresh";
 import { shouldRefreshParcelStatus } from "@/lib/tracking/delivery-status-refresh";
+import { eligibleCourierReviewOrder } from "@/lib/client-platform/courier-review-policy";
 import { prisma } from "@/lib/db/prisma";
 import { CourierTrackingMap } from "@/components/maps/CourierTrackingMap";
 import { Conversations } from "@/components/forms/Conversations";
@@ -33,7 +34,7 @@ export default async function AccountOrderDetailPage({
   const order = await getOrder(user, id);
   if (!order) notFound();
 
-  const [pod, cod, review, documentAvailability, grantsResult] = await Promise.all([
+  const [pod, cod, review, documentAvailability, grantsResult, reviewEligible] = await Promise.all([
     ["DELIVERED", "COMPLETED"].includes(order.status) ? getPublicPodForOrder(order.id) : Promise.resolve(null),
     prisma.cashOnDelivery.findUnique({
       where: { orderId: order.id },
@@ -45,6 +46,8 @@ export default async function AccountOrderDetailPage({
     }),
     getOrderDocumentAvailability(order.id),
     listTrackingShareGrants({ user, orderId: order.id }).catch(() => ({ grants: [] })),
+    user.role === "CUSTOMER" && ["DELIVERED", "COMPLETED"].includes(order.status)
+      ? prisma.order.findFirst({ where: { id: order.id, ...eligibleCourierReviewOrder(user.id) }, select: { id: true } }) : Promise.resolve(null),
   ]);
   const canCancel = CUSTOMER_CANCELLABLE_STATUSES.includes(order.status);
   return (
@@ -91,7 +94,7 @@ export default async function AccountOrderDetailPage({
       <OperationalPanel title="Delivery chat">
         <Conversations deliveryOrderId={order.id} />
       </OperationalPanel>
-      {["DELIVERED", "COMPLETED"].includes(order.status) && (
+      {reviewEligible && (
         <OperationalPanel title="Review this delivery">
           <DeliveryReviewForm orderId={order.id} existing={review} />
         </OperationalPanel>

@@ -8,7 +8,8 @@ export function DriverReviewSubmission({ opportunities }: {
   opportunities: Array<{ orderId: string; orderNumber: string; driverName: string }>,
 }) {
   const router = useRouter();
-  const [orderId, setOrderId] = useState(opportunities[0]?.orderId ?? "");
+  const [selected, setSelected] = useState("");
+  const orderId = opportunities.some(order => order.orderId === selected) ? selected : opportunities[0]?.orderId ?? "";
   const [rating, setRating] = useState(5);
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
@@ -17,7 +18,7 @@ export function DriverReviewSubmission({ opportunities }: {
   if (!opportunities.length) return <p className="text-sm">No completed deliveries are awaiting a driver review.</p>;
   return <form className="space-y-4" onSubmit={async e => {
     e.preventDefault();
-    if (busy) return;
+    if (busy || !orderId) return;
     setBusy(true); setMessage(""); setError("");
     try {
       const response = await fetch("/api/account/driver-reviews", {
@@ -26,7 +27,7 @@ export function DriverReviewSubmission({ opportunities }: {
       });
       const result = await response.json();
       if (!response.ok) throw Error(result.error ?? "Review could not be saved.");
-      setBody(""); setMessage("Your review of the completing courier has been saved.");
+      setBody(""); setSelected(""); setMessage("Your review of the completing courier has been saved.");
       router.refresh();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to save review.");
@@ -36,7 +37,7 @@ export function DriverReviewSubmission({ opportunities }: {
       <Label htmlFor="driver-review-order">Completed delivery</Label>
       <select id="driver-review-order" required value={orderId}
         className="mt-1 w-full rounded-xl border border-[var(--kt-border)] bg-white px-3 py-3"
-        onChange={e => setOrderId(e.target.value)}>
+        onChange={e => setSelected(e.target.value)} disabled={busy}>
         {opportunities.map(order => <option key={order.orderId} value={order.orderId}>
           {order.orderNumber} — {order.driverName}
         </option>)}

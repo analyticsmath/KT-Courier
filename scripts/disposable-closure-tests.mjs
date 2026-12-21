@@ -57,6 +57,7 @@ files.push("tests/integration/admin-customer-wallet-grant.integration.test.ts");
 files.push("tests/integration/resend-lease-race-postgres.integration.test.ts");
 files.push("tests/integration/qa-carry03-recovery-and-packaging.integration.test.ts");
 files.push("tests/integration/driver-engagement-classification.integration.test.ts");
+files.push("tests/integration/driver-customer-reviews.integration.test.ts");
 files.push("tests/integration/driver-cash-batch-remittance.integration.test.ts");
 const selection = process.argv.slice(2);
 if (selection.length && (selection.length !== 1 || !["--verified-consumer-regression", "--authority-regressions", "--onboarding-regressions", "--wallet-split-regression"].includes(selection[0]))) throw new Error("Unsupported closure regression selection.");
