@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/db/prisma";
 import { requireDisposableStoreSettlementDatabase } from "@/scripts/disposable-store-settlement-guard";
+import { reverseCustomerWalletGrantBySuperAdmin, listRecentCustomerWalletGrants } from "@/lib/services/admin-customer-wallet-reversal.service";
+import { consumeWalletSpendWithinTransaction } from "@/lib/services/wallet-spending.service";
 import { creditCustomerWalletBySuperAdmin } from "@/lib/services/admin-customer-wallet-grant.service";
 import { getCustomerWalletSummary, listCustomerWalletTransactions } from "@/lib/services/customer-wallet.service";
 
@@ -87,4 +89,51 @@ describe("real PostgreSQL superuser customer-wallet grants and ledger authority"
       .rejects.toMatchObject({ code: "CUSTOMER_NOT_FOUND" });
     expect((await getCustomerWalletSummary(ids.customer)).availableBalance).toBe("50.00");
   });
+  it("reverses only the original unspent grant, exactly once, with a visible balanced journal", async () => {
+    const customer = await prisma.user.create({ data: { email: "grant-correction-" + randomUUID() + "@example.test", role: "CUSTOMER", status: "ACTIVE" } });
+    const grant = await creditCustomerWalletBySuperAdmin({ ...input(), customerUserId: customer.id });
+    const command = { actorUserId: ids.actor, customerUserId: customer.id, grantReference: grant.journalReference, reason: "Owner corrected an accidental courtesy credit", operationId: "correction-" + randomUUID() };
+    expect(await listRecentCustomerWalletGrants(customer.id)).toEqual([expect.objectContaining({ reference: grant.journalReference, eligible: true })]);
+    await expect(reverseCustomerWalletGrantBySuperAdmin({ ...command, customerUserId: ids.customer })).rejects.toMatchObject({ code: "GRANT_NOT_FOUND" });
+    await expect(reverseCustomerWalletGrantBySuperAdmin({ ...command, actorUserId: ids.nonAdmin })).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    const first = await reverseCustomerWalletGrantBySuperAdmin(command);
+    expect(first).toMatchObject({ status: "REVERSED", amount: "50.00", availableBalanceAfter: "0.00" });
+    const replay = await reverseCustomerWalletGrantBySuperAdmin(command);
+    expect(replay).toMatchObject({ status: "REPLAYED", journalReference: first.journalReference });
+    await expect(reverseCustomerWalletGrantBySuperAdmin({ ...command, reason: "Different financial correction reason" })).rejects.toMatchObject({ code: "LEDGER_IDEMPOTENCY_CONFLICT" });
+    await expect(reverseCustomerWalletGrantBySuperAdmin({ ...command, operationId: "correction-" + randomUUID() })).rejects.toMatchObject({ code: "GRANT_NOT_REVERSIBLE" });
+
+    const journal = await prisma.ledgerJournal.findUniqueOrThrow({ where: { reference: first.journalReference }, include: { entries: true } });
+    expect(journal.reversalOfJournalId).toBe(grant.journalId);
+    expect(journal.createdByUserId).toBe(ids.actor);
+    expect(journal.totalDebits.toFixed(2)).toBe("50.00");
+    expect(journal.totalCredits.toFixed(2)).toBe("50.00");
+    expect(journal.entries).toHaveLength(2);
+    expect(await listRecentCustomerWalletGrants(customer.id)).toEqual([]);
+    const statement = await listCustomerWalletTransactions(customer.id, { page: 1, pageSize: 10 });
+    expect(statement.data).toEqual(expect.arrayContaining([expect.objectContaining({ type: "REVERSAL", direction: "DEBIT", amount: "50.00", journalReference: first.journalReference })]));
+    expect(await prisma.notificationEventIntent.count({ where: { eventType: "WALLET_CREDIT_REVERSED", aggregateReference: "wallet-grant-reversal:" + first.journalReference } })).toBe(1);
+  });
+
+  it("does not debit replacement funds after the original grant has been used", async () => {
+    const customer = await prisma.user.create({ data: { email: "grant-spent-" + randomUUID() + "@example.test", role: "CUSTOMER", status: "ACTIVE" } });
+    const grant = await creditCustomerWalletBySuperAdmin({ ...input(), customerUserId: customer.id });
+    const spend = randomUUID();
+    await prisma.$transaction(tx => consumeWalletSpendWithinTransaction(tx, {
+      owner: { ownerType: "CUSTOMER", ownerId: customer.id }, amount: "10.00", operationId: spend,
+      subject: { subjectType: "COURIER_ORDER", subjectId: spend, subjectReference: spend },
+      fromReserved: false, actorUserId: customer.id,
+    }));
+    const replacement = await creditCustomerWalletBySuperAdmin({ ...input(), customerUserId: customer.id });
+    expect((await getCustomerWalletSummary(customer.id)).availableBalance).toBe("90.00");
+    expect(await listRecentCustomerWalletGrants(customer.id)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ reference: grant.journalReference, eligible: false }),
+      expect.objectContaining({ reference: replacement.journalReference, eligible: true }),
+    ]));
+    const command = { actorUserId: ids.actor, customerUserId: customer.id, grantReference: grant.journalReference, reason: "Owner corrected an accidental courtesy credit", operationId: "correction-" + randomUUID() };
+    await expect(reverseCustomerWalletGrantBySuperAdmin(command)).rejects.toMatchObject({ code: "GRANT_NOT_REVERSIBLE" });
+    expect((await getCustomerWalletSummary(customer.id)).availableBalance).toBe("90.00");
+    await expect(reverseCustomerWalletGrantBySuperAdmin({ ...command, grantReference: replacement.journalReference })).resolves.toMatchObject({ availableBalanceAfter: "40.00" });
+  });
+
 });

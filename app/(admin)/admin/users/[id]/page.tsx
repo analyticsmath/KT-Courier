@@ -43,7 +43,7 @@ export default async function CustomerDetailPage({ params, searchParams }: {
       <ProtectedPageHeader title={detail.user.name ?? "Customer account"}
         breadcrumbs={[{ label: "Customers", href: "/admin/users?role=CUSTOMER" }, { label: "Customer details" }]}
         description="Account profile, parcel and marketplace orders, wallet balance and loyalty activity."
-        actions={actor.role === "SUPER_ADMIN" && active ? <Link href={`${url}/wallet-credit`} className="eo-filter-submit">Credit wallet</Link> : undefined} />
+        actions={actor.role === "SUPER_ADMIN" && active ? <Link href={`${url}/wallet-credit`} className="eo-filter-submit">Adjust wallet</Link> : undefined} />
       <OperationalPanel title="Account information">
         <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 text-sm">
           <div><dt>Email</dt><dd className="font-semibold break-all">{detail.user.email}</dd></div>

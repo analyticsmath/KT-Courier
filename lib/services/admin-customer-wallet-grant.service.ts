@@ -67,8 +67,15 @@ export async function creditCustomerWalletBySuperAdmin(input: Readonly<{
       purpose: "PLATFORM_PROMOTION_EXPENSE", category: "EXPENSE", currency: "ZAR",
     });
     const existed = await tx.ledgerJournal.findUnique({
-      where: { idempotencyKey }, select: { id: true },
+      where: { idempotencyKey }, select: { id: true, metadata: true },
     });
+    // Capture the lifetime debit counter at grant time. An exact reversal
+    // is permitted only while no subsequent spend/reservation used the wallet.
+    // Preserve the original evidence on retries, including older grants that
+    // did not record this counter, so replay request hashes remain stable.
+    const existingMetadata = existed?.metadata && typeof existed.metadata === "object" && !Array.isArray(existed.metadata)
+      ? existed.metadata : null;
+    const debitTotalAtGrant = existed ? existingMetadata?.debitTotalAtGrant : available.debitTotal;
     const journal = await postLedgerJournalWithinTransaction(tx, {
       idempotencyKey,
       type: "GENERAL",
@@ -83,6 +90,7 @@ export async function creditCustomerWalletBySuperAdmin(input: Readonly<{
         customerUserId: input.customerUserId,
         actorUserId: input.actorUserId,
         funding: "PLATFORM_PROMOTION_EXPENSE",
+        ...(typeof debitTotalAtGrant === "string" ? { debitTotalAtGrant } : {}),
       },
       entries: [
         { accountId: marketingExpense.id, direction: "DEBIT", amount: grant.amount, lineCode: "PLATFORM-GRANT-EXPENSE" },

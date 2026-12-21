@@ -52,6 +52,7 @@ files.push("tests/integration/client-contract-gaps-postgres.integration.test.ts"
 files.push("tests/integration/courier-payment-cod-expiry-closure.integration.test.ts");
 files.push("tests/integration/p0-shipment-documents-and-tracking-postgres.integration.test.ts");
 files.push("tests/integration/audit-remediation-closure.integration.test.ts");
+files.push("tests/integration/admin-customer-wallet-grant.integration.test.ts");
 files.push("tests/integration/resend-lease-race-postgres.integration.test.ts");
 files.push("tests/integration/qa-carry03-recovery-and-packaging.integration.test.ts");
 files.push("tests/integration/driver-engagement-classification.integration.test.ts");

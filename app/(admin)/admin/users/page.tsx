@@ -235,7 +235,7 @@ export default async function AdminUsersPage({
                         href={`/admin/users/${encodeURIComponent(user.id)}/wallet-credit`}
                         className="mt-1 inline-block text-xs font-semibold underline"
                       >
-                        Credit customer wallet
+                        Adjust customer wallet
                       </Link>
                     )}
                 </div>
