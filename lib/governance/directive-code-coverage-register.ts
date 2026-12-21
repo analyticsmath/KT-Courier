@@ -396,6 +396,16 @@ export const PROCESSOR_EXECUTION_MATRIX: Readonly<Record<ProcessorName, Processo
       positiveTest: "tests/processors/developer-credential-expiry-handler.test.ts",
       negativeTest: "tests/integration/developer-credential-expiry-postgres.integration.test.ts",
     }),
+    "reconcile-customer-cashback": buildEntry("reconcile-customer-cashback", {
+      engineeringStatus: "IMPLEMENTED",
+      handlerSymbol: "lib/rewards/cashback-batch.ts#runCashbackBatch",
+      scanEnforcement: "runCashbackBatch({ batchSize: Math.min(batchSize, 200) })",
+      schedulerRegistration: "PRODUCTION_LOOP_AUTOMATIC",
+      productionActivationGate: "Independent approved prospective offer with bounded funds; KT_CASHBACK_WORKER_DISABLED !== 'true'",
+      queueHealthIndicator: "scripts/production-processors.ts#hasWork(reconcile-customer-cashback)",
+      positiveTest: "tests/rewards/cashback-policy.test.ts",
+      negativeTest: "tests/rewards/cashback-batch.test.ts",
+    }),
     "reconcile-customer-parcel-loyalty": buildEntry("reconcile-customer-parcel-loyalty", {
       engineeringStatus: "IMPLEMENTED",
       handlerSymbol: "lib/rewards/customer-loyalty-batch.ts#runCustomerParcelLoyaltyBatch",

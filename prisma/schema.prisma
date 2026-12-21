@@ -185,6 +185,7 @@ model User {
   deliveryReviews                      DeliveryReview[]
   driverReviews                        DriverReview[]
   loyaltyAccount                       CustomerLoyaltyAccount?
+  cashbackEvaluations                  CustomerCashbackEvaluation[]
   businessSupportAccesses              BusinessSupportAccess[]
   id                                   String                              @id @default(cuid())
   email                                String                              @unique
@@ -2499,6 +2500,7 @@ model Payment {
   reconciliationCases                    PaymentReconciliationCase[]
   refunds                                PaymentRefund[]
   loyaltyEarning                         CustomerLoyaltyEarning?
+  cashbackEvaluation                     CustomerCashbackEvaluation?
   subscriptionInvoice                    SubscriptionInvoice?                    @relation("SubscriptionInvoicePayment", fields: [subscriptionInvoiceId], references: [id], onDelete: Restrict, map: "Payment_subscriptionInvoice_fkey")
   managedMarketingRequest                ManagedMarketingRequest?                @relation("ManagedMarketingRequestPayment", fields: [managedMarketingRequestId], references: [id], onDelete: Restrict)
   managedMarketingBillingEvidence        ManagedMarketingBillingEvidence?        @relation("ManagedMarketingBillingEvidencePayment")
@@ -15290,4 +15292,90 @@ model QaAcceptanceRun {
   @@index([storeId, status])
   @@index([customerUserId, status])
   @@index([driverProfileId, status])
+}
+
+
+enum CustomerCashbackOfferStatus {
+  DRAFT
+  APPROVED
+  ACTIVE
+  ENDED
+}
+
+enum CustomerCashbackEvaluationStatus {
+  NOT_ELIGIBLE
+  AWARDED
+  REDUCED
+  REVERSED
+  RECOVERY_REQUIRED
+}
+
+// One immutable prospective policy. Ending an offer stops new eligibility;
+// previously funded orders may still earn or reconcile under the original terms.
+model CustomerCashbackOffer {
+  id                   String @id @default(cuid())
+  publicReference      String @unique
+  operationId          String @unique
+  requestHash          String
+  name                 String
+  description          String
+  mechanism            PromotionDiscountMechanism
+  value                Decimal @db.Decimal(18, 2)
+  minimumAmount        Decimal @db.Decimal(18, 2)
+  maximumAmount        Decimal @db.Decimal(18, 2)
+  approvedBudget       Decimal @db.Decimal(18, 2)
+  perCustomerLimit     Int
+  customerIds          String[]
+  startsAt             DateTime
+  endsAt               DateTime
+  status               CustomerCashbackOfferStatus @default(DRAFT)
+  createdByUserId      String
+  approvedByUserId     String?
+  approvedAt           DateTime?
+  activatedAt          DateTime?
+  endedAt              DateTime?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+  evaluations          CustomerCashbackEvaluation[]
+
+  @@index([status, startsAt, endsAt])
+}
+
+// A payment can earn at most one cashback offer. Actual issued and recovered
+// amounts are bound to separate immutable ledger journals. Budget uses gross
+// awards instead of restoring redeemed offer slots when money is returned.
+model CustomerCashbackEvaluation {
+  paymentId            String @id
+  userId               String
+  offerId              String?
+  status               CustomerCashbackEvaluationStatus
+  paymentReference     String
+  eligibleBasis        Decimal @db.Decimal(18, 2)
+  issuedAmount         Decimal @default(0) @db.Decimal(18, 2)
+  recoveredAmount      Decimal @default(0) @db.Decimal(18, 2)
+  recoveryRequired     Decimal @default(0) @db.Decimal(18, 2)
+  awardJournalId       String? @unique
+  revision             Int @default(0)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+  payment              Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  user                 User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  offer                CustomerCashbackOffer? @relation(fields: [offerId], references: [id], onDelete: Restrict)
+  recoveries           CustomerCashbackRecovery[]
+
+  @@index([offerId, userId])
+  @@index([status, updatedAt])
+  @@index([userId, createdAt])
+}
+
+model CustomerCashbackRecovery {
+  id                   String @id @default(cuid())
+  paymentId            String
+  revision             Int
+  amount               Decimal @db.Decimal(18, 2)
+  journalId            String @unique
+  createdAt            DateTime @default(now())
+  evaluation           CustomerCashbackEvaluation @relation(fields: [paymentId], references: [paymentId], onDelete: Restrict)
+
+  @@unique([paymentId, revision])
 }

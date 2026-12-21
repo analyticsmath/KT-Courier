@@ -125,6 +125,9 @@ async function main() {
     if (name === "deliver-developer-webhooks") {
       return evaluateCommercialGateState({ enabled: process.env.KT_DEVELOPER_WEBHOOK_WORKER_ENABLED !== "false", approved: developerApiApproved, blockerCode: "DEVELOPER_API_PRODUCTION_LOCKED" });
     }
+    if (name === "reconcile-customer-cashback") {
+      return evaluateOperationalWorkerGateState({ enabled: process.env.KT_CASHBACK_WORKER_DISABLED !== "true", blockerCode: "CASHBACK_RECONCILE_WORKFLOW" });
+    }
     if (name === "reconcile-customer-parcel-loyalty") {
       return evaluateOperationalWorkerGateState({ enabled: process.env.KT_LOYALTY_RECONCILE_WORKER_DISABLED !== "true", blockerCode: "LOYALTY_RECONCILE_WORKFLOW" });
     }
@@ -279,6 +282,11 @@ async function main() {
       const activePolicy = await phase5Repository.retentionPolicyVersion.findFirst({ where: { dataClass: "PRIVATE_MEDIA", status: "ACTIVE" } });
       if (!activePolicy) return false;
       return !!await prisma.privateMediaObject.findFirst({ where: { deletedAt: null, retentionUntil: { lte: new Date() } }, select: { id: true } });
+    }
+    if (name === "reconcile-customer-cashback") {
+      if (process.env.KT_CASHBACK_WORKER_DISABLED === "true") return false;
+      const { listCashbackCandidates } = await import("@/lib/rewards/cashback-batch");
+      return (await listCashbackCandidates(1)).length > 0;
     }
     if (name === "reconcile-customer-parcel-loyalty") {
       if (process.env.KT_LOYALTY_RECONCILE_WORKER_DISABLED === "true") return false;

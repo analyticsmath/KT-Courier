@@ -118,7 +118,7 @@ describe("Central Read-Only Capability Matrix (F08 / CR-162 / CR-165)", () => {
       expect(row.eligibleForLiveUse).toBe(false);
     }
 
-    expect(matrix.find(row => row.key === "PROMOTIONS")).toMatchObject({ sourceImplemented: false, eligibleForLiveUse: false, lastBlockerCode: "PARCEL_COUPONS_AND_CASHBACK_CODE_GAP" });
+    expect(matrix.find(row => row.key === "PROMOTIONS")).toMatchObject({ sourceImplemented: false, eligibleForLiveUse: false, lastBlockerCode: "PARCEL_COUPONS_CODE_GAP" });
 
     const eft = matrix.find((r) => r.key === "PAYSTACK_EFT");
     expect(eft?.externalEntitlementApproved).toBe(false);

@@ -211,6 +211,10 @@ export const PROCESSOR_HANDLERS: Record<ImplementedProcessorName, ProcessorHandl
       safeSummary: `Promotion expiry: ${result.ended} campaigns ended, ${reservations.released} reservations released.`,
     };
   },
+  "reconcile-customer-cashback": async ({ mode, batchSize }) => {
+    const { runCashbackBatch } = await import("@/lib/rewards/cashback-batch");
+    return runCashbackBatch({ mode, batchSize });
+  },
   "reconcile-customer-parcel-loyalty": async ({ mode, batchSize }) => {
     const { runCustomerParcelLoyaltyBatch } = await import("@/lib/rewards/customer-loyalty-batch");
     return runCustomerParcelLoyaltyBatch({ mode, batchSize });

@@ -4,7 +4,7 @@ import { DEFAULT_CUSTOMER_REWARD_POLICY } from "@/lib/rewards/customer-reward-po
 
 const mock = vi.hoisted(() => ({
   requireRole: vi.fn(), requireBusinessPage: vi.fn(), account: vi.fn(),
-  redemptions: vi.fn(), policy: vi.fn(), offersOpen: vi.fn(),
+  redemptions: vi.fn(), cashbackOffers: vi.fn(), cashbackHistory: vi.fn(), policy: vi.fn(), offersOpen: vi.fn(),
 }));
 vi.mock("next/font/local", () => ({ default: () => ({ className: "", variable: "" }) }));
 vi.mock("@/lib/auth/guards", () => ({ requireRole: mock.requireRole }));
@@ -12,6 +12,8 @@ vi.mock("@/lib/client-platform/business-auth", () => ({ requireBusinessPage: moc
 vi.mock("@/lib/db/prisma", () => ({ prisma: {
   user: { findUnique: mock.account },
   promotionRedemption: { findMany: mock.redemptions },
+  customerCashbackOffer: { findMany: mock.cashbackOffers },
+  customerCashbackEvaluation: { findMany: mock.cashbackHistory },
 } }));
 vi.mock("@/lib/rewards/customer-reward-configuration", () => ({ loadCustomerRewardPolicy: mock.policy }));
 vi.mock("@/lib/promotions/production-lock", () => ({ promotionsProductionReady: mock.offersOpen }));
@@ -25,6 +27,8 @@ describe("ordinary referral and customer offers pages", () => {
     mock.requireBusinessPage.mockResolvedValue({ owner: true, store: { id: "store-own", name: "Owned storefront", status: "ACTIVE" } });
     mock.account.mockResolvedValue({ createdAt: new Date() });
     mock.redemptions.mockResolvedValue([]);
+    mock.cashbackOffers.mockResolvedValue([]);
+    mock.cashbackHistory.mockResolvedValue([]);
     mock.policy.mockResolvedValue({ ...DEFAULT_CUSTOMER_REWARD_POLICY, referralRewardZar: "8.00", firstStoreDiscountZar: "42.00" });
     mock.offersOpen.mockReturnValue(true);
   });
@@ -37,6 +41,7 @@ describe("ordinary referral and customer offers pages", () => {
     expect(html).toContain("Registration alone does not earn a reward");
     expect(mock.requireRole).toHaveBeenCalledWith("CUSTOMER");
     expect(mock.account).toHaveBeenCalledWith({ where: { id: "customer-own" }, select: { createdAt: true } });
+    expect(mock.cashbackHistory).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ userId: "customer-own" }) }));
     expect(mock.redemptions).toHaveBeenCalledWith(expect.objectContaining({ where: { customerUserId: "customer-own" } }));
   });
 

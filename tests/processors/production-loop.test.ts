@@ -45,6 +45,7 @@ describe("production processor orchestration", () => {
       "process-privacy-requests",
       "process-data-retention",
       "reconcile-customer-parcel-loyalty",
+      "reconcile-customer-cashback",
       "process-subscription-renewals",
       "process-promoter-qualifications",
       "process-valid-click-charges",

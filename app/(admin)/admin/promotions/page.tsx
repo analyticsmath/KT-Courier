@@ -14,6 +14,7 @@ export default async function Page() {
         title="Promotion review"
         description="Review submitted business campaign rules and monitor their recorded status."
       />
+      <OperationalPanel title="Cashback programmes"><Link href="/admin/cashback" className="underline">Manage cashback offers, awards and recovery</Link></OperationalPanel>
       <OperationalPanel title="Latest 100 campaigns">
         {!rows.length ? (
           <p>No promotion campaigns are recorded.</p>

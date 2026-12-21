@@ -397,14 +397,14 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
       key: "PROMOTIONS",
       label: "Welcome R50, Coupons & Cashback",
       // Marketplace welcome offers and coupons exist, but the complete
-      // contractual scope also includes parcel coupons and post-completion cashback.
+      // contractual scope still requires parcel coupons.
       sourceImplemented: false,
       isolatedTestPassSha: isolatedSha,
       runtimeConfigured: databaseReady && promotionsGate.approved,
       externalEntitlementApproved: promotionsGate.approved,
       adminPolicyEffective: promotionsGate.approved && env.KT_PROMOTION_EXPIRY_WORKER_ENABLED === "true",
-      schedulerRegisteredAndHealthy: isHeartbeatHealthy(inputs.heartbeat, inputs.now, ["end-expired-promotions"]),
-      lastBlockerCode: "PARCEL_COUPONS_AND_CASHBACK_CODE_GAP",
+      schedulerRegisteredAndHealthy: isHeartbeatHealthy(inputs.heartbeat, inputs.now, ["end-expired-promotions", "reconcile-customer-cashback"]),
+      lastBlockerCode: "PARCEL_COUPONS_CODE_GAP",
     }),
     buildRow({
       key: "LOYALTY_AND_REFERRALS",
