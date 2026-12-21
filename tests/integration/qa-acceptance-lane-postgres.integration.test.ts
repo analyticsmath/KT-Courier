@@ -161,8 +161,8 @@ vi.mock("@/lib/maps/geocode.service", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/maps/geocode.service")>();
   return {
     ...actual,
-    geocodeSouthAfricanAddress: vi.fn(async (addr: { city?: string | null }) => {
-      if ((addr.city ?? "").toLowerCase().includes("sandton")) {
+    geocodeSouthAfricanAddress: vi.fn(async (addr: { city?: string | null; line1?: string | null }) => {
+      if ((addr.city ?? "").toLowerCase().includes("sandton") || addr.line1 === "22 Sandton Drive") {
         return { latitude: -26.1076, longitude: 28.0567 };
       }
       return { latitude: -26.2041, longitude: 28.0473 };
@@ -1029,6 +1029,8 @@ describe("GitHub Issue #40 — Isolated QA Acceptance Lane End-to-End (PostgreSQ
     expect(courierOrder.isQaAcceptance).toBe(true);
     expect(courierOrder.qaAcceptanceRunId).toBe(qaRunId);
 
+    // Issued automatically at the paid bridge boundary (not lazily on download).
+    expect((await getOrderDocumentAvailability(courierOrder.id)).waybill).toMatchObject({ issued: true, eligible: true });
     // Waybill PDF available immediately on bridged courier order
     const waybillPdf = await downloadAuthorizedShipmentDocumentPdf({
       user: qaCustomer,
@@ -1353,18 +1355,20 @@ describe("GitHub Issue #40 — Isolated QA Acceptance Lane End-to-End (PostgreSQ
         where: { id: liveOrder.id },
         data: { deliveryRegionId: createdRegionId },
       });
-      const liveAssignOffer = await offerAssignment(admin1.id, liveOrder.id, {
+      // This deliberately unpaid synthetic commercial control must fail the
+      // canonical dispatch gate. Seed an accepted assignment only inside the
+      // isolated test database to prove the independent QA-location rejection.
+      await expect(offerAssignment(admin1.id, liveOrder.id, {
         driverProfileId: liveDriver.profile.id,
         reasonCode: "COMMERCIAL_CONTROL",
-      });
+      })).rejects.toThrow(/payment is not authorized/i);
       const liveAcceptRow = await prisma.$transaction(async (tx) => {
         await tx.order.update({
           where: { id: liveOrder.id },
           data: { status: OrderStatus.IN_TRANSIT, currentDriverProfileId: liveDriver.profile.id },
         });
-        return tx.orderAssignment.update({
-          where: { id: liveAssignOffer.id },
-          data: { status: "ACCEPTED", acceptedAt: new Date(), version: { increment: 1 } },
+        return tx.orderAssignment.create({
+          data: { orderId: liveOrder.id, driverProfileId: liveDriver.profile.id, assignedByAdminId: admin1.id, status: "ACCEPTED", activeOrderGuard: liveOrder.id, assignedAt: new Date(), acceptedAt: new Date(), version: 2 },
         });
       });
       const liveAssignDetail = await getDriverAssignmentDetail(liveAcceptRow.id, liveDriver.profile.id);

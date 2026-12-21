@@ -357,6 +357,7 @@ export function buildWaybillPayload(args: {
 
   const serviceName =
     formatServiceDisplayName(pricingSnapshot.serviceName) ??
+    formatServiceDisplayName(asRecord(pricingSnapshot.deliveryServiceDefinition).displayName) ??
     formatServiceDisplayName(pricingRule.serviceKey) ??
     formatDeliveryTypeLabel(order.deliveryType);
   const parcelSize =

@@ -545,7 +545,6 @@ export async function getOrderDocumentAvailability(orderId: string): Promise<Ord
       select: {
         id: true,
         status: true,
-        marketplaceStoreOrderBridge: { select: { id: true } },
         proofOfDelivery: { select: { id: true, method: true } },
       },
     }),
@@ -568,7 +567,7 @@ export async function getOrderDocumentAvailability(orderId: string): Promise<Ord
       order.status === "PENDING"
         ? "Issued after payment confirmation."
         : "Order is not active for dispatch waybill.";
-  } else if (!order.marketplaceStoreOrderBridge) {
+  } else {
     const readiness = await getCourierPaymentReadiness(order.id, prisma);
     const paidOrCod =
       readiness.dispatchEligible ||

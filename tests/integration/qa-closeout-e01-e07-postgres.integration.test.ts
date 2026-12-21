@@ -128,8 +128,8 @@ vi.mock("@/lib/maps/geocode.service", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/maps/geocode.service")>();
   return {
     ...actual,
-    geocodeSouthAfricanAddress: vi.fn(async (addr: { city?: string | null }) => {
-      if ((addr.city ?? "").toLowerCase().includes("sandton")) {
+    geocodeSouthAfricanAddress: vi.fn(async (addr: { city?: string | null; line1?: string | null }) => {
+      if ((addr.city ?? "").toLowerCase().includes("sandton") || addr.line1 === "22 Sandton Drive") {
         return { latitude: -26.1076, longitude: 28.0567 };
       }
       return { latitude: -26.2041, longitude: 28.0473 };

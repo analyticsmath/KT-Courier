@@ -18,6 +18,7 @@ import { requireStoreOrderActor, type StoreOrderPermission } from "@/lib/store-o
 import { assertAcceptanceTransition, assertFinancialTransition, assertPreparationTransition, deriveStoreOrderStatus } from "@/lib/store-orders/state-machine";
 import { completeMarketplacePickupInTx } from "@/lib/services/pickup-custody.service";
 import { sendStorePickupChallengeEmail } from "@/lib/notifications/store-pickup-email";
+import { issueShipmentDocumentBestEffortInTx } from "@/lib/shipment-documents/service";
 import { projectMarketplaceCourierExecutionInTx } from "@/lib/services/marketplace-courier-order.service";
 import { hasPermission } from "@/lib/auth/permissions";
 import { PERMISSIONS } from "@/lib/auth/permission-keys";
@@ -687,6 +688,16 @@ export async function createMarketplaceDeliveryBridge(input: Readonly<{ storeOrd
     const bridgeStatus = dispatch ? "DISPATCH_PENDING" : "DELIVERY_ORDER_CREATED";
     await model(tx, "marketplaceStoreOrderDeliveryBridge").update({ where: { marketplaceStoreOrderId: order.id }, data: { courierOrderId: courier.courierOrderId, courierOrderReference: courier.courierOrderReference, status: bridgeStatus, dispatchEvidence: dispatch?.dispatchEvidence ?? null } });
     await updateOrder(tx, order, { deliveryBridgeStatus: bridgeStatus });
+    // The marketplace payment is discoverable by the courier readiness
+    // authority only after the bridge points to the canonical courier order.
+    // Issue the paid waybill now; an absent issuer profile is recoverable and
+    // must not roll back a successfully funded order or its delivery bridge.
+    await issueShipmentDocumentBestEffortInTx(tx as unknown as Prisma.TransactionClient, {
+      orderId: courier.courierOrderId,
+      type: "WAYBILL",
+      actorRole: "SYSTEM",
+      sourceEventRef: `marketplace-courier-bridge:${order.id}`,
+    });
     const response = { storeOrderReference: order.publicReference, courierOrderReference: courier.courierOrderReference, deliveryBridgeStatus: bridgeStatus, dispatchScheduled: Boolean(dispatch) };
     await history(tx, { storeOrderId: order.id, storeOrderReference: order.publicReference, isQaAcceptance: order.isQaAcceptance, operationId: input.operationId, eventType: "COURIER_ORDER_BRIDGED", actorUserId: input.actorUserId, evidence: response });
     await receipt(tx, { storeOrderId: order.id, operationId: input.operationId, hash: input.requestHash, type: "DELIVERY_BRIDGE", response });

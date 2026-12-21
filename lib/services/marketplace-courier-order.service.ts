@@ -87,7 +87,7 @@ export async function createMarketplaceCourierOrderFromFrozenEvidence(input: Rea
     if (existingCourierOrder && (existingCourierOrder.pricingSnapshot as any)?.marketplaceStoreOrderReference === storeOrder.publicReference) return Object.freeze({ courierOrderId: existingCourierOrder.id, courierOrderReference: existingCourierOrder.orderNumber, replayed: true });
     if (existingCourierOrder) throw new MarketplaceCourierOrderError("MARKETPLACE_COURIER_QUOTE_ALREADY_BOUND", "Frozen quote is already bound to another courier order.");
     if (!quote.total.equals(group.deliveryFee)) throw new MarketplaceCourierOrderError("MARKETPLACE_COURIER_FROZEN_QUOTE_INVALID", "Frozen quote total does not match the paid delivery fee.");
-    const rules = quote.ruleSnapshot as { checkoutReference?: string } | null;
+    const rules = quote.ruleSnapshot as { checkoutReference?: string; parcelClassification?: { status?: string; sizeClass?: string; weightKg?: number } } | null;
     if (rules?.checkoutReference && rules.checkoutReference !== checkout.publicReference) throw new MarketplaceCourierOrderError("MARKETPLACE_COURIER_FROZEN_QUOTE_INVALID", "Frozen quote belongs to a different checkout.");
     const addresses = resolveMarketplaceCourierAddresses(quote, storeOrder.storeId, [group.store.defaultPickupAddress, ...(group.store.savedAddresses ?? [])], destination);
     if (!addresses) throw new MarketplaceCourierOrderError("MARKETPLACE_COURIER_FROZEN_EVIDENCE_INVALID", "The original verified delivery addresses cannot be recovered. Reconcile this paid order before dispatch.");
@@ -131,6 +131,7 @@ export async function createMarketplaceCourierOrderFromFrozenEvidence(input: Rea
       tx.address.create({ data: { type: "DROPOFF", ...addresses.dropoff, contactName: destination.recipientName } }),
     ]);
     const resolvedDeliveryType = quote.deliveryType ?? "SAME_DAY";
+    const classifiedParcel = rules?.parcelClassification?.status === "CLASSIFIED" ? rules.parcelClassification : null;
 
     const courierOrder = await tx.order.create({ data: {
       orderNumber, source: OrderSource.STORE, status: OrderStatus.CONFIRMED, deliveryType: resolvedDeliveryType as any, currency: "ZAR",
@@ -147,6 +148,10 @@ export async function createMarketplaceCourierOrderFromFrozenEvidence(input: Rea
         marketplaceStoreOrderReference: storeOrder.publicReference,
         prepaidMarketplacePayment: !isCod,
         marketplacePaymentPlan: paymentPlan as Prisma.InputJsonValue | null,
+        serviceName: serviceDefinition?.displayName ?? null,
+        // Documents only show independently measured package attributes.
+        input: { actualWeightKg: classifiedParcel?.weightKg ?? null },
+        rule: { serviceKey: serviceDefinition?.stableKey ?? null, parcelSize: classifiedParcel?.sizeClass ?? null },
         deliveryServiceDefinition: serviceDefinition ? {
           id: serviceDefinition.id,
           stableKey: serviceDefinition.stableKey,

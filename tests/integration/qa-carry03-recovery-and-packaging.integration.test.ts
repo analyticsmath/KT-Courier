@@ -79,7 +79,9 @@ vi.mock("@/lib/maps/geocode.service", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/maps/geocode.service")>();
   return {
     ...actual,
-    geocodeSouthAfricanAddress: vi.fn(async () => ({ latitude: -26.2041, longitude: 28.0473 })),
+    geocodeSouthAfricanAddress: vi.fn(async (addr: { line1?: string | null }) => addr.line1 === "22 Rivonia Road"
+      ? { latitude: -26.1076, longitude: 28.0567 }
+      : { latitude: -26.2041, longitude: 28.0473 }),
     reverseGeocodeSouthAfricanProvince: vi.fn(async () => "Gauteng" as const),
   };
 });

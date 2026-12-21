@@ -61,11 +61,11 @@ describe("marketplace courier bridge cash source", () => {
     const o = order(), version = "marketplace-courier:CLIENT_EXPRESS:2:quote-1";
     o.checkoutStoreGroup.deliveryQuoteVersion = version;
     f.db.marketplaceStoreOrder.findUnique.mockResolvedValue(o);
-    f.db.pricingQuote.findUnique.mockResolvedValue(quote(undefined, { calculationVersion: "marketplace-courier-tariff-v1", ruleSnapshot: { policyAuthority: "existing_courier_tariffs", serviceKey: "CLIENT_EXPRESS", serviceVersion: 2, serviceDefinitionId: "express-v2" } }));
+    f.db.pricingQuote.findUnique.mockResolvedValue(quote(undefined, { calculationVersion: "marketplace-courier-tariff-v1", ruleSnapshot: { policyAuthority: "existing_courier_tariffs", serviceKey: "CLIENT_EXPRESS", serviceVersion: 2, serviceDefinitionId: "express-v2", parcelClassification: { status: "CLASSIFIED", weightKg: 2.5, sizeClass: "SMALL" } } }));
     f.db.deliveryServiceDefinition.findUnique.mockResolvedValue({ id: "express-v2", stableKey: "CLIENT_EXPRESS", versionNumber: 2, displayName: "Express", operationalMode: "FULL_DIGITAL", status: "RETIRED" });
     await expect(create(version)).resolves.toMatchObject({ courierOrderId: "courier-1" });
     expect(f.db.deliveryServiceDefinition.findUnique).toHaveBeenCalledWith({ where: { id: "express-v2" } });
-    expect(f.db.order.create).toHaveBeenCalledWith({ data: expect.objectContaining({ deliveryType: "PARCEL_DOCUMENT", pricingSnapshot: expect.objectContaining({ deliveryServiceDefinition: expect.objectContaining({ id: "express-v2", stableKey: "CLIENT_EXPRESS", versionNumber: 2 }) }) }) });
+    expect(f.db.order.create).toHaveBeenCalledWith({ data: expect.objectContaining({ deliveryType: "PARCEL_DOCUMENT", pricingSnapshot: expect.objectContaining({ serviceName: "Express", input: { actualWeightKg: 2.5 }, rule: { serviceKey: "CLIENT_EXPRESS", parcelSize: "SMALL" }, deliveryServiceDefinition: expect.objectContaining({ id: "express-v2", stableKey: "CLIENT_EXPRESS", versionNumber: 2 }) }) }) });
   });
   it("retries a concurrent serializable conflict and replays the single committed courier bridge", async () => {
     let committedBridge: { courierOrderId: string; courierOrderReference: string } | null = null;
