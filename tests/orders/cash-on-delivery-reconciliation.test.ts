@@ -146,9 +146,53 @@ vi.mock("@/lib/db/prisma", () => {
   return { prisma: mockPrisma };
 });
 
+
+const defaultJournalLookup = vi.mocked(prisma.ledgerJournal.findUnique).getMockImplementation()!;
+function seedCollectedEvidence(row: { id: string; publicReference: string; collectorDriverId: string; [key: string]: unknown }) {
+  const amount = new Prisma.Decimal((row.cashCollected as Prisma.Decimal | undefined) ?? "700");
+  const collectionId = `collection-${row.id}`;
+  const shortageId = `shortage-${row.id}`;
+  const operation = `collection-op-${row.id}`;
+  const discrepancy = row.remittanceDiscrepancy as Prisma.Decimal | undefined;
+  const collected = {
+    ...row, cashObligation: amount, cashCollected: amount, order: { isQaAcceptance: false },
+    collectedAt: new Date(), collectionOperationId: operation, collectionJournalId: collectionId,
+    ...(discrepancy ? {
+      suspenseJournalId: shortageId, cashReconciled: amount.sub(discrepancy), reconciliationStatus: "UNDER_RECONCILIATION",
+    } : {}),
+  };
+  vi.mocked(prisma.cashOnDelivery.findUnique).mockResolvedValue(collected as never);
+  const source = `COD:${row.publicReference}:`;
+  const collection = {
+    id: collectionId, type: "GENERAL", currency: "ZAR", reversalJournal: null, reversalOfJournalId: null,
+    sourceReference: `${source}COLLECTION`, idempotencyKey: `cod-collect:${operation}`,
+    correlationId: row.publicReference, totalDebits: amount, totalCredits: amount,
+    entries: [
+      { direction: "DEBIT", lineCode: "DRIVER_CASH_CUSTODY", amount, account: { code: "DRIVER-COD-CASH-DRV001", purpose: "CASH_CLEARING", category: "ASSET", currency: "ZAR", wallet: { ownerType: "DRIVER", ownerId: row.collectorDriverId, isQaIsolated: false } } },
+      { direction: "CREDIT", lineCode: "CUSTOMER_FUNDS_HELD", amount, account: { code: "PLATFORM-CUSTOMER-FUNDS-HELD-ZAR", purpose: "HELD", category: "LIABILITY", currency: "ZAR", wallet: { ownerType: "PLATFORM", ownerId: "platform", isQaIsolated: false } } },
+    ],
+  };
+  const suspense = discrepancy && {
+    id: shortageId, type: "GENERAL", currency: "ZAR", reversalJournal: null, reversalOfJournalId: null,
+    sourceReference: `${source}RECONCILIATION`, correlationId: row.publicReference, totalDebits: amount, totalCredits: amount,
+    entries: [
+      { accountId: "acc_PLATFORM-CASH-SHORT-OVER-SUSPENSE-ZAR", direction: "DEBIT", lineCode: "COD_SHORTAGE_SUSPENSE", amount: discrepancy },
+      { accountId: "acc_DRIVER-COD-CASH-DRV001", direction: "CREDIT", lineCode: "DRIVER_CUSTODY_RELEASED", amount },
+      { accountId: "acc_PLATFORM-CASH-CLEARING-ZAR", direction: "DEBIT", lineCode: "PLATFORM_CASH_RECEIVED", amount: amount.sub(discrepancy) },
+    ],
+  };
+  vi.mocked(prisma.ledgerJournal.findUnique).mockImplementation((args) => {
+    if (args.where.id === collectionId) return Promise.resolve(collection) as never;
+    if (args.where.id === shortageId) return Promise.resolve(suspense) as never;
+    return defaultJournalLookup(args);
+  });
+  return { collection, suspense };
+}
+
 describe("Phase 1: Cash On Delivery Reconciliation & Suspense Accounting", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(prisma.ledgerJournal.findUnique).mockImplementation(defaultJournalLookup);
     (prisma.cashOnDeliveryEvent.findUnique as any).mockResolvedValue(null);
     (prisma.cashOnDeliveryReconciliation.findUnique as any).mockResolvedValue(null);
   });
@@ -270,7 +314,7 @@ describe("Phase 1: Cash On Delivery Reconciliation & Suspense Accounting", () =>
     { received: "450.00", partial: false, total: "650.00", discrepancy: "50.00", status: "UNDER_RECONCILIATION" },
     { received: "500.00", partial: true, total: "700.00", discrepancy: "0.00", status: "RECONCILED" },
   ])("settles only the remaining R500 after a prior R200 remittance ($received, batch=$partial)", async ({ received, partial, total, discrepancy, status }) => {
-    (prisma.cashOnDelivery.findUnique as any).mockResolvedValue({
+    seedCollectedEvidence({
       id: "cod-partial", publicReference: "COD-PARTIAL", orderId: "ord-partial",
       status: "COLLECTED", collectorDriverId: "drv_001",
       cashCollected: new Prisma.Decimal("700"), cashReconciled: new Prisma.Decimal("200"),
@@ -310,7 +354,7 @@ describe("Phase 1: Cash On Delivery Reconciliation & Suspense Accounting", () =>
         suspenseJournalId: null,
       };
 
-      (prisma.cashOnDelivery.findUnique as any).mockResolvedValue(mockCod);
+      seedCollectedEvidence(mockCod);
 
       await reconcileCashCollection({
         orderId: "ord_short",
@@ -358,7 +402,25 @@ describe("Phase 1: Cash On Delivery Reconciliation & Suspense Accounting", () =>
     });
   });
 
+  it.each(["foreign", "reversed"] as const)("refuses remittance against %s collection evidence even if aggregate driver custody exists", async (kind) => {
+    const row = { id: "cod-no-receipt", publicReference: "COD-NO-RECEIPT", orderId: "order", status: "COLLECTED", collectorDriverId: "drv_001", cashCollected: new Prisma.Decimal(100) };
+    const { collection } = seedCollectedEvidence(row);
+    if (kind === "foreign") collection.sourceReference = "COD:FOREIGN:COLLECTION";
+    else Object.assign(collection, { reversalJournal: { id: "reversal-1" } });
+    await expect(reconcileCashCollection({ orderId: "order", actorUserId: "usr_admin", receivedAmount: "100.00", operationId: "invalid-remit" })).rejects.toMatchObject({ code: "COD_NOT_RECONCILABLE" });
+    expect(prisma.ledgerJournal.create).not.toHaveBeenCalled();
+    expect(prisma.cashOnDelivery.update).not.toHaveBeenCalled();
+  });
+
   describe("adjustCashOnDelivery Boundary", () => {
+    it("refuses adjustment of another COD's suspense journal", async () => {
+      const { suspense } = seedCollectedEvidence({ id: "cod-foreign-suspense", publicReference: "COD-FOREIGN-SUSPENSE", orderId: "order", status: "UNDER_RECONCILIATION", collectorDriverId: "drv_001", remittanceDiscrepancy: new Prisma.Decimal(50), adjustmentJournalId: null });
+      if (!suspense) throw new Error("Expected suspense fixture");
+      suspense.correlationId = "COD-OTHER";
+      await expect(adjustCashOnDelivery({ orderId: "order", actorUserId: "usr_admin", adjustmentReason: "Synthetic evidence mismatch", adjustmentType: "RECOVER_FROM_DRIVER", operationId: "foreign-shortage" })).rejects.toMatchObject({ code: "COD_NOT_ADJUSTABLE" });
+      expect(prisma.ledgerJournal.create).not.toHaveBeenCalled();
+      expect(prisma.cashOnDelivery.update).not.toHaveBeenCalled();
+    });
     it("binds replay to the full immutable adjustment payload and actor", async () => {
       const input = { orderId: "order", actorUserId: "reviewer", adjustmentReason: "Synthetic shortage", adjustmentType: "RECOVER_FROM_DRIVER" as const, operationId: "operation-adjustment" };
       const requestHash = createHash("sha256").update(JSON.stringify({ orderId: input.orderId, reason: input.adjustmentReason, type: input.adjustmentType, notes: null })).digest("hex");
@@ -380,7 +442,7 @@ describe("Phase 1: Cash On Delivery Reconciliation & Suspense Accounting", () =>
         adjustmentJournalId: null,
       };
 
-      (prisma.cashOnDelivery.findUnique as any).mockResolvedValue(mockCod);
+      seedCollectedEvidence(mockCod);
 
       await adjustCashOnDelivery({
         orderId: "ord_adj",
@@ -431,7 +493,7 @@ describe("Phase 1: Cash On Delivery Reconciliation & Suspense Accounting", () =>
         adjustmentJournalId: null,
       };
 
-      (prisma.cashOnDelivery.findUnique as any).mockResolvedValue(mockCod);
+      seedCollectedEvidence(mockCod);
 
       await adjustCashOnDelivery({
         orderId: "ord_recover",

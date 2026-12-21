@@ -318,7 +318,7 @@ export async function reconcileCashCollection(input: { orderId: string; actorUse
   const run = () => prisma.$transaction(async (tx) => {
     const rows = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`SELECT "id" FROM "CashOnDelivery" WHERE "orderId" = ${input.orderId} FOR UPDATE`);
     if (rows.length !== 1) throw new CashOnDeliveryError("NOT_COD_ORDER", "Order has no COD obligation.");
-    const cod = await tx.cashOnDelivery.findUnique({ where: { id: rows[0].id } });
+    const cod = await tx.cashOnDelivery.findUnique({ where: { id: rows[0].id }, include: { order: { select: { isQaAcceptance: true } } } });
     if (!cod?.collectorDriverId) throw new CashOnDeliveryError("COD_NOT_RECONCILABLE", "COD collection has no collector custody evidence.");
     const priorPartial = await tx.cashOnDeliveryEvent.findUnique({ where: { operationId: `partial-remit:${input.operationId}` } });
     if (priorPartial) {
@@ -335,6 +335,10 @@ export async function reconcileCashCollection(input: { orderId: string; actorUse
     if (cod.reconciliationStatus === "PHYSICAL_DELIVERY_REVIEW_PENDING") throw new CashOnDeliveryError("COD_REVIEW_REQUIRED", "Complete the independent physical-delivery review before cash reconciliation.");
     if (cod.reconciliationJournalId || cod.suspenseJournalId) throw new CashOnDeliveryError("COD_ALREADY_RECONCILED", "COD collection is already reconciled.");
     if (cod.status !== "COLLECTED") throw new CashOnDeliveryError("COD_NOT_RECONCILABLE", "COD cash cannot be reconciled from current state.");
+    const isQa = Boolean(cod.isQaAcceptance || cod.order.isQaAcceptance);
+    if (!await verifiedCodCollectionReceipt(tx, cod, isQa)) {
+      throw new CashOnDeliveryError("COD_NOT_RECONCILABLE", "The original cash collection ledger evidence is missing, reversed or inconsistent.");
+    }
 
     const cashReconciledSoFar = cod.cashReconciled ?? new Prisma.Decimal(0);
     const remainingToReconcile = cod.cashCollected.sub(cashReconciledSoFar);
@@ -343,7 +347,7 @@ export async function reconcileCashCollection(input: { orderId: string; actorUse
 
     if (allowPartial) {
       if (received.lessThanOrEqualTo(0)) throw new CashOnDeliveryError("COD_OVER_COLLECTION", "Partial remittance amount must be positive.");
-      const accounts = await custodyAccounts(cod.collectorDriverId, tx, Boolean(cod.isQaAcceptance));
+      const accounts = await custodyAccounts(cod.collectorDriverId, tx, isQa);
       const newReconciled = cashReconciledSoFar.add(received);
       const fullyCleared = newReconciled.equals(cod.cashCollected);
       const journal = await postLedgerJournalWithinTransaction(tx, {
@@ -431,7 +435,7 @@ export async function reconcileCashCollection(input: { orderId: string; actorUse
       });
     }
 
-    const accounts = await custodyAccounts(cod.collectorDriverId, tx, Boolean(cod.isQaAcceptance));
+    const accounts = await custodyAccounts(cod.collectorDriverId, tx, isQa);
     const hasDiscrepancy = received.lessThan(remainingToReconcile);
     const discrepancy = hasDiscrepancy ? remainingToReconcile.sub(received) : new Prisma.Decimal(0);
 
@@ -519,7 +523,7 @@ export async function adjustCashOnDelivery(input: {
   const run = () => prisma.$transaction(async (tx) => {
     const rows = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`SELECT "id" FROM "CashOnDelivery" WHERE "orderId" = ${input.orderId} FOR UPDATE`);
     if (rows.length !== 1) throw new CashOnDeliveryError("NOT_COD_ORDER", "Order has no COD obligation.");
-    const cod = await tx.cashOnDelivery.findUnique({ where: { id: rows[0].id } });
+    const cod = await tx.cashOnDelivery.findUnique({ where: { id: rows[0].id }, include: { order: { select: { isQaAcceptance: true } } } });
     if (!cod) throw new CashOnDeliveryError("NOT_COD_ORDER", "Order has no COD obligation.");
 
     const prior = await tx.cashOnDeliveryEvent.findUnique({ where: { operationId: `adjust:${input.operationId}` } });
@@ -536,13 +540,34 @@ export async function adjustCashOnDelivery(input: {
       throw new CashOnDeliveryError("COD_NOT_ADJUSTABLE", "COD order has no outstanding remittance discrepancy to adjust.");
     }
 
-    const accounts = await custodyAccounts(cod.collectorDriverId, tx, Boolean(cod.isQaAcceptance));
+    const isQa = Boolean(cod.isQaAcceptance || cod.order.isQaAcceptance);
     const amount = cod.remittanceDiscrepancy;
-    if (input.expectedAmount && (!amount.equals(money(input.expectedAmount)) || !input.evidenceReference ||
-        !cod.suspenseJournalId || !cod.cashCollected.equals(cod.cashObligation) ||
-        !cod.cashCollected.sub(cod.cashReconciled).equals(amount) ||
-        cod.reconciliationStatus !== "UNDER_RECONCILIATION")) {
+    if (!await verifiedCodCollectionReceipt(tx, cod, isQa) ||
+        !cod.suspenseJournalId || !cod.cashCollected.sub(cod.cashReconciled).equals(amount) ||
+        cod.reconciliationStatus !== "UNDER_RECONCILIATION" ||
+        (input.expectedAmount && (!amount.equals(money(input.expectedAmount)) || !input.evidenceReference))) {
       throw new CashOnDeliveryError("COD_NOT_ADJUSTABLE", "Verified recovery must match the outstanding bank remittance shortage.");
+    }
+
+    const accounts = await custodyAccounts(cod.collectorDriverId, tx, isQa);
+    const original = await tx.ledgerJournal.findUnique({
+      where: { id: cod.suspenseJournalId },
+      include: { entries: true, reversalJournal: { select: { id: true } } },
+    });
+    const hasEntry = (id: string, direction: "DEBIT" | "CREDIT", lineCode: string, value: Prisma.Decimal) =>
+      original?.entries.filter(e => e.accountId === id && e.direction === direction && e.lineCode === lineCode && e.amount.equals(value)).length === 1;
+    const debits = original?.totalDebits ?? new Prisma.Decimal(0);
+    const received = debits.sub(amount);
+    if (!original || original.reversalJournal || original.reversalOfJournalId ||
+        original.type !== "GENERAL" || original.currency !== "ZAR" ||
+        original.sourceReference !== `cod:${cod.publicReference}:reconciliation`.toUpperCase() ||
+        original.correlationId !== cod.publicReference || !original.totalCredits.equals(debits) ||
+        received.isNegative() || debits.greaterThan(cod.cashCollected) ||
+        original.entries.length !== (received.isZero() ? 2 : 3) ||
+        !hasEntry(accounts.shortageSuspense.id, "DEBIT", "COD_SHORTAGE_SUSPENSE", amount) ||
+        !hasEntry(accounts.driverCash.id, "CREDIT", "DRIVER_CUSTODY_RELEASED", debits) ||
+        (!received.isZero() && !hasEntry(accounts.platformCash.id, "DEBIT", "PLATFORM_CASH_RECEIVED", received))) {
+      throw new CashOnDeliveryError("COD_NOT_ADJUSTABLE", "The original remittance shortage journal is missing, reversed or inconsistent.");
     }
 
     const debitAccount = input.adjustmentType === "FORGIVE_SHORTAGE"

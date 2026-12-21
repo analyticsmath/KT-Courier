@@ -13,7 +13,7 @@ import { getCourierPaymentReadiness } from "@/lib/services/courier-payment-readi
 import { describeCourierOrderPaymentSplitFromDb } from "@/lib/services/courier-payment-split-summary";
 import { resolveCourierCashPayload } from "@/lib/notifications/courier-cash-payload";
 import { ensureQaPlatformSandboxAccountsInTx } from "@/lib/qa-acceptance/ledger";
-import { assertCashReadyForDeliveryWithinTransaction, recordCashCollection } from "@/lib/services/cash-on-delivery.service";
+import { assertCashReadyForDeliveryWithinTransaction, recordCashCollection, reconcileCashCollection, adjustCashOnDelivery } from "@/lib/services/cash-on-delivery.service";
 import {
   driverCashSummary,
   listCashRemittanceBatches,
@@ -498,6 +498,25 @@ describe("P2-COD: R249 50/50 split, R900+R124.50 limit, and multi-order partial/
       await tx.order.update({ where: { id: seeded.order.id }, data: { isQaAcceptance: true } });
       await tx.cashOnDelivery.update({ where: { id: collected.id }, data: { isQaAcceptance: true } });
     });
+
+    // A verified receipt is required before any money can leave custody.
+    await db.cashOnDelivery.update({ where: { id: collected.id }, data: { collectionJournalId: null } });
+    await expect(reconcileCashCollection({ orderId: seeded.order.id, actorUserId: adminId, operationId: `qa-invalid-remit-${tag}`, receivedAmount: "57.50" })).rejects.toMatchObject({ code: "COD_NOT_RECONCILABLE" });
+    expect((await db.cashOnDelivery.findUniqueOrThrow({ where: { id: collected.id } })).cashReconciled.isZero()).toBe(true);
+    await db.cashOnDelivery.update({ where: { id: collected.id }, data: { collectionJournalId: collected.collectionJournalId } });
+    const reconciled = await reconcileCashCollection({ orderId: seeded.order.id, actorUserId: adminId, operationId: `qa-remit-${tag}`, receivedAmount: "55.00", evidenceReference: "SYNTHETIC_QA_BANK_RECEIPT" });
+    expect(reconciled.status).toBe("UNDER_RECONCILIATION");
+    expect(reconciled.remittanceDiscrepancy.toFixed(2)).toBe("2.50");
+    await db.cashOnDelivery.update({ where: { id: collected.id }, data: { suspenseJournalId: collected.collectionJournalId } });
+    const recovery = { orderId: seeded.order.id, actorUserId: adminId, operationId: `qa-recovery-${tag}`, adjustmentReason: "Synthetic QA remittance recovery", adjustmentType: "RECOVER_FROM_DRIVER" as const, expectedAmount: "2.50", evidenceReference: "SYNTHETIC_QA_RECOVERY_RECEIPT" };
+    await expect(adjustCashOnDelivery(recovery)).rejects.toMatchObject({ code: "COD_NOT_ADJUSTABLE" });
+    await db.cashOnDelivery.update({ where: { id: collected.id }, data: { suspenseJournalId: reconciled.suspenseJournalId } });
+    const adjusted = await adjustCashOnDelivery(recovery);
+    expect(adjusted.status).toBe("RECONCILED");
+    expect(adjusted.cashReconciled.toFixed(2)).toBe("57.50");
+    const collectionAndRemittanceJournals = await db.ledgerJournal.findMany({ where: { correlationId: collected.publicReference }, include: { entries: { include: { account: { include: { wallet: true } } } } } });
+    expect(collectionAndRemittanceJournals).toHaveLength(3);
+    expect(collectionAndRemittanceJournals.every(journal => journal.entries.every(e => e.account.wallet.isQaIsolated))).toBe(true);
 
     // The same QA lane must also cover the exceptional uncollected-cash
     // report, independent review and finance clearing. No commercial account
