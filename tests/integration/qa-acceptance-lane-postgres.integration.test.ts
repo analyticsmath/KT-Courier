@@ -1103,6 +1103,11 @@ describe("GitHub Issue #40 — Isolated QA Acceptance Lane End-to-End (PostgreSQ
     // Dispatch to QA driver & verify full custody + tracking + POD + settlement
     const assignment = await offerAssignment(admin1.id, courierOrder.id, { driverProfileId: qaDriver.profile.id, reasonCode: "QA_DISPATCH" });
     await acceptDispatchAssignment(qaDriver.profile.id, assignment.id, { expectedVersion: assignment.version });
+    const scheduledShare = await issueTrackingShareGrant({ user: qaCustomer, orderId: courierOrder.id, ttlDays: 2 });
+    const scheduledToken = decodeURIComponent(scheduledShare.shareUrl.split("#token=")[1] ?? "");
+    const scheduledTracking = await verifyAndResolveTrackingToken(scheduledToken, scheduledShare.grant.grantRef);
+    expect(scheduledTracking?.projection.milestones.find(m => m.key === "ASSIGNED")).toMatchObject({ state: "CURRENT", label: "Driver assigned" });
+    expect(scheduledTracking?.projection.milestones.find(m => m.key === "COLLECTED")?.state).toBe("UPCOMING");
 
     const challenge = await generateStoreOrderPickupChallenge({ storeOrderReference: storeOrder.publicReference, actorUserId: kaventraOwner.id, operationId: `${tag}:so-chal`, requestHash: reqHash(`${tag}:so-chal`) });
     await verifyStoreOrderPickupHandoff({

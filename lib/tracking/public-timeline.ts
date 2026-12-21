@@ -68,6 +68,8 @@ export function buildPublicTrackingMilestones(args: {
   currentStatus: string;
   createdAt: Date;
   deliveredAt: Date | null;
+  /** Accepted/completed assignment timestamp, never an unaccepted driver offer. */
+  driverAcceptedAt?: Date | null;
   history: readonly StatusHistoryInput[];
 }): PublicTrackingMilestone[] {
   const firstAt = (statuses: string[]): Date | null => {
@@ -170,17 +172,25 @@ export function buildPublicTrackingMilestones(args: {
     COMPLETED: 4,
   };
 
-  const currentRank = rankByStatus[args.currentStatus] ?? 0;
+  const currentRank = args.driverAcceptedAt && ["CONFIRMED", "PICKUP_SCHEDULED", "IN_PROGRESS"].includes(args.currentStatus)
+    ? 2
+    : rankByStatus[args.currentStatus] ?? 0;
 
   return stageOrder.map((stage, index) => {
     let time = firstAt(stage.statuses);
     if (stage.key === "BOOKED") time = args.createdAt;
-    if (stage.key === "CONFIRMED" && ["PICKUP_SCHEDULED", "IN_PROGRESS"].includes(args.currentStatus)) {
+    if (stage.key === "CONFIRMED" && currentRank === 1 && ["PICKUP_SCHEDULED", "IN_PROGRESS"].includes(args.currentStatus)) {
       stage.label = normalizePublicOrderStatusLabel(args.currentStatus).label;
       stage.description = args.currentStatus === "PICKUP_SCHEDULED"
         ? "Collection is scheduled. We will update this page when the parcel is collected."
         : "The courier is processing this delivery.";
       time = firstAt([args.currentStatus]);
+    }
+    if (stage.key === "ASSIGNED" && args.driverAcceptedAt) {
+      time = args.driverAcceptedAt;
+      if (args.currentStatus === "PICKUP_SCHEDULED") {
+        stage.description = "A courier accepted the booking and collection is scheduled.";
+      }
     }
     if (stage.key === "DELIVERED" && args.deliveredAt) time = args.deliveredAt;
 

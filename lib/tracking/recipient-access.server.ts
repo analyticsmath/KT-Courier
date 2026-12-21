@@ -260,6 +260,15 @@ export async function verifyAndResolveTrackingToken(
             orderBy: [{ createdAt: "asc" }, { id: "asc" }],
             select: { status: true, createdAt: true },
           },
+          // The core order status moves to PICKUP_SCHEDULED on acceptance.
+          // A separate accepted assignment proves the driver milestone without
+          // disclosing driver identity, location or contact information.
+          assignments: {
+            where: { status: { in: ["ACCEPTED", "COMPLETED"] }, acceptedAt: { not: null } },
+            orderBy: [{ acceptedAt: "asc" }, { id: "asc" }],
+            take: 1,
+            select: { acceptedAt: true },
+          },
           proofOfDelivery: {
             select: { deliveredAt: true },
           },
@@ -278,6 +287,7 @@ export async function verifyAndResolveTrackingToken(
     currentStatus: order.status,
     createdAt: order.createdAt,
     deliveredAt,
+    driverAcceptedAt: order.assignments[0]?.acceptedAt ?? null,
     history: order.statusHistory,
   });
 

@@ -19,6 +19,15 @@ describe("parcel progress", () => {
     expect(progress("PICKUP_SCHEDULED").find(m => m.key === "ASSIGNED")?.state).toBe("UPCOMING");
     expect(progress("IN_PROGRESS").find(m => m.state === "CURRENT")?.label).toBe("Delivery in progress");
   });
+  it("shows accepted driver before pickup without treating an offer as custody", () => {
+    const accepted = buildPublicTrackingMilestones({
+      currentStatus: "PICKUP_SCHEDULED", createdAt, deliveredAt: null, driverAcceptedAt: next,
+      history: [{ status: "CONFIRMED", createdAt }, { status: "PICKUP_SCHEDULED", createdAt: next }],
+    });
+    expect(accepted.find(m => m.key === "CONFIRMED")).toMatchObject({ state: "COMPLETED", occurredAtIso: createdAt.toISOString() });
+    expect(accepted.find(m => m.key === "ASSIGNED")).toMatchObject({ state: "CURRENT", occurredAtIso: next.toISOString(), description: expect.stringContaining("collection is scheduled") });
+    expect(accepted.find(m => m.key === "COLLECTED")?.state).toBe("UPCOMING");
+  });
   it("retains only evidenced progress when the delivery fails", () => {
     expect(normalizePublicOrderStatusLabel("FAILED").tone).toBe("danger");
     expect(progress("FAILED").some(m => m.key === "COLLECTED")).toBe(false);
