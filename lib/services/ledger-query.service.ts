@@ -30,13 +30,13 @@ async function resolveOwnerSummaries(wallets: readonly WalletOwnerRow[]): Promis
     customerIds.length ? prisma.user.findMany({ where: { id: { in: customerIds } }, select: { id: true, name: true } }) : [],
     storeIds.length ? prisma.store.findMany({ where: { id: { in: storeIds } }, select: { id: true, name: true } }) : [],
     driverIds.length ? prisma.driverProfile.findMany({ where: { id: { in: driverIds } }, select: { id: true, displayName: true, driverCode: true } }) : [],
-    promoterIds.length ? prisma.promoterProfile.findMany({ where: { id: { in: promoterIds } }, select: { id: true, displayName: true, promoterCode: true } }) : [],
+    promoterIds.length ? prisma.promoterAccount.findMany({ where: { id: { in: promoterIds } }, select: { id: true, displayName: true, publicReference: true } }) : [],
   ]);
   const labels = new Map<string, string>();
   for (const customer of customers) labels.set(`CUSTOMER:${customer.id}`, customer.name?.trim() || "Customer");
   for (const store of stores) labels.set(`STORE:${store.id}`, store.name);
   for (const driver of drivers) labels.set(`DRIVER:${driver.id}`, driver.displayName?.trim() || driver.driverCode);
-  for (const promoter of promoters) labels.set(`PROMOTER:${promoter.id}`, promoter.displayName?.trim() || promoter.promoterCode);
+  for (const promoter of promoters) labels.set(`PROMOTER:${promoter.id}`, promoter.displayName?.trim() || promoter.publicReference);
 
   const result = new Map<string, SafeLedgerOwnerDto>();
   for (const wallet of wallets) {

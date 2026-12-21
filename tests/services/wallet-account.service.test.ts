@@ -49,6 +49,13 @@ describe("wallet and account provisioning", () => {
     await expect(ensureWalletForOwner({ ownerType: "PLATFORM", ownerId: "platform", currency: "ZAR" })).rejects.toMatchObject({ code: "LEDGER_WALLET_INACTIVE" });
   });
 
+  it("rejects mismatched isolation rather than returning a wrongly classified wallet", async () => {
+    mocks.tx.user.findFirst.mockResolvedValue({ id: "qa", isQaAcceptance: true });
+    mocks.tx.wallet.findUnique.mockResolvedValue({ ...wallet, ownerType: "CUSTOMER", ownerId: "qa", isQaIsolated: false });
+    await expect(ensureWalletForOwner({ ownerType: "CUSTOMER", ownerId: "qa", currency: "ZAR" })).rejects.toMatchObject({ code: "LEDGER_NAMESPACE_ISOLATION_VIOLATION" });
+    expect(mocks.tx.wallet.create).not.toHaveBeenCalled();
+  });
+
   it("creates one stable zero-balance account and prevents conflicting purpose definitions", async () => {
     mocks.tx.wallet.findUnique.mockResolvedValue(wallet);
     mocks.tx.ledgerAccount.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(null);

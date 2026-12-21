@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
     ledgerAccount: { count: vi.fn(), findMany: vi.fn(), findUnique: vi.fn() },
     ledgerEntry: { count: vi.fn(), findMany: vi.fn() },
     ledgerJournal: { count: vi.fn(), findMany: vi.fn(), findUnique: vi.fn() },
-    user: { findMany: vi.fn() }, store: { findMany: vi.fn() }, driverProfile: { findMany: vi.fn() }, promoterProfile: { findMany: vi.fn() },
+    user: { findMany: vi.fn() }, store: { findMany: vi.fn() }, driverProfile: { findMany: vi.fn() }, promoterAccount: { findMany: vi.fn() },
   },
 }));
 vi.mock("@/lib/db/prisma", () => ({ prisma: mocks.prisma }));
@@ -20,7 +20,7 @@ const journal = { id: "j", reference: "LJ-1", type: "GENERAL", currency: "ZAR", 
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.prisma.$transaction.mockImplementation(async (operations: Promise<unknown>[]) => Promise.all(operations));
-  mocks.prisma.user.findMany.mockResolvedValue([]); mocks.prisma.store.findMany.mockResolvedValue([]); mocks.prisma.driverProfile.findMany.mockResolvedValue([]); mocks.prisma.promoterProfile.findMany.mockResolvedValue([]);
+  mocks.prisma.user.findMany.mockResolvedValue([]); mocks.prisma.store.findMany.mockResolvedValue([]); mocks.prisma.driverProfile.findMany.mockResolvedValue([]); mocks.prisma.promoterAccount.findMany.mockResolvedValue([]);
 });
 
 describe("ledger query service", () => {
@@ -34,6 +34,15 @@ describe("ledger query service", () => {
         orderBy: [{ code: "asc" }, { id: "asc" }],
       }),
     );
+  });
+
+  it("labels KT50 balances using the canonical promoter account identity", async () => {
+    mocks.prisma.ledgerAccount.count.mockResolvedValue(1);
+    mocks.prisma.ledgerAccount.findMany.mockResolvedValue([{ ...account, wallet: { ownerType: "PROMOTER", ownerId: "kt50-account" } }]);
+    mocks.prisma.promoterAccount.findMany.mockResolvedValue([{ id: "kt50-account", displayName: "Promoter name", publicReference: "KT50-1" }]);
+    const result = await listLedgerAccounts({ page: 1, pageSize: 20 });
+    expect(result.data[0].owner).toMatchObject({ type: "PROMOTER", id: "kt50-account", label: "Promoter name" });
+    expect(mocks.prisma.promoterAccount.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ["kt50-account"] } } }));
   });
 
   it("returns server-derived journal balancing and stable ordering", async () => {

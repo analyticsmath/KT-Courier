@@ -84,27 +84,36 @@ async function resolveIdempotentReceipt(posting: ReturnType<typeof normalizeLedg
 
 async function assertPostingWalletOwner(
   tx: Prisma.TransactionClient,
-  wallet: { ownerType: string; ownerId: string }
+  wallet: { ownerType: string; ownerId: string; isQaIsolated?: boolean }
 ): Promise<void> {
-  let exists = false;
+  let owner: { isQaAcceptance?: boolean } | null = null;
   switch (wallet.ownerType) {
     case "CUSTOMER":
-      exists = Boolean(await tx.user.findFirst({ where: { id: wallet.ownerId, role: "CUSTOMER" }, select: { id: true } }));
+      owner = await tx.user.findFirst({ where: { id: wallet.ownerId, role: "CUSTOMER" }, select: { isQaAcceptance: true } });
       break;
     case "STORE":
-      exists = Boolean(await tx.store.findUnique({ where: { id: wallet.ownerId }, select: { id: true } }));
+      owner = await tx.store.findUnique({ where: { id: wallet.ownerId }, select: { isQaAcceptance: true } });
       break;
     case "DRIVER":
-      exists = Boolean(await tx.driverProfile.findUnique({ where: { id: wallet.ownerId }, select: { id: true } }));
+      owner = await tx.driverProfile.findUnique({ where: { id: wallet.ownerId }, select: { isQaAcceptance: true } });
       break;
-    case "PROMOTER":
-      exists = Boolean(await tx.promoterProfile.findUnique({ where: { id: wallet.ownerId }, select: { id: true } }));
+    case "PROMOTER": {
+      // The KT50 ledger wallet is keyed by PromoterAccount.id, not the
+      // deprecated PromoterProfile identity.
+      const account = await tx.promoterAccount.findUnique({ where: { id: wallet.ownerId }, select: { user: { select: { isQaAcceptance: true } } } });
+      owner = account?.user ?? null;
       break;
+    }
     case "PLATFORM":
-      exists = wallet.ownerId === "platform" || wallet.ownerId === "platform-sandbox-acceptance";
+      if (wallet.ownerId === "platform" || wallet.ownerId === "platform-sandbox-acceptance") {
+        owner = { isQaAcceptance: wallet.ownerId === "platform-sandbox-acceptance" };
+      }
       break;
   }
-  if (!exists) throw new LedgerError("LEDGER_OWNER_INVALID", "A ledger account wallet has an invalid owner.");
+  if (!owner) throw new LedgerError("LEDGER_OWNER_INVALID", "A ledger account wallet has an invalid owner.");
+  if (Boolean(owner.isQaAcceptance) !== Boolean(wallet.isQaIsolated)) {
+    throw new LedgerError("LEDGER_NAMESPACE_ISOLATION_VIOLATION", "Ledger wallet isolation does not match its canonical owner.");
+  }
 }
 
 async function assertReversalEvidence(

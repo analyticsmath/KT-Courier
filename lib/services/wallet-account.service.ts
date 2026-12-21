@@ -122,6 +122,9 @@ export async function ensureWalletForOwnerInTx(
     if (existing.status !== "ACTIVE") {
       throw new LedgerError("LEDGER_WALLET_INACTIVE", "Ledger wallet is not active.");
     }
+    if (Boolean(existing.isQaIsolated) !== ownerMeta.isQaIsolated) {
+      throw new LedgerError("LEDGER_NAMESPACE_ISOLATION_VIOLATION", "Wallet isolation does not match its canonical owner.");
+    }
     return walletSnapshot(existing);
   }
 
@@ -197,6 +200,10 @@ export async function ensureWalletForOwner(input: EnsureWalletInput, tx?: Prisma
     const winner = await prisma.wallet.findUnique({ where: { ownerType_ownerId_currency: input } });
     if (!winner) throw error;
     if (winner.status !== "ACTIVE") throw new LedgerError("LEDGER_WALLET_INACTIVE", "Ledger wallet is not active.");
+    const ownerMeta = await assertOwnerExists(prisma, input);
+    if (Boolean(winner.isQaIsolated) !== ownerMeta.isQaIsolated) {
+      throw new LedgerError("LEDGER_NAMESPACE_ISOLATION_VIOLATION", "Wallet isolation does not match its canonical owner.");
+    }
     return walletSnapshot(winner);
   }
 }

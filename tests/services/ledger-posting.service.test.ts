@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => {
   const tx = {
     $queryRaw: vi.fn(),
-    user: { findUnique: vi.fn() },
+    user: { findUnique: vi.fn(), findFirst: vi.fn() },
+    promoterAccount: { findUnique: vi.fn() },
     ledgerJournal: { findUnique: vi.fn(), create: vi.fn() },
     ledgerEntry: { createMany: vi.fn() },
     ledgerAccount: { findMany: vi.fn(), updateMany: vi.fn() },
@@ -114,6 +115,19 @@ describe("ledger posting service", () => {
     if (useCredit) request.entries[0] = { ...request.entries[0], direction: "CREDIT" } as never;
     if (useCredit) request.entries[1] = { ...request.entries[1], direction: "DEBIT" } as never;
     await expect(postLedgerJournal(request)).rejects.toMatchObject({ code });
+    expect(mocks.tx.ledgerJournal.create).not.toHaveBeenCalled();
+  });
+
+  it("posts for the canonical KT50 promoter account, not a legacy profile", async () => {
+    mocks.tx.promoterAccount.findUnique.mockResolvedValue({ user: { isQaAcceptance: false } });
+    mocks.tx.ledgerAccount.findMany.mockResolvedValue(accounts({ wallet: { id: "promoter-wallet", ownerType: "PROMOTER", ownerId: "kt50", currency: "ZAR", status: "ACTIVE", isQaIsolated: false } }));
+    await expect(postLedgerJournal(input())).resolves.toMatchObject({ id: "journal", balanced: true });
+    expect(mocks.tx.promoterAccount.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "kt50" } }));
+  });
+  it("rejects a QA customer whose wallet is wrongly marked live", async () => {
+    mocks.tx.user.findFirst.mockResolvedValue({ isQaAcceptance: true });
+    mocks.tx.ledgerAccount.findMany.mockResolvedValue(accounts({ wallet: { id: "customer-wallet", ownerType: "CUSTOMER", ownerId: "qa", currency: "ZAR", status: "ACTIVE", isQaIsolated: false } }));
+    await expect(postLedgerJournal(input())).rejects.toMatchObject({ code: "LEDGER_NAMESPACE_ISOLATION_VIOLATION" });
     expect(mocks.tx.ledgerJournal.create).not.toHaveBeenCalled();
   });
 
