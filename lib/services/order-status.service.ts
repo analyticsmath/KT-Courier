@@ -1,3 +1,4 @@
+import { settleParcelCouponInTx } from "@/lib/promotions/parcel-coupon.service";
 import { prisma } from "@/lib/db/prisma";
 import { appendOrderStatusChangedInTx } from "./notification-events.service";
 import { recordAdminAlertIntentInTx } from "@/lib/notifications/admin-alert-dispatch.service";
@@ -166,6 +167,7 @@ export async function transitionOrderStatusInTx(
   };
 
   const updated = await tx.order.findUniqueOrThrow({ where: { id: args.orderId } });
+  if (args.toStatus === "CONFIRMED" || args.toStatus === "CANCELLED" || args.toStatus === "FAILED") await settleParcelCouponInTx(tx, updated, args.toStatus);
   await appendOrderStatusChangedInTx(tx, updated, history.id);
   const mappedAlert = STATUS_ALERT_MAP[args.toStatus];
   if (mappedAlert) {

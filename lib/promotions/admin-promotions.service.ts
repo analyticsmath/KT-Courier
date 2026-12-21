@@ -9,11 +9,23 @@ import { recordBudgetMovement } from "./promotion-budget.service";
 import { computeCodeFingerprint, computeCodeHmac, maskPromotionCode } from "./promotion-code-policy";
 
 export const AdminPromotionDraftSchema = PromotionDraftSchema.safeExtend({
+  channel: z.enum(["MARKETPLACE", "PARCEL", "BOTH"]).default("MARKETPLACE"),
   customerIds: z.array(z.string().min(1).max(128)).max(1000).default([]),
 }).superRefine((draft, ctx) => {
+  if (draft.channel !== "MARKETPLACE" && !draft.coupon) ctx.addIssue({ code: "custom", path: ["coupon"], message: "Parcel promotions require a coupon code." });
+  if (draft.channel === "PARCEL" && (draft.productIds.length || draft.categoryIds.length)) ctx.addIssue({ code: "custom", path: ["channel"], message: "Remove marketplace targets from a parcel-only coupon." });
   if (new Set(draft.customerIds).size !== draft.customerIds.length) ctx.addIssue({ code: "custom", path: ["customerIds"], message: "Select each customer once." });
 });
 const AdminPromotionUpdateSchema = z.object({ draft: AdminPromotionDraftSchema, expectedRevision: z.number().int().nonnegative() }).strict();
+
+function platformTargets(draft: z.infer<typeof AdminPromotionDraftSchema>) {
+  const marketplace = draft.channel === "PARCEL" ? [] : [
+    ...draft.productIds.map(id => ({ targetType: "PRODUCT" as const, targetReference: id })),
+    ...draft.categoryIds.map(id => ({ targetType: "CATEGORY" as const, targetReference: id })),
+    ...(draft.productIds.length || draft.categoryIds.length ? [] : [{ targetType: "ALL_ELIGIBLE_MARKETPLACE_LINES" as const, targetReference: "*" }]),
+  ];
+  return [...marketplace, ...(draft.channel === "MARKETPLACE" ? [] : [{ targetType: "ALL_ELIGIBLE_PARCEL_DELIVERIES" as const, targetReference: "*" }])];
+}
 
 async function validateAdminAudience(tx: Prisma.TransactionClient, ids: string[]) {
   if (ids.length && await tx.user.count({ where: { id: { in: ids }, status: "ACTIVE", role: "CUSTOMER", isQaAcceptance: false } }) !== ids.length) {
@@ -41,8 +53,8 @@ export async function createPlatformCampaign(raw: unknown, actorUserId: string) 
   const draft = AdminPromotionDraftSchema.parse(raw);
   const code = couponData(draft);
   const internalCode = `PLATFORM_${draft.requestId}`;
-  const { customerIds, ...untargetedDraft } = draft;
-  const requestHash = createHash("sha256").update(JSON.stringify({ ...untargetedDraft, ...(customerIds.length ? { customerIds: [...customerIds].sort() } : {}), coupon: code?.codeHmac ?? null })).digest("hex");
+  const { customerIds, channel, ...untargetedDraft } = draft;
+  const requestHash = createHash("sha256").update(JSON.stringify({ ...untargetedDraft, ...(channel === "MARKETPLACE" ? {} : { channel }), ...(customerIds.length ? { customerIds: [...customerIds].sort() } : {}), coupon: code?.codeHmac ?? null })).digest("hex");
   const include = { versions: { orderBy: { versionNumber: "desc" as const }, take: 1, include: { targets: true, codes: { select: { maskedDisplay: true } }, budget: true, _count: { select: { redemptions: true, allowlist: true } } } } };
   return db.$transaction(async tx => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${internalCode},0))`;
@@ -58,11 +70,7 @@ export async function createPlatformCampaign(raw: unknown, actorUserId: string) 
     ]);
     if (productCount !== draft.productIds.length || categoryCount !== draft.categoryIds.length) throw new Error("PROMOTION_TARGET_SCOPE");
     await validateAdminAudience(tx, draft.customerIds);
-    const targets = [
-      ...draft.productIds.map(id => ({ targetType: "PRODUCT" as const, targetReference: id })),
-      ...draft.categoryIds.map(id => ({ targetType: "CATEGORY" as const, targetReference: id })),
-      ...(draft.productIds.length || draft.categoryIds.length ? [] : [{ targetType: "ALL_ELIGIBLE_MARKETPLACE_LINES" as const, targetReference: "*" }]),
-    ];
+    const targets = platformTargets(draft);
     const campaign = await tx.promotionCampaign.create({ data: {
       publicReference: `PROMO_${randomUUID()}`, internalCode, ownerType: "PLATFORM", name: draft.name, purpose: draft.description,
       versions: { create: { ...versionData(draft), publicReference: `PV_${randomUUID()}`, versionNumber: 1, fundingType: "PLATFORM_FUNDED", platformFundingShareBps: 10000, storeFundingShareBps: 0, targets: { create: targets }, ...audienceData(draft.customerIds), ...(code ? { codes: { create: code } } : {}), statusHistory: { create: { toStatus: "DRAFT", actorUserId, operationId: `platform-draft:${draft.requestId}`, reason: "Administrator created platform promotion draft" } } } },
@@ -102,7 +110,7 @@ export async function updateAdminCampaign(reference: string, raw: unknown, actor
     if (version._count.allowlist && (!raw || typeof raw !== "object" || !("draft" in raw) || !raw.draft || typeof raw.draft !== "object" || !("customerIds" in raw.draft))) throw new Error("Targeted campaigns require an explicit reviewed customer selection.");
     if (nonDraftCodes || approvedBudget || generatedBatches) throw new Error("A campaign with issued codes or an approved budget cannot be edited.");
     await validateAdminAudience(tx, draft.customerIds);
-    const targets = [...draft.productIds.map(id => ({ targetType: "PRODUCT" as const, targetReference: id })), ...draft.categoryIds.map(id => ({ targetType: "CATEGORY" as const, targetReference: id })), ...(draft.productIds.length || draft.categoryIds.length ? [] : [{ targetType: "ALL_ELIGIBLE_MARKETPLACE_LINES" as const, targetReference: "*" }])];
+    const targets = platformTargets(draft);
     await tx.promotionCampaignVersionTarget.deleteMany({ where: { campaignVersionId: version.id } });
     if (draft.customerIds.length || version._count.allowlist) {
       await tx.promotionCampaignVersionCustomerAllowlist.deleteMany({ where: { campaignVersionId: version.id } });
@@ -225,12 +233,12 @@ export async function approveInitialAdminCampaignBudget(reference: string, actor
     if (current.budget) {
       const prior = await tx.promotionBudgetMovement.findUnique({ where: { operationId_movementType: { operationId, movementType: "APPROVED_INCREASE" } } });
       if (!prior || prior.budgetId !== current.budget.id || prior.requestHash !== requestHash || !prior.amount.eq(amount)) throw new Error("Existing budget requires finance review.");
-      return { reference, amount: prior.amount.toFixed(2), approved: true };
+      return { reference, amount: prior.amount.toFixed(2), status: "APPROVED" as const };
     }
     const budget = await tx.promotionBudget.create({ data: { campaignVersionId: current.id, currency: "ZAR", status: "ACTIVE", approvedAmount: amount } });
     await tx.promotionBudgetMovement.create({ data: { budgetId: budget.id, operationId, requestHash, movementType: "APPROVED_INCREASE", amount, balanceAfter: amount, currency: "ZAR" } });
     await tx.adminActivityLog.create({ data: { actorUserId, action: "UPDATE", entityType: "PromotionCampaign", entityId: campaign.id, message: "Independently approved initial campaign budget", metadata: { versionId: current.id, budgetId: budget.id, amount: amount.toFixed(2), operationId } } });
-    return { reference, amount: amount.toFixed(2), approved: true };
+    return { reference, amount: amount.toFixed(2), status: "APPROVED" as const };
   });
 }
 

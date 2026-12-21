@@ -107,6 +107,7 @@ export function promotionDraftProjection(c: Campaign) {
   return {
     reference: c.publicReference,
     ownerType: c.ownerType,
+    channel: v.targets.some(t => t.targetType === "ALL_ELIGIBLE_PARCEL_DELIVERIES") ? (v.targets.some(t => t.targetType !== "ALL_ELIGIBLE_PARCEL_DELIVERIES") ? "BOTH" as const : "PARCEL" as const) : "MARKETPLACE" as const,
     targetedCustomerCount: v._count.allowlist ?? 0,
     name: c.name,
     status: v.status,

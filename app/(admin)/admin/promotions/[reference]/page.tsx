@@ -61,7 +61,7 @@ export default async function Page({
         <p>
           Discount: {c.value}
           {c.mechanism === "PERCENTAGE" ? "%" : " ZAR"} · Coupon:{" "}
-          {c.couponMasked ?? "Automatic"}
+          {c.couponMasked ?? "Automatic"} · Channel: {c.channel === "BOTH" ? "Parcel and marketplace" : c.channel === "PARCEL" ? "Parcel delivery" : "Marketplace"}
         </p>
         <p>
           Proposed budget: R {c.proposedBudget} · Maximum discount:{" "}

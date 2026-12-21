@@ -27,7 +27,7 @@ export interface BudgetMovementResult {
 type PrismaTransactionClient = Parameters<Parameters<import('@prisma/client').PrismaClient['$transaction']>[0]>[0];
 
 export async function recordBudgetMovement(input: BudgetMovementInput, tx: PrismaTransactionClient): Promise<BudgetMovementResult> {
-  assertPromotionsProductionReady('BUDGET_MOVEMENT');
+  assertPromotionsProductionReady(input.movementType === 'COMMIT' ? (input.checkoutId?.startsWith('PARCEL:') && input.redemptionId ? 'PARCEL_RESERVED_COMMITMENT' : 'COMMITMENT') : input.movementType === 'RELEASE' || input.movementType === 'EXPIRE' ? 'RELEASE' : input.movementType === 'REVERSE' ? 'REVERSAL' : 'BUDGET_MOVEMENT');
 
   const budgetRecord = await tx.promotionBudget.findUniqueOrThrow({
     where: { id: input.budgetId },

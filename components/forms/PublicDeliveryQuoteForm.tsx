@@ -225,6 +225,7 @@ export function PublicDeliveryQuoteForm({
           serviceKey: f.get("service"),
           parcelSize: f.get("size"),
           weightKg: f.get("weight"),
+          ...(String(f.get("couponCode") ?? "").trim() ? { couponCode: String(f.get("couponCode")).trim() } : {}),
           pickupAddress: address(f, "pickup", pickup),
           dropoffAddress: address(f, "dropoff", dropoff),
         }),
@@ -442,6 +443,7 @@ export function PublicDeliveryQuoteForm({
             />
           </div>
         </div>
+        {!business && signedIn && <div><Label htmlFor="quote-coupon">Parcel coupon (optional)</Label><Input id="quote-coupon" name="couponCode" autoComplete="off" maxLength={32} pattern="[A-Za-z0-9]{6,32}" onChange={() => { setQuote(null); setError(""); setErrorCode(""); }} /></div>}
         {selectedParcel && <p id="quote-parcel-limits" role="status" className="text-sm">
           {selectedParcel.displayName} limits: {selectedParcel.lengthCm} × {selectedParcel.widthCm} × {selectedParcel.heightCm} cm; maximum {selectedParcel.maximumWeightKg} kg.
         </p>}

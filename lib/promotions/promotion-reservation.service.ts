@@ -155,8 +155,8 @@ export async function reserveCheckoutPromotions(input: ReservationInput, tx: Pri
   // previous comparison was true for every applied campaign and incorrectly
   // disabled all repeat-customer discounts.
   await lockCampaignVersions(campaignVersionIds, tx);
-  const currentVersions = await tx.promotionCampaignVersion.findMany({ where: { id: { in: campaignVersionIds } }, include: { campaign: true } });
-  if (currentVersions.length !== campaignVersionIds.length || currentVersions.some(version => version.status !== 'ACTIVE' || version.campaign.status !== 'ACTIVE' || version.startsAt > input.now || version.endsAt <= input.now || version.currency !== 'ZAR')) throw new Error('A promotion is no longer active for this checkout.');
+  const currentVersions = await tx.promotionCampaignVersion.findMany({ where: { id: { in: campaignVersionIds } }, include: { campaign: true, targets: true } });
+  if (currentVersions.length !== campaignVersionIds.length || currentVersions.some(version => version.status !== 'ACTIVE' || version.campaign.status !== 'ACTIVE' || version.startsAt > input.now || version.endsAt <= input.now || version.currency !== 'ZAR' || (version.targets?.length && version.targets.every(t => t.targetType === 'ALL_ELIGIBLE_PARCEL_DELIVERIES')))) throw new Error('A promotion is no longer active for this checkout.');
   const hasFirstOrderRule = campaignVersionIds.length > 0 && await tx.promotionCampaignVersion.count({
     where: {
       id: { in: campaignVersionIds },

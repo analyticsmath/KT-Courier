@@ -358,7 +358,7 @@ jobs:
           KT_RUNTIME_ENV: e2e
           KT_ALLOW_ISOLATED_POSTGRES_TESTS: '1'
           KT_NETWORK_DISABLED: 'true'
-        run: npx vitest run --config vitest.integration.config.ts tests/integration/delivery-otp-atomicity.integration.test.ts tests/integration/marketplace-reservation-expiry.integration.test.ts tests/integration/controlled-acceptance-lifecycle.integration.test.ts tests/integration/processor-telemetry-retention-postgres.integration.test.ts tests/integration/commercial-scope-snapshot.integration.test.ts tests/integration/p0-shipment-documents-and-tracking-postgres.integration.test.ts tests/integration/parcel-wallet-split-retry-postgres.integration.test.ts tests/integration/customer-cashback-postgres.integration.test.ts
+        run: npx vitest run --config vitest.integration.config.ts tests/integration/delivery-otp-atomicity.integration.test.ts tests/integration/marketplace-reservation-expiry.integration.test.ts tests/integration/controlled-acceptance-lifecycle.integration.test.ts tests/integration/processor-telemetry-retention-postgres.integration.test.ts tests/integration/commercial-scope-snapshot.integration.test.ts tests/integration/p0-shipment-documents-and-tracking-postgres.integration.test.ts tests/integration/parcel-wallet-split-retry-postgres.integration.test.ts tests/integration/customer-cashback-postgres.integration.test.ts tests/integration/parcel-coupon-postgres.integration.test.ts
 
   phase-1-financial-concurrency-integration:
     name: Phase 1 PostgreSQL Webhook Concurrency Integration

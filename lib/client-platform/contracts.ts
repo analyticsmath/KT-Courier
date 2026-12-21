@@ -101,6 +101,7 @@ export const PublicQuoteSchema = z
       .string()
       .regex(/^\d+(\.\d{1,4})?$/)
       .refine((v) => Number(v) > 0 && Number(v) <= 10000),
+    couponCode: z.string().trim().regex(/^[A-Za-z0-9]{6,32}$/).optional(),
     pickupAddress: QuoteAddressSchema,
     dropoffAddress: QuoteAddressSchema,
   })

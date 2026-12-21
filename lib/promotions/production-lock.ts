@@ -44,6 +44,7 @@ export type PromotionOperation =
   | "EVALUATION"
   | "RESERVATION"
   | "COMMITMENT"
+  | "PARCEL_RESERVED_COMMITMENT"
   | "RELEASE"
   | "REVERSAL"
   | "BUDGET_MOVEMENT"
@@ -51,6 +52,7 @@ export type PromotionOperation =
   | "RECONCILIATION";
 
 const LIABILITY_CLEANUP_OPERATIONS = new Set<PromotionOperation>([
+  "PARCEL_RESERVED_COMMITMENT",
   "RELEASE",
   "REVERSAL",
   "RECONCILIATION",

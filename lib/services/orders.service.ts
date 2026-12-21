@@ -1,3 +1,4 @@
+import { getParcelCouponSnapshot, reserveParcelCouponInTx } from "@/lib/promotions/parcel-coupon.service";
 import { storeAccess } from "@/lib/client-platform/store-access";
 import { newCommerceAdmissionBlockReason, type NewCommerceAdmissionContext } from "@/lib/runtime/new-commerce-admission.server";
 import { resolveStorePickupSuburb } from "@/lib/marketplace-checkout/store-pickup-selection";
@@ -150,6 +151,7 @@ export async function createOrder(
       quoteInputHash,
       storeId,
     );
+    const parcelCoupon = getParcelCouponSnapshot(quote.metadata);
     const ruleSnapshot = quote.ruleSnapshot as {
       serviceKey?: string;
       configurationId?: string;
@@ -270,6 +272,7 @@ export async function createOrder(
             pricingSnapshot: {
               senderContact: { email: input.senderEmail ?? null },
               quoteId: quote.id,
+              ...(parcelCoupon ? { parcelCoupon } : {}),
               calculationVersion: quote.calculationVersion,
               input: quote.inputSnapshot,
               rule: quote.ruleSnapshot,
@@ -323,6 +326,7 @@ export async function createOrder(
       throw new Error("ORDER_REFERENCE_EXHAUSTED");
     }
 
+    if (parcelCoupon) await reserveParcelCouponInTx(tx, { orderId: order.id, customerUserId: customerId, paymentDueAt, qa: Boolean(qaAcceptance?.isQaAcceptance), quote });
     await tx.orderStatusHistory.create({
       data: {
         orderId: order.id,

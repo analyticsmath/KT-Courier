@@ -1,3 +1,4 @@
+import { quoteParcelCoupon } from "@/lib/promotions/parcel-coupon.service";
 import { guestQuoteOwner } from "./guest-quote-owner";
 export { guestQuoteOwner } from "./guest-quote-owner";
 import { Prisma } from "@prisma/client";
@@ -272,7 +273,7 @@ export async function createPublicQuote(input: PublicQuoteInput, scope: {ownerTy
     serviceKey: selected.stableKey,
     regionId: zones[1].regionId,
   });
-  const calculation = calculateDeliveryPrice({
+  let calculation = calculateDeliveryPrice({
     input: {
       deliveryType: bookingInput.deliveryType,
       distanceMeters: route.route.distanceMeters,
@@ -292,6 +293,13 @@ export async function createPublicQuote(input: PublicQuoteInput, scope: {ownerTy
     calculationVersion: VERSION,
     configuredSurcharges,
   });
+  let parcelCoupon;
+  if (input.couponCode) {
+    if (scope?.ownerType !== "CUSTOMER") throw new PlatformError("PARCEL_COUPON_SIGN_IN_REQUIRED", "Sign in as a customer to use a parcel coupon.", 403);
+    const applied = await quoteParcelCoupon(input.couponCode, scope.ownerId, calculation);
+    calculation = applied.calculation;
+    parcelCoupon = applied.snapshot;
+  }
   const snapshot = pricingInputSnapshot(bookingInput);
   const owner = await guestQuoteOwner(true);
   const quote = await prisma.pricingQuote.create({
@@ -330,6 +338,7 @@ export async function createPublicQuote(input: PublicQuoteInput, scope: {ownerTy
         routeSummary: route.route.routeSummary,
         commercialSurcharges: commercialSurchargeSnapshot(configuredSurcharges),
         personalizedRateApplied: Boolean(personalRate),
+        ...(parcelCoupon ? { parcelCoupon } : {}),
       },
       distanceMeters: route.route.distanceMeters,
       durationSeconds: route.route.durationSeconds,

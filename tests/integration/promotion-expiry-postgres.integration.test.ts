@@ -81,7 +81,7 @@ it("requires independent review and records a single campaign decision", async (
     approveInitialAdminCampaignBudget(campaign.reference, reviewer.id),
     approveInitialAdminCampaignBudget(campaign.reference, reviewer.id),
   ]);
-  expect(budgetApprovals).toEqual([{ reference: campaign.reference, amount: "100.00", approved: true }, { reference: campaign.reference, amount: "100.00", approved: true }]);
+  expect(budgetApprovals).toEqual([{ reference: campaign.reference, amount: "100.00", status: "APPROVED" }, { reference: campaign.reference, amount: "100.00", status: "APPROVED" }]);
   const initialBudget = await prisma.promotionBudget.findUniqueOrThrow({ where: { campaignVersionId: persisted.versions[0].id }, include: { movements: true } });
   expect(initialBudget.approvedAmount.toFixed(2)).toBe("100.00");
   expect(initialBudget.movements).toHaveLength(1);

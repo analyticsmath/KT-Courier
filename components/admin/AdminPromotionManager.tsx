@@ -42,7 +42,7 @@ export function AdminPromotionDraftForm({ initial, selectedTargets = [], canTarg
         maximumDiscountAmount: val("maximumDiscountAmount") || null, minimumSubtotal: val("minimumSubtotal") || null,
         proposedBudget: val("proposedBudget"), startsAt: new Date(val("startsAt")+"Z").toISOString(), endsAt: new Date(val("endsAt")+"Z").toISOString(),
         globalLimit: Number(val("globalLimit")), perCustomerLimit: Number(val("perCustomerLimit")),
-        coupon: val("coupon") || null, productIds: targets.filter(t => t.kind === "PRODUCT").map(t => t.id),
+        channel: val("channel"), coupon: val("coupon") || null, productIds: targets.filter(t => t.kind === "PRODUCT").map(t => t.id),
         categoryIds: targets.filter(t => t.kind === "CATEGORY").map(t => t.id),
         ...(canTargetCustomers ? { customerIds: targets.filter(t => t.kind === "CUSTOMER").map(t => t.id) } : {}),
       };
@@ -77,7 +77,9 @@ export function AdminPromotionDraftForm({ initial, selectedTargets = [], canTarg
       <label>End (UTC)<input name="endsAt" className={inputClass} type="datetime-local" defaultValue={initial?.endsAt.slice(0,16)} required /></label>
       <label>Overall use limit<input name="globalLimit" className={inputClass} type="number" min={1} max={1000000} defaultValue={initial?.globalLimit ?? 100} required /></label>
       <label>Uses per customer<input name="perCustomerLimit" className={inputClass} type="number" min={1} max={1000} defaultValue={initial?.perCustomerLimit ?? 1} required /></label>
-      <label>Coupon code (blank for automatic)<input name="coupon" className={inputClass} pattern="[A-Za-z0-9]{6,32}" autoComplete="off" maxLength={32} placeholder={initial?.couponMasked ?? "Optional"} /></label>
+      <label>Order channel<select name="channel" className={inputClass} defaultValue={initial?.channel ?? "MARKETPLACE"}><option value="MARKETPLACE">Marketplace</option><option value="PARCEL">Parcel delivery</option><option value="BOTH">Both</option></select></label>
+      <p className="text-sm sm:col-span-2">Parcel coupons require a code. They reduce the pre-VAT delivery fee and the driver commission basis on new bookings; a minimum R2 pre-VAT fare remains payable and existing orders are unchanged. Limits and approved budget are shared across both channels.</p>
+      <label>Coupon code (blank for automatic marketplace promotions)<input name="coupon" className={inputClass} pattern="[A-Za-z0-9]{6,32}" autoComplete="off" maxLength={32} placeholder={initial?.couponMasked ?? "Optional"} /></label>
       <label className="sm:col-span-2">Customer-facing terms<textarea name="description" className={inputClass} minLength={10} maxLength={1000} rows={3} defaultValue={initial?.description} required /></label>
     </div>
     <fieldset className="rounded-lg border border-[var(--kt-border)] p-3 space-y-2">

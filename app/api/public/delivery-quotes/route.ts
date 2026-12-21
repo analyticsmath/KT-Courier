@@ -1,4 +1,5 @@
 import { type NextRequest } from "next/server";
+import { checkIpRateLimit } from "@/lib/security/rate-limit";
 import { PublicQuoteSchema, StorePublicQuoteSchema } from "@/lib/client-platform/contracts";
 import {
   deliveryCatalog,
@@ -31,6 +32,7 @@ export async function POST(req: NextRequest) {
     }
     const input = (scope?.ownerType === "STORE" ? StorePublicQuoteSchema : PublicQuoteSchema).safeParse(body.body);
     if (!input.success) return json({ error: "Provide valid addresses, parcel size, weight and service." }, 422);
+    if (input.data.couponCode && !(await checkIpRateLimit(req, "parcel-coupon-attempt", { max: 5, windowMs: 15 * 60 * 1000, distributedRequired: true })).ok) return json({ error: "Too many coupon attempts. Try again in 15 minutes." }, 429);
     return json(await createPublicQuote(input.data,scope), 201);
   } catch (e) {
     return failure(e);
