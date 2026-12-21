@@ -1,4 +1,4 @@
-import { hasRecoveredParcelReceipt } from "@/lib/payments/verified-parcel-receipt";
+import { hasRecoveredMarketplaceReceipt, hasRecoveredParcelReceipt } from "@/lib/payments/verified-parcel-receipt";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
@@ -167,7 +167,10 @@ export async function createMarketplaceRefundRequest(input: Readonly<{
   await ensureGuestRefundHeldAccount();
   const run = () => prisma.$transaction(async (tx) => {
     const payment = await lockPaymentByReference(tx, input.paymentPublicReference);
-    if (payment.subjectType !== "MARKETPLACE_CHECKOUT" || payment.userId || payment.status !== "SUCCEEDED" || payment.currency !== "ZAR" || !payment.successLedgerJournalId || payment.successfulAttempt?.status !== "SUCCEEDED" || !payment.successfulAttempt.providerReference || payment.successWebhookEvent?.processingStatus !== "APPLIED" || !payment.successWebhookEvent.signatureVerified || !payment.successWebhookEvent.merchantVerified || !payment.successWebhookEvent.amountVerified || !payment.successWebhookEvent.providerDataVerified) throw new RefundError("REFUND_PAYMENT_INELIGIBLE", "Guest marketplace payment evidence is not eligible for a refund reservation.");
+    const signed = payment.successWebhookEvent;
+    const verifiedProvider = Boolean(signed?.processingStatus === "APPLIED" && signed.signatureVerified && signed.merchantVerified && signed.amountVerified && signed.providerDataVerified) ||
+      (!signed && !payment.successWebhookEventId && await hasRecoveredMarketplaceReceipt(tx, payment.id));
+    if (payment.subjectType !== "MARKETPLACE_CHECKOUT" || payment.userId || payment.status !== "SUCCEEDED" || payment.currency !== "ZAR" || !payment.successLedgerJournalId || payment.successfulAttempt?.status !== "SUCCEEDED" || !payment.successfulAttempt.providerReference || payment.reconciliationStatus === "REQUIRED" || !verifiedProvider) throw new RefundError("REFUND_PAYMENT_INELIGIBLE", "Guest marketplace payment evidence is not eligible for a refund reservation.");
     const requestHash = refundCreationHash({ paymentId: payment.id, customerUserId: "GUEST_MARKETPLACE", amount: amount.toString(), method: input.method, reasonCode: input.reasonCode, customerNote: null, policyVersion: REFUND_POLICY_VERSION, sourceAdjustmentReference: input.sourceAdjustmentReference });
     const replay = await tx.paymentRefund.findUnique({ where: { creationIdempotencyKey: operationId } });
     if (replay) {
@@ -316,8 +319,9 @@ export async function createRefundRequestInTransaction(tx: Prisma.TransactionCli
   const providerSupportsMethod = Boolean(adapter && adapter.capabilities.supportsFullRefund && (amount.toDecimal().equals(payment.amount) || adapter.capabilities.supportsPartialRefund) && !adapter.capabilities.requiresCustomerBankData);
   const effectiveEligibilityActor = input.allowCancellationAuthority ? (payment.userId ?? input.actorUserId) : input.actorUserId;
   const hasVerifiedRecovery = !payment.successWebhookEvent && !payment.successWebhookEventId &&
-    payment.subjectType === "COURIER_ORDER" && payment.provider === "PAYSTACK" &&
-    await hasRecoveredParcelReceipt(tx, payment.id);
+    payment.provider === "PAYSTACK" &&
+    (payment.subjectType === "COURIER_ORDER" ? await hasRecoveredParcelReceipt(tx, payment.id)
+      : payment.subjectType === "MARKETPLACE_CHECKOUT" ? await hasRecoveredMarketplaceReceipt(tx, payment.id) : false);
   assertRefundEligibility({ hasVerifiedRecovery, paymentStatus: payment.status, paymentProvider: payment.provider, paymentCustomerUserId: payment.userId ?? "", requestingCustomerUserId: effectiveEligibilityActor, currency: payment.currency, paymentAmount: payment.amount.toFixed(2), remainingRefundableAmount: remaining.toFixed(2), requestedAmount: amount.toString(), hasVerifiedSuccessfulAttempt: payment.successfulAttempt?.status === "SUCCEEDED", hasVerifiedWebhook: Boolean(payment.successWebhookEvent?.processingStatus === "APPLIED" && payment.successWebhookEvent.signatureVerified && payment.successWebhookEvent.merchantVerified && payment.successWebhookEvent.amountVerified && payment.successWebhookEvent.providerDataVerified), hasSuccessLedgerJournal: Boolean(payment.successLedgerJournalId), hasIncompatibleActiveRefund: incompatible, hasChargebackOrDisputeEvidence: payment.reconciliationStatus === "REQUIRED", financialAllocationsSafe: true, customerWalletProvisioned: Boolean(accounts.available && accounts.held), providerReferenceAvailable: Boolean(payment.successfulAttempt?.providerReference), providerSupportsMethod, method: input.method, reasonCode: input.reasonCode });
   if (sourceAdjustmentReference) await assertCommittedMarketplaceAdjustmentFunding(tx, { adjustmentReference: sourceAdjustmentReference, paymentId: payment.id, operationId, amount: amount.toString(), customerUserId: beneficiaryCustomerUserId });
   else await assertGenericRefundHasNoStoreEarningExposure(tx, payment.id);

@@ -63,6 +63,38 @@ describe("unstarted marketplace COD cancellation", () => {
     expect(f.commission).not.toHaveBeenCalled(); expect(f.earning).not.toHaveBeenCalled();
     await expect(assertCommittedMarketplaceAdjustmentFunding(f.tx, funding)).resolves.toBeUndefined();
   });
+  function recoveredPayment() {
+    const now = new Date();
+    Object.assign(payment, {
+      orderId: null, provider: "PAYSTACK", isQaAcceptance: false, qaAcceptanceRunId: null,
+      reconciliationStatus: "RESOLVED", providerConfirmedAt: now, succeededAt: now, metadata: { verifiedVia: "PAYSTACK_VERIFY_API" },
+      successfulAttemptId: "attempt", successWebhookEventId: null, successWebhookEvent: null, successLedgerJournalId: "capture",
+      successfulAttempt: { id: "attempt", paymentId: "payment", publicReference: "attempt-ref", provider: "PAYSTACK", providerEnvironment: "PRODUCTION", providerReference: "12345", merchantReference: "merchant-ref", status: "SUCCEEDED", providerStatusCode: "success", amount: decimal(20), currency: "ZAR", providerConfirmedAt: now, completedAt: now },
+      statusHistory: [{ id: "history", paymentId: "payment", attemptId: "attempt", reasonCode: "PAYSTACK_VERIFY_API_CONFIRMED", actorType: "PROVIDER", toStatus: "SUCCEEDED", metadata: { providerPaymentId: "12345", ledgerJournalReference: "LJ-CAPTURE" } }],
+    });
+    Object.assign(payment.successLedgerJournal, {
+      reference: "LJ-CAPTURE", correlationId: "payment-ref", sourceReference: "PAYSTACK:PAYMENT:PAYMENT-REF:COMPLETE",
+      metadata: { paymentReference: "payment-ref", provider: "PAYSTACK", providerPaymentId: "12345", attemptReference: "attempt-ref", webhookEventReference: "verify:merchant-ref" },
+      entries: [
+        { direction: "DEBIT", amount: decimal(20), account: { code: "PLATFORM-CASH-CLEARING-ZAR", purpose: "CASH_CLEARING", category: "ASSET" } },
+        { direction: "CREDIT", amount: decimal(20), account: { code: "PLATFORM-CUSTOMER-FUNDS-HELD-ZAR", purpose: "HELD", category: "LIABILITY" } },
+      ],
+    });
+  }
+  it("cancels and refunds the exact unstarted COD deposit when authenticated verification arrived before a webhook", async () => {
+    recoveredPayment(); await createAndStage(); await compose();
+    expect(f.refund).toHaveBeenCalledWith(expect.objectContaining({ amount: "20.00", sourceAdjustmentReference: "adjustment-ref" }), {});
+    await expect(assertCommittedMarketplaceAdjustmentFunding(f.tx, funding)).resolves.toBeUndefined();
+  });
+  it.each(["sandbox", "mismatched-provider", "invalid-webhook", "missing-history"])("blocks recovered deposits with %s evidence", async failure => {
+    recoveredPayment();
+    if (failure === "sandbox") payment.successfulAttempt.providerEnvironment = "SANDBOX";
+    if (failure === "mismatched-provider") payment.statusHistory[0].metadata.providerPaymentId = "99999";
+    if (failure === "invalid-webhook") payment.successWebhookEventId = "foreign-event";
+    if (failure === "missing-history") payment.statusHistory = [];
+    await expect(createAndStage()).rejects.toMatchObject({ code: "REFUND_FUNDING_UNAVAILABLE" });
+    expect(f.tx.catalogInventoryLevel.update).not.toHaveBeenCalled();
+  });
   it("cancels an existing uncollected cash obligation under courier then cash locks", async () => {
     cod = cash(); await createAndStage();
     expect(cod.status).toBe("CANCELLED");
