@@ -247,6 +247,23 @@ describe("Paystack Verify API authoritative recovery (PAY-04..06)", () => {
     expect(mocks.confirmCourier).not.toHaveBeenCalled();
   });
 
+  it("records a verified marketplace failure in the admin inbox/outbox transaction without a parcel", async () => {
+    const payment = { ...basePayment, subjectType: "MARKETPLACE_CHECKOUT", orderId: null, marketplaceCheckoutId: "checkout-1" };
+    mocks.attemptFindUnique.mockResolvedValue({ ...baseAttempt, payment });
+    mocks.paymentFindUnique.mockResolvedValue(payment);
+    mocks.paymentStatusHistoryCreate.mockResolvedValue({ id: "marketplace-failure-history" });
+    const client = { verifyTransaction: vi.fn().mockResolvedValue({
+      id: 999333, status: "failed", reference: "kt_ref_1", amount: 15000, currency: "ZAR",
+    }) };
+    const res = await recoverPaystackAttemptViaVerify({ attemptId: "att-1", trigger: "customer_status_poll", clientOverride: client as never });
+    expect(res.outcome).toBe("FAILED_VIA_VERIFY");
+    expect(mocks.recordAlert).toHaveBeenCalledWith(txMock, expect.objectContaining({
+      eventType: "MARKETPLACE_PAYMENT_FAILED",
+      aggregateReference: "marketplace:checkout-1:marketplace-failure-history",
+    }));
+    expect(mocks.confirmCourier).not.toHaveBeenCalled();
+  });
+
   it("reconciles late provider payment when parcel was cancelled without reviving cancelled order", async () => {
     // Order was cancelled (e.g. at 24h expiry deadline)
     mocks.orderFindUnique.mockResolvedValue({

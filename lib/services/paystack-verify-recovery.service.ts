@@ -1,3 +1,4 @@
+import { recordMarketplacePaymentAdminAlertInTx } from "@/lib/notifications/marketplace-admin-alerts";
 import { onVerifiedSubscriptionPaymentSucceededInProduction } from "@/lib/subscriptions/subscription-payment-success-hook.service";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
@@ -263,6 +264,14 @@ async function recordPaystackAttemptFailureViaVerify(input: {
                 },
               });
             }
+          } else if (freshPayment.subjectType === "MARKETPLACE_CHECKOUT" && freshPayment.marketplaceCheckoutId) {
+            await recordMarketplacePaymentAdminAlertInTx(tx, {
+              checkoutId: freshPayment.marketplaceCheckoutId,
+              paymentReference: freshPayment.publicReference,
+              state: "FAILED",
+              failureHistoryId: history.id,
+              isQaAcceptance: freshPayment.isQaAcceptance,
+            });
           }
         } else if (freshPayment.reconciliationStatus === "REQUIRED") {
           await tx.payment.update({
@@ -970,6 +979,13 @@ export async function recoverPaystackAttemptViaVerify(input: {
               },
             };
             await recordAdminAlertIntentInTx(tx, postCommitAlert);
+          } else if (freshPayment.subjectType === "MARKETPLACE_CHECKOUT" && freshPayment.marketplaceCheckoutId) {
+            await recordMarketplacePaymentAdminAlertInTx(tx, {
+              checkoutId: freshPayment.marketplaceCheckoutId,
+              paymentReference: freshPayment.publicReference,
+              state: "PAID",
+              isQaAcceptance: freshPayment.isQaAcceptance,
+            });
           }
         }
 

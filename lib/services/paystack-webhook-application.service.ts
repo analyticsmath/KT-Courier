@@ -1239,7 +1239,7 @@ export async function applyPaystackWebhookEvent(
             : `Paystack verified payment of R${freshPayment.amount.toFixed(2)}.`,
           adminPath: isCourier && freshPayment.orderId
             ? `/admin/orders/${freshPayment.orderId}`
-            : "/admin/orders",
+            : isCourier ? "/admin/orders" : "/admin/marketplace-checkout",
           relatedOrderId: freshPayment.orderId ?? undefined,
           metadata: {
             paymentReference: freshPayment.publicReference,

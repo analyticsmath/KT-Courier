@@ -1,3 +1,4 @@
+import { recordMarketplaceCancellationAdminAlertInTx } from "@/lib/notifications/marketplace-admin-alerts";
 import { checkFirstStoreWelcomeEligibility } from "@/lib/promotions/first-store-welcome.service";
 /* eslint-disable @typescript-eslint/no-explicit-any -- Prisma generation is deferred to Phase 26.5. */
 import { lockAndCheckStoreQuota } from "@/lib/subscriptions/store-quota.service";
@@ -113,7 +114,13 @@ export function createPrismaMarketplaceReservationRepository(database: any = pri
       if (!level || !actorUserId) throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "Inventory movement lacks canonical store owner evidence.");
       await current().catalogInventoryMovement.create({ data: { publicReference: reference("cim"), inventoryItemId: level.inventoryItemId, locationId: level.locationId, type, quantityDelta, operationId, requestHash: operationId, reasonCode, actorUserId, resultingOnHand: level.onHand } });
     },
-    updateCheckout: async (checkoutId, patch) => { await current().marketplaceCheckout.update({ where: { id: checkoutId }, data: { status: patch.status, reservationExpiresAt: patch.reservationExpiresAt, version: { increment: 1 } } }); },
+    updateCheckout: async (checkoutId, patch) => {
+      const tx = current();
+      const updated = await tx.marketplaceCheckout.update({ where: { id: checkoutId }, data: { status: patch.status, reservationExpiresAt: patch.reservationExpiresAt, version: { increment: 1 } } });
+      if (patch.status === "CANCELLED" || patch.status === "EXPIRED") {
+        await recordMarketplaceCancellationAdminAlertInTx(tx, { checkoutId, checkoutReference: updated.publicReference, status: patch.status, isQaAcceptance: updated.isQaAcceptance });
+      }
+    },
     completeOperation: async ({ checkoutId, operationId, requestHash, type, response }) => {
       const prior = await current().marketplaceCheckoutOperation.findUnique({ where: { checkoutId_operationId: { checkoutId, operationId } } });
       if (prior && prior.requestHash !== requestHash) throw new MarketplaceCheckoutError("CHECKOUT_OPERATION_CONFLICT", "Reservation operation ID is bound to different immutable checkout evidence.");

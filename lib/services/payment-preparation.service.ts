@@ -1,3 +1,4 @@
+import { recordMarketplacePaymentAdminAlertInTx } from "@/lib/notifications/marketplace-admin-alerts";
 import { marketplaceFreshAdmissionReason } from "@/lib/marketplace-checkout/fresh-commerce-admission";
 import type { PaymentChannel } from "@/lib/payments/providers/payment-provider-adapter";
 import type { NewCommerceAdmissionContext } from "@/lib/runtime/new-commerce-admission.server";
@@ -427,6 +428,7 @@ export async function prepareMarketplaceCheckoutPayment(
             metadata: { checkoutReference: command.checkoutReference, commercialFingerprint: command.commercialFingerprint },
           },
         });
+        await recordMarketplacePaymentAdminAlertInTx(tx, { checkoutId: checkout.id, paymentReference: payment.publicReference, isQaAcceptance: checkout.isQaAcceptance, state: "PAID" });
         return Object.freeze({ id: payment.id, publicReference: payment.publicReference, amount: payment.amount.toFixed(2), currency: "ZAR" as const, replayed: false, walletSettled: true });
       }
 
@@ -490,6 +492,7 @@ export async function prepareMarketplaceCheckoutPayment(
             metadata: { checkoutReference: command.checkoutReference, commercialFingerprint: command.commercialFingerprint },
           },
         });
+        await recordMarketplacePaymentAdminAlertInTx(tx, { checkoutId: checkout.id, paymentReference: payment.publicReference, isQaAcceptance: checkout.isQaAcceptance, state: "PENDING" });
         return Object.freeze({ id: payment.id, publicReference: payment.publicReference, amount: payment.amount.toFixed(2), currency: "ZAR" as const, replayed: false, walletSettled: false });
       }
     }
@@ -507,6 +510,7 @@ export async function prepareMarketplaceCheckoutPayment(
     await tx.marketplaceInventoryReservation.update({ where: { id: reservation.id }, data: { status: "PAYMENT_PENDING_HOLD", paymentId: payment.id } });
     await tx.marketplaceCheckout.update({ where: { id: checkout.id }, data: { status: "PAYMENT_PENDING" } });
     await tx.paymentStatusHistory.create({ data: { paymentId: payment.id, fromStatus: null, toStatus: "CREATED", reasonCode: "MARKETPLACE_PAYMENT_PREPARED", actorType: subject.customerUserId ? "PAYER" : "SYSTEM", actorId: subject.customerUserId ?? null, metadata: { checkoutReference: command.checkoutReference, commercialFingerprint: command.commercialFingerprint } } });
+    await recordMarketplacePaymentAdminAlertInTx(tx, { checkoutId: checkout.id, paymentReference: payment.publicReference, isQaAcceptance: checkout.isQaAcceptance, state: "PENDING" });
     return Object.freeze({ id: payment.id, publicReference: payment.publicReference, amount: payment.amount.toFixed(2), currency: "ZAR" as const, replayed: false, walletSettled: false });
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
 }

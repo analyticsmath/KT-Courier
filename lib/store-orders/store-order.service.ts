@@ -1,3 +1,4 @@
+import { recordMarketplaceStoreOrderAdminAlertInTx } from "@/lib/notifications/marketplace-admin-alerts";
 import { parseMarketplacePaymentPlan } from "@/lib/marketplace-checkout/payment-plan";
 import { assertMarketplaceDigitalFunding, marketplaceDigitalReceiptInclude } from "@/lib/marketplace-checkout/payment-funding";
 import { storeAccess } from "@/lib/client-platform/store-access";
@@ -83,9 +84,10 @@ async function receipt(tx: Phase21Database, input: Readonly<{ storeOrderId: stri
   await model(tx, "marketplaceStoreOrderOperation").create({ data: { marketplaceStoreOrderId: input.storeOrderId, operationId: input.operationId, requestHash: input.hash, operationType: input.type, response: input.response } });
 }
 
-async function history(tx: Phase21Database, input: Readonly<{ storeOrderId: string; operationId: string; eventType: string; actorUserId?: string; from?: Record<string, unknown>; to?: Record<string, unknown>; evidence?: Record<string, unknown> }>) {
+async function history(tx: Phase21Database, input: Readonly<{ storeOrderId: string; storeOrderReference: string; isQaAcceptance?: boolean; operationId: string; eventType: string; actorUserId?: string; from?: Record<string, unknown>; to?: Record<string, unknown>; evidence?: Record<string, unknown> }>) {
   await model(tx, "marketplaceStoreOrderHistory").create({ data: { marketplaceStoreOrderId: input.storeOrderId, operationId: input.operationId, eventType: input.eventType, actorUserId: input.actorUserId ?? null, fromEvidence: input.from ?? null, toEvidence: input.to ?? null, safeEvidence: input.evidence ?? null } });
   await model(tx, "marketplaceStoreOrderEventIntent").create({ data: { publicReference: ref("soevt"), marketplaceStoreOrderId: input.storeOrderId, eventType: input.eventType, payload: input.evidence ?? {}, dedupeKey: `${input.storeOrderId}:${input.operationId}:${input.eventType}` } });
+  await recordMarketplaceStoreOrderAdminAlertInTx(tx as unknown as Prisma.TransactionClient, input);
 }
 
 function checkOperation(input: Readonly<{ operationId: string; hash: string }>) {
@@ -145,7 +147,7 @@ export async function beginStoreOrderReview(input: Readonly<{ storeOrderReferenc
     assertAcceptanceTransition(order.acceptanceStatus, "REVIEWING");
     await updateOrder(tx, order, { acceptanceStatus: "REVIEWING", reviewedByUserId: input.actorUserId, reviewedAt: new Date() });
     const response = { storeOrderReference: order.publicReference, acceptanceStatus: "REVIEWING" };
-    await history(tx, { storeOrderId: order.id, operationId: input.operationId, eventType: "STORE_ORDER_REVIEW_BEGUN", actorUserId: input.actorUserId, from: { acceptanceStatus: order.acceptanceStatus }, to: response });
+    await history(tx, { storeOrderId: order.id, storeOrderReference: order.publicReference, isQaAcceptance: order.isQaAcceptance, operationId: input.operationId, eventType: "STORE_ORDER_REVIEW_BEGUN", actorUserId: input.actorUserId, from: { acceptanceStatus: order.acceptanceStatus }, to: response });
     await receipt(tx, { storeOrderId: order.id, operationId: input.operationId, hash: input.requestHash, type: "REVIEW", response });
     return { ...response, replayed: false };
   });
@@ -186,7 +188,7 @@ export async function confirmStoreOrderLineAvailability(input: Readonly<{ storeO
       }
     }
     const response = { storeOrderReference: order.publicReference, lineId: line.id, status, availableQuantity: input.availableQuantity, issueReference, automaticAdjustmentReference };
-    await history(tx, { storeOrderId: order.id, operationId: input.operationId, eventType: "LINE_AVAILABILITY_CONFIRMED", actorUserId: input.actorUserId, evidence: response });
+    await history(tx, { storeOrderId: order.id, storeOrderReference: order.publicReference, isQaAcceptance: order.isQaAcceptance, operationId: input.operationId, eventType: "LINE_AVAILABILITY_CONFIRMED", actorUserId: input.actorUserId, evidence: response });
     await receipt(tx, { storeOrderId: order.id, operationId: input.operationId, hash: input.requestHash, type: "AVAILABILITY", response });
     return { ...response, replayed: false };
   });
@@ -211,7 +213,7 @@ export async function acceptMarketplaceStoreOrder(input: Readonly<{ storeOrderRe
     const snapshot = order.operationalSnapshot as Record<string, unknown>;
     const bridge = await model(tx, "marketplaceStoreOrderDeliveryBridge").create({ data: { publicReference: ref("sobridge"), marketplaceStoreOrderId: order.id, deliveryQuoteReference: String(snapshot.deliveryQuoteReference ?? ""), deliveryQuoteVersion: String(snapshot.deliveryQuoteVersion ?? ""), status: "REQUEST_PENDING", operationId: input.operationId, requestHash: input.requestHash } });
     const response = { storeOrderReference: order.publicReference, acceptanceStatus: "ACCEPTED", deliveryBridgeReference: bridge.publicReference };
-    await history(tx, { storeOrderId: order.id, operationId: input.operationId, eventType: "STORE_ORDER_ACCEPTED", actorUserId: input.actorUserId, evidence: response });
+    await history(tx, { storeOrderId: order.id, storeOrderReference: order.publicReference, isQaAcceptance: order.isQaAcceptance, operationId: input.operationId, eventType: "STORE_ORDER_ACCEPTED", actorUserId: input.actorUserId, evidence: response });
     await receipt(tx, { storeOrderId: order.id, operationId: input.operationId, hash: input.requestHash, type: "ACCEPTANCE", response });
     return { ...response, replayed: false };
   });
@@ -231,7 +233,7 @@ export async function rejectMarketplaceStoreOrder(input: Readonly<{ storeOrderRe
     await createUnstartedFullAdjustment(tx as unknown as Prisma.TransactionClient, { storeOrderId: order.id, publicReference: adjustmentReference, adjustmentType: "FULL_STORE_REJECTION", actorUserId: input.actorUserId, reasonCode: input.reasonCode, operationId: input.operationId, requestHash: input.requestHash });
     await updateOrder(tx, order, { acceptanceStatus: input.timedOut ? "TIMED_OUT" : "REJECTED", preparationStatus: "ABORTED", resolutionStatus: "ADJUSTMENT_PENDING", financialResolutionStatus: "ADJUSTMENT_CALCULATED" });
     const response = { storeOrderReference: order.publicReference, acceptanceStatus: input.timedOut ? "TIMED_OUT" : "REJECTED", adjustmentReference };
-    await history(tx, { storeOrderId: order.id, operationId: input.operationId, eventType: input.timedOut ? "STORE_ORDER_TIMED_OUT" : "STORE_ORDER_REJECTED", actorUserId: input.actorUserId, evidence: { ...response, reasonCode: input.reasonCode, note: safeNote(input.note) ?? undefined } });
+    await history(tx, { storeOrderId: order.id, storeOrderReference: order.publicReference, isQaAcceptance: order.isQaAcceptance, operationId: input.operationId, eventType: input.timedOut ? "STORE_ORDER_TIMED_OUT" : "STORE_ORDER_REJECTED", actorUserId: input.actorUserId, evidence: { ...response, reasonCode: input.reasonCode, note: safeNote(input.note) ?? undefined } });
     await receipt(tx, { storeOrderId: order.id, operationId: input.operationId, hash: input.requestHash, type: input.timedOut ? "TIMEOUT" : "REJECTION", response });
     return { ...response, replayed: false };
   });
@@ -269,7 +271,7 @@ export async function updateStoreOrderSubstitutionPreference(input: Readonly<{ s
     } else assertStoreOrder(!input.choices?.length, "STORE_ORDER_INPUT_INVALID", "Exact replacement choices belong to the selected-items preference.");
     await model(tx, "marketplaceStoreOrderLineFulfilment").update({ where: { id: line.fulfilment.id }, data: { substitutionPreference: input.preference, preferenceChangedAt: new Date(), preferenceActorUserId: input.customerUserId ?? null, version: { increment: 1 } } });
     const response = { storeOrderReference: order.publicReference, orderLineId: line.id, preference: input.preference, choices: frozenChoices };
-    await history(tx, { storeOrderId: order.id, operationId: input.operationId, eventType: "SUBSTITUTION_PREFERENCE_UPDATED", actorUserId: input.customerUserId, evidence: response });
+    await history(tx, { storeOrderId: order.id, storeOrderReference: order.publicReference, isQaAcceptance: order.isQaAcceptance, operationId: input.operationId, eventType: "SUBSTITUTION_PREFERENCE_UPDATED", actorUserId: input.customerUserId, evidence: response });
     await receipt(tx, { storeOrderId: order.id, operationId: input.operationId, hash: input.requestHash, type: "PREFERENCE", response });
     return { ...response, replayed: false };
   });
@@ -315,7 +317,7 @@ export async function proposeStoreOrderSubstitution(input: Readonly<{ storeOrder
     await model(tx, "marketplaceStoreOrderIssue").update({ where: { id: issue.id }, data: { status: "CUSTOMER_ACTION_REQUIRED", customerActionDeadline: expiry, version: { increment: 1 } } });
     await updateOrder(tx, order, { acceptanceStatus: "CUSTOMER_ACTION_REQUIRED", resolutionStatus: "ISSUE_OPEN" });
     const response = { storeOrderReference: order.publicReference, proposalReference, expiresAt: expiry.toISOString(), customerCharge: substituteCharge, originalRemainingCharge };
-    await history(tx, { storeOrderId: order.id, operationId: input.operationId, eventType: "SUBSTITUTION_PROPOSED", actorUserId: input.actorUserId, evidence: response });
+    await history(tx, { storeOrderId: order.id, storeOrderReference: order.publicReference, isQaAcceptance: order.isQaAcceptance, operationId: input.operationId, eventType: "SUBSTITUTION_PROPOSED", actorUserId: input.actorUserId, evidence: response });
     await receipt(tx, { storeOrderId: order.id, operationId: input.operationId, hash: input.requestHash, type: "SUBSTITUTION_PROPOSAL", response });
     return { ...response, replayed: false };
   });
@@ -363,7 +365,7 @@ export async function decideStoreOrderSubstitution(input: Readonly<{ storeOrderR
     }
     await updateOrder(tx, order, { resolutionStatus: "ADJUSTMENT_PENDING", financialResolutionStatus: "ADJUSTMENT_CALCULATED", acceptanceStatus: "REVIEWING" });
     const response = { storeOrderReference: order.publicReference, decisionReference, decision: input.decision, adjustmentReference };
-    await history(tx, { storeOrderId: order.id, operationId: input.operationId, eventType: "SUBSTITUTION_DECIDED", actorUserId: input.customerUserId, evidence: response });
+    await history(tx, { storeOrderId: order.id, storeOrderReference: order.publicReference, isQaAcceptance: order.isQaAcceptance, operationId: input.operationId, eventType: "SUBSTITUTION_DECIDED", actorUserId: input.customerUserId, evidence: response });
     await receipt(tx, { storeOrderId: order.id, operationId: input.operationId, hash: input.requestHash, type: "SUBSTITUTION_DECISION", response });
     return { ...response, replayed: false };
   });
@@ -388,7 +390,7 @@ export async function expireStoreOrderSubstitutions(input: Readonly<{ now?: Date
       const adjustmentReference = await createLineAdjustment(tx, order, proposal.issue, proposal.lineFulfilment, { type: "ITEM_REMOVAL", reasonCode: "CUSTOMER_DECISION_TIMEOUT", operationId: `${operationId}:adjust`, requestHash: requestHash("substitution-expiry-adjustment", { proposal: proposal.publicReference }), actorUserId: undefined });
       await updateOrder(tx, order, { resolutionStatus: "ADJUSTMENT_PENDING", financialResolutionStatus: "ADJUSTMENT_CALCULATED", acceptanceStatus: "REVIEWING" });
       const response = { proposalReference: proposal.publicReference, adjustmentReference, expired: true };
-      await history(tx, { storeOrderId: order.id, operationId, eventType: "SUBSTITUTION_EXPIRED_TO_REFUND", evidence: response });
+      await history(tx, { storeOrderId: order.id, storeOrderReference: order.publicReference, isQaAcceptance: order.isQaAcceptance, operationId, eventType: "SUBSTITUTION_EXPIRED_TO_REFUND", evidence: response });
       await receipt(tx, { storeOrderId: order.id, operationId, hash, type: "SUBSTITUTION_EXPIRY", response });
       return { ...response, replayed: false };
     });
@@ -504,7 +506,7 @@ export async function applyMarketplaceStoreOrderAdjustment(input: Readonly<{ sto
       const reconciliation = await model(tx, "marketplaceStoreOrderReconciliationCase").upsert({ where: { caseKey: `${order.id}:FINANCIAL_COMPOSITION_FAILED:${input.operationId}` }, create: { publicReference: ref("sorec"), caseKey: `${order.id}:FINANCIAL_COMPOSITION_FAILED:${input.operationId}`, marketplaceStoreOrderId: order.id, reasonCode: "FINANCIAL_COMPOSITION_FAILED", priority: "HIGH", safeSummary: safeError, safeEvidence: { adjustmentReference: input.adjustmentReference, operationId: input.operationId }, retryOperationId: input.operationId }, update: { observationCount: { increment: 1 }, safeSummary: safeError } });
       await model(tx, "marketplaceStoreOrderAdjustment").update({ where: { id: adjustment.id }, data: { status: "RECONCILIATION_REQUIRED", reconciliationCaseId: reconciliation.id } });
       await updateOrder(tx, order, { financialResolutionStatus: "RECONCILIATION_REQUIRED", resolutionStatus: "RECONCILIATION_REQUIRED" });
-      await history(tx, { storeOrderId: order.id, operationId: input.operationId, eventType: "STORE_ORDER_FINANCIAL_COMPOSITION_FAILED", actorUserId: input.actorUserId, evidence: { adjustmentReference: input.adjustmentReference, reconciliationReference: reconciliation.publicReference } });
+      await history(tx, { storeOrderId: order.id, storeOrderReference: order.publicReference, isQaAcceptance: order.isQaAcceptance, operationId: input.operationId, eventType: "STORE_ORDER_FINANCIAL_COMPOSITION_FAILED", actorUserId: input.actorUserId, evidence: { adjustmentReference: input.adjustmentReference, reconciliationReference: reconciliation.publicReference } });
     });
     throw error;
   }
@@ -536,7 +538,7 @@ export async function applyMarketplaceStoreOrderAdjustment(input: Readonly<{ sto
       await updateOrder(tx, order, completedAdjustmentResolution({ pendingStatuses: pending.map(item => item.status), openIssues: openIssues.length, openCases: openCases.length }));
     } else await updateOrder(tx, order, { financialResolutionStatus: result.financialStatus, resolutionStatus: nextResolution });
     const response = { storeOrderReference: order.publicReference, adjustmentReference: adjustment.publicReference, refundReference: result.refundReference ?? null, commissionReversalReferences: result.commissionReversalReferences, storeEarningReversalReference: result.storeEarningReversalReference ?? null, financialStatus: result.financialStatus };
-    await history(tx, { storeOrderId: order.id, operationId: input.operationId, eventType: "STORE_ORDER_ADJUSTMENT_APPLIED", actorUserId: input.actorUserId, evidence: response });
+    await history(tx, { storeOrderId: order.id, storeOrderReference: order.publicReference, isQaAcceptance: order.isQaAcceptance, operationId: input.operationId, eventType: "STORE_ORDER_ADJUSTMENT_APPLIED", actorUserId: input.actorUserId, evidence: response });
     await receipt(tx, { storeOrderId: order.id, operationId: input.operationId, hash: input.requestHash, type: "ADJUSTMENT", response });
     return { ...response, replayed: false };
   });
@@ -561,7 +563,7 @@ export async function requestMarketplaceStoreOrderCancellation(input: Readonly<{
     await model(tx, "marketplaceStoreOrderCancellationRequest").create({ data: { publicReference: requestReference, marketplaceStoreOrderId: order.id, requesterType: input.requesterType, requesterUserId: input.requesterUserId ?? null, reasonCode: input.reasonCode.slice(0, 80), safeNote: safeNote(input.note), status: automatic ? "APPROVED" : "REQUESTED", operationId: input.operationId, requestHash: input.requestHash, decisionEvidence: { stage: order.preparationStatus, deliveryBridgeStatus: order.deliveryBridgeStatus, adjustmentReference } } });
     if (automatic) await updateOrder(tx, order, { preparationStatus: "ABORTED", resolutionStatus: "ADJUSTMENT_PENDING", financialResolutionStatus: "ADJUSTMENT_CALCULATED" });
     const response = { storeOrderReference: order.publicReference, cancellationRequestReference: requestReference, adjustmentReference, status: automatic ? "APPROVED" : "REQUESTED" };
-    await history(tx, { storeOrderId: order.id, operationId: input.operationId, eventType: "STORE_ORDER_CANCELLATION_REQUESTED", actorUserId: input.requesterUserId, evidence: response });
+    await history(tx, { storeOrderId: order.id, storeOrderReference: order.publicReference, isQaAcceptance: order.isQaAcceptance, operationId: input.operationId, eventType: "STORE_ORDER_CANCELLATION_REQUESTED", actorUserId: input.requesterUserId, evidence: response });
     await receipt(tx, { storeOrderId: order.id, operationId: input.operationId, hash: input.requestHash, type: "CANCELLATION_REQUEST", response });
     return { ...response, replayed: false };
   });
@@ -576,7 +578,7 @@ export async function startStoreOrderPreparation(input: Readonly<{ storeOrderRef
     assertPreparationTransition(order.preparationStatus, "PREPARING");
     await updateOrder(tx, order, { preparationStatus: "PREPARING" });
     const response = { storeOrderReference: order.publicReference, preparationStatus: "PREPARING" };
-    await history(tx, { storeOrderId: order.id, operationId: input.operationId, eventType: "PREPARATION_STARTED", actorUserId: input.actorUserId, evidence: response });
+    await history(tx, { storeOrderId: order.id, storeOrderReference: order.publicReference, isQaAcceptance: order.isQaAcceptance, operationId: input.operationId, eventType: "PREPARATION_STARTED", actorUserId: input.actorUserId, evidence: response });
     await receipt(tx, { storeOrderId: order.id, operationId: input.operationId, hash: input.requestHash, type: "PREPARATION_START", response });
     return { ...response, replayed: false };
   }));
@@ -593,7 +595,7 @@ export async function updateStoreOrderPreparationTime(input: Readonly<{ storeOrd
     assertStoreOrder(Number.isInteger(input.preparationMinutes) && input.preparationMinutes >= original && input.preparationMinutes <= Math.min(policy.maximumPrepMinutes, original + policy.maximumPrepExtensionMinutes), "STORE_ORDER_PREPARATION_INVALID", "Preparation estimate exceeds the frozen bounded extension.");
     await updateOrder(tx, order, { acceptedPreparationMinutes: input.preparationMinutes });
     const response = { storeOrderReference: order.publicReference, preparationMinutes: input.preparationMinutes, reasonCode: input.reasonCode.slice(0, 80) };
-    await history(tx, { storeOrderId: order.id, operationId: input.operationId, eventType: "PREPARATION_TIME_UPDATED", actorUserId: input.actorUserId, evidence: response });
+    await history(tx, { storeOrderId: order.id, storeOrderReference: order.publicReference, isQaAcceptance: order.isQaAcceptance, operationId: input.operationId, eventType: "PREPARATION_TIME_UPDATED", actorUserId: input.actorUserId, evidence: response });
     await receipt(tx, { storeOrderId: order.id, operationId: input.operationId, hash: input.requestHash, type: "PREPARATION_UPDATE", response });
     return { ...response, replayed: false };
   });
@@ -609,7 +611,7 @@ export async function markStoreOrderReadyForHandoff(input: Readonly<{ storeOrder
     await model(tx, "marketplaceStoreOrderLineFulfilment").updateMany({ where: { marketplaceStoreOrderId: order.id, status: { in: ["AVAILABLE", "SUBSTITUTION_APPROVED"] } }, data: { status: "READY", version: { increment: 1 } } });
     await updateOrder(tx, order, { preparationStatus: "READY_FOR_HANDOFF", deliveryBridgeStatus: order.deliveryBridgeStatus === "DRIVER_ASSIGNED" ? "HANDOFF_READY" : order.deliveryBridgeStatus });
     const response = { storeOrderReference: order.publicReference, preparationStatus: "READY_FOR_HANDOFF", packageEvidenceAttached: Boolean(input.packageEvidence) };
-    await history(tx, { storeOrderId: order.id, operationId: input.operationId, eventType: "STORE_ORDER_READY_FOR_HANDOFF", actorUserId: input.actorUserId, evidence: response });
+    await history(tx, { storeOrderId: order.id, storeOrderReference: order.publicReference, isQaAcceptance: order.isQaAcceptance, operationId: input.operationId, eventType: "STORE_ORDER_READY_FOR_HANDOFF", actorUserId: input.actorUserId, evidence: response });
     await receipt(tx, { storeOrderId: order.id, operationId: input.operationId, hash: input.requestHash, type: "READY_FOR_HANDOFF", response });
     return { ...response, replayed: false };
   });
@@ -674,7 +676,7 @@ export async function createMarketplaceDeliveryBridge(input: Readonly<{ storeOrd
           retryOperationId: input.operationId,
         },
       });
-      await history(tx, { storeOrderId: order.id, operationId: input.operationId, eventType: "COURIER_ORDER_BRIDGE_FAILED", actorUserId: input.actorUserId, evidence: { failure: safeError } });
+      await history(tx, { storeOrderId: order.id, storeOrderReference: order.publicReference, isQaAcceptance: order.isQaAcceptance, operationId: input.operationId, eventType: "COURIER_ORDER_BRIDGE_FAILED", actorUserId: input.actorUserId, evidence: { failure: safeError } });
     });
     throw error;
   }
@@ -686,7 +688,7 @@ export async function createMarketplaceDeliveryBridge(input: Readonly<{ storeOrd
     await model(tx, "marketplaceStoreOrderDeliveryBridge").update({ where: { marketplaceStoreOrderId: order.id }, data: { courierOrderId: courier.courierOrderId, courierOrderReference: courier.courierOrderReference, status: bridgeStatus, dispatchEvidence: dispatch?.dispatchEvidence ?? null } });
     await updateOrder(tx, order, { deliveryBridgeStatus: bridgeStatus });
     const response = { storeOrderReference: order.publicReference, courierOrderReference: courier.courierOrderReference, deliveryBridgeStatus: bridgeStatus, dispatchScheduled: Boolean(dispatch) };
-    await history(tx, { storeOrderId: order.id, operationId: input.operationId, eventType: "COURIER_ORDER_BRIDGED", actorUserId: input.actorUserId, evidence: response });
+    await history(tx, { storeOrderId: order.id, storeOrderReference: order.publicReference, isQaAcceptance: order.isQaAcceptance, operationId: input.operationId, eventType: "COURIER_ORDER_BRIDGED", actorUserId: input.actorUserId, evidence: response });
     await receipt(tx, { storeOrderId: order.id, operationId: input.operationId, hash: input.requestHash, type: "DELIVERY_BRIDGE", response });
     return { ...response, replayed: false };
   });
@@ -703,7 +705,7 @@ export async function refreshStoreOrderDriverAssignment(input: Readonly<{ storeO
     if (!assignment) return { storeOrderReference: order.publicReference, assigned: false, replayed: false };
     await updateOrder(tx, order, { deliveryBridgeStatus: order.preparationStatus === "READY_FOR_HANDOFF" ? "HANDOFF_READY" : "DRIVER_ASSIGNED" });
     const response = { storeOrderReference: order.publicReference, assigned: true, assignmentId: assignment.id };
-    await history(tx, { storeOrderId: order.id, operationId: input.operationId, eventType: "DRIVER_ASSIGNMENT_VERIFIED", actorUserId: input.actorUserId, evidence: response });
+    await history(tx, { storeOrderId: order.id, storeOrderReference: order.publicReference, isQaAcceptance: order.isQaAcceptance, operationId: input.operationId, eventType: "DRIVER_ASSIGNMENT_VERIFIED", actorUserId: input.actorUserId, evidence: response });
     await receipt(tx, { storeOrderId: order.id, operationId: input.operationId, hash: input.requestHash, type: "ASSIGNMENT_REFRESH", response });
     return { ...response, replayed: false };
   });
@@ -724,7 +726,7 @@ export async function generateStoreOrderPickupChallenge(input: Readonly<{ storeO
     const handoff = await model(tx, "marketplaceStoreOrderPickupHandoff").upsert({ where: { marketplaceStoreOrderId: order.id }, create: { publicReference: ref("sohandoff"), marketplaceStoreOrderId: order.id, courierOrderId: order.deliveryBridge.courierOrderId, assignmentId: assignment.id, driverProfileId: assignment.driverProfileId, challengeHash: challengeHash(code), expiresAt, status: "CHALLENGE_ACTIVE", storeVerifiedByUserId: input.actorUserId, operationId: input.operationId, requestHash: input.requestHash }, update: { assignmentId: assignment.id, driverProfileId: assignment.driverProfileId, challengeHash: challengeHash(code), challengeVersion: { increment: 1 }, expiresAt, status: "CHALLENGE_ACTIVE", failedAttemptCount: 0, storeVerifiedByUserId: input.actorUserId, operationId: input.operationId, requestHash: input.requestHash } });
     await updateOrder(tx, order, { deliveryBridgeStatus: "HANDOFF_READY" });
     const response = { storeOrderReference: order.publicReference, handoffReference: handoff.publicReference, pickupCode: code, expiresAt: expiresAt.toISOString() };
-    await history(tx, { storeOrderId: order.id, operationId: input.operationId, eventType: "PICKUP_CHALLENGE_GENERATED", actorUserId: input.actorUserId, evidence: { handoffReference: handoff.publicReference, expiresAt: expiresAt.toISOString() } });
+    await history(tx, { storeOrderId: order.id, storeOrderReference: order.publicReference, isQaAcceptance: order.isQaAcceptance, operationId: input.operationId, eventType: "PICKUP_CHALLENGE_GENERATED", actorUserId: input.actorUserId, evidence: { handoffReference: handoff.publicReference, expiresAt: expiresAt.toISOString() } });
     await receipt(tx, { storeOrderId: order.id, operationId: input.operationId, hash: input.requestHash, type: "HANDOFF_CHALLENGE", response: { storeOrderReference: order.publicReference, handoffReference: handoff.publicReference, expiresAt: expiresAt.toISOString(), pickupCodeIssued: true } });
     return { ...response, replayed: false };
   });
@@ -843,7 +845,7 @@ export async function verifyStoreOrderPickupHandoff(input: Readonly<{ storeOrder
       actorUserId: input.driverUserId,
     });
     const response = { storeOrderReference: order.publicReference, handoffReference: handoff.publicReference, handoffStatus: "VERIFIED", courierOrderReference: order.deliveryBridge?.courierOrderReference ?? null, courierOrderStatus: "PICKED_UP" };
-    await history(tx, { storeOrderId: order.id, operationId: input.operationId, eventType: "STORE_PICKUP_HANDOFF_VERIFIED", actorUserId: input.driverUserId, evidence: response });
+    await history(tx, { storeOrderId: order.id, storeOrderReference: order.publicReference, isQaAcceptance: order.isQaAcceptance, operationId: input.operationId, eventType: "STORE_PICKUP_HANDOFF_VERIFIED", actorUserId: input.driverUserId, evidence: response });
     await receipt(tx, { storeOrderId: order.id, operationId: input.operationId, hash: input.requestHash, type: "HANDOFF_VERIFY", response });
     return { ...response, replayed: false };
   });
@@ -894,7 +896,7 @@ export async function createStoreOrderReconciliationCase(input: Readonly<{ store
     const caseKey = `${order.id}:${input.reasonCode}:${input.operationId}`;
     const reconciliation = await model(tx, "marketplaceStoreOrderReconciliationCase").upsert({ where: { caseKey }, create: { publicReference: ref("sorec"), caseKey, marketplaceStoreOrderId: order.id, reasonCode: input.reasonCode.slice(0, 80), priority: "HIGH", safeSummary: input.safeSummary.slice(0, 500), safeEvidence: input.evidence ?? null, retryOperationId: input.operationId }, update: { observationCount: { increment: 1 }, safeSummary: input.safeSummary.slice(0, 500), safeEvidence: input.evidence ?? null } });
     if (order.resolutionStatus !== "RECONCILIATION_REQUIRED") await updateOrder(tx, order, { resolutionStatus: "RECONCILIATION_REQUIRED", financialResolutionStatus: "RECONCILIATION_REQUIRED" });
-    await history(tx, { storeOrderId: order.id, operationId: input.operationId, eventType: "STORE_ORDER_RECONCILIATION_REQUIRED", evidence: { reconciliationReference: reconciliation.publicReference, reasonCode: input.reasonCode } });
+    await history(tx, { storeOrderId: order.id, storeOrderReference: order.publicReference, isQaAcceptance: order.isQaAcceptance, operationId: input.operationId, eventType: "STORE_ORDER_RECONCILIATION_REQUIRED", evidence: { reconciliationReference: reconciliation.publicReference, reasonCode: input.reasonCode } });
     const response = { reconciliationReference: reconciliation.publicReference };
     await receipt(tx, { storeOrderId: order.id, operationId: input.operationId, hash, type: "RECONCILIATION", response });
     return { ...response, replayed: false };
@@ -930,7 +932,7 @@ export async function initializeMarketplaceStoreOrderOperations(input: Readonly<
     }
     await updateOrder(tx, order, { operationalPolicyId: policy.id, operationalPolicyReference: policy.publicReference, operationalPolicyVersion: policy.versionNumber, operationalSnapshot: snapshot, reviewDeadlineAt: deadline, acceptanceStatus: "PENDING_STORE_REVIEW", preparationStatus: "NOT_STARTED", resolutionStatus: "CLEAR", deliveryBridgeStatus: "NOT_REQUESTED", financialResolutionStatus: "UNCHANGED" });
     const response = { storeOrderReference: order.publicReference, operationalPolicyReference: policy.publicReference, operationalPolicyVersion: policy.versionNumber, reviewDeadlineAt: deadline.toISOString() };
-    await history(tx, { storeOrderId: order.id, operationId: input.operationId, eventType: "STORE_ORDER_OPERATIONAL_SNAPSHOT_FROZEN", evidence: response });
+    await history(tx, { storeOrderId: order.id, storeOrderReference: order.publicReference, isQaAcceptance: order.isQaAcceptance, operationId: input.operationId, eventType: "STORE_ORDER_OPERATIONAL_SNAPSHOT_FROZEN", evidence: response });
     await receipt(tx, { storeOrderId: order.id, operationId: input.operationId, hash: input.requestHash, type: "OPERATIONS_INITIALIZATION", response });
     return { ...response, replayed: false };
   });
