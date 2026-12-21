@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db/prisma";
 import { Prisma } from "@prisma/client";
 import { OrderTransitionError } from "@/lib/orders/order-state-machine";
+import { verifiedSplitWalletReceipt } from "@/lib/payments/verified-split-wallet-receipt";
 import { isHighRiskCashPolicyEvidence } from "@/lib/settings/high-risk-region-policy";
 
 export type CourierPaymentState =
@@ -38,6 +39,7 @@ type PaymentEvidence = {
   status: string;
   amount: { toFixed(n: number): string };
   successLedgerJournalId: string | null;
+  successLedgerJournal?: { reversalOfJournalId: string | null; reversalJournal: { id: string } | null } | null;
   reconciliationStatus?: string | null;
 };
 type CodEvidence = {
@@ -54,6 +56,7 @@ type CourierOrderPaymentEvidence = {
   pricingSnapshot?: unknown;
   payments: readonly PaymentEvidence[];
   cashOnDelivery: CodEvidence | null;
+  splitWalletReceipt?: { amount: Prisma.Decimal; journalId: string } | null;
   marketplaceStoreOrderBridge: {
     storeOrder: { marketplaceOrder: { payment: PaymentEvidence } };
   } | null;
@@ -110,14 +113,22 @@ function hasHighRiskSnapshot(evidence: CourierOrderPaymentEvidence): boolean {
   return false;
 }
 
+function paymentUsesSplitWallet(payment: { metadata?: unknown } | null): boolean {
+  return Boolean(payment?.metadata && typeof payment.metadata === "object" && !Array.isArray(payment.metadata) &&
+    (payment.metadata as Record<string, unknown>).walletSplit === true);
+}
+
 /** Checkout return and provider success flags alone do not release goods. */
 export function classifyCourierPayment(evidence: CourierOrderPaymentEvidence): CourierPaymentReadiness {
   const cod = evidence.cashOnDelivery;
   const cashDue = cod ? cod.cashObligation.toFixed(2) : null;
   const payment = evidence.payments[0] ?? evidence.marketplaceStoreOrderBridge?.storeOrder.marketplaceOrder.payment ?? null;
-  // A posted receipt still must not release custody while its payment is
-  // explicitly held for financial reconciliation.
-  if (payment?.reconciliationStatus === "REQUIRED") {
+  // A posted receipt still must not release custody while explicitly held,
+  // reversed, or missing its separate split-wallet consumption journal.
+  const splitWallet = paymentUsesSplitWallet(payment);
+  if (payment && (payment.reconciliationStatus === "REQUIRED" ||
+      payment.successLedgerJournal?.reversalOfJournalId || payment.successLedgerJournal?.reversalJournal ||
+      (payment.status === "SUCCEEDED" && splitWallet && !evidence.splitWalletReceipt))) {
     return Object.freeze({
       ...empty("RECONCILIATION_REQUIRED", "PAYMENT_LEDGER_RECONCILIATION_REQUIRED"),
       paymentReference: payment.publicReference,
@@ -196,23 +207,16 @@ export function classifyCourierPayment(evidence: CourierOrderPaymentEvidence): C
       const funded = new Prisma.Decimal(cod.digitalPaid?.toFixed(2) ?? "0.00");
       const provider = new Prisma.Decimal(payment.amount.toFixed(2));
       const outstanding = new Prisma.Decimal(cod.cashObligation.toFixed(2));
-      const meta = payment.metadata && typeof payment.metadata === "object" && !Array.isArray(payment.metadata)
-        ? payment.metadata as Record<string, unknown>
-        : {};
-      const split = meta.walletSplit === true;
+      const split = splitWallet;
       const deposited = (cod.events?.find(event => event.eventType === "DEPOSIT_VERIFIED") ?? cod.events?.[0])?.safeEvidence;
       const depositEvidence = deposited && typeof deposited === "object" && !Array.isArray(deposited)
         ? deposited as Record<string, unknown>
         : {};
-      const walletAmount = split && typeof meta.walletAmount === "string" &&
-        /^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(meta.walletAmount)
-        ? new Prisma.Decimal(meta.walletAmount)
-        : new Prisma.Decimal(0);
+      const walletAmount = evidence.splitWalletReceipt?.amount ?? new Prisma.Decimal(0);
       const splitMatches = split
         ? walletAmount.greaterThan(0) &&
           provider.add(walletAmount).equals(required) &&
-          typeof depositEvidence.walletJournalId === "string" &&
-          depositEvidence.walletJournalId.length > 0 &&
+          depositEvidence.walletJournalId === evidence.splitWalletReceipt?.journalId &&
           depositEvidence.walletAmount === walletAmount.toFixed(2) &&
           depositEvidence.providerAmount === provider.toFixed(2)
         : provider.equals(required);
@@ -299,12 +303,18 @@ const financialPaymentSelect = {
   amount: true,
   successLedgerJournalId: true,
   reconciliationStatus: true,
+  provider: true,
+  subjectType: true,
+  orderId: true,
+  marketplaceCheckoutId: true,
+  isQaAcceptance: true,
+  successLedgerJournal: { select: { reversalOfJournalId: true, reversalJournal: { select: { id: true } } } },
 } as const;
 
 /** One bounded, ownership-independent admin/dispatch read from canonical order and payment links. */
 export async function listCourierPaymentReadiness(
   orderIds: readonly string[],
-  db: Pick<Prisma.TransactionClient, "order"> = prisma,
+  db: Pick<Prisma.TransactionClient, "order" | "ledgerJournal"> = prisma,
 ): Promise<Map<string, CourierPaymentReadiness>> {
   if (!orderIds.length) return new Map();
   const orders = await db.order.findMany({
@@ -341,13 +351,30 @@ export async function listCourierPaymentReadiness(
       },
     },
   });
-  const byId = new Map(orders.map((order) => [order.id, classifyCourierPayment(order)]));
+  // One bounded receipt lookup per distinct split payment (shared parent
+  // marketplace orders can have multiple courier bridges). Reuse the same
+  // transaction client so freshly consumed wallet funds are visible during
+  // automatic acceptance. Missing/reversed/foreign receipts fail closed.
+  const splitReceipts = new Map<string, ReturnType<typeof verifiedSplitWalletReceipt>>();
+  const byId = new Map(await Promise.all(orders.map(async order => {
+    const payment = order.payments[0] ?? order.marketplaceStoreOrderBridge?.storeOrder.marketplaceOrder.payment ?? null;
+    let splitWalletReceipt: Awaited<ReturnType<typeof verifiedSplitWalletReceipt>> = null;
+    if (payment?.status === "SUCCEEDED" && paymentUsesSplitWallet(payment)) {
+      let proof = splitReceipts.get(payment.id);
+      if (!proof) {
+        proof = verifiedSplitWalletReceipt(db, payment).catch(() => null);
+        splitReceipts.set(payment.id, proof);
+      }
+      splitWalletReceipt = await proof;
+    }
+    return [order.id, classifyCourierPayment({ ...order, splitWalletReceipt })] as const;
+  })));
   return new Map(orderIds.map((id) => [id, byId.get(id) ?? empty("UNKNOWN", "UNKNOWN")]));
 }
 
 export async function getCourierPaymentReadiness(
   orderId: string,
-  db: Pick<Prisma.TransactionClient, "order"> = prisma,
+  db: Pick<Prisma.TransactionClient, "order" | "ledgerJournal"> = prisma,
 ): Promise<CourierPaymentReadiness> {
   const states = await listCourierPaymentReadiness([orderId], db);
   return states.get(orderId) ?? empty("UNKNOWN", "UNKNOWN");

@@ -1,7 +1,23 @@
+import { Prisma } from "@prisma/client";
 import { describe, expect, it, vi } from "vitest";
 import { getCourierPaymentReadiness, requirePaymentBeforeCourierProgress } from "@/lib/services/courier-payment-readiness.service";
-const payment = { id: "payment-id", publicReference: "pay_123", status: "SUCCEEDED", amount: { toFixed: () => "205.85" }, successLedgerJournalId: "journal_1", providerConfirmedAt: new Date(), provider: "PAYSTACK", succeededAt: new Date() };
-const query = (order: Record<string, unknown>) => ({ order: { findMany: vi.fn().mockResolvedValue([order]) } });
+const payment = { id: "payment-id", subjectType: "COURIER_ORDER", orderId: "order-1", isQaAcceptance: false, publicReference: "pay_123", status: "SUCCEEDED", amount: { toFixed: () => "205.85" }, successLedgerJournalId: "journal_1", providerConfirmedAt: new Date(), provider: "PAYSTACK", succeededAt: new Date() };
+const splitMeta = { walletSplit: true, walletAmount: "25.00", walletOwnerType: "CUSTOMER", walletOwnerId: "customer-1" };
+function splitJournal() {
+  const amount = new Prisma.Decimal("25.00");
+  return {
+    id: "posted-wallet-consume-journal", type: "ACCOUNT_TRANSFER", currency: "ZAR", sourceReference: "WALLET_CONSUME:PAY_123",
+    totalDebits: amount, totalCredits: amount, reversalOfJournalId: null, reversalJournal: null as null | { id: string },
+    metadata: { category: "WALLET_SPEND_CONSUMPTION", fromReserved: true, subjectType: "COURIER_ORDER", subjectId: "order-1", subjectReference: payment.publicReference, amount: "25.00", ownerType: "CUSTOMER", ownerId: "customer-1" },
+    entries: [
+      { direction: "DEBIT", amount, account: { code: "CUSTOMER-RESERVED-ZAR", purpose: "HELD", category: "LIABILITY", currency: "ZAR", wallet: { ownerType: "CUSTOMER", ownerId: "customer-1", isQaIsolated: false } } },
+      { direction: "CREDIT", amount, account: { code: "PLATFORM-CUSTOMER-FUNDS-HELD-ZAR", purpose: "HELD", category: "LIABILITY", currency: "ZAR", wallet: { ownerType: "PLATFORM", ownerId: "platform", isQaIsolated: false } } },
+    ],
+  };
+}
+const query = (order: Record<string, unknown>, journal: ReturnType<typeof splitJournal> | null = splitJournal()) => ({
+  order: { findMany: vi.fn().mockResolvedValue([order]) }, ledgerJournal: { findUnique: vi.fn().mockResolvedValue(journal) },
+});
 const base = { id: "order-1", payments: [], cashOnDelivery: null, marketplaceStoreOrderBridge: null };
 describe("courier payment readiness", () => {
   it("treats a canonical settled parcel payment as eligible", async () => { const db = query({ ...base, payments: [payment] }); const result = await getCourierPaymentReadiness("order-1", db as never); expect(result).toMatchObject({ status: "PAID", dispatchEligible: true, paymentReference: "pay_123" }); });
@@ -98,7 +114,7 @@ describe("courier payment readiness", () => {
     const db = query({ ...base, payments: [{
       ...payment,
       amount: { toFixed: () => "60.00" },
-      metadata: { walletSplit: true, walletAmount: "25.00" },
+      metadata: splitMeta,
     }], cashOnDelivery: {
       paymentId: "payment-id",
       policyMode: "DEPOSIT_PLUS_COD", status: "READY_FOR_COLLECTION",
@@ -113,12 +129,13 @@ describe("courier payment readiness", () => {
   it("refuses split-wallet COD when journal link is missing or wallet/provider sums disagree", async () => {
     for (const evidence of [
       { walletJournalId: null, walletAmount: "25.00", providerAmount: "60.00" },
+      { walletJournalId: "unrelated-journal", walletAmount: "25.00", providerAmount: "60.00" },
       { walletJournalId: "journal", walletAmount: "24.00", providerAmount: "60.00" },
       { walletJournalId: "journal", walletAmount: "25.00", providerAmount: "59.00" },
     ]) {
       const db = query({ ...base, payments: [{
         ...payment, amount: { toFixed: () => "60.00" },
-        metadata: { walletSplit: true, walletAmount: "25.00" },
+        metadata: splitMeta,
       }], cashOnDelivery: {
         paymentId: "payment-id", policyMode: "DEPOSIT_PLUS_COD", status: "READY_FOR_COLLECTION",
         digitalRequired: { toNumber: () => 85 }, digitalPaid: { toFixed: () => "85.00" },
@@ -251,4 +268,33 @@ it("keeps pickup available while holding final delivery for an outstanding cash 
       expect(() => requirePaymentBeforeCourierProgress(target, { ...due, status: "CASH_COLLECTED" })).not.toThrow();
     }
   }
+});
+
+describe("courier receipt and split-wallet custody safeguards", () => {
+  it.each(["PAYSTACK", "MANUAL"])("blocks %s funding after its exact journal is reversed", async provider => {
+    const reversed = query({ ...base, payments: [{ ...payment, provider, successLedgerJournal: { reversalOfJournalId: null, reversalJournal: { id: "reverse" } } }] });
+    const readiness = await getCourierPaymentReadiness("order-1", reversed as never);
+    expect(readiness).toMatchObject({ status: "RECONCILIATION_REQUIRED", dispatchEligible: false });
+    expect(() => requirePaymentBeforeCourierProgress("PICKED_UP", readiness)).toThrow();
+    expect(() => requirePaymentBeforeCourierProgress("DELIVERED", readiness)).toThrow();
+  });
+  it("accepts actual split consumption for ordinary digital parcels", async () => {
+    const db = query({ ...base, payments: [{ ...payment, metadata: splitMeta }] });
+    expect(await getCourierPaymentReadiness("order-1", db as never)).toMatchObject({ status: "PAID", dispatchEligible: true });
+    expect(db.ledgerJournal.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { idempotencyKey: "wallet-consume:paystack:wallet-consume:pay_123" } }));
+  });
+  it.each(["missing", "reversed", "wrong-subject", "wrong-owner", "wrong-amount"])("holds ordinary digital parcels for %s split evidence", async defect => {
+    const journal = splitJournal();
+    if (defect === "reversed") journal.reversalJournal = { id: "reverse" };
+    if (defect === "wrong-subject") journal.metadata.subjectId = "different-order";
+    if (defect === "wrong-owner") journal.entries[0].account.wallet.ownerId = "different-user";
+    if (defect === "wrong-amount") journal.totalCredits = new Prisma.Decimal("24.99");
+    const db = query({ ...base, payments: [{ ...payment, metadata: splitMeta }] }, defect === "missing" ? null : journal);
+    expect(await getCourierPaymentReadiness("order-1", db as never)).toMatchObject({ status: "RECONCILIATION_REQUIRED", dispatchEligible: false });
+  });
+  it("does not require consumption from an order whose payment is still pending", async () => {
+    const db = query({ ...base, payments: [{ ...payment, status: "PROVIDER_PENDING", successLedgerJournalId: null, metadata: splitMeta }] }, null);
+    expect(await getCourierPaymentReadiness("order-1", db as never)).toMatchObject({ status: "PAYMENT_REQUIRED", dispatchEligible: false });
+    expect(db.ledgerJournal.findUnique).not.toHaveBeenCalled();
+  });
 });
