@@ -5,7 +5,8 @@ import { regionRouteLimitKm } from "@/lib/maps/region-boundaries";
 import { calculateRoute } from "@/lib/maps/routes.service";
 import { deliveryCatalog } from "@/lib/client-platform/delivery.service";
 import { getPricingConfiguration } from "@/lib/pricing/config";
-import { hashPricingInput, pricingInputSnapshot } from "@/lib/pricing/input-hash";
+import { hashPricingInput } from "@/lib/pricing/input-hash";
+import { marketplaceCourierInputSnapshot } from "./frozen-courier-addresses";
 import type { PricingQuoteRequestInput } from "@/lib/validation/pricing";
 import { listDeliveryMatrices } from "./delivery-policy-configuration";
 import { selectMarketplaceDeliveryPolicy } from "./delivery-policy";
@@ -50,14 +51,14 @@ export async function createMarketplaceMatrixQuote(owner: { ownerType: PricingQu
   const configuredSurcharges = selectedService
     ? await activeCommercialSurcharges({ serviceKey: selectedService.stableKey, regionId: zones[1].regionId! })
     : [];
-  const snapshot = pricingInputSnapshot(input);
+  const snapshot = marketplaceCourierInputSnapshot(input);
   const courier = selectedService ? calculateMarketplaceCourierTariff({ service: selectedService, parcel: parcelClassification, distanceMeters: route.route.distanceMeters, durationSeconds: route.route.durationSeconds, regionContext: { origin: byId.get(zones[0].regionId!)!, destination: byId.get(zones[1].regionId!)! }, tax: configuration.tax, negotiatedRate, configuredSurcharges }) : null;
   const subtotal = courier?.calculation.subtotal ?? new Prisma.Decimal(tariff!.fee);
   const taxRate = courier?.calculation.taxRate ?? (configuration.tax.enabled ? configuration.tax.rate : new Prisma.Decimal(0));
   const taxAmount = courier?.calculation.taxAmount ?? subtotal.mul(taxRate).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
   const total = courier?.calculation.total ?? subtotal.add(taxAmount);
   const calculationVersion = courier ? MARKETPLACE_COURIER_CALCULATION_VERSION : "marketplace-matrix-v1";
-  const ruleSnapshot = courier && selectedService ? { serviceKey: selectedService.stableKey, serviceVersion: selectedService.version, serviceDefinitionId: selectedService.id, approvalReference: courierPolicy!.approvalReference, checkoutReference, parcelClassification, policyAuthority: "existing_courier_tariffs", priceBasis: "DELIVERY_SUBTOTAL", personalizedRate: negotiatedRate ? personalizedDeliveryRateSnapshot(negotiatedRate) : null, commercialSurcharges: commercialSurchargeSnapshot(configuredSurcharges) } : { ...tariff, parcelClassification, policyAuthority: "marketplace_delivery_matrix", priceBasis: "DELIVERY_SUBTOTAL" };
+  const ruleSnapshot = courier && selectedService ? { serviceKey: selectedService.stableKey, serviceVersion: selectedService.version, serviceDefinitionId: selectedService.id, approvalReference: courierPolicy!.approvalReference, checkoutReference, parcelClassification, policyAuthority: "existing_courier_tariffs", priceBasis: "DELIVERY_SUBTOTAL", personalizedRate: negotiatedRate ? personalizedDeliveryRateSnapshot(negotiatedRate) : null, commercialSurcharges: commercialSurchargeSnapshot(configuredSurcharges) } : { ...tariff, checkoutReference, parcelClassification, policyAuthority: "marketplace_delivery_matrix", priceBasis: "DELIVERY_SUBTOTAL" };
   const expiresAt = new Date(Date.now() + configuration.quoteTtlMinutes * 60000);
   const quote = await prisma.pricingQuote.create({ data: {
     ...owner, deliveryType: input.deliveryType, currency: "ZAR", calculationVersion, inputHash: hashPricingInput(snapshot),

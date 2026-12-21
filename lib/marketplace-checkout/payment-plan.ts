@@ -40,7 +40,18 @@ export async function resolveMarketplacePaymentPlan(input: PaymentPolicyContext 
   if (!input.isQaAcceptance && !isCommercialOperationIncluded("COD")) return digitalMarketplacePaymentPlan(input.total);
   let split;
   try { split = await resolvePaymentBreakdown({ ...input, authoritativeTotal: input.total }, db); }
-  catch (error) { if (error instanceof PaymentPolicyError && error.code === "PAYMENT_POLICY_NOT_CONFIGURED" && error.message === "No active payment policy matches this order.") return digitalMarketplacePaymentPlan(input.total); throw error; }
+  catch (error) {
+    if (error instanceof PaymentPolicyError && (
+      (error.code === "PAYMENT_POLICY_NOT_CONFIGURED" && error.message === "No active payment policy matches this order.") ||
+      error.code === "HIGH_RISK_CASH_RESTRICTED" || error.code === "HIGH_RISK_POLICY_UNAVAILABLE"
+    )) {
+      // High-risk locations prohibit cash, not digital commerce. The same
+      // policy evaluation runs again before capture, so a newly restricted
+      // deposit plan cannot be paid without a fresh full-digital review.
+      return digitalMarketplacePaymentPlan(input.total);
+    }
+    throw error;
+  }
   if (split.mode !== "DIGITAL_ONLY" && (split.mode !== "DEPOSIT_PLUS_COD" || input.groupCount !== 1 || input.fulfilmentMode !== "COURIER_DELIVERY" || new Prisma.Decimal(input.promotionDiscount ?? 0).gt(0))) throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "Cash checkout currently requires one approved store with courier delivery and no promotional discount. Choose a digital-only store/service for other checkouts.");
   return parseMarketplacePaymentPlan({ version: "marketplace-payment-v1", mode: split.mode, authoritativeTotal: split.authoritativeTotal, digitalRequired: split.digitalRequired, cashRequired: split.cashRequired, policyId: split.policyId, policyVersion: split.policyVersion, policyEvidence: split.policyEvidence });
 }

@@ -1,4 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- generated client update is intentionally deferred. */
+import { frozenCourierServiceScope } from "./frozen-courier-quote";
+import { currentPickupMatchesFrozenAddress, hasFrozenMarketplaceAddresses, resolveMarketplaceCourierAddresses } from "./frozen-courier-addresses";
 import { Prisma } from "@prisma/client";
 import { createHash } from "node:crypto";
 import { prisma } from "@/lib/db/prisma";
@@ -219,10 +221,19 @@ export function createPrismaMarketplaceReviewRepository(database: any = prisma):
           include: { defaultPickupAddress: true, savedAddresses: { where: { type: "PICKUP" } } },
         });
         const { resolveStorePickupSuburb, selectStorePickupAddress } = await import("./store-pickup-selection");
-        const resolvedPickup = storePickup
-          ? selectStorePickupAddress(stored.storeId, storePickup.defaultPickupAddress, storePickup.savedAddresses ?? []) ?? storePickup.defaultPickupAddress
+        const selectedPickup = storePickup
+          ? selectStorePickupAddress(stored.storeId, storePickup.defaultPickupAddress, storePickup.savedAddresses ?? [])
           : null;
-        const pickupSuburb = resolveStorePickupSuburb(resolvedPickup);
+        const resolvedPickup = selectedPickup ?? storePickup?.defaultPickupAddress ?? null;
+        const frozen = quote && hasFrozenMarketplaceAddresses(quote)
+          ? resolveMarketplaceCourierAddresses(quote, stored.storeId, [], scope?.addressSnapshot ?? {})
+          : null;
+        if (quote && hasFrozenMarketplaceAddresses(quote) && (!frozen || !currentPickupMatchesFrozenAddress(selectedPickup, frozen.pickup))) {
+          throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "The collection address changed during review. Request a new delivery quote.");
+        }
+        const riskPickup = frozen?.pickup ?? resolvedPickup;
+        const riskDestination = frozen?.dropoff ?? scope?.addressSnapshot;
+        const pickupSuburb = resolveStorePickupSuburb(riskPickup);
         const grossTotal = group.lines.reduce((sum, line) => sum.add(line.lineTotal), new Prisma.Decimal(reviewedQuote?.deliveryFee ?? 0));
         const groupDiscount = groupDiscounts.get(group.storeReference) ?? new Prisma.Decimal(0);
         const netCustomerLiability = Prisma.Decimal.max(0, grossTotal.minus(groupDiscount)).toFixed(2);
@@ -234,12 +245,13 @@ export function createPrismaMarketplaceReviewRepository(database: any = prisma):
           plan = await resolveMarketplacePaymentPlan({
             storeId: stored.storeId,
             orderType: "STORE",
-            deliveryServiceId: quote?.deliveryType,
-            deliveryServiceKey: quote?.deliveryType,
+            ...frozenCourierServiceScope(quote),
             regionId: quote?.destinationRegionId,
-            originLocality: { city: resolvedPickup?.city, suburb: pickupSuburb, province: resolvedPickup?.province },
-            destinationLocality: { city: scope?.addressSnapshot?.city, suburb: scope?.addressSnapshot?.suburb, province: scope?.addressSnapshot?.province },
-            provinces: [...new Set([resolvedPickup?.province, scope?.addressSnapshot?.province].filter((p): p is string => Boolean(p)))],
+            originRegionId: quote?.originRegionId,
+            destinationRegionId: quote?.destinationRegionId,
+            originLocality: { city: riskPickup?.city, suburb: pickupSuburb, province: riskPickup?.province },
+            destinationLocality: { city: riskDestination?.city, suburb: riskDestination?.suburb, province: riskDestination?.province },
+            provinces: [...new Set([riskPickup?.province, riskDestination?.province].filter((p): p is string => Boolean(p)))],
             total: netCustomerLiability,
             fulfilmentMode: group.fulfilmentMode,
             groupCount: authority.length,

@@ -13,3 +13,13 @@ export function isFrozenCourierQuote(input: { quote: { id: string; currency: str
   }
   return input.version === `phase6:${quote.id}`;
 }
+
+/** Tariff selection uses a versioned service definition, not the legacy
+ * DeliveryType enum used by the core courier database. */
+export function frozenCourierServiceScope(quote: { calculationVersion?: string; ruleSnapshot?: unknown; deliveryType?: string | null } | null | undefined) {
+  const rules = quote?.ruleSnapshot as { serviceDefinitionId?: string; serviceKey?: string; serviceVersion?: number } | null;
+  if (quote?.calculationVersion === "marketplace-courier-tariff-v1" && rules?.serviceDefinitionId && rules.serviceKey && Number.isInteger(rules.serviceVersion)) {
+    return { deliveryServiceId: rules.serviceDefinitionId, deliveryServiceKey: rules.serviceKey, version: rules.serviceVersion };
+  }
+  return { deliveryServiceId: quote?.deliveryType, deliveryServiceKey: quote?.deliveryType, version: undefined };
+}

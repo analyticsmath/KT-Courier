@@ -17,6 +17,8 @@ export type StorePickupAddressCandidate = Readonly<{
   latitude?: StorePickupCoordinate;
   longitude?: StorePickupCoordinate;
   placeId?: string | null;
+  accessNotes?: string | null;
+  formattedAddress?: string | null;
 }>;
 
 function hasCorePickupAddress(address: StorePickupAddressCandidate | null | undefined): boolean {

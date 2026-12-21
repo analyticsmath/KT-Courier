@@ -1,4 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- dynamic transaction client parameter and json payload navigation */
+import { frozenCourierServiceScope, isFrozenCourierQuote } from "./frozen-courier-quote";
+import { currentPickupMatchesFrozenAddress, hasFrozenMarketplaceAddresses, resolveMarketplaceCourierAddresses } from "./frozen-courier-addresses";
+import { resolveStorePickupSuburb, selectStorePickupAddress } from "./store-pickup-selection";
 import { assertMarketplacePaymentPlanTotals, digitalMarketplacePaymentPlan, marketplacePaymentPlansEqual, parseMarketplacePaymentPlan, resolveMarketplacePaymentPlan } from "./payment-plan";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
@@ -86,6 +89,23 @@ export async function assertAcceptedCheckoutEvidence(checkoutId: string, at = ne
     const quote = await db.pricingQuote.findUnique({ where: { id: group.deliveryQuoteReference! } });
     if (!quote) return fail();
     if (quote.expiresAt <= at || quote.ownerId !== group.store.ownerUserId || quote.storeId !== group.storeId || !quote.total.equals(group.deliveryFee)) fail();
+    const hasFrozenAddresses = hasFrozenMarketplaceAddresses(quote);
+    const needsPaymentPolicy = group.paymentPlan && totalPromoDiscount.isZero();
+    const storePickup = hasFrozenAddresses || needsPaymentPolicy ? await db.store.findUnique({
+      where: { id: group.storeId },
+      include: { defaultPickupAddress: true, savedAddresses: { where: { type: "PICKUP" } } },
+    }) : null;
+    const selectedPickup = storePickup
+      ? selectStorePickupAddress(group.storeId, storePickup.defaultPickupAddress, storePickup.savedAddresses ?? [])
+      : null;
+    const resolvedPickup = selectedPickup ?? storePickup?.defaultPickupAddress ?? null;
+    const destination = hasFrozenAddresses || needsPaymentPolicy ? await db.marketplaceCheckoutAddressSnapshot.findUnique({ where: { id: checkout.addressSnapshotId! } }) : null;
+    const frozen = hasFrozenAddresses && destination ? resolveMarketplaceCourierAddresses(quote, group.storeId, [], destination) : null;
+    if (hasFrozenAddresses && (!frozen || !currentPickupMatchesFrozenAddress(selectedPickup, frozen.pickup)
+        || !isFrozenCourierQuote({ quote, storeId: group.storeId, reference: group.deliveryQuoteReference, version: group.deliveryQuoteVersion })
+        || quote.ruleSnapshot?.checkoutReference !== checkout.publicReference)) fail();
+    const riskPickup = frozen?.pickup ?? resolvedPickup;
+    const riskDestination = frozen?.dropoff ?? destination;
     if (group.paymentPlan) {
       const plan = parseMarketplacePaymentPlan(group.paymentPlan);
       const groupNetLiability = new Prisma.Decimal(plan.authoritativeTotal);
@@ -100,25 +120,16 @@ export async function assertAcceptedCheckoutEvidence(checkoutId: string, at = ne
         if (plan.mode !== "DIGITAL_ONLY" || !new Prisma.Decimal(plan.cashRequired).isZero()) fail();
         current = digitalMarketplacePaymentPlan(groupNetLiability.toFixed(2));
       } else {
-        const storePickup = await db.store.findUnique({
-          where: { id: group.storeId },
-          include: { defaultPickupAddress: true, savedAddresses: { where: { type: "PICKUP" } } },
-        });
-        const { resolveStorePickupSuburb, selectStorePickupAddress } = await import("./store-pickup-selection");
-        const resolvedPickup = storePickup
-          ? selectStorePickupAddress(group.storeId, storePickup.defaultPickupAddress, storePickup.savedAddresses ?? []) ?? storePickup.defaultPickupAddress
-          : null;
-        const pickupSuburb = resolveStorePickupSuburb(resolvedPickup);
-        const destination = await db.marketplaceCheckoutAddressSnapshot.findUnique({ where: { id: checkout.addressSnapshotId! } });
         current = await resolveMarketplacePaymentPlan({
           storeId: group.storeId,
           orderType: "STORE",
-          deliveryServiceId: quote.deliveryType,
-          deliveryServiceKey: quote.deliveryType,
+          ...frozenCourierServiceScope(quote),
           regionId: quote.destinationRegionId,
-          originLocality: { city: resolvedPickup?.city, suburb: pickupSuburb, province: resolvedPickup?.province },
-          destinationLocality: { city: destination?.city, suburb: destination?.suburb, province: destination?.province },
-          provinces: [...new Set([resolvedPickup?.province, destination?.province].filter((p): p is string => Boolean(p)))],
+          originRegionId: quote.originRegionId,
+          destinationRegionId: quote.destinationRegionId,
+          originLocality: { city: riskPickup?.city, suburb: resolveStorePickupSuburb(riskPickup), province: riskPickup?.province },
+          destinationLocality: { city: riskDestination?.city, suburb: riskDestination?.suburb, province: riskDestination?.province },
+          provinces: [...new Set([riskPickup?.province, riskDestination?.province].filter((p): p is string => Boolean(p)))],
           total: groupNetLiability.toFixed(2),
           fulfilmentMode: group.fulfilmentMode,
           groupCount: checkout.storeGroups.length,

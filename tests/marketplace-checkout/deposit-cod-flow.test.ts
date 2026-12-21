@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { Prisma } from "@prisma/client";
+import { HIGH_RISK_REGION_IDS_SETTING_KEY } from "@/lib/settings/high-risk-region-policy";
+import { INITIAL_HIGH_RISK_AREAS } from "@/lib/settings/high-risk-area-policy";
 import { assertMarketplacePaymentPlanTotals, digitalMarketplacePaymentPlan, parseMarketplacePaymentPlan, resolveMarketplacePaymentPlan } from "@/lib/marketplace-checkout/payment-plan";
 import { assertMarketplaceDigitalReceipt, assertMarketplaceCashJournals } from "@/lib/marketplace-checkout/payment-funding";
 import { prepareMarketplaceCheckoutPayment, type MarketplacePaymentPreparationRepository } from "@/lib/marketplace-checkout/marketplace-payment-preparation.service";
@@ -20,6 +22,15 @@ describe("marketplace deposit COD commercial and funding flow", () => {
   });
   it.each([{ groupCount: 2 }, { fulfilmentMode: "CUSTOMER_PICKUP" }, { promotionDiscount: "0.01" }])("rejects unsupported cash shape before preparing a provider amount: %j", async patch => {
     await expect(resolveMarketplacePaymentPlan({ ...context, ...patch }, policyDb() as never)).rejects.toMatchObject({ code: "CHECKOUT_REVIEW_REQUIRED" });
+  });
+  it.each([
+    { originRegionId: "high-risk-region", destinationRegionId: "safe-region" },
+    { originLocality: { city: "Johannesburg", suburb: "Hillbrow", province: "Gauteng" }, destinationLocality: { city: "Johannesburg", suburb: "Rosebank", province: "Gauteng" } },
+    { originLocality: { city: "Johannesburg", suburb: "Rosebank", province: "Gauteng" }, destinationLocality: { city: "Pretoria", suburb: "Sunnyside", province: "Gauteng" } },
+    { originLocality: null, destinationLocality: { city: "Johannesburg", suburb: "Rosebank", province: "Gauteng" } },
+  ])("keeps digital checkout available but removes cash for restricted or unverified route %j", async risk => {
+    const db = { ...policyDb(), systemSetting: { findUnique: vi.fn(async ({ where }: { where: { key: string } }) => where.key === HIGH_RISK_REGION_IDS_SETTING_KEY ? { type: "JSON", value: ["high-risk-region"] } : where.key === "delivery.high_risk_areas" ? { type: "JSON", value: INITIAL_HIGH_RISK_AREAS } : null) } };
+    await expect(resolveMarketplacePaymentPlan({ ...context, ...risk }, db as never)).resolves.toEqual(digitalMarketplacePaymentPlan("101.01"));
   });
   it("preserves normal fully digital multi-store checkout", async () => {
     expect(await resolveMarketplacePaymentPlan({ ...context, groupCount: 2 }, policyDb("DIGITAL") as never)).toMatchObject({ digitalRequired: "101.01", cashRequired: "0.00" });

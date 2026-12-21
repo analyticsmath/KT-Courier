@@ -6,6 +6,8 @@ import { createGate4ActiveProductScenario, createGate4Store } from "./gate4/fixt
 import { activateOwnerSelectedCourierTariffs, MARKETPLACE_COURIER_TARIFF_POLICY_KEY } from "@/lib/marketplace-checkout/courier-tariff-policy";
 import { actOnTrustedPackageVersion, listTrustedPackageVersions, saveTrustedPackageVersion } from "@/lib/marketplace-checkout/parcel-configuration.service";
 import { createMarketplaceMatrixQuote } from "@/lib/marketplace-checkout/matrix-quote.service";
+import { resolveMarketplaceCourierAddresses } from "@/lib/marketplace-checkout/frozen-courier-addresses";
+import { hashPricingInput } from "@/lib/pricing/input-hash";
 import { isFrozenCourierQuote } from "@/lib/marketplace-checkout/frozen-courier-quote";
 
 // Only the independent road provider is substituted; all coverage, package,
@@ -33,7 +35,7 @@ describe("marketplace courier tariff persistence on isolated PostgreSQL", () => 
     const checkout = await prisma.marketplaceCheckout.create({ data: { publicReference: `tariff-checkout-${nonce}`, cartId: cart.id } });
     const group = await prisma.marketplaceCheckoutStoreGroup.create({ data: { checkoutId: checkout.id, storeId: store.id, fulfilmentMode: "COURIER_DELIVERY" } });
     const line = await prisma.marketplaceCheckoutLineSnapshot.create({ data: { checkoutId: checkout.id, storeGroupId: group.id, storeReference: store.id, productReference: source.product.publicReference, variantReference: source.variant.publicReference, offerReference: source.offer.publicReference, productTitle: "Disposable packaged product", variantTitle: "Default", quantity: 1, sellingUnit: "EACH", publicationVersion: String(source.offer.version), priceVersion: source.priceVersion.publicReference, baseUnitPrice: "90.00", modifierUnitTotal: "0.00", effectiveUnitPrice: "90.00", lineTotal: "90.00", taxTreatment: "DISPOSABLE" } });
-    const input = { deliveryType: "PARCEL_DOCUMENT" as const, pickupAddress: { line1: "Disposable pickup", city: "Johannesburg", province: "Gauteng", country: "South Africa", latitude: -26.2, longitude: 28.04 }, dropoffAddress: { line1: "Disposable destination", city: "Pretoria", province: "Gauteng", country: "South Africa", latitude: -25.75, longitude: 28.19 } };
+    const input = { deliveryType: "PARCEL_DOCUMENT" as const, pickupAddress: { line1: "Disposable pickup", suburb: "Sandton", postalCode: "2196", accessNotes: "Loading bay", city: "Johannesburg", province: "Gauteng", country: "South Africa", latitude: -26.2, longitude: 28.04 }, dropoffAddress: { line1: "Disposable destination", suburb: "Hatfield", postalCode: "0083", city: "Pretoria", province: "Gauteng", country: "South Africa", latitude: -25.75, longitude: 28.19 } };
     const owner = { ownerType: "STORE" as const, ownerId, storeId: store.id };
     await expect(createMarketplaceMatrixQuote(owner, input, region.id, checkout.publicReference, service.stableKey)).rejects.toThrow("packed dimensions and weight must be verified");
     expect(await prisma.pricingQuote.count({ where: { storeId: store.id } })).toBe(0);
@@ -48,6 +50,9 @@ describe("marketplace courier tariff persistence on isolated PostgreSQL", () => 
     const quote = await prisma.pricingQuote.findUniqueOrThrow({ where: { id: result.id } });
     expect(quote.ruleSnapshot).toMatchObject({ serviceKey: service.stableKey, serviceVersion: 1, serviceDefinitionId: service.id, checkoutReference: checkout.publicReference, parcelClassification: { weightKg: 4.5, sizeClass: "SMALL" } });
     expect(isFrozenCourierQuote({ quote, storeId: store.id, reference: result.id, version: result.quoteVersion })).toBe(true);
+    expect(hashPricingInput(quote.inputSnapshot)).toBe(quote.inputHash);
+    expect(resolveMarketplaceCourierAddresses(quote, store.id, [], { ...input.dropoffAddress, protectedCoordinates: { latitude: input.dropoffAddress.latitude, longitude: input.dropoffAddress.longitude } })).toMatchObject({ pickup: input.pickupAddress, dropoff: input.dropoffAddress });
+
     expect(isFrozenCourierQuote({ quote, storeId: store.id, reference: result.id, version: result.quoteVersion.replace(":1:", ":2:") })).toBe(false);
     await expect(prisma.marketplaceCheckoutLineSnapshot.update({ where: { id: line.id }, data: { quantity: 2 } })).rejects.toThrow("snapshot evidence is immutable");
     await prisma.marketplaceCheckout.update({ where: { id: checkout.id }, data: { reviewVersion: 2 } });

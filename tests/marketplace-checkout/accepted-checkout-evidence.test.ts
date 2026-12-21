@@ -1,6 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- in-memory checkout db fixture */
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { Prisma } from "@prisma/client";
+import { marketplaceCourierInputSnapshot } from "@/lib/marketplace-checkout/frozen-courier-addresses";
+import { hashPricingInput } from "@/lib/pricing/input-hash";
 import { assertAcceptedCheckoutEvidence } from "@/lib/marketplace-checkout/accepted-checkout-evidence";
 
 vi.mock("@/lib/marketplace-checkout/cart.service", () => ({
@@ -328,6 +330,81 @@ describe("assertAcceptedCheckoutEvidence", () => {
     };
 
     await expect(assertAcceptedCheckoutEvidence("chk-cod", new Date(), mockDb)).resolves.toBeUndefined();
+  });
+
+  it("rechecks the selected service and frozen localities before collecting a COD deposit", async () => {
+    const codPlan = {
+      version: "marketplace-payment-v1" as const,
+      mode: "DEPOSIT_PLUS_COD" as const,
+      authoritativeTotal: "150.00",
+      digitalRequired: "75.00",
+      cashRequired: "75.00",
+      policyId: "cod-policy-1",
+      policyVersion: 1,
+      policyEvidence: { sample: true },
+    };
+
+    const checkout = {
+      id: "chk-cod",
+      publicReference: "checkout-cod",
+      reviewVersion: 1,
+      acceptedFingerprint: "fingerprint-cod",
+      contactSnapshotId: "contact-1",
+      addressSnapshotId: "address-1",
+      customerUserId: "cust-1",
+      merchandiseSubtotal: new Prisma.Decimal("100.00"),
+      modifierSubtotal: new Prisma.Decimal("0.00"),
+      deliveryFeeTotal: new Prisma.Decimal("50.00"),
+      promotionDiscount: new Prisma.Decimal("0.00"),
+      grandTotal: new Prisma.Decimal("150.00"),
+      digitalRequired: new Prisma.Decimal("75.00"),
+      cashRequired: new Prisma.Decimal("75.00"),
+      acknowledgements: [
+        {
+          reviewVersion: 1,
+          commercialFingerprint: "fingerprint-cod",
+          grandTotal: new Prisma.Decimal("150.00"),
+          termsVersion: "terms-v1",
+          privacyVersion: "privacy-v1",
+          refundPolicyReferences: ["refund-v1"],
+        },
+      ],
+      storeGroups: [
+        {
+          id: "grp-1",
+          storeId: "store-1",
+          store: { ownerUserId: "owner-1" },
+          groupTotal: new Prisma.Decimal("150.00"),
+          deliveryFee: new Prisma.Decimal("50.00"),
+          deliveryQuoteReference: "quote-1",
+          deliveryQuoteVersion: "marketplace-courier:CLIENT_EXPRESS:2:quote-1",
+          deliveryQuoteExpiresAt: new Date(Date.now() + 60_000),
+          fulfilmentMode: "COURIER_DELIVERY",
+          paymentPlan: codPlan,
+          lines: [baseLine],
+        },
+      ],
+    };
+
+    mockResolvePaymentPlan.mockResolvedValue(codPlan);
+
+    const pickup = { storeId: "store-1", type: "PICKUP", line1: "1 Collection Road", suburb: "Sandton", city: "Johannesburg", province: "Gauteng", postalCode: "2196", country: "South Africa", latitude: -26.1, longitude: 28.05 };
+    const dropoff = { line1: "2 Delivery Road", suburb: "Hatfield", city: "Pretoria", province: "Gauteng", postalCode: "0083", country: "South Africa", latitude: -25.75, longitude: 28.23 };
+    const snapshot = marketplaceCourierInputSnapshot({ deliveryType: "PARCEL_DOCUMENT", pickupAddress: pickup, dropoffAddress: dropoff });
+    const selectedQuote = { ...baseQuote, currency: "ZAR", originRegionId: "origin-region", calculationVersion: "marketplace-courier-tariff-v1", inputSnapshot: snapshot, inputHash: hashPricingInput(snapshot), deliveryType: "PARCEL_DOCUMENT", ruleSnapshot: { policyAuthority: "existing_courier_tariffs", checkoutReference: "checkout-cod", serviceKey: "CLIENT_EXPRESS", serviceDefinitionId: "express-v2", serviceVersion: 2 } };
+    const mockDb: any = {
+      marketplaceCheckout: { findUniqueOrThrow: vi.fn().mockResolvedValue(checkout) },
+      marketplaceGuestContactVerification: { findFirst: vi.fn() },
+      pricingQuote: { findUnique: vi.fn().mockResolvedValue(selectedQuote) },
+      marketplaceCheckoutOperation: { findFirst: vi.fn().mockResolvedValue(null) },
+      store: { findUnique: vi.fn().mockResolvedValue({ id: "store-1", defaultPickupAddress: pickup, savedAddresses: [pickup] }) },
+      marketplaceCheckoutAddressSnapshot: { findUnique: vi.fn().mockResolvedValue({ ...dropoff, protectedCoordinates: { latitude: dropoff.latitude, longitude: dropoff.longitude } }) },
+    };
+
+    await expect(assertAcceptedCheckoutEvidence("chk-cod", new Date(), mockDb)).resolves.toBeUndefined();
+    expect(mockResolvePaymentPlan).toHaveBeenCalledWith(expect.objectContaining({ deliveryServiceKey: "CLIENT_EXPRESS", deliveryServiceId: "express-v2", originRegionId: "origin-region", destinationRegionId: "region-1", originLocality: { city: "Johannesburg", suburb: "Sandton", province: "Gauteng" }, destinationLocality: { city: "Pretoria", suburb: "Hatfield", province: "Gauteng" } }), mockDb);
+    mockDb.store.findUnique.mockResolvedValue({ id: "store-1", defaultPickupAddress: { ...pickup, suburb: "Hillbrow", line1: "New collection address" }, savedAddresses: [] });
+    await expect(assertAcceptedCheckoutEvidence("chk-cod", new Date(), mockDb)).rejects.toMatchObject({ code: "CHECKOUT_REVIEW_REQUIRED" });
   });
 
   it("strictly rejects COD split if order has any promotional discount", async () => {

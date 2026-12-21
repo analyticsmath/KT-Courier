@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db/prisma";
 import type { MarketplaceDeliveryQuoteInput, MarketplaceDeliveryQuoteResult, Phase6MarketplaceQuoteAuthority, Phase6MarketplaceQuoteEvidence } from "@/lib/marketplace-checkout/marketplace-delivery-quote.service";
 import { MarketplaceCheckoutError } from "@/lib/marketplace-checkout/errors";
 import { createMarketplaceMatrixQuote } from "./matrix-quote.service";
-import { selectStorePickupAddress } from "./store-pickup-selection";
+import { selectStorePickupAddress, resolveStorePickupSuburb } from "./store-pickup-selection";
 import { resolveVerifiedStorePickupCoordinates } from "./verified-store-pickup-coordinates";
 
 type Coordinates = Readonly<{ latitude: number; longitude: number }>;
@@ -79,8 +79,8 @@ export function createPhase6MarketplaceQuoteAuthority(database: any = prisma): P
         },
         quoteInput: Object.freeze({
           deliveryType: "PARCEL_DOCUMENT",
-          pickupAddress: { line1: pickup.line1, line2: pickup.line2 ?? undefined, city: pickup.city ?? undefined, province: pickup.province ?? undefined, postalCode: pickup.postalCode ?? undefined, country: pickup.country || "South Africa", latitude: pickupCoordinates.latitude, longitude: pickupCoordinates.longitude },
-          dropoffAddress: { line1: destination.line1, line2: destination.line2 ?? undefined, city: destination.city, province: destination.province, postalCode: destination.postalCode ?? undefined, country: destination.country || "South Africa", latitude: destinationCoordinates.latitude, longitude: destinationCoordinates.longitude },
+          pickupAddress: { line1: pickup.line1, line2: pickup.line2 ?? undefined, suburb: resolveStorePickupSuburb(pickup) ?? undefined, accessNotes: pickup.accessNotes ?? undefined, formattedAddress: pickup.formattedAddress ?? undefined, placeId: pickup.placeId ?? undefined, city: pickup.city ?? undefined, province: pickup.province ?? undefined, postalCode: pickup.postalCode ?? undefined, country: pickup.country || "South Africa", latitude: pickupCoordinates.latitude, longitude: pickupCoordinates.longitude },
+          dropoffAddress: { line1: destination.line1, line2: destination.line2 ?? undefined, suburb: destination.suburb ?? undefined, accessNotes: destination.deliveryInstructions ?? undefined, city: destination.city, province: destination.province, postalCode: destination.postalCode ?? undefined, country: destination.country || "South Africa", latitude: destinationCoordinates.latitude, longitude: destinationCoordinates.longitude },
         }),
         serviceAreaReference,
         courierServiceKey: input.courierServiceKey ?? priorServiceKey,

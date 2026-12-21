@@ -41,7 +41,7 @@ it("reverifies a saved browser map marker before pricing any merchant delivery",
     longitude: point.longitude,
     placeId: "ChIJmerchantlocation",
   }));
-  expect(evidence?.phase6Request).toMatchObject({ quoteInput: { pickupAddress: providerPoint } });
+  expect(evidence?.phase6Request).toMatchObject({ quoteInput: { pickupAddress: { ...providerPoint, suburb: "Sandton", postalCode: "2196", placeId: "ChIJmerchantlocation" } } });
 });
 it("rejects saved map coordinates when the provider cannot independently verify them", async () => {
   geocode.mockResolvedValue(null);

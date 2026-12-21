@@ -12,7 +12,8 @@ import {
   MarketplaceDispatchEligibilityError,
 } from "./marketplace-dispatch-contract.service";
 import { createCashOnDeliveryObligationWithinTransaction, activateDepositCashOnDeliveryWithinTransaction } from "./cash-on-delivery.service";
-import { isFrozenCourierQuote } from "@/lib/marketplace-checkout/frozen-courier-quote";
+import { resolveMarketplaceCourierAddresses } from "@/lib/marketplace-checkout/frozen-courier-addresses";
+import { frozenCourierServiceScope, isFrozenCourierQuote } from "@/lib/marketplace-checkout/frozen-courier-quote";
 
 export class MarketplaceCourierOrderError extends Error {
   constructor(readonly code: string, message: string) { super(message); this.name = "MarketplaceCourierOrderError"; }
@@ -47,7 +48,7 @@ export async function createMarketplaceCourierOrderFromFrozenEvidence(input: Rea
         checkoutStoreGroup: {
           include: {
             store: {
-              include: { defaultPickupAddress: true },
+              include: { defaultPickupAddress: true, savedAddresses: { where: { type: "PICKUP" } } },
             },
           },
         },
@@ -78,29 +79,25 @@ export async function createMarketplaceCourierOrderFromFrozenEvidence(input: Rea
 
     if (storeOrder.deliveryBridge?.courierOrderId && storeOrder.deliveryBridge.courierOrderReference) return Object.freeze({ courierOrderId: storeOrder.deliveryBridge.courierOrderId, courierOrderReference: storeOrder.deliveryBridge.courierOrderReference, replayed: true });
     const checkout = storeOrder.marketplaceOrder.checkout;
-    const pickup = group.store.defaultPickupAddress;
     const destination = checkout.addressSnapshot;
-    if (group.fulfilmentMode !== "COURIER_DELIVERY" || group.deliveryQuoteReference !== input.deliveryQuoteReference || group.deliveryQuoteVersion !== input.deliveryQuoteVersion || !group.pickupLocationReference || !pickup || !destination) throw new MarketplaceCourierOrderError("MARKETPLACE_COURIER_FROZEN_EVIDENCE_INVALID", "Frozen Phase 6 quote, pickup location or Phase 20 destination evidence is unavailable.");
+    if (group.fulfilmentMode !== "COURIER_DELIVERY" || group.deliveryQuoteReference !== input.deliveryQuoteReference || group.deliveryQuoteVersion !== input.deliveryQuoteVersion || !group.pickupLocationReference || !destination) throw new MarketplaceCourierOrderError("MARKETPLACE_COURIER_FROZEN_EVIDENCE_INVALID", "Frozen Phase 6 quote, pickup location or Phase 20 destination evidence is unavailable.");
     const quote = await tx.pricingQuote.findUnique({ where: { id: input.deliveryQuoteReference } });
     if (!quote || !isFrozenCourierQuote({ quote, storeId: storeOrder.storeId, reference: input.deliveryQuoteReference, version: input.deliveryQuoteVersion })) throw new MarketplaceCourierOrderError("MARKETPLACE_COURIER_FROZEN_QUOTE_INVALID", "Frozen delivery quote cannot be bound to a canonical courier order.");
     const existingCourierOrder = await tx.order.findUnique({ where: { pricingQuoteId: quote.id }, select: { id: true, orderNumber: true, pricingSnapshot: true } });
     if (existingCourierOrder && (existingCourierOrder.pricingSnapshot as any)?.marketplaceStoreOrderReference === storeOrder.publicReference) return Object.freeze({ courierOrderId: existingCourierOrder.id, courierOrderReference: existingCourierOrder.orderNumber, replayed: true });
     if (existingCourierOrder) throw new MarketplaceCourierOrderError("MARKETPLACE_COURIER_QUOTE_ALREADY_BOUND", "Frozen quote is already bound to another courier order.");
-    const [pickupAddress, dropoffAddress] = await Promise.all([
-      tx.address.create({ data: { type: "PICKUP", line1: pickup.line1, line2: pickup.line2, city: pickup.city, province: pickup.province, postalCode: pickup.postalCode, country: pickup.country, accessNotes: pickup.accessNotes, formattedAddress: pickup.formattedAddress, placeId: pickup.placeId, latitude: pickup.latitude, longitude: pickup.longitude } }),
-      tx.address.create({ data: { type: "DROPOFF", contactName: destination.recipientName, line1: destination.line1, line2: destination.line2, city: destination.city, province: destination.province, postalCode: destination.postalCode, country: destination.country, accessNotes: destination.deliveryInstructions, latitude: (destination.protectedCoordinates as any)?.latitude ?? null, longitude: (destination.protectedCoordinates as any)?.longitude ?? null } }),
-    ]);
-    const serviceDefinition = quote.deliveryType
-      ? await (tx as any).deliveryServiceDefinition.findFirst({
-          where: {
-            stableKey: quote.deliveryType,
-            status: "ACTIVE",
-            effectiveFrom: { lte: quote.createdAt ?? new Date() },
-            OR: [{ effectiveTo: null }, { effectiveTo: { gt: quote.createdAt ?? new Date() } }],
-          },
-          orderBy: { versionNumber: "desc" },
-        })
+    if (!quote.total.equals(group.deliveryFee)) throw new MarketplaceCourierOrderError("MARKETPLACE_COURIER_FROZEN_QUOTE_INVALID", "Frozen quote total does not match the paid delivery fee.");
+    const rules = quote.ruleSnapshot as { checkoutReference?: string } | null;
+    if (rules?.checkoutReference && rules.checkoutReference !== checkout.publicReference) throw new MarketplaceCourierOrderError("MARKETPLACE_COURIER_FROZEN_QUOTE_INVALID", "Frozen quote belongs to a different checkout.");
+    const addresses = resolveMarketplaceCourierAddresses(quote, storeOrder.storeId, [group.store.defaultPickupAddress, ...(group.store.savedAddresses ?? [])], destination);
+    if (!addresses) throw new MarketplaceCourierOrderError("MARKETPLACE_COURIER_FROZEN_EVIDENCE_INVALID", "The original verified delivery addresses cannot be recovered. Reconcile this paid order before dispatch.");
+    const scope = frozenCourierServiceScope(quote);
+    const serviceDefinition = scope.version !== undefined
+      ? await tx.deliveryServiceDefinition.findUnique({ where: { id: scope.deliveryServiceId! } })
       : null;
+    if (quote.calculationVersion === "marketplace-courier-tariff-v1" && (!serviceDefinition || serviceDefinition.stableKey !== scope.deliveryServiceKey || serviceDefinition.versionNumber !== scope.version)) {
+      throw new MarketplaceCourierOrderError("MARKETPLACE_COURIER_FROZEN_QUOTE_INVALID", "The paid courier service version cannot be recovered.");
+    }
 
     const payment = await tx.payment.findUnique({
       where: { id: storeOrder.marketplaceOrder.paymentId },
@@ -129,7 +126,11 @@ export async function createMarketplaceCourierOrderFromFrozenEvidence(input: Rea
         throw new MarketplaceCourierOrderError("MARKETPLACE_COURIER_PAYMENT_INVALID", err instanceof Error ? err.message : "Digital receipt verification failed for prepaid courier order.");
       }
     }
-    const resolvedDeliveryType = serviceDefinition?.stableKey ?? quote.deliveryType ?? "SAME_DAY";
+    const [pickupAddress, dropoffAddress] = await Promise.all([
+      tx.address.create({ data: { type: "PICKUP", ...addresses.pickup } }),
+      tx.address.create({ data: { type: "DROPOFF", ...addresses.dropoff, contactName: destination.recipientName } }),
+    ]);
+    const resolvedDeliveryType = quote.deliveryType ?? "SAME_DAY";
 
     const courierOrder = await tx.order.create({ data: {
       orderNumber, source: OrderSource.STORE, status: OrderStatus.CONFIRMED, deliveryType: resolvedDeliveryType as any, currency: "ZAR",
