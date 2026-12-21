@@ -5,6 +5,8 @@ import type { PostLedgerJournalInput } from "@/lib/ledger/types";
 import { PaymentError } from "@/lib/payments/errors";
 import { PaystackClient, validatePaystackAuthorizationUrl } from "@/lib/payments/providers/paystack/paystack-client";
 import { verifyPaystackSignature, verifyPaystackWebhookSecretSignature } from "@/lib/payments/providers/paystack/paystack-signature";
+import { QA_ACCEPTANCE_PLATFORM_ACCOUNTS } from "@/lib/qa-acceptance/config";
+import { ensureQaPlatformSandboxAccountsInTx } from "@/lib/qa-acceptance/ledger";
 import { classifyRuntimeEnvironment } from "@/lib/runtime/deployment-classification";
 import { postLedgerJournalWithinTransaction } from "@/lib/services/ledger-posting.service";
 
@@ -12,9 +14,9 @@ export const PAYSTACK_SANDBOX_ACCEPTANCE_CENTS = 1000 as const;
 
 export const SANDBOX_PLATFORM_ACCOUNTS = Object.freeze({
   walletOwnerType: "PLATFORM" as const,
-  walletOwnerId: "platform-sandbox-acceptance" as const,
-  cashClearingCode: "PLATFORM-SANDBOX-ACCEPTANCE-CASH-CLEARING-ZAR" as const,
-  fundsHeldCode: "PLATFORM-SANDBOX-ACCEPTANCE-FUNDS-HELD-ZAR" as const,
+  walletOwnerId: QA_ACCEPTANCE_PLATFORM_ACCOUNTS.walletOwnerId,
+  cashClearingCode: QA_ACCEPTANCE_PLATFORM_ACCOUNTS.cashClearingCode,
+  fundsHeldCode: QA_ACCEPTANCE_PLATFORM_ACCOUNTS.fundsHeldCode,
 });
 
 const RECENT_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -265,58 +267,6 @@ function publicResult(
   });
 }
 
-async function ensureIsolatedSandboxLedgerAccounts(tx: Prisma.TransactionClient) {
-  let wallet = await tx.wallet.findUnique({
-    where: {
-      ownerType_ownerId_currency: {
-        ownerType: SANDBOX_PLATFORM_ACCOUNTS.walletOwnerType,
-        ownerId: SANDBOX_PLATFORM_ACCOUNTS.walletOwnerId,
-        currency: "ZAR",
-      },
-    },
-  });
-  if (!wallet) {
-    wallet = await tx.wallet.create({
-      data: {
-        ownerType: SANDBOX_PLATFORM_ACCOUNTS.walletOwnerType,
-        ownerId: SANDBOX_PLATFORM_ACCOUNTS.walletOwnerId,
-        currency: "ZAR",
-        status: "ACTIVE",
-      },
-    });
-  }
-
-  let cashClearing = await tx.ledgerAccount.findUnique({ where: { code: SANDBOX_PLATFORM_ACCOUNTS.cashClearingCode } });
-  if (!cashClearing) {
-    cashClearing = await tx.ledgerAccount.create({
-      data: {
-        walletId: wallet.id,
-        code: SANDBOX_PLATFORM_ACCOUNTS.cashClearingCode,
-        purpose: "CASH_CLEARING",
-        category: "ASSET",
-        currency: "ZAR",
-        status: "ACTIVE",
-      },
-    });
-  }
-
-  let fundsHeld = await tx.ledgerAccount.findUnique({ where: { code: SANDBOX_PLATFORM_ACCOUNTS.fundsHeldCode } });
-  if (!fundsHeld) {
-    fundsHeld = await tx.ledgerAccount.create({
-      data: {
-        walletId: wallet.id,
-        code: SANDBOX_PLATFORM_ACCOUNTS.fundsHeldCode,
-        purpose: "HELD",
-        category: "LIABILITY",
-        currency: "ZAR",
-        status: "ACTIVE",
-      },
-    });
-  }
-
-  return { cashClearing, fundsHeld };
-}
-
 export async function createSandboxGatewayVerification(
   actor: Actor,
   idempotencyKey: string,
@@ -486,7 +436,7 @@ export async function settleSandboxGatewayVerification(
           const fresh = await tx.paystackSandboxVerification.findUniqueOrThrow({ where: { id: record.id } });
           if (fresh.status === "SUCCEEDED" && fresh.ledgerJournalId) return;
 
-          const { cashClearing, fundsHeld } = await ensureIsolatedSandboxLedgerAccounts(tx);
+          const { cashClearing, fundsHeld } = await ensureQaPlatformSandboxAccountsInTx(tx);
           const journal = await postLedgerJournalWithinTransaction(
             tx,
             buildSandboxAcceptanceReceiptPosting({

@@ -342,6 +342,12 @@ jobs:
         run: npx prisma generate
       - name: Deploy Prisma migrations
         run: npx prisma migrate deploy
+      - name: Verify first Paystack sandbox payment on fresh PostgreSQL
+        env:
+          KT_RUNTIME_ENV: e2e
+          KT_ALLOW_ISOLATED_POSTGRES_TESTS: '1'
+          KT_NETWORK_DISABLED: 'true'
+        run: npx vitest run --config vitest.integration.config.ts tests/integration/paystack-sandbox-cold-start-postgres.integration.test.ts
       - name: Verify payment confirmation invariant SQL on migrated PostgreSQL
         run: node scripts/verify-payment-confirmation-invariants.mjs
       - name: Paystack contract tests
