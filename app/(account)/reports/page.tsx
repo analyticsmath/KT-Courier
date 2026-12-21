@@ -9,6 +9,7 @@ interface ReportDefinition {
   name: string;
   description: string;
   allowedFormats: string[];
+  allowedFilters?: Array<{ key: string; label: string; type: string; allowedValues?: string[] }>;
 }
 
 interface ReportJob {
@@ -27,6 +28,7 @@ export default function ReportsPage() {
   const [loading, setLoading] = useState(true);
   const [selectedKey, setSelectedKey] = useState("");
   const [format, setFormat] = useState("CSV");
+  const [statusFilter, setStatusFilter] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
@@ -79,6 +81,7 @@ export default function ReportsPage() {
   }, []);
 
   const selectedDefinition = definitions.find((d) => d.key === selectedKey) ?? null;
+  const statusPolicy = selectedDefinition?.allowedFilters?.find((filter) => filter.key === "status" && filter.type === "STATUS");
   const availableFormats = selectedDefinition?.allowedFormats?.length
     ? selectedDefinition.allowedFormats.filter((fmt) => fmt !== "XLSX")
     : ["CSV", "JSON"];
@@ -87,6 +90,7 @@ export default function ReportsPage() {
 
   const handleDefinitionChange = (nextKey: string) => {
     setSelectedKey(nextKey);
+    setStatusFilter("");
     const nextDef = definitions.find((d) => d.key === nextKey);
     const allowed = nextDef?.allowedFormats?.filter((fmt) => fmt !== "XLSX") ?? ["CSV", "JSON"];
     if (!allowed.includes(format)) {
@@ -109,6 +113,7 @@ export default function ReportsPage() {
         body: JSON.stringify({
           definitionKey: selectedKey,
           outputFormat: format,
+          filters: statusPolicy && statusFilter ? { status: statusFilter } : {},
           executionMode: "ASYNCHRONOUS_EXPORT",
         }),
       });
@@ -174,7 +179,7 @@ export default function ReportsPage() {
               No report definitions are currently enabled for your account role or permissions.
             </p>
           ) : (
-            <form onSubmit={handleGenerate} className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+            <form onSubmit={handleGenerate} className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
               <div>
                 <label htmlFor="report-definition-select" className="block text-sm font-medium text-gray-700 mb-1">
                   Report Definition
@@ -192,6 +197,16 @@ export default function ReportsPage() {
                   ))}
                 </select>
               </div>
+
+              {statusPolicy && statusPolicy.allowedValues?.length ? (
+                <div>
+                  <label htmlFor="report-status-select" className="block text-sm font-medium text-gray-700 mb-1">{statusPolicy.label}</label>
+                  <select id="report-status-select" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="w-full border border-gray-300 rounded-md p-2 text-sm focus:ring-2 focus:ring-blue-500">
+                    <option value="">All statuses</option>
+                    {statusPolicy.allowedValues.map((status) => <option key={status} value={status}>{status.replaceAll("_", " ").toLowerCase()}</option>)}
+                  </select>
+                </div>
+              ) : null}
 
               <div>
                 <label htmlFor="report-format-select" className="block text-sm font-medium text-gray-700 mb-1">

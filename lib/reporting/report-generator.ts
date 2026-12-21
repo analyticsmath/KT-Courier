@@ -18,7 +18,10 @@ export interface ReportQueryContext {
 }
 
 function parseEnumFilter<T extends string>(value: unknown, options: readonly T[]): T | undefined {
-  return typeof value === "string" ? options.find((option) => option === value) : undefined;
+  if (value === undefined) return undefined;
+  const match = typeof value === "string" ? options.find((option) => option === value) : undefined;
+  if (!match) throw new ReportingError("INVALID_REPORT_FILTER", 422, "A report status filter is invalid.");
+  return match;
 }
 
 export async function generateReportData(
@@ -34,7 +37,7 @@ export async function generateReportData(
   switch (context.definitionKey) {
     case "customer-courier-orders": {
       const userId = context.ownerScope.userId || context.requesterUserId;
-      const where: Prisma.OrderWhereInput = { customerId: userId };
+      const where: Prisma.OrderWhereInput = { customerId: userId, isQaAcceptance: false, qaAcceptanceRunId: null };
       const status = parseEnumFilter(context.filters.status, Object.values(OrderStatus));
       if (status) where.status = status;
       const orders = await db.order.findMany({
@@ -56,7 +59,7 @@ export async function generateReportData(
         "Order Reference": o.orderNumber,
         Type: o.deliveryType,
         Status: o.status,
-        "Total Amount (ZAR)": Number(o.priceEstimate ?? 0).toFixed(2),
+        "Total Amount (ZAR)": o.priceEstimate?.toFixed(2) ?? "0.00",
         Currency: o.currency,
         "Created At": o.createdAt.toISOString(),
         "Updated At": o.updatedAt.toISOString(),
@@ -67,7 +70,7 @@ export async function generateReportData(
     case "customer-payments": {
       const userId = context.ownerScope.userId || context.requesterUserId;
       const payments = await db.payment.findMany({
-        where: { userId, publicReference: { not: { startsWith: "pay_sbox_" } } },
+        where: { userId, isQaAcceptance: false, qaAcceptanceRunId: null, publicReference: { not: { startsWith: "pay_sbox_" } } },
         take: limit,
         orderBy: { createdAt: "desc" },
         select: {
@@ -86,7 +89,7 @@ export async function generateReportData(
         Provider: p.provider || "N/A",
         Purpose: p.purpose,
         Status: p.status,
-        Amount: Number(p.amount).toFixed(2),
+        Amount: p.amount.toFixed(2),
         Currency: p.currency,
         "Created At": p.createdAt.toISOString(),
       }));
@@ -96,7 +99,7 @@ export async function generateReportData(
     case "customer-marketplace-orders": {
       const userId = context.ownerScope.userId || context.requesterUserId;
       const parentOrders = await db.marketplaceOrder.findMany({
-        where: { customerUserId: userId },
+        where: { customerUserId: userId, isQaAcceptance: false, qaAcceptanceRunId: null },
         take: limit,
         orderBy: { createdAt: "desc" },
         select: {
@@ -111,7 +114,7 @@ export async function generateReportData(
       const rows = parentOrders.map((p) => ({
         "Marketplace Order Reference": p.publicReference,
         Status: p.status,
-        "Grand Total": Number(p.grandTotal).toFixed(2),
+        "Grand Total": p.grandTotal.toFixed(2),
         Currency: p.currency,
         "Created At": p.createdAt.toISOString(),
       }));
@@ -143,7 +146,7 @@ export async function generateReportData(
     case "store-orders": {
       const storeId = context.ownerScope.storeId;
       if (!storeId) throw new ReportingError("STORE_ID_REQUIRED", 400, "Store context is required.");
-      const where: Prisma.MarketplaceStoreOrderWhereInput = { storeId };
+      const where: Prisma.MarketplaceStoreOrderWhereInput = { storeId, isQaAcceptance: false, qaAcceptanceRunId: null, operationalScope: "LIVE" };
       const status = parseEnumFilter(context.filters.status, Object.values(MarketplaceStoreOrderStatus));
       if (status) where.status = status;
       const storeOrders = await db.marketplaceStoreOrder.findMany({
@@ -162,7 +165,7 @@ export async function generateReportData(
       const rows = storeOrders.map((s) => ({
         "Store Order Reference": s.publicReference,
         Status: s.status,
-        "Group Total": Number(s.groupTotal).toFixed(2),
+        "Group Total": s.groupTotal.toFixed(2),
         Currency: s.currency,
         "Created At": s.createdAt.toISOString(),
       }));
@@ -173,7 +176,7 @@ export async function generateReportData(
       const storeId = context.ownerScope.storeId;
       if (!storeId) throw new ReportingError("STORE_ID_REQUIRED", 400, "Store context is required.");
       const earnings = await db.storeEarning.findMany({
-        where: { storeId },
+        where: { storeId, isQaAcceptance: false },
         take: limit,
         orderBy: { createdAt: "desc" },
         select: {
@@ -188,9 +191,9 @@ export async function generateReportData(
       const headers = ["Earning Reference", "Gross Amount", "Commission", "Net Earning", "Status", "Created At"];
       const rows = earnings.map((e) => ({
         "Earning Reference": e.publicReference,
-        "Gross Amount": Number(e.settlementBasisAmount).toFixed(2),
-        Commission: Number(e.attributedCommissionAmount).toFixed(2),
-        "Net Earning": Number(e.amount).toFixed(2),
+        "Gross Amount": e.settlementBasisAmount.toFixed(2),
+        Commission: e.attributedCommissionAmount.toFixed(2),
+        "Net Earning": e.amount.toFixed(2),
         Status: e.status,
         "Created At": e.createdAt.toISOString(),
       }));
@@ -232,6 +235,7 @@ export async function generateReportData(
         where: {
           driverProfileId,
           status: "COMPLETED",
+          order: { isQaAcceptance: false, qaAcceptanceRunId: null },
         },
         take: limit,
         orderBy: { completedAt: "desc" },
@@ -261,7 +265,7 @@ export async function generateReportData(
         throw new ReportingError("REPORT_OWNER_SCOPE_UNAVAILABLE", 403, "Driver profile context is required.");
       }
       const earnings = await db.driverEarning.findMany({
-        where: { driverId: driverProfileId },
+        where: { driverId: driverProfileId, isQaAcceptance: false },
         take: limit,
         orderBy: { createdAt: "desc" },
         select: {
@@ -275,8 +279,8 @@ export async function generateReportData(
       const headers = ["Earning Reference", "Gross Amount", "Net Earning", "Status", "Created At"];
       const rows = earnings.map((e) => ({
         "Earning Reference": e.publicReference,
-        "Gross Amount": Number(e.settlementBasisAmount).toFixed(2),
-        "Net Earning": Number(e.amount).toFixed(2),
+        "Gross Amount": e.settlementBasisAmount.toFixed(2),
+        "Net Earning": e.amount.toFixed(2),
         Status: e.status,
         "Created At": e.createdAt.toISOString(),
       }));
@@ -331,8 +335,8 @@ export async function generateReportData(
       const headers = ["Earning Reference", "Gross Amount", "Payable Amount", "Status", "Created At"];
       const rows = earnings.map((e) => ({
         "Earning Reference": e.publicReference,
-        "Gross Amount": Number(e.grossAmount).toFixed(2),
-        "Payable Amount": Number(e.payableAmount).toFixed(2),
+        "Gross Amount": e.grossAmount.toFixed(2),
+        "Payable Amount": e.payableAmount.toFixed(2),
         Status: e.status,
         "Created At": e.createdAt.toISOString(),
       }));
@@ -381,7 +385,11 @@ export async function generateReportData(
     }
 
     case "admin-order-volume": {
+      const where: Prisma.OrderWhereInput = { isQaAcceptance: false, qaAcceptanceRunId: null };
+      const status = parseEnumFilter(context.filters.status, Object.values(OrderStatus));
+      if (status) where.status = status;
       const orders = await db.order.findMany({
+        where,
         take: limit,
         orderBy: { createdAt: "desc" },
         select: {
@@ -397,14 +405,17 @@ export async function generateReportData(
         "Order Reference": o.orderNumber,
         Type: o.deliveryType,
         Status: o.status,
-        "Total Amount": Number(o.priceEstimate ?? 0).toFixed(2),
+        "Total Amount": o.priceEstimate?.toFixed(2) ?? "0.00",
         "Created At": o.createdAt.toISOString(),
       }));
       return { headers, rows };
     }
 
-    case "admin-payfast-reconciliation": {
+    case "admin-payfast-reconciliation":
+    case "admin-paystack-reconciliation": {
+      const provider = context.definitionKey === "admin-paystack-reconciliation" ? "PAYSTACK" : "PAYFAST";
       const cases = await db.paymentReconciliationCase.findMany({
+        where: { provider, payment: { isQaAcceptance: false, qaAcceptanceRunId: null, publicReference: { not: { startsWith: "pay_sbox_" } } } },
         take: limit,
         orderBy: { createdAt: "desc" },
         select: {
@@ -447,7 +458,7 @@ export async function generateReportData(
         "Entry ID": e.id,
         "Line Code": e.lineCode,
         Direction: e.direction,
-        Amount: Number(e.amount).toFixed(2),
+        Amount: e.amount.toFixed(2),
         "Created At": e.createdAt.toISOString(),
       }));
       return { headers, rows };

@@ -1824,12 +1824,14 @@ test.describe("Operational Browser Acceptance: E01-E07 & Reconciliation Security
 
     await page.locator("#report-definition-select").selectOption("admin-order-volume");
     await page.locator("#report-format-select").selectOption("CSV");
+    await page.locator("#report-status-select").selectOption("DELIVERED");
     const createReportPromise = page.waitForResponse(
       (res) => res.url().endsWith("/api/reports") && res.request().method() === "POST",
     );
     await page.getByRole("button", { name: "Generate Export", exact: true }).click();
     const createReportRes = await createReportPromise;
     expect(createReportRes.status()).toBe(200);
+    expect(createReportRes.request().postDataJSON().filters).toEqual({ status: "DELIVERED" });
     const createdReportJson = (await createReportRes.json()) as { data: { publicReference: string } };
     const reportRef = createdReportJson.data.publicReference;
     createdReportJobRefs.push(reportRef);
@@ -1852,7 +1854,8 @@ test.describe("Operational Browser Acceptance: E01-E07 & Reconciliation Security
     expect(csvDownloadPath).toBeTruthy();
     const csvBytes = await (await import("node:fs/promises")).readFile(csvDownloadPath!, "utf8");
     expect(csvBytes).toContain("Order Reference");
-    expect(csvBytes).toContain(histOrderNumber);
+    // QA evidence must never be mixed into an ordinary commercial report.
+    expect(csvBytes).not.toContain(histOrderNumber);
 
     // Expire artifact via canonical expiry worker & run admin reporting reconciliation UI scan
     const reportJobRow = await prisma.reportJob.findUniqueOrThrow({

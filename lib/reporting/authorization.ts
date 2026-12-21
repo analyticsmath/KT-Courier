@@ -77,7 +77,7 @@ export function normalizeReportRequest(args: {
     const policy = allowed.get(key);
     const value = rawFilters[key];
     if (!policy || value === undefined) throw new ReportingError("INVALID_REPORT_FILTER", 422, "An unsupported report filter was provided.");
-    if (typeof value === "string") {
+    if (typeof value === "string" && ["STATUS", "STRING", "DATE_RANGE"].includes(policy.type)) {
       const trimmed = value.trim();
       if (!trimmed || trimmed.length > 120 || /[\r\n\0]/.test(trimmed)) throw new ReportingError("INVALID_REPORT_FILTER", 422, "A report filter is invalid.");
       if (policy.allowedValues && !policy.allowedValues.includes(trimmed)) throw new ReportingError("INVALID_REPORT_FILTER", 422, "A report filter value is invalid.");
@@ -93,6 +93,10 @@ export function normalizeReportRequest(args: {
       continue;
     }
     throw new ReportingError("INVALID_REPORT_FILTER", 422, "A report filter is invalid.");
+  }
+
+  for (const policy of allowed.values()) {
+    if (policy.required && !(policy.key in normalized)) throw new ReportingError("INVALID_REPORT_FILTER", 422, "A required report filter is missing.");
   }
 
   if (typeof args.outputFormat !== "string" || !definition.allowedFormats.includes(args.outputFormat as ReportExportFormat) || args.outputFormat === "XLSX") {

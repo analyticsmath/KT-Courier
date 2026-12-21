@@ -19,19 +19,20 @@ describe("Phase 29 Comprehensive Reporting Verification", () => {
     "developer-api-usage",
     "admin-order-volume",
     "admin-payfast-reconciliation",
+    "admin-paystack-reconciliation",
     "admin-financial-reconciliation",
     "admin-recruitment-pipeline",
   ];
 
-  it("1. Must define exactly 16 report definitions", () => {
+  it("1. Must define the complete report definition inventory", () => {
     const keys = Object.keys(REPORT_DEFINITIONS);
-    expect(keys.length).toBe(16);
+    expect(keys.sort()).toEqual([...ALL_KEYS].sort());
     for (const key of ALL_KEYS) {
       expect(REPORT_DEFINITIONS[key]).toBeDefined();
     }
   });
 
-  it("2. Must enforce strict schema contracts for all 16 definitions", () => {
+  it("2. Must enforce strict schema contracts for every definition", () => {
     for (const key of ALL_KEYS) {
       const def = REPORT_DEFINITIONS[key];
       expect(def.key).toBe(key);
