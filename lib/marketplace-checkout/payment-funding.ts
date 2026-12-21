@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { platformCodShortageCodeForIsolation } from "@/lib/qa-acceptance/ledger";
 import { verifiedSplitWalletAmount } from "@/lib/payments/verified-split-wallet-receipt";
 import { MarketplaceCheckoutError } from "./errors";
+import { matchesMarketplaceVerifyFundingReceipt, recoveredPaymentReceiptInclude } from "@/lib/payments/verified-parcel-receipt";
 import { isCanonicalExternalPaymentReceipt } from "@/lib/payments/canonical-external-receipt";
 
 /** Provider status alone is insufficient: the same verified receipt must credit
@@ -10,21 +11,25 @@ export function assertMarketplaceDigitalReceipt(payment: unknown, required: stri
   const p = payment as {
     status?: string; amount?: Prisma.Decimal; currency?: string; subjectType?: string; provider?: string | null; metadata?: unknown; isQaAcceptance?: boolean;
     successfulAttempt?: { id?: string; status?: string; amount?: Prisma.Decimal; providerReference?: string | null } | null;
+    successWebhookEventId?: string | null;
     successWebhookEvent?: { processingStatus?: string; signatureVerified?: boolean; merchantVerified?: boolean; amountVerified?: boolean; providerDataVerified?: boolean } | null;
-    successLedgerJournal?: { type?: string; currency?: string; totalDebits?: Prisma.Decimal; totalCredits?: Prisma.Decimal; entries?: { direction: string; amount: Prisma.Decimal; account: { code: string; purpose: string; category: string } }[] } | null;
+    successLedgerJournal?: { reversalOfJournalId?: string | null; reversalJournal?: { id: string } | null; type?: string; currency?: string; totalDebits?: Prisma.Decimal; totalCredits?: Prisma.Decimal; entries?: { direction: string; amount: Prisma.Decimal; account: { code: string; purpose: string; category: string } }[] } | null;
   } | null;
   const r = p?.successLedgerJournal, w = p?.successWebhookEvent;
   const expected = new Prisma.Decimal(required);
   if (!p || p.subjectType !== "MARKETPLACE_CHECKOUT" || p.status !== "SUCCEEDED" || p.currency !== "ZAR") {
     throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "A source-bound verified digital receipt is required for this marketplace payment plan.");
   }
+  if (r?.reversalOfJournalId || r?.reversalJournal) {
+    throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "The marketplace funding receipt has been reversed.");
+  }
   const isQa = Boolean(p.isQaAcceptance);
   const expectedHeldCode = isQa ? "PLATFORM-SANDBOX-ACCEPTANCE-FUNDS-HELD-ZAR" : "PLATFORM-CUSTOMER-FUNDS-HELD-ZAR";
   if (p.provider === "MANUAL") {
-    if (!p.amount?.equals(expected) || r?.type !== "ACCOUNT_TRANSFER" || r.currency !== "ZAR" || !r.totalDebits?.equals(expected) || !r.totalCredits?.equals(expected)) {
+    if (!expected.gt(0) || !p.amount?.equals(expected) || r?.entries?.length !== 2 || r?.type !== "ACCOUNT_TRANSFER" || r.currency !== "ZAR" || !r.totalDebits?.equals(expected) || !r.totalCredits?.equals(expected)) {
       throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "A source-bound verified digital receipt is required for this marketplace payment plan.");
     }
-    const creditedHeld = r?.entries?.find(e => e.direction === "CREDIT" && e.amount.equals(expected) && e.account.purpose === "HELD" && e.account.code === expectedHeldCode);
+    const creditedHeld = r?.entries?.find(e => e.direction === "CREDIT" && e.amount.equals(expected) && e.account.purpose === "HELD" && e.account.category === "LIABILITY" && e.account.code === expectedHeldCode);
     const debitedWallet = r?.entries?.find(e => e.direction === "DEBIT" && e.amount.equals(expected) && e.account.category === "LIABILITY");
     if (!creditedHeld || !debitedWallet) {
       throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "Wallet digital receipt does not credit platform held funds from customer wallet.");
@@ -41,7 +46,7 @@ export function assertMarketplaceDigitalReceipt(payment: unknown, required: stri
   }
   const funded = r?.entries && isCanonicalExternalPaymentReceipt({ amount: p.amount!, isQaIsolated: isQa, entries: r.entries });
   const webhookVerified = Boolean(w && w.processingStatus === "APPLIED" && w.signatureVerified && w.merchantVerified && w.amountVerified && w.providerDataVerified);
-  const verifyApiVerified = p.provider === "PAYSTACK" && meta?.verifiedVia === "PAYSTACK_VERIFY_API" && Boolean(p.successfulAttempt?.providerReference);
+  const verifyApiVerified = !w && !p.successWebhookEventId && matchesMarketplaceVerifyFundingReceipt(payment);
   if (p.successfulAttempt?.status !== "SUCCEEDED" || (!webhookVerified && !verifyApiVerified) || r?.type !== "EXTERNAL_PAYMENT_RECEIPT" || r.currency !== "ZAR" || !r.totalDebits?.equals(p.amount!) || !r.totalCredits?.equals(p.amount!) || !funded) {
     throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "A source-bound verified digital receipt is required for this marketplace payment plan.");
   }
@@ -60,9 +65,9 @@ export async function assertMarketplaceDigitalFunding(tx: Pick<Prisma.Transactio
 }
 
 export const marketplaceDigitalReceiptInclude = {
-  successfulAttempt: true,
+  ...recoveredPaymentReceiptInclude,
   successWebhookEvent: true,
-  successLedgerJournal: { include: { entries: { include: { account: true } } } },
+  successLedgerJournal: { include: { entries: { include: { account: true } }, reversalJournal: { select: { id: true } } } },
 } as const;
 
 export type MarketplaceCashFunding = Readonly<{ publicReference: string; isQaAcceptance?: boolean; collectorDriverId: string | null; cashCollected: Prisma.Decimal; cashReconciled: Prisma.Decimal; collectionJournalId: string | null; reconciliationJournalId: string | null; suspenseJournalId?: string | null; adjustmentJournalId?: string | null }>;

@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { assertMarketplaceDigitalReceipt, marketplaceDigitalReceiptInclude } from "@/lib/marketplace-checkout/payment-funding";
 import { describe, expect, it, vi } from "vitest";
 import { hasRecoveredDownstreamReceipt, hasVerifiedRecoveryReceiptForNotification, matchesRecoveredMarketplaceReceipt, matchesRecoveredParcelReceipt } from "@/lib/payments/verified-parcel-receipt";
 
@@ -67,5 +68,61 @@ describe("marketplace verified recovery loyalty evidence", () => {
     expect(check({ ...receipt, isQaAcceptance: true })).toBe(false);
     expect(check({ ...receipt, successWebhookEventId: "event" })).toBe(false);
     expect(check({ ...receipt, successfulAttempt: { ...receipt.successfulAttempt, amount: new Prisma.Decimal(90) } })).toBe(false);
+  });
+});
+
+describe("marketplace fulfillment and settlement funding", () => {
+  const funding = () => ({
+    ...receipt, purpose: "ORDER",
+    marketplaceOrderId: null,
+    successWebhookEvent: null,
+  });
+  it("accepts an exact immutable Verify receipt before order creation and afterward", () => {
+    expect(() => assertMarketplaceDigitalReceipt(funding(), "100.00")).not.toThrow();
+    expect(() => assertMarketplaceDigitalReceipt({ ...funding(), marketplaceOrderId: "marketplace" }, "100.00")).not.toThrow();
+    expect(marketplaceDigitalReceiptInclude.statusHistory.where?.reasonCode).toBe("PAYSTACK_VERIFY_API_CONFIRMED");
+    expect(marketplaceDigitalReceiptInclude.successLedgerJournal.include.reversalJournal.select.id).toBe(true);
+  });
+  it.each([
+    { statusHistory: [] },
+    { marketplaceCheckoutId: null },
+    { purpose: "SUBSCRIPTION" },
+    { reconciliationStatus: "REQUIRED" },
+    { successWebhookEventId: "unverified-event" },
+    { successWebhookEvent: { processingStatus: "UNVERIFIED" } },
+    { successfulAttempt: { ...receipt.successfulAttempt, providerReference: "other-payment" } },
+    { successfulAttempt: { ...receipt.successfulAttempt, amount: new Prisma.Decimal(90) } },
+    { successLedgerJournal: { ...receipt.successLedgerJournal, reversalJournal: { id: "reversal" } } },
+    { successLedgerJournal: { ...receipt.successLedgerJournal, reversalOfJournalId: "original" } },
+    { successLedgerJournal: { ...receipt.successLedgerJournal, correlationId: "other-payment" } },
+  ])("rejects incomplete or conflicting recovery funding: %j", patch => {
+    expect(() => assertMarketplaceDigitalReceipt({ ...funding(), ...patch }, "100.00")).toThrow();
+  });
+  it("never treats sandbox as production funding, but accepts an isolated QA receipt", () => {
+    vi.stubEnv("KT_DATABASE_CLASSIFICATION", "production");
+    try {
+      const sandboxAttempt = { ...receipt.successfulAttempt, providerEnvironment: "SANDBOX" };
+      expect(() => assertMarketplaceDigitalReceipt({ ...funding(), successfulAttempt: sandboxAttempt }, "100.00")).toThrow();
+      const isolated = {
+        ...funding(), isQaAcceptance: true, qaAcceptanceRunId: "qa-run", successfulAttempt: sandboxAttempt,
+        successLedgerJournal: { ...receipt.successLedgerJournal, entries: receipt.successLedgerJournal.entries.map(entry => ({
+          ...entry, account: { ...entry.account, code: entry.direction === "CREDIT"
+            ? "PLATFORM-SANDBOX-ACCEPTANCE-FUNDS-HELD-ZAR" : "PLATFORM-SANDBOX-ACCEPTANCE-CASH-CLEARING-ZAR" },
+        })) },
+      };
+      expect(() => assertMarketplaceDigitalReceipt(isolated, "100.00")).not.toThrow();
+      expect(() => assertMarketplaceDigitalReceipt({ ...isolated, qaAcceptanceRunId: null }, "100.00")).toThrow();
+      expect(() => assertMarketplaceDigitalReceipt({ ...isolated, successLedgerJournal: receipt.successLedgerJournal }, "100.00")).toThrow();
+    } finally { vi.unstubAllEnvs(); }
+  });
+  it("blocks reversed wallet or signed webhook funding independently of Verify recovery", () => {
+    const signed = { ...funding(), successWebhookEvent: { processingStatus: "APPLIED", signatureVerified: true, merchantVerified: true, amountVerified: true, providerDataVerified: true } };
+    expect(() => assertMarketplaceDigitalReceipt(signed, "100.00")).not.toThrow();
+    expect(() => assertMarketplaceDigitalReceipt({ ...signed, successLedgerJournal: { ...signed.successLedgerJournal, reversalJournal: { id: "rev" } } }, "100.00")).toThrow(/reversed/);
+    const manual = { ...funding(), provider: "MANUAL", successLedgerJournal: { ...receipt.successLedgerJournal, type: "ACCOUNT_TRANSFER",
+      entries: [{ ...receipt.successLedgerJournal.entries[0], account: { code: "CUSTOMER-AVAILABLE", purpose: "CUSTOMER_WALLET_AVAILABLE", category: "LIABILITY" } }, receipt.successLedgerJournal.entries[1]] },
+    };
+    expect(() => assertMarketplaceDigitalReceipt(manual, "100.00")).not.toThrow();
+    expect(() => assertMarketplaceDigitalReceipt({ ...manual, successLedgerJournal: { ...manual.successLedgerJournal, reversalJournal: { id: "rev" } } }, "100.00")).toThrow(/reversed/);
   });
 });
