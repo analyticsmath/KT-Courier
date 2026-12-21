@@ -321,15 +321,14 @@ describe("Disposable smoke seed authorization & identity", () => {
       expect(e2eScript).toMatch(
         /await provisionExactSourceImage\("app", e2eImages.appImage\)/,
       );
-      expect(e2eScript).toContain('runProvisioningCommand(["build", service], { projectName, env }');
+      expect(e2eScript).toContain('runCompose(["build", service], { projectName, env })');
+      expect(e2eScript).not.toContain("provisioningRetry: false");
+      expect(e2eScript).toContain('runCompose(["up", "-d", "--no-build", "db"], { projectName, env })');
+      expect(e2eScript).toContain('runCompose(["up", "-d", "--no-build", "--pull=never", "e2e-ingress"], { projectName, env })');
       expect(e2eScript).toContain('assertSuccess(await build(), `E2E ${service} build`)');
       expect(e2eScript).toContain('if (inspectImageId(image) !== cachedId) throw new Error');
-      expect(e2eScript).toMatch(
-        /async function runProvisioningCommand\(args, options, label, maxAttempts = 3\)/,
-      );
-      expect(e2eScript).toMatch(
-        /if \(attempt === maxAttempts \|\| !isTransientE2EProvisioningFailure\(output\)\) return result;/,
-      );
+      expect(e2eScript).not.toContain("runProvisioningCommand");
+      expect(dockerCommonScript).toContain("buildDisposableWithOfficialNodeFallback(args, execute)");
       expect(e2eScript).toMatch(
         /assertSuccess\(runCompose\(\["run",\s*"--rm",\s*"migrate"\]/,
       );

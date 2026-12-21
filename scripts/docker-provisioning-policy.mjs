@@ -6,7 +6,11 @@ function isPermanentDockerProvisioningFailure(output) {
 export function isTransientDockerProvisioningFailure(output) {
   const value = String(output ?? "");
   if (isPermanentDockerProvisioningFailure(value)) return false;
-  return /\btoomanyrequests:\s*(?:rate exceeded|data limit exceeded|too many requests|you have reached)|\b429 Too Many Requests\b|npm (?:ERR!|error) (?:code|network read) (?:ECONNRESET|ETIMEDOUT|EAI_AGAIN|ECONNREFUSED)|registry-1\.docker\.io[^\n]*?(?:502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout)|(?:failed to (?:resolve source metadata|fetch|copy)|error response from daemon)[^\n]*(?:502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout|connection reset by peer|i\/o timeout)|failed to receive status:\s*rpc error:\s*code = Unavailable desc = error reading from server:\s*EOF\b/i.test(value);
+  // Docker's Go HTTP client can report a token lookup timeout without the
+  // literal `i/o timeout`. Scope it to official registry traffic, not a failed
+  // browser assertion, migration or arbitrary application network response.
+  const registryTimeout = /(?:public\.ecr\.aws|mirror\.gcr\.io|registry-1\.docker\.io|auth\.docker\.io|docker\.io\/library\/)[^\n]*(?:Client\.Timeout exceeded|context deadline exceeded|TLS handshake timeout|request canceled while waiting for connection)/i.test(value);
+  return registryTimeout || /\btoomanyrequests:\s*(?:rate exceeded|data limit exceeded|too many requests|you have reached)|\b429 Too Many Requests\b|npm (?:ERR!|error) (?:code|network read) (?:ECONNRESET|ETIMEDOUT|EAI_AGAIN|ECONNREFUSED)|registry-1\.docker\.io[^\n]*?(?:502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout)|(?:failed to (?:resolve source metadata|fetch|copy)|error response from daemon)[^\n]*(?:502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout|connection reset by peer|i\/o timeout)|failed to receive status:\s*rpc error:\s*code = Unavailable desc = error reading from server:\s*EOF\b/i.test(value);
 }
 
 export function isDisposableImageAcquisition(args, projectName) {

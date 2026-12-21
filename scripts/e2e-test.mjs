@@ -7,7 +7,7 @@ import process from "node:process";
 import { disposableBrowserOrigins } from "./e2e-environment.mjs";
 import { runPhase1BrowserPlan } from "./phase1-browser-plan.mjs";
 import { certificationEnvironmentProfile } from "./certification-output.mjs";
-import { disposableProviderEnvironment, exactCertificationImageCacheKey, validCertificationCachedImage, e2eImageNames, e2eStandaloneRuntimeDockerfile, isExactPhase2And3DirectedSelection, PHASE2_3_DIRECTED_EXPECTED_TESTS, playwrightTimeoutMs, isTransientE2EProvisioningFailure } from "./e2e-runner-policy.mjs";
+import { disposableProviderEnvironment, exactCertificationImageCacheKey, validCertificationCachedImage, e2eImageNames, e2eStandaloneRuntimeDockerfile, isExactPhase2And3DirectedSelection, PHASE2_3_DIRECTED_EXPECTED_TESTS, playwrightTimeoutMs } from "./e2e-runner-policy.mjs";
 import {
   assertSuccess,
   findAvailableLoopbackPort,
@@ -235,25 +235,14 @@ async function cleanup() {
   return true;
 }
 
-// Only build and service acquisition are retried here, never browser tests,
-// migrations, seed commands or financial assertions.
-async function runProvisioningCommand(args, options, label, maxAttempts = 3) {
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const result = runCompose(args, { ...options, provisioningRetry: false });
-    if (result.status === 0) return result;
-    const output = (result.stdout || "") + "\n" + (result.stderr || "");
-    if (attempt === maxAttempts || !isTransientE2EProvisioningFailure(output)) return result;
-    safeLog(`${label}: transient dependency transport failure on attempt ${attempt}/${maxAttempts}; retrying without changing the source or test selection.`);
-    await new Promise(resolve => setTimeout(resolve, attempt * 5000));
-  }
-  throw new Error("Unreachable provisioning retry state.");
-}
-
 // Cache only image content on this job's local Docker daemon. The source,
 // compose build profile and image ID are all bound to the receipt. A cache miss
 // always performs the normal mandatory build; each selection gets its own tags.
 async function provisionExactSourceImage(service, image) {
-  const build = () => runProvisioningCommand(["build", service], { projectName, env }, `E2E ${service} build`);
+  // Use the shared disposable build policy: one bounded acquisition loop,
+  // including the official Node mirror fallback. Never disable it or wrap it
+  // with a second retry loop that would replay service/migration startup.
+  const build = () => runCompose(["build", service], { projectName, env });
   const git = args => spawnSync("git", args, { encoding: "utf8" });
   const head = git(["rev-parse", "HEAD"]);
   const tree = git(["rev-parse", "HEAD^{tree}"]);
@@ -312,7 +301,7 @@ async function startE2EServicesWithRetry(maxAttempts = 3) {
       await provisionExactSourceImage("app", e2eImages.appImage);
     }
 
-    const dbUp = await runProvisioningCommand(["up", "-d", "db"], { projectName, env }, "E2E database startup");
+    const dbUp = runCompose(["up", "-d", "--no-build", "db"], { projectName, env });
     if (dbUp.status !== 0) {
       const output = (dbUp.stderr || "") + "\n" + (dbUp.stdout || "");
       if (isHostPortBindingConflict(output) && attempt < maxAttempts) {
@@ -338,7 +327,10 @@ async function startE2EServicesWithRetry(maxAttempts = 3) {
       if (process.platform !== "win32") chmodSync(qaReportsDir, 0o777);
     }
 
-    const appUp = await runProvisioningCommand(["up", "-d", "e2e-ingress"], { projectName, env }, "E2E ingress startup");
+    // Both source-bound images were built above. The shared policy acquires
+    // Redis and Postgres first; ingress must not resolve another registry or
+    // silently rebuild the source candidate during dependency startup.
+    const appUp = runCompose(["up", "-d", "--no-build", "--pull=never", "e2e-ingress"], { projectName, env });
     if (appUp.status !== 0) {
       const output = (appUp.stderr || "") + "\n" + (appUp.stdout || "");
       if (isHostPortBindingConflict(output) && attempt < maxAttempts) {
