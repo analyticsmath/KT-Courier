@@ -43,12 +43,15 @@ describe("Admin customer directory connected workflows", () => {
     expect(mock.history).toHaveBeenCalledWith({ customerUserId: "customer-a", kind: "marketplace", page: 1 });
     expect(html).toContain("SHOP-A");
     expect(html).toContain("Confirm points adjustment");
-    expect(html).toContain("Credit wallet");
+    expect(html).toContain("Adjust wallet");
+    expect(html).toContain('href="/admin/users/customer-a/wallet-credit"');
   });
   it("does not render point mutation controls to a read-only administrator", async () => {
     // Even a delegated administrator with customers.update remains read-only for points.
     const html = renderToStaticMarkup(await CustomerDetailPage({ params: Promise.resolve({ id: "customer-a" }), searchParams: Promise.resolve({}) }));
     expect(html).not.toContain("Confirm points adjustment");
+    expect(html).not.toContain("Adjust wallet");
+    expect(html).not.toContain('/admin/users/customer-a/wallet-credit');
   });
   it("rejects non-customer IDs before reading customer history", async () => {
     mock.detail.mockResolvedValue({ user: { role: "STORE" } });

@@ -27,6 +27,7 @@ vi.mock("@/lib/services/wallet-account.service", () => ({
 vi.mock("@/lib/qa-acceptance/ledger", () => ({
   ensureOwnerWalletIsolatedForQaInTx: vi.fn(),
   ensureQaPlatformSandboxAccountsInTx: vi.fn(),
+  platformFundsHeldCodeForIsolation: vi.fn(() => "PLATFORM-CUSTOMER-FUNDS-HELD-ZAR"),
 }));
 vi.mock("@/lib/notifications/courier-cash-publication", () => ({
   recordCourierCashEventInTx: mocks.publish,
@@ -48,7 +49,7 @@ function fixture(mode: "PROVIDER" | "SPLIT_WALLET" | "FULL_WALLET" = "SPLIT_WALL
     successLedgerJournalId: (walletOnly ? "wallet-consume-1" : "provider-receipt-1") as string | null,
     reconciliationStatus: "NOT_REQUIRED",
     metadata: (split
-      ? { walletSplit: true, walletAmount: "25.00", totalPayableAmount: "89.50" }
+      ? { walletSplit: true, walletAmount: "25.00", walletOwnerType: "CUSTOMER", walletOwnerId: "customer-1", totalPayableAmount: "89.50" }
       : walletOnly
         ? { walletSettled: true, walletAmount: "89.50", walletJournalId: "wallet-consume-1" }
         : {}) as Record<string, unknown>,
@@ -70,7 +71,22 @@ function fixture(mode: "PROVIDER" | "SPLIT_WALLET" | "FULL_WALLET" = "SPLIT_WALL
         : { providerAmount: "89.50", walletAmount: "0.00", walletJournalId: null }) as Record<string, unknown>,
     }],
   };
+  const walletAmount = new Prisma.Decimal("25.00");
+  const walletReceipt = {
+    id: "wallet-consume-1", type: "ACCOUNT_TRANSFER", currency: "ZAR",
+    sourceReference: `WALLET_CONSUME:${payment.publicReference}`.toUpperCase(),
+    totalDebits: walletAmount, totalCredits: walletAmount, reversalOfJournalId: null,
+    reversalJournal: null as null | { id: string },
+    metadata: { category: "WALLET_SPEND_CONSUMPTION", fromReserved: true,
+      subjectType: "COURIER_ORDER", subjectId: request.orderId, subjectReference: payment.publicReference,
+      ownerType: "CUSTOMER", ownerId: "customer-1", amount: "25.00" },
+    entries: [
+      { direction: "DEBIT", amount: walletAmount, account: { code: "CUSTOMER-RESERVED-ZAR", category: "LIABILITY", purpose: "HELD", currency: "ZAR", wallet: { ownerType: "CUSTOMER", ownerId: "customer-1", isQaIsolated: false } } },
+      { direction: "CREDIT", amount: walletAmount, account: { code: "PLATFORM-CUSTOMER-FUNDS-HELD-ZAR", category: "LIABILITY", purpose: "HELD", currency: "ZAR", wallet: { ownerType: "PLATFORM", ownerId: "platform", isQaIsolated: false } } },
+    ],
+  };
   const tx = {
+    ledgerJournal: { findUnique: vi.fn().mockResolvedValue(split ? walletReceipt : null) },
     $queryRaw: vi.fn().mockResolvedValue([{ id: cod.id }]),
     payment: { findUnique: vi.fn().mockResolvedValue(payment) },
     order: { findMany: vi.fn(async () => [{
@@ -87,7 +103,7 @@ function fixture(mode: "PROVIDER" | "SPLIT_WALLET" | "FULL_WALLET" = "SPLIT_WALL
     },
   };
   mocks.transaction.mockImplementation(async (run: (client: typeof tx) => Promise<unknown>) => run(tx));
-  return { tx, cod, payment };
+  return { tx, cod, payment, walletReceipt };
 }
 
 describe("COD collection uses the same verified deposit funding as fulfilment", () => {
@@ -129,13 +145,16 @@ describe("COD collection uses the same verified deposit funding as fulfilment", 
   });
 
   it.each([
-    "missing wallet journal", "wrong wallet amount", "wrong provider amount",
+    "missing wallet journal", "foreign wallet journal pointer", "missing wallet posting", "reversed wallet posting", "wrong wallet amount", "wrong provider amount",
     "missing deposit journal", "payment held for reconciliation", "unverified payment",
     "foreign payment link", "short digital deposit",
   ])("refuses %s before posting driver cash", async (reason) => {
-    const { tx, cod, payment } = fixture();
+    const { tx, cod, payment, walletReceipt } = fixture();
     switch (reason) {
       case "missing wallet journal": cod.events[0].safeEvidence.walletJournalId = null; break;
+      case "foreign wallet journal pointer": cod.events[0].safeEvidence.walletJournalId = "foreign-journal"; break;
+      case "missing wallet posting": tx.ledgerJournal.findUnique.mockResolvedValue(null); break;
+      case "reversed wallet posting": walletReceipt.reversalJournal = { id: "reversal-1" }; break;
       case "wrong wallet amount": cod.events[0].safeEvidence.walletAmount = "24.99"; break;
       case "wrong provider amount": cod.events[0].safeEvidence.providerAmount = "64.49"; break;
       case "missing deposit journal": payment.successLedgerJournalId = null; break;
