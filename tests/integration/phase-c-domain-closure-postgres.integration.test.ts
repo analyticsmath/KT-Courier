@@ -8,6 +8,10 @@ import {
   createOrdinaryReferralCode,
   OrdinaryReferralError,
 } from "@/lib/rewards/ordinary-referral.service";
+import { inspectOrdinaryReferralEligibility } from "@/lib/rewards/ordinary-referral-eligibility.service";
+import { verifiedFullWalletReceipt } from "@/lib/payments/verified-full-wallet-receipt";
+import { consumeWalletSpendWithinTransaction } from "@/lib/services/wallet-spending.service";
+import { ensureWalletAvailableAccountInTx } from "@/lib/services/spending-wallet-account.service";
 import { awardVerifiedOrdinaryReferral } from "@/lib/rewards/ordinary-referral-award.service";
 import { reverseRefundedOrdinaryReferral } from "@/lib/rewards/ordinary-referral-reversal.service";
 import { checkFirstStoreWelcomeEligibility } from "@/lib/promotions/first-store-welcome.service";
@@ -411,6 +415,59 @@ describe("Phase C domain closure on isolated PostgreSQL (CR-129..155)", { timeou
     });
     expect(walletAfterReverse.currentBalance.toFixed(2)).toBe("0.00");
     expect(walletAfterReverse.currentBalance.gte(0)).toBe(true);
+  });
+
+  it("recognizes completed first wallet-paid customer and owned-store parcels from exact receipts", async () => {
+    const tag = randomUUID().slice(0, 8);
+    await prisma.systemSetting.update({ where: { key: "referral.reward_issuing_enabled" }, data: { value: true } });
+    const admin = await prisma.user.create({ data: { email: `wallet-ref-admin-${tag}@example.test`, role: "SUPER_ADMIN", status: "ACTIVE" } });
+    const referrer = await prisma.user.create({ data: { email: `wallet-ref-owner-${tag}@example.test`, role: "CUSTOMER", status: "ACTIVE" } });
+    const code = await createOrdinaryReferralCode({ userId: referrer.id, ownerType: "CUSTOMER" });
+    for (const role of ["CUSTOMER", "STORE"] as const) {
+      const target = await prisma.user.create({ data: { email: `wallet-ref-${role}-${tag}@example.test`, role, status: "ACTIVE" } });
+      const store = role === "STORE" ? await prisma.store.create({ data: {
+        name: "Synthetic wallet referral store", slug: `wallet-ref-store-${tag}`, ownerUserId: target.id, status: "ACTIVE",
+      } }) : null;
+      const event = await prisma.$transaction(tx => bindOrdinaryReferralAtSignup(tx, { targetType: role, targetUserId: target.id, code: code.code }));
+      const order = await prisma.order.create({ data: {
+        orderNumber: `KT-WREF-${role}-${tag}`, source: role, customerId: store ? null : target.id,
+        storeId: store?.id, status: "CONFIRMED", deliveryType: "SAME_DAY", priceEstimate: "100.00",
+        pricingSubtotal: "100.00", pricingTaxAmount: "0.00", pricingTaxRate: "0.00",
+      } });
+      const owner = { ownerType: role, ownerId: store?.id ?? target.id };
+      const payment = await prisma.$transaction(async tx => {
+        const available = await ensureWalletAvailableAccountInTx(tx, owner);
+        const { cashClearing } = await ensurePlatformReceiptAccountsTx(tx);
+        const operationId = `wallet-ref-pay-${role}-${tag}`;
+        const reference = `pay_wallet_ref_${role}_${tag}`;
+        await postLedgerJournalWithinTransaction(tx, { idempotencyKey: `wallet-ref-fund-${role}-${tag}`,
+          type: "GENERAL", currency: "ZAR", actor: { kind: "SYSTEM" }, entries: [
+            { accountId: cashClearing.id, direction: "DEBIT", amount: "100.00", lineCode: "FIXTURE-FUNDING" },
+            { accountId: available.id, direction: "CREDIT", amount: "100.00", lineCode: "FIXTURE-WALLET-CREDIT" },
+          ] });
+        const consumed = await consumeWalletSpendWithinTransaction(tx, { owner, amount: "100.00", operationId,
+          subject: { subjectType: "COURIER_ORDER", subjectId: order.id, subjectReference: order.orderNumber },
+          fromReserved: false, correlationId: reference, actorUserId: target.id });
+        return tx.payment.create({ data: {
+          publicReference: reference, userId: target.id, orderId: order.id, subjectType: "COURIER_ORDER",
+          provider: "MANUAL", purpose: "ORDER", status: "SUCCEEDED", amount: "100.00", currency: "ZAR",
+          creationIdempotencyKey: operationId, creationRequestHash: createHash("sha256").update(operationId).digest("hex"),
+          succeededAt: new Date(), successLedgerJournalId: consumed.journalId,
+          metadata: { walletSettled: true, walletAmount: "100.00", walletJournalId: consumed.journalId,
+            walletOwnerType: role, walletOwnerId: owner.ownerId },
+        } });
+      });
+      expect(await verifiedFullWalletReceipt(prisma, payment, { ...owner, id: order.id, reference: order.orderNumber })).toBe(true);
+      expect(await verifiedFullWalletReceipt(prisma, payment, { ...owner, id: "other-order", reference: order.orderNumber })).toBe(false);
+      expect(await inspectOrdinaryReferralEligibility(event.id)).toMatchObject({ eligible: false, reason: "INCOMPLETE_FULFILMENT" });
+      await prisma.order.update({ where: { id: order.id }, data: { status: "DELIVERED" } });
+      expect(await inspectOrdinaryReferralEligibility(event.id)).toMatchObject({ eligible: true, qualifyingPaymentId: payment.id });
+      const award = await awardVerifiedOrdinaryReferral({ referralEventId: event.id, actorUserId: admin.id, operationId: `wallet-ref-award-${role}-${tag}` });
+      expect(award).toMatchObject({ status: "CREDITED", amountZar: "5.00", qualifyingPaymentId: payment.id });
+    }
+    const wallet = await prisma.wallet.findUniqueOrThrow({ where: { ownerType_ownerId_currency: { ownerType: "CUSTOMER", ownerId: referrer.id, currency: "ZAR" } } });
+    const balance = await prisma.ledgerAccount.findUniqueOrThrow({ where: { walletId_purpose_currency: { walletId: wallet.id, purpose: "CUSTOMER_WALLET_AVAILABLE", currency: "ZAR" } } });
+    expect(balance.currentBalance.toFixed(2)).toBe("10.00");
   });
 
   it("CR-132..133: enforces R50 welcome 7-day window and blocks a second claim even after initial welcome redemption is FULLY_REVERSED", async () => {

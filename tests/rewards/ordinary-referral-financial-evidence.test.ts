@@ -46,6 +46,29 @@ describe("source-verified first-paid referral financial predicate (read-only)", 
     expect(verifyOrdinaryReferralPaymentEvidence(payment(), "customer-1")).toBe("VERIFIED_FIRST_PAID_ORDER");
   });
 
+  it("accepts a verified wallet payment only after completion, rejects a reversed receipt, and binds business orders to their owner", () => {
+    const source = payment();
+    const wallet = {
+      ...source, provider: "MANUAL", providerConfirmedAt: null, successfulAttempt: null, successWebhookEvent: null,
+      successLedgerJournal: { ...source.successLedgerJournal!, type: "ACCOUNT_TRANSFER" },
+    };
+    const proof = { cashFunding: false, recoveredProvider: false, walletFunding: true };
+    expect(verifyOrdinaryReferralPaymentEvidence(wallet, "customer-1")).toBe("UNVERIFIED_PROVIDER_FUNDING");
+    expect(verifyOrdinaryReferralPaymentEvidence(wallet, "customer-1", proof)).toBe("VERIFIED_FIRST_PAID_ORDER");
+    expect(verifyOrdinaryReferralPaymentEvidence({ ...wallet, successLedgerJournal: {
+      ...wallet.successLedgerJournal, reversalJournal: { id: "reversal" },
+    } }, "customer-1", proof)).toBe("UNVERIFIED_PROVIDER_FUNDING");
+    const business = { ...wallet, order: { ...source.order!, customerId: null,
+      store: { ownerUserId: "customer-1", isQaAcceptance: false } } };
+    expect(verifyOrdinaryReferralPaymentEvidence(business, "customer-1", proof)).toBe("VERIFIED_FIRST_PAID_ORDER");
+    expect(verifyOrdinaryReferralPaymentEvidence({ ...business, order: {
+      ...business.order, store: { ownerUserId: "other-store-owner", isQaAcceptance: false },
+    } }, "customer-1", proof)).toBe("INCOMPLETE_FULFILMENT");
+    expect(verifyOrdinaryReferralPaymentEvidence({ ...business, order: {
+      ...business.order, status: "PENDING",
+    } }, "customer-1", proof)).toBe("INCOMPLETE_FULFILMENT");
+  });
+
   it("rejects a different customer, non-order purpose, wrong subject or zero payment", () => {
     const source = payment();
     expect(verifyOrdinaryReferralPaymentEvidence(source, "other-user")).toBe("INELIGIBLE_PAYMENT_OWNER");

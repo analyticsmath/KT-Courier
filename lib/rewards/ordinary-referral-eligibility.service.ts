@@ -1,7 +1,10 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { ORDINARY_REFERRAL_PROGRAM, ORDINARY_REFERRAL_SOURCE } from "./ordinary-referral.service";
-import { readCustomerRewardEvidenceInTx } from "./customer-reward-evidence.service";
+import { verifiedCustomerCashInTx, verifiedMarketplaceCustomerCashInTx } from "./customer-cash-evidence";
+import { hasRecoveredMarketplaceReceipt, hasRecoveredParcelReceipt } from "@/lib/payments/verified-parcel-receipt";
+import { verifiedFullWalletReceipt } from "@/lib/payments/verified-full-wallet-receipt";
+import { verifiedSplitWalletReceipt } from "@/lib/payments/verified-split-wallet-receipt";
 import { sameReferralPhone } from "./ordinary-referral-phone";
 import {
   verifyOrdinaryReferralPaymentEvidence, type OrdinaryReferralFinancialStatus,
@@ -11,15 +14,19 @@ export const ORDINARY_REFERRAL_PAYMENT_INCLUDE = {
       successfulAttempt: true, successWebhookEvent: true,
       successLedgerJournal: { include: {
         entries: { include: { account: { select: { code: true, purpose: true, category: true } } } },
+        reversalJournal: { select: { id: true } },
       } },
       disputes: { select: { id: true } },
-      order: { select: { id: true, customerId: true, status: true, cashOnDelivery: {
-        select: { cashObligation: true, status: true },
-      } } },
+      order: { select: { id: true, orderNumber: true, customerId: true, storeId: true, status: true,
+        priceEstimate: true, qaAcceptanceRunId: true, store: { select: { ownerUserId: true, isQaAcceptance: true } },
+        cashOnDelivery: true,
+      } },
       marketplaceOrder: { select: {
         id: true, customerUserId: true, status: true, cashRequired: true,
-        storeOrders: { select: { status: true, derivedStatus: true, financialResolutionStatus: true } },
+        qaAcceptanceRunId: true, grandTotal: true, digitalRequired: true,
+        storeOrders: { select: { id: true, status: true, derivedStatus: true, financialResolutionStatus: true, operationalScope: true, isQaAcceptance: true } },
       } },
+      marketplaceCheckout: { select: { id: true, publicReference: true, isQaAcceptance: true, qaAcceptanceRunId: true } },
     } satisfies Prisma.PaymentInclude;
 
 type Eligibility = Readonly<{
@@ -99,17 +106,67 @@ export async function inspectOrdinaryReferralEligibility(
   }
   const requiresCash = Boolean(payment.order?.cashOnDelivery?.cashObligation.gt(0) || payment.marketplaceOrder?.cashRequired.gt(0));
   const requiresRecoveredReceipt = payment.provider === "PAYSTACK" && !payment.successWebhookEvent;
-  let verified: { cashFunding: boolean; recoveredProvider: boolean } | undefined;
-  if (requiresCash || requiresRecoveredReceipt) {
-    try {
-      const evidence = await readCustomerRewardEvidenceInTx(db, event.targetUserId, payment.id);
-      // The canonical source checks the same receipt and its immutable cash
-      // custody evidence. Payment verification alone never confirms delivery.
-      if (!evidence.completed) return respond("INCOMPLETE_FULFILMENT", payment.id, "INCOMPLETE_FULFILMENT");
-      verified = { cashFunding: evidence.verifiedCashAmount.gt(0), recoveredProvider: requiresRecoveredReceipt };
-    } catch {
+  const requiresWalletReceipt = payment.provider === "MANUAL";
+  let verified: { cashFunding: boolean; recoveredProvider: boolean; walletFunding?: boolean } | undefined;
+  if (payment.order?.qaAcceptanceRunId || payment.marketplaceOrder?.qaAcceptanceRunId ||
+      payment.marketplaceCheckout?.isQaAcceptance || payment.marketplaceCheckout?.qaAcceptanceRunId ||
+      payment.order?.store?.isQaAcceptance ||
+      payment.marketplaceOrder?.storeOrders.some(group => group.isQaAcceptance || group.operationalScope !== "LIVE")) {
+    return respond("INELIGIBLE_PAYMENT_OWNER", payment.id, "INELIGIBLE_PAYMENT_OWNER");
+  }
+  const metadata = payment.metadata && typeof payment.metadata === "object" && !Array.isArray(payment.metadata) ? payment.metadata : {};
+  const requiresSplitReceipt = metadata.walletSplit === true;
+  const order = payment.order;
+  const marketplace = payment.marketplaceOrder;
+  const subject = order
+    ? { id: order.id, reference: order.orderNumber, ownerType: order.storeId ? "STORE" as const : "CUSTOMER" as const,
+        ownerId: order.storeId ?? event.targetUserId }
+    : marketplace && payment.marketplaceCheckout
+      ? { id: payment.marketplaceCheckout.id, reference: payment.marketplaceCheckout.publicReference,
+          ownerType: "CUSTOMER" as const, ownerId: event.targetUserId } : null;
+  const expected = order ? order.cashOnDelivery?.digitalRequired ?? order.priceEstimate : marketplace?.digitalRequired;
+  try {
+    let walletAmount = new Prisma.Decimal(0);
+    if (requiresSplitReceipt) {
+      if (!subject || metadata.walletOwnerType !== subject.ownerType || metadata.walletOwnerId !== subject.ownerId) {
+        return respond("UNVERIFIED_PROVIDER_FUNDING", payment.id, "UNVERIFIED_PROVIDER_FUNDING");
+      }
+      const receipt = await verifiedSplitWalletReceipt(db, payment);
+      if (!receipt) return respond("UNVERIFIED_PROVIDER_FUNDING", payment.id, "UNVERIFIED_PROVIDER_FUNDING");
+      walletAmount = receipt.amount;
+    }
+    if ((order || marketplace) && !expected?.eq(payment.amount.add(walletAmount))) {
       return respond("UNVERIFIED_PROVIDER_FUNDING", payment.id, "UNVERIFIED_PROVIDER_FUNDING");
     }
+    if (requiresCash || requiresRecoveredReceipt || requiresWalletReceipt) {
+      verified = { cashFunding: false, recoveredProvider: false };
+      if (requiresWalletReceipt) {
+        if (!subject || !await verifiedFullWalletReceipt(db, payment, subject)) {
+          return respond("UNVERIFIED_PROVIDER_FUNDING", payment.id, "UNVERIFIED_PROVIDER_FUNDING");
+        }
+        verified.walletFunding = true;
+      }
+      if (requiresRecoveredReceipt) {
+        verified.recoveredProvider = payment.subjectType === "COURIER_ORDER"
+          ? await hasRecoveredParcelReceipt(db, payment.id) : await hasRecoveredMarketplaceReceipt(db, payment.id);
+        if (!verified.recoveredProvider) return respond("UNVERIFIED_PROVIDER_FUNDING", payment.id, "UNVERIFIED_PROVIDER_FUNDING");
+      }
+      if (requiresCash) {
+        let evidence = null;
+        if (order?.cashOnDelivery && order.priceEstimate) {
+          evidence = await verifiedCustomerCashInTx(db, { cash: order.cashOnDelivery, payment, orderId: order.id,
+            authoritativeTotal: order.priceEstimate, digitalRequired: order.priceEstimate.minus(order.cashOnDelivery.cashObligation),
+            cashRequired: order.cashOnDelivery.cashObligation });
+        } else if (marketplace && marketplace.storeOrders.length === 1) {
+          evidence = await verifiedMarketplaceCustomerCashInTx(db, { payment, groupId: marketplace.storeOrders[0].id,
+            grandTotal: marketplace.grandTotal, digitalRequired: marketplace.digitalRequired, cashRequired: marketplace.cashRequired });
+        }
+        if (!evidence?.complete) return respond("INCOMPLETE_FULFILMENT", payment.id, "INCOMPLETE_FULFILMENT");
+        verified.cashFunding = evidence.amount.gt(0);
+      }
+    }
+  } catch {
+    return respond("UNVERIFIED_PROVIDER_FUNDING", payment.id, "UNVERIFIED_PROVIDER_FUNDING");
   }
   const status = verified ? verifyOrdinaryReferralPaymentEvidence(payment, event.targetUserId, verified) : verifyOrdinaryReferralPaymentEvidence(payment, event.targetUserId);
   if (status !== "VERIFIED_FIRST_PAID_ORDER") return respond(status, payment.id, status);

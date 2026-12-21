@@ -1,5 +1,6 @@
 import { Prisma, type CashOnDelivery } from "@prisma/client";
 import { assertMarketplaceCashJournals } from "@/lib/marketplace-checkout/payment-funding";
+import { parseMarketplacePaymentPlan } from "@/lib/marketplace-checkout/payment-plan";
 import { verifiedSplitWalletAmount } from "@/lib/payments/verified-split-wallet-receipt";
 
 type CashEvidence = CashOnDelivery;
@@ -29,4 +30,34 @@ export async function verifiedCustomerCashInTx(
       !cash.collectionJournalId || !cash.reconciliationJournalId) throw invalid();
   await assertMarketplaceCashJournals(tx, cash);
   return { complete: true, amount: cashRequired, updatedAt: cash.updatedAt };
+}
+
+/** A marketplace cash balance belongs to its single frozen checkout group
+ * and courier bridge, not to arbitrary cash collected from a customer. */
+export async function verifiedMarketplaceCustomerCashInTx(
+  tx: Prisma.TransactionClient, input: {
+    payment: PaymentBinding; groupId: string;
+    grandTotal: Prisma.Decimal; digitalRequired: Prisma.Decimal; cashRequired: Prisma.Decimal;
+  },
+): Promise<{ complete: boolean; amount: Prisma.Decimal; updatedAt: Date } | null> {
+  const group = await tx.marketplaceStoreOrder.findUniqueOrThrow({
+    where: { id: input.groupId },
+    include: { checkoutStoreGroup: true, deliveryBridge: { include: { courierOrder: true } } },
+  });
+  const plan = parseMarketplacePaymentPlan(group.checkoutStoreGroup.paymentPlan);
+  const bridge = group.deliveryBridge;
+  if (group.isQaAcceptance || group.operationalScope !== "LIVE" ||
+      plan.mode !== "DEPOSIT_PLUS_COD" ||
+      !new Prisma.Decimal(plan.authoritativeTotal).eq(input.grandTotal) ||
+      !new Prisma.Decimal(plan.digitalRequired).eq(input.digitalRequired) ||
+      !new Prisma.Decimal(plan.cashRequired).eq(input.cashRequired)) {
+    throw new Error("Marketplace cash reward payment plan is inconsistent.");
+  }
+  if (!bridge?.courierOrderId || !bridge.courierOrder || bridge.courierOrder.isQaAcceptance ||
+      bridge.courierOrder.qaAcceptanceRunId || bridge.deliveryQuoteReference !== group.checkoutStoreGroup.deliveryQuoteReference) return null;
+  await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "CashOnDelivery" WHERE "orderId"=${bridge.courierOrderId} FOR UPDATE`);
+  const cash = await tx.cashOnDelivery.findUnique({ where: { orderId: bridge.courierOrderId } });
+  if (!cash) return null;
+  return verifiedCustomerCashInTx(tx, { cash, payment: input.payment, orderId: bridge.courierOrderId,
+    authoritativeTotal: input.grandTotal, digitalRequired: input.digitalRequired, cashRequired: input.cashRequired });
 }

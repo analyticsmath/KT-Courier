@@ -29,6 +29,7 @@ export type OrdinaryReferralPaymentEvidence = Readonly<{
   }> | null;
   successLedgerJournal: Readonly<{
     id: string; type: string; currency: string; correlationId: string | null;
+    reversalOfJournalId?: string | null; reversalJournal?: { id: string } | null;
     totalDebits: Prisma.Decimal; totalCredits: Prisma.Decimal;
     entries: readonly Readonly<{
       direction: string; amount: Prisma.Decimal;
@@ -37,6 +38,7 @@ export type OrdinaryReferralPaymentEvidence = Readonly<{
   }> | null;
   order: Readonly<{
     id: string; customerId: string | null; status: string;
+    store?: { ownerUserId: string | null; isQaAcceptance: boolean } | null;
     cashOnDelivery: Readonly<{ cashObligation: Prisma.Decimal; status: string }> | null;
   }> | null;
   marketplaceOrder: Readonly<{
@@ -59,7 +61,7 @@ export type OrdinaryReferralFinancialStatus =
 export function verifyOrdinaryReferralPaymentEvidence(
   payment: OrdinaryReferralPaymentEvidence,
   referredUserId: string,
-  verified?: { cashFunding: boolean; recoveredProvider: boolean },
+  verified?: { cashFunding: boolean; recoveredProvider: boolean; walletFunding?: boolean },
 ): OrdinaryReferralFinancialStatus {
   if (!referredUserId || payment.userId !== referredUserId ||
       !["COURIER_ORDER", "MARKETPLACE_CHECKOUT"].includes(payment.subjectType) ||
@@ -71,9 +73,16 @@ export function verifyOrdinaryReferralPaymentEvidence(
   const attempt = payment.successfulAttempt;
   const webhook = payment.successWebhookEvent;
   const journal = payment.successLedgerJournal;
-  if (!attempt || !journal || payment.status !== "SUCCEEDED" ||
-      !payment.succeededAt || !payment.providerConfirmedAt || !payment.provider ||
-      !["CLEAR", "RESOLVED"].includes(payment.reconciliationStatus) ||
+  if (!journal || journal.reversalOfJournalId || journal.reversalJournal || payment.status !== "SUCCEEDED" ||
+      !payment.succeededAt || !["CLEAR", "RESOLVED"].includes(payment.reconciliationStatus)) {
+    return "UNVERIFIED_PROVIDER_FUNDING";
+  }
+  if (payment.provider === "MANUAL") {
+    // The transaction independently verified the exact unreversed wallet
+    // consumption, rather than treating a MANUAL status as cash or card.
+    if (!verified?.walletFunding || journal.type !== "ACCOUNT_TRANSFER") return "UNVERIFIED_PROVIDER_FUNDING";
+  } else {
+    if (!attempt || !payment.providerConfirmedAt || !payment.provider ||
       attempt.paymentId !== payment.id || attempt.status !== "SUCCEEDED" ||
       attempt.provider !== payment.provider || attempt.currency !== "ZAR" ||
       !attempt.amount.equals(payment.amount) ||
@@ -87,12 +96,13 @@ export function verifyOrdinaryReferralPaymentEvidence(
       journal.correlationId !== payment.publicReference ||
       !journal.totalDebits.equals(payment.amount) || !journal.totalCredits.equals(payment.amount) ||
       !isCanonicalExternalPaymentReceipt({ amount: payment.amount, entries: journal.entries })) {
-    return "UNVERIFIED_PROVIDER_FUNDING";
-  }
-  if (attempt.providerEnvironment !== "PRODUCTION" || (webhook && webhook.environment !== "PRODUCTION")) {
-    // Sandbox receipts can prove integration correctness but cannot fund an
-    // actual customer/store reward liability or real production refund.
-    return "SANDBOX_PAYMENT";
+      return "UNVERIFIED_PROVIDER_FUNDING";
+    }
+    if (attempt.providerEnvironment !== "PRODUCTION" || (webhook && webhook.environment !== "PRODUCTION")) {
+      // Sandbox receipts can prove integration correctness but cannot fund
+      // an actual customer/store reward liability or real production refund.
+      return "SANDBOX_PAYMENT";
+    }
   }
   if (payment.totalRefundedAmount.greaterThan(0) ||
       payment.totalRefundReservedAmount.greaterThan(0) || payment.disputes.length > 0) {
@@ -100,7 +110,9 @@ export function verifyOrdinaryReferralPaymentEvidence(
   }
   if (payment.subjectType === "COURIER_ORDER") {
     if (!payment.order || payment.marketplaceOrder ||
-        payment.order.customerId !== referredUserId ||
+        (payment.order.store
+          ? payment.order.store.ownerUserId !== referredUserId || payment.order.store.isQaAcceptance
+          : payment.order.customerId !== referredUserId) ||
         !["DELIVERED", "COMPLETED"].includes(payment.order.status) ||
         (payment.order.cashOnDelivery &&
           (payment.order.cashOnDelivery.cashObligation.greaterThan(0) &&
