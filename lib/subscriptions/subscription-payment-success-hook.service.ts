@@ -9,6 +9,7 @@ import { prisma } from "@/lib/db/prisma";
 import { Prisma } from "@prisma/client";
 import { postLedgerJournalWithinTransaction } from "@/lib/services/ledger-posting.service";
 import { subscriptionInvoiceSettlementPosting } from "@/lib/subscriptions/subscription-ledger-policy";
+import { matchesSubscriptionVerifyFundingReceipt, recoveredPaymentReceiptInclude } from "@/lib/payments/verified-parcel-receipt";
 import { resolveSubscriptionProviderEvent } from "@/lib/subscriptions/subscription-provider-event-resolution.service";
 
 type VerifiedAuthority = Readonly<{ priorSealed: string; sealed: string; fingerprint: string; authorityId: string }>;
@@ -76,15 +77,23 @@ export async function onVerifiedSubscriptionPaymentSucceeded(repository: Subscri
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Phase 22 schema generation is deferred. */
 const db = prisma as any;
+const subscriptionReceiptInclude = {
+  ...recoveredPaymentReceiptInclude,
+  successWebhookEvent: true,
+  successLedgerJournal: { include: { entries: { include: { account: true } }, reversalJournal: { select: { id: true } } } },
+} satisfies Prisma.PaymentInclude;
 const safeReference = (prefix: string, value: string) => `${prefix}_${value.replace(/[^A-Za-z0-9_-]/g, "").slice(-36)}`;
 
 export function createPrismaSubscriptionPaymentSuccessHookRepository(database: any = db): SubscriptionPaymentSuccessHookRepository {
   return Object.freeze({
     async getSuccessfulSubscriptionPayment(paymentId) {
-      const payment = await database.payment.findUnique({ where: { id: paymentId }, include: { successfulAttempt: true, successWebhookEvent: true, subscriptionInvoice: { include: { billingCycle: true, contract: { include: { paymentAuthority: true } } } } } });
+      const payment = await database.payment.findUnique({ where: { id: paymentId }, include: { ...subscriptionReceiptInclude, subscriptionInvoice: { include: { billingCycle: true, contract: { include: { paymentAuthority: true } } } } } });
       if (!payment) return null;
       const invoice = payment.subscriptionInvoice;
-      const event = payment.successWebhookEvent;
+      // A reversed or mismatched receipt cannot activate benefits. A signed
+      // event takes precedence; an invalid pointer may not fall back to Verify.
+      const receiptReversed = Boolean(payment.successLedgerJournal?.reversalJournal || payment.successLedgerJournal?.reversalOfJournalId);
+      const event = receiptReversed ? null : payment.successWebhookEvent;
       const tokenFingerprint = typeof event?.safePayloadSnapshot === "object" && event.safePayloadSnapshot && !Array.isArray(event.safePayloadSnapshot)
         ? (event.safePayloadSnapshot as Record<string, unknown>).recurringTokenFingerprint
         : null;
@@ -97,7 +106,7 @@ export function createPrismaSubscriptionPaymentSuccessHookRepository(database: a
       );
       let verifiedAuthority: VerifiedAuthority | undefined;
       const authority = invoice?.contract.paymentAuthority;
-      const verifyRecovery = authority?.mode === "PLATFORM_SCHEDULED_TOKEN" && payment.successLedgerJournalId && payment.successfulAttempt?.status === "SUCCEEDED" && payment.successfulAttempt?.providerConfirmedAt && payment.metadata?.verifiedVia === "PAYSTACK_VERIFY_API";
+      const verifyRecovery = authority?.mode === "PLATFORM_SCHEDULED_TOKEN" && !receiptReversed && !payment.successWebhookEvent && matchesSubscriptionVerifyFundingReceipt(payment);
       if (invoice && (event || verifyRecovery) && invoiceBoundReference && authority?.mode === "PLATFORM_SCHEDULED_TOKEN" && invoice.status !== "PAID" && payment.status === "SUCCEEDED") {
         try {
           const priorSealed = authority.providerTokenReferenceEncrypted;
@@ -138,13 +147,17 @@ export function createPrismaSubscriptionPaymentSuccessHookRepository(database: a
         if (!lockedInvoice) return { outcome: "RECONCILIATION_REQUIRED" as const };
         await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "SubscriptionBillingCycle" WHERE "id" = ${lockedInvoice.billingCycleId} FOR UPDATE`);
         await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "SubscriptionContract" WHERE "id" = ${lockedInvoice.contractId} FOR UPDATE`);
-        const payment = await tx.payment.findUnique({ where: { id: paymentId }, include: { successWebhookEvent: true } });
+        const payment = await tx.payment.findUnique({ where: { id: paymentId }, include: subscriptionReceiptInclude });
         const invoice = await tx.subscriptionInvoice.findUnique({ where: { id: invoiceId }, include: { contract: { include: { paymentAuthority: true } }, billingCycle: true } });
         if (!payment || !invoice || payment.status !== "SUCCEEDED" || !payment.successLedgerJournalId || payment.subjectType !== "SUBSCRIPTION_INVOICE" || payment.subscriptionInvoiceId !== invoice.id || payment.userId !== invoice.payerUserId || payment.amount.toFixed(2) !== invoice.total.toFixed(2)) return { outcome: "RECONCILIATION_REQUIRED" as const };
         const tokenFingerprint = payment.successWebhookEvent?.safePayloadSnapshot && typeof payment.successWebhookEvent.safePayloadSnapshot === "object" && !Array.isArray(payment.successWebhookEvent.safePayloadSnapshot)
           ? (payment.successWebhookEvent.safePayloadSnapshot as Record<string, unknown>).recurringTokenFingerprint
           : null;
         const authority = invoice.contract.paymentAuthority;
+        if (payment.successLedgerJournal?.reversalJournal || payment.successLedgerJournal?.reversalOfJournalId ||
+            (!payment.successWebhookEvent && (authority?.mode !== "PLATFORM_SCHEDULED_TOKEN" || !matchesSubscriptionVerifyFundingReceipt(payment)))) {
+          return { outcome: "RECONCILIATION_REQUIRED" as const };
+        }
         if (authority?.mode !== "PLATFORM_SCHEDULED_TOKEN" && authority?.providerTokenFingerprint && authority.providerTokenFingerprint !== tokenFingerprint) return { outcome: "RECONCILIATION_REQUIRED" as const };
         const existingSettlement = await tx.subscriptionInvoiceSettlement.findUnique({ where: { invoiceId: invoice.id } });
         if (existingSettlement && (existingSettlement.status !== "SETTLED" || existingSettlement.paymentId !== payment.id || existingSettlement.billingCycleId !== invoice.billingCycleId)) return { outcome: "RECONCILIATION_REQUIRED" as const };

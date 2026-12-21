@@ -26,7 +26,7 @@ function fixture() {
   };
   const database = { $transaction: async (fn: (client: unknown) => Promise<unknown>) => fn(tx) };
   const repository = createPrismaSubscriptionPaymentSuccessHookRepository(database);
-  return { repository, tx, authority, invoice, settlement, nextCycle, input: { paymentId: "payment", invoiceId: "invoice", operationId: "op" } };
+  return { repository, tx, authority, invoice, settlement, nextCycle, payment, input: { paymentId: "payment", invoiceId: "invoice", operationId: "op" } };
 }
 
 it("creates a fenced next invoice before the renewal job becomes eligible", async () => {
@@ -53,4 +53,40 @@ it("refuses a mismatched next-cycle charge instead of attaching an invoice to it
   await expect(repository.settleAndActivatePaidInvoice(input)).rejects.toMatchObject({ code: "SUBSCRIPTION_RECONCILIATION_REQUIRED" });
   expect(tx.subscriptionInvoice.upsert).not.toHaveBeenCalled();
   expect(tx.subscriptionRenewalJob.upsert).not.toHaveBeenCalled();
+});
+
+it("requires actual immutable Verify evidence before recurring receipt application", async () => {
+  const { repository, tx, input, authority, payment } = fixture();
+  Object.assign(authority, { mode: "PLATFORM_SCHEDULED_TOKEN", providerTokenReferenceEncrypted: "opaque-test-envelope" });
+  Object.assign(payment, { provider: "PAYSTACK", successWebhookEvent: null, metadata: { verifiedVia: "PAYSTACK_VERIFY_API" } });
+  expect(await repository.settleAndActivatePaidInvoice({ ...input, verifiedAuthority: { authorityId: authority.id, priorSealed: "opaque-test-envelope", sealed: "new-opaque-test-envelope", fingerprint: "fingerprint" } })).toEqual({ outcome: "RECONCILIATION_REQUIRED" });
+  expect(tx.subscriptionRenewalApplication.upsert).not.toHaveBeenCalled();
+  expect(tx.subscriptionPaymentAuthority.update).not.toHaveBeenCalled();
+});
+
+it("accepts the canonical verified renewal receipt and rejects its later reversal", async () => {
+  const { repository, tx, input, authority, payment } = fixture();
+  Object.assign(authority, { mode: "PLATFORM_SCHEDULED_TOKEN", providerTokenReferenceEncrypted: "opaque-test-envelope" });
+  const now = new Date(), amount = new Prisma.Decimal("10.00");
+  const journal = { id: "journal", reference: "LJ-SUB", type: "EXTERNAL_PAYMENT_RECEIPT", correlationId: "payment-ref", sourceReference: "PAYSTACK:PAYMENT:PAYMENT-REF:COMPLETE", currency: "ZAR", totalDebits: amount, totalCredits: amount,
+    metadata: { providerPaymentId: "123", provider: "PAYSTACK", paymentReference: "payment-ref", attemptReference: "attempt-ref", webhookEventReference: "verify:merchant" },
+    entries: [
+      { direction: "DEBIT", amount, account: { code: "PLATFORM-CASH-CLEARING-ZAR", purpose: "CASH_CLEARING", category: "ASSET" } },
+      { direction: "CREDIT", amount, account: { code: "PLATFORM-CUSTOMER-FUNDS-HELD-ZAR", purpose: "HELD", category: "LIABILITY" } },
+    ],
+    reversalJournal: null as null | { id: string },
+  };
+  Object.assign(payment, {
+    provider: "PAYSTACK", purpose: "ORDER", currency: "ZAR", successWebhookEvent: null, successWebhookEventId: null,
+    reconciliationStatus: "RESOLVED", providerConfirmedAt: now, succeededAt: now, metadata: { verifiedVia: "PAYSTACK_VERIFY_API" },
+    successfulAttemptId: "attempt", successfulAttempt: { id: "attempt", paymentId: "payment", provider: "PAYSTACK", providerEnvironment: "PRODUCTION",
+      status: "SUCCEEDED", providerStatusCode: "success", providerConfirmedAt: now, completedAt: now, merchantReference: "merchant", publicReference: "attempt-ref", providerReference: "123", amount, currency: "ZAR" },
+    successLedgerJournal: journal, statusHistory: [{ paymentId: "payment", attemptId: "attempt", reasonCode: "PAYSTACK_VERIFY_API_CONFIRMED", actorType: "PROVIDER", toStatus: "SUCCEEDED", metadata: { providerPaymentId: "123", ledgerJournalReference: "LJ-SUB" } }],
+  });
+  const command = { ...input, verifiedAuthority: { authorityId: authority.id, priorSealed: "opaque-test-envelope", sealed: "new-opaque-test-envelope", fingerprint: "fingerprint" } };
+  expect(await repository.settleAndActivatePaidInvoice(command)).toEqual({ outcome: "ACTIVATED" });
+  expect(tx.subscriptionRenewalApplication.upsert).toHaveBeenCalledOnce();
+  journal.reversalJournal = { id: "reversal" };
+  expect(await repository.settleAndActivatePaidInvoice(command)).toEqual({ outcome: "RECONCILIATION_REQUIRED" });
+  expect(tx.subscriptionRenewalApplication.upsert).toHaveBeenCalledOnce();
 });

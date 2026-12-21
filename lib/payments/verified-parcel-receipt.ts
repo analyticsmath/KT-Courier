@@ -69,7 +69,7 @@ export async function hasRecoveredDownstreamReceipt(tx: Prisma.TransactionClient
   const payment = await tx.payment.findUnique({ where: { id: paymentId }, include: recoveredPaymentReceiptInclude });
   if (!payment || payment.subjectType !== subject || payment.orderId || !matchesRecoveredReceipt(payment)) return false;
   if (subject === "MARKETPLACE_CHECKOUT") return payment.purpose === "ORDER" && Boolean(payment.marketplaceCheckoutId) && !payment.subscriptionInvoiceId && !payment.managedMarketingRequestId;
-  if (subject === "SUBSCRIPTION_INVOICE") return payment.purpose === "SUBSCRIPTION" && Boolean(payment.subscriptionInvoiceId) && !payment.marketplaceCheckoutId && !payment.marketplaceOrderId && !payment.managedMarketingRequestId;
+  if (subject === "SUBSCRIPTION_INVOICE") return isSubscriptionReceiptSubject(payment);
   return payment.purpose === "AD_PURCHASE" && Boolean(payment.managedMarketingRequestId) && !payment.marketplaceCheckoutId && !payment.marketplaceOrderId && !payment.subscriptionInvoiceId;
 }
 
@@ -80,6 +80,26 @@ export function matchesMarketplaceVerifyFundingReceipt(payment: unknown): boolea
   const p = payment as Receipt | null;
   if (!p || p.subjectType !== "MARKETPLACE_CHECKOUT" || p.purpose !== "ORDER" ||
       !p.marketplaceCheckoutId || p.orderId || p.subscriptionInvoiceId || p.managedMarketingRequestId) return false;
+  return matchesContextBoundFundingReceipt(p);
+}
+
+function isSubscriptionReceiptSubject(p: Receipt): boolean {
+  // Both initial and renewal invoice writers use ORDER. SUBSCRIPTION is
+  // also a valid purpose for the same exclusively bound invoice subject.
+  return p.subjectType === "SUBSCRIPTION_INVOICE" && ["ORDER", "SUBSCRIPTION"].includes(p.purpose) &&
+    Boolean(p.subscriptionInvoiceId && p.userId) && !p.orderId && !p.marketplaceCheckoutId &&
+    !p.marketplaceOrderId && !p.managedMarketingRequestId;
+}
+
+/** Recurring activation transfers commercial held funds, so QA-isolated
+ * money may never authorize this path. Local sandbox evidence remains scoped
+ * to non-production runtime by the existing Paystack environment policy. */
+export function matchesSubscriptionVerifyFundingReceipt(payment: unknown): boolean {
+  const p = payment as Receipt | null;
+  return Boolean(p && !p.isQaAcceptance && !p.qaAcceptanceRunId && isSubscriptionReceiptSubject(p) && matchesContextBoundFundingReceipt(p));
+}
+
+function matchesContextBoundFundingReceipt(p: Receipt): boolean {
   const productionRuntime = classifyRuntimeEnvironment().runtime === "production";
   const environment = p.successfulAttempt?.providerEnvironment ?? (productionRuntime ? null : "SANDBOX");
   if (!isPaystackPaymentContextBound({

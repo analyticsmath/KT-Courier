@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { assertMarketplaceDigitalReceipt, marketplaceDigitalReceiptInclude } from "@/lib/marketplace-checkout/payment-funding";
 import { describe, expect, it, vi } from "vitest";
-import { hasRecoveredDownstreamReceipt, hasVerifiedRecoveryReceiptForNotification, matchesRecoveredMarketplaceReceipt, matchesRecoveredParcelReceipt } from "@/lib/payments/verified-parcel-receipt";
+import { hasRecoveredDownstreamReceipt, hasVerifiedRecoveryReceiptForNotification, matchesSubscriptionVerifyFundingReceipt, matchesRecoveredMarketplaceReceipt, matchesRecoveredParcelReceipt } from "@/lib/payments/verified-parcel-receipt";
 
 const amount = new Prisma.Decimal(100);
 const now = new Date();
@@ -124,5 +124,22 @@ describe("marketplace fulfillment and settlement funding", () => {
     };
     expect(() => assertMarketplaceDigitalReceipt(manual, "100.00")).not.toThrow();
     expect(() => assertMarketplaceDigitalReceipt({ ...manual, successLedgerJournal: { ...manual.successLedgerJournal, reversalJournal: { id: "rev" } } }, "100.00")).toThrow(/reversed/);
+  });
+});
+
+describe("subscription Verify recovery subject and authorization", () => {
+  const invoice = { ...receipt, subjectType: "SUBSCRIPTION_INVOICE", purpose: "ORDER", userId: "payer", subscriptionInvoiceId: "invoice", marketplaceCheckoutId: null, marketplaceOrderId: null };
+  it("recognizes both initial and renewal writer purpose ORDER, and excludes unrelated payment purposes", async () => {
+    const findUnique = vi.fn().mockResolvedValue(invoice);
+    const tx = { payment: { findUnique } } as unknown as Prisma.TransactionClient;
+    expect(await hasRecoveredDownstreamReceipt(tx, invoice.id, "SUBSCRIPTION_INVOICE")).toBe(true);
+    expect(matchesSubscriptionVerifyFundingReceipt(invoice)).toBe(true);
+    expect(matchesSubscriptionVerifyFundingReceipt({ ...invoice, purpose: "SUBSCRIPTION" })).toBe(true);
+    expect(matchesSubscriptionVerifyFundingReceipt({ ...invoice, purpose: "AD_PURCHASE" })).toBe(false);
+    expect(matchesSubscriptionVerifyFundingReceipt({ ...invoice, marketplaceCheckoutId: "checkout" })).toBe(false);
+    expect(matchesSubscriptionVerifyFundingReceipt({ ...invoice, userId: null })).toBe(false);
+    expect(matchesSubscriptionVerifyFundingReceipt({ ...invoice, statusHistory: [] })).toBe(false);
+    expect(matchesSubscriptionVerifyFundingReceipt({ ...invoice, successWebhookEventId: "event" })).toBe(false);
+    expect(matchesSubscriptionVerifyFundingReceipt({ ...invoice, isQaAcceptance: true, qaAcceptanceRunId: "qa" })).toBe(false);
   });
 });
