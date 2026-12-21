@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  access: vi.fn(), wallet: vi.fn(), count: vi.fn(), entries: vi.fn(), transaction: vi.fn(),
+  access: vi.fn(), wallet: vi.fn(), count: vi.fn(), entries: vi.fn(), newer: vi.fn(), transaction: vi.fn(),
 }));
 vi.mock("@/lib/client-platform/store-access", () => ({ storeAccess: mocks.access }));
 vi.mock("@/lib/db/prisma", () => ({ prisma: { $transaction: mocks.transaction } }));
@@ -18,7 +18,7 @@ describe("store delivery wallet query", () => {
     mocks.access.mockResolvedValue({ store: { id: "authorized-store" } });
     mocks.transaction.mockImplementation(callback => callback({
       wallet: { findUnique: mocks.wallet },
-      ledgerEntry: { count: mocks.count, findMany: mocks.entries },
+      ledgerEntry: { count: mocks.count, findMany: mocks.entries, groupBy: mocks.newer },
     }));
     mocks.wallet.mockResolvedValue({ status: "ACTIVE", accounts: [
       account("available", "STORE_REFERRAL_WALLET_AVAILABLE", "5.00"),
@@ -26,7 +26,8 @@ describe("store delivery wallet query", () => {
       account("refund", "CUSTOMER_REFUND_HELD", "3.00"),
     ] });
     mocks.count.mockResolvedValue(21);
-    mocks.entries.mockResolvedValue([{ id: "entry", direction: "CREDIT", amount: new Prisma.Decimal("5.00"),
+    mocks.newer.mockResolvedValue([]);
+    mocks.entries.mockResolvedValue([{ id: "entry", createdAt: new Date("2026-12-17T10:00:00Z"), direction: "CREDIT", amount: new Prisma.Decimal("5.00"),
       journal: { reference: "JOURNAL-1", type: "GENERAL", postedAt: new Date("2026-12-17T10:00:00Z"), createdByUserId: null } }]);
   });
 

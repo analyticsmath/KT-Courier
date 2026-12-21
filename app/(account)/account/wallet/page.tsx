@@ -40,7 +40,7 @@ export default async function CustomerWalletPage() {
             emptyState={<p className="eo-table-empty" role="status">No wallet transactions yet.</p>}
             columns={[
               { id: "date", header: "Posted", cell: (transaction) => formatCustomerDateTime(transaction.postedAt) ?? "—" },
-              { id: "description", header: "Description", cell: (transaction) => transaction.description ?? "Wallet refund credit" },
+              { id: "description", header: "Description", cell: (transaction) => transaction.description ?? transaction.type.replaceAll("_", " ") },
               { id: "amount", header: "Amount", align: "end", cell: (transaction) => `${transaction.direction === "CREDIT" ? "+" : "−"}${formatCustomerMoney(transaction.amount, transaction.currency)}` },
             ]}
           />

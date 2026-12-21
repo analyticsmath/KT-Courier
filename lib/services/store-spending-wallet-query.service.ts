@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { storeAccess } from "@/lib/client-platform/store-access";
+import { readWalletStatementInTx } from "./wallet-statement.service";
 
 const PAGE_SIZE = 20;
 const SPENDING_PURPOSES = ["STORE_REFERRAL_WALLET_AVAILABLE", "HELD", "CUSTOMER_REFUND_HELD"] as const;
@@ -28,29 +29,17 @@ export async function getStoreSpendingWallet(userId: string, explicitStoreId: st
     const refundHeld = accounts.find(account => account.purpose === "CUSTOMER_REFUND_HELD");
     const readable = !wallet || (wallet.status === "ACTIVE" && accounts.every(account =>
       account.category === "LIABILITY" && account.status === "ACTIVE" && !account.allowNegative));
-    const where = { accountId: available?.id ?? "" };
-    const total = available ? await tx.ledgerEntry.count({ where }) : 0;
-    const pageCount = Math.ceil(total / PAGE_SIZE);
-    const page = Math.max(1, Math.min(pageCount || 1, Number.isSafeInteger(requestedPage) ? requestedPage : 1));
-    const entries = available && readable ? await tx.ledgerEntry.findMany({
-      where,
-      select: { id: true, direction: true, amount: true, journal: { select: {
-        reference: true, type: true, postedAt: true, createdByUserId: true,
-      } } },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      skip: (page - 1) * PAGE_SIZE,
-      take: PAGE_SIZE,
-    }) : [];
+    const statement = await readWalletStatementInTx(tx, readable && available ? available : null, { page: requestedPage, pageSize: PAGE_SIZE });
     return {
       readable,
       availableBalance: readable ? available?.currentBalance.toFixed(2) ?? "0.00" : null,
       reservedBalance: readable ? reserved?.currentBalance.toFixed(2) ?? "0.00" : null,
       refundHeldBalance: readable ? refundHeld?.currentBalance.toFixed(2) ?? "0.00" : null,
-      page, pageCount,
-      transactions: entries.map(entry => ({
+      page: statement.pagination.page, pageCount: statement.pagination.totalPages,
+      transactions: statement.data.map(entry => ({
         id: entry.id, reference: entry.journal.reference, type: entry.journal.type,
         postedAt: entry.journal.postedAt.toISOString(), direction: entry.direction,
-        amount: entry.amount.toFixed(2), actor: entry.journal.createdByUserId ? "USER" : "SYSTEM",
+        amount: entry.amount.toFixed(2), statementBalanceAfter: entry.statementBalanceAfter, actor: entry.journal.createdByUserId ? "USER" : "SYSTEM",
       })),
     };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });

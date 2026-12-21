@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { RefundError } from "@/lib/refunds/errors";
+import { readWalletStatementInTx } from "./wallet-statement.service";
 import {
   ensureLedgerAccount,
   ensureLedgerAccountInTx,
@@ -95,63 +96,38 @@ export async function getCustomerWalletSummary(customerUserId: string) {
 }
 
 export async function listCustomerWalletTransactions(customerUserId: string, input: Readonly<{ page: number; pageSize: number }>) {
-  const account = await prisma.ledgerAccount.findFirst({
-    where: { purpose: "CUSTOMER_WALLET_AVAILABLE", category: "LIABILITY", currency: "ZAR", status: "ACTIVE", allowNegative: false, wallet: { ownerType: "CUSTOMER", ownerId: customerUserId, status: "ACTIVE" } },
-    select: { id: true },
-  });
-  if (!account) return Object.freeze({ data: Object.freeze([]), pagination: Object.freeze({ page: input.page, pageSize: input.pageSize, total: 0, totalPages: 0 }) });
-  const where = { accountId: account.id };
-  const [total, entries] = await prisma.$transaction([
-    prisma.ledgerEntry.count({ where }),
-    prisma.ledgerEntry.findMany({
-      where,
-      select: {
-        direction: true,
-        amount: true,
-        lineCode: true,
-        createdAt: true,
-        journal: {
-          select: {
-            reference: true,
-            type: true,
-            memo: true,
-            postedAt: true,
-            correlationId: true,
-            sourceReference: true,
-            createdByUserId: true,
-            metadata: true,
-          },
-        },
-      },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      skip: (input.page - 1) * input.pageSize,
-      take: input.pageSize,
-    }),
-  ]);
-  return Object.freeze({
-    data: Object.freeze(entries.map((entry) => {
-      const meta = entry.journal.metadata && typeof entry.journal.metadata === "object" && !Array.isArray(entry.journal.metadata)
-        ? (entry.journal.metadata as Record<string, unknown>)
-        : {};
-      const orderReference = typeof meta.orderReference === "string"
-        ? meta.orderReference
-        : typeof meta.checkoutReference === "string"
-          ? meta.checkoutReference
-          : entry.journal.correlationId ?? null;
-      return Object.freeze({
-        journalReference: entry.journal.reference,
-        type: entry.journal.type,
-        direction: entry.direction,
-        amount: entry.amount.toFixed(2),
-        currency: "ZAR" as const,
-        description: entry.journal.memo,
-        refundReference: entry.journal.correlationId,
-        orderReference,
-        sourceReference: entry.journal.sourceReference ?? null,
-        actorType: entry.journal.createdByUserId ? "USER" as const : "SYSTEM" as const,
-        postedAt: entry.journal.postedAt.toISOString(),
-      });
-    })),
-    pagination: Object.freeze({ page: input.page, pageSize: input.pageSize, total, totalPages: Math.ceil(total / input.pageSize) }),
-  });
+  return prisma.$transaction(async tx => {
+    const account = await tx.ledgerAccount.findFirst({
+      where: { purpose: "CUSTOMER_WALLET_AVAILABLE", category: "LIABILITY", currency: "ZAR", status: "ACTIVE", allowNegative: false, wallet: { ownerType: "CUSTOMER", ownerId: customerUserId, status: "ACTIVE" } },
+      select: { id: true, currentBalance: true },
+    });
+    const statement = await readWalletStatementInTx(tx, account, input);
+    return Object.freeze({
+      data: Object.freeze(statement.data.map((entry) => {
+        const meta = entry.journal.metadata && typeof entry.journal.metadata === "object" && !Array.isArray(entry.journal.metadata)
+          ? (entry.journal.metadata as Record<string, unknown>)
+          : {};
+        const orderReference = typeof meta.orderReference === "string"
+          ? meta.orderReference
+          : typeof meta.checkoutReference === "string"
+            ? meta.checkoutReference
+            : entry.journal.correlationId ?? null;
+        return Object.freeze({
+          journalReference: entry.journal.reference,
+          type: entry.journal.type,
+          direction: entry.direction,
+          amount: entry.amount.toFixed(2),
+          statementBalanceAfter: entry.statementBalanceAfter,
+          currency: "ZAR" as const,
+          description: entry.journal.memo,
+          refundReference: entry.journal.correlationId,
+          orderReference,
+          sourceReference: entry.journal.sourceReference ?? null,
+          actorType: entry.journal.createdByUserId ? "USER" as const : "SYSTEM" as const,
+          postedAt: entry.journal.postedAt.toISOString(),
+        });
+      })),
+      pagination: Object.freeze(statement.pagination),
+    });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
 }
