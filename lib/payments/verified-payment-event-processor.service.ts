@@ -5,6 +5,7 @@ import { onVerifiedMarketplacePaymentSucceededInProduction } from "@/lib/marketp
 import { onVerifiedSubscriptionPaymentSucceededInProduction } from "@/lib/subscriptions/subscription-payment-success-hook.service";
 import { ManagedMarketingService } from "@/lib/advertising/managed-marketing.service";
 import { openPaymentReconciliationCaseWithinTransaction } from "@/lib/services/payment-reconciliation.service";
+import { consumeVerifiedRecoveryEffect, listVerifiedRecoveryCandidates } from "./verified-payment-recovery-effects";
 import { VERIFIED_PAYMENT_EVENT_TYPE } from "@/lib/services/paystack-webhook-application.service";
 
 export const VERIFIED_PAYMENT_EVENT_CONSUMER = "PAYMENT_SUCCESS_DISPATCH_V1" as const;
@@ -161,6 +162,14 @@ export function createPrismaVerifiedPaymentEventRepository(database: any = prism
   });
 }
 
+/** Read-only inventory includes both signed webhook and authenticated Verify
+ * API receipt work, so the production worker wakes for either source. */
+export async function countVerifiedPaymentWork(limit: number, subjectTypes?: readonly VerifiedPaymentEvent["subjectType"][]): Promise<number> {
+  const signed = await createPrismaVerifiedPaymentEventRepository().listCandidates(limit, subjectTypes);
+  const recovered = await listVerifiedRecoveryCandidates(prisma, limit - signed.length, subjectTypes);
+  return signed.length + recovered.length;
+}
+
 export async function consumeVerifiedPaymentEvents(input: Readonly<{ limit: number; subjectTypes?: readonly VerifiedPaymentEvent["subjectType"][] }>): Promise<Readonly<Record<VerifiedPaymentEventConsumeOutcome, number>>> {
   const repository = createPrismaVerifiedPaymentEventRepository();
   const events = await repository.listCandidates(input.limit, input.subjectTypes);
@@ -178,5 +187,7 @@ export async function consumeVerifiedPaymentEvents(input: Readonly<{ limit: numb
     recognizeManagedMarketingRevenue: (paymentId) => new ManagedMarketingService().recognizeVerifiedPayment(paymentId),
   };
   for (const event of events) outcomes[await consumeVerifiedPaymentEvent(repository, effects, event)] += 1;
+  const recovered = await listVerifiedRecoveryCandidates(prisma, input.limit - events.length, input.subjectTypes);
+  for (const candidate of recovered) outcomes[await consumeVerifiedRecoveryEffect(candidate, effects)] += 1;
   return Object.freeze(outcomes);
 }

@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { describe, expect, it, vi } from "vitest";
-import { hasVerifiedRecoveryReceiptForNotification, matchesRecoveredMarketplaceReceipt, matchesRecoveredParcelReceipt } from "@/lib/payments/verified-parcel-receipt";
+import { hasRecoveredDownstreamReceipt, hasVerifiedRecoveryReceiptForNotification, matchesRecoveredMarketplaceReceipt, matchesRecoveredParcelReceipt } from "@/lib/payments/verified-parcel-receipt";
 
 const amount = new Prisma.Decimal(100);
 const now = new Date();
@@ -36,6 +36,16 @@ describe("marketplace verified recovery loyalty evidence", () => {
     expect(await hasVerifiedRecoveryReceiptForNotification(tx, receipt.id, "history-1")).toBe(false);
     findUnique.mockResolvedValue({ ...receipt, successLedgerJournal: { ...receipt.successLedgerJournal, totalCredits: new Prisma.Decimal(1) } });
     expect(await hasVerifiedRecoveryReceiptForNotification(tx, receipt.id, "history-1")).toBe(false);
+  });
+  it("accepts strictly subject-bound recovery receipts without requiring a completed effect", async () => {
+    const findUnique = vi.fn().mockResolvedValue({ ...receipt, purpose: "ORDER", marketplaceOrderId: null });
+    const tx = { payment: { findUnique } } as unknown as Prisma.TransactionClient;
+    expect(await hasRecoveredDownstreamReceipt(tx, receipt.id, "MARKETPLACE_CHECKOUT")).toBe(true);
+    expect(await hasRecoveredDownstreamReceipt(tx, receipt.id, "SUBSCRIPTION_INVOICE")).toBe(false);
+    findUnique.mockResolvedValue({ ...receipt, subjectType: "MANAGED_MARKETING_REQUEST", purpose: "AD_PURCHASE", marketplaceCheckoutId: null, marketplaceOrderId: null, managedMarketingRequestId: "campaign" });
+    expect(await hasRecoveredDownstreamReceipt(tx, receipt.id, "MANAGED_MARKETING_REQUEST")).toBe(true);
+    findUnique.mockResolvedValue({ ...receipt, subjectType: "MANAGED_MARKETING_REQUEST", purpose: "AD_PURCHASE", marketplaceCheckoutId: null, marketplaceOrderId: null, managedMarketingRequestId: "campaign", successWebhookEventId: "invalid-webhook" });
+    expect(await hasRecoveredDownstreamReceipt(tx, receipt.id, "MANAGED_MARKETING_REQUEST")).toBe(false);
   });
   it("does not accept a marker alone, wrong binding, sandbox or previously present invalid webhook", () => {
     expect(check({ ...receipt, marketplaceOrderId: null })).toBe(false);

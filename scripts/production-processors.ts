@@ -31,7 +31,7 @@ import { resolveAdvertisingGovernedReady } from "../lib/advertising/production-l
 import { PROCESSOR_REGISTRY, type ProcessorName } from "../lib/processors/processor-registry";
 import { checkMarketplaceStoreOrderInitializationReadiness } from "../lib/processors/marketplace-store-order-readiness";
 import type { ClusterProcessorHeartbeatValue, ProductionProcessor } from "../lib/processors/production-loop";
-import { createPrismaVerifiedPaymentEventRepository } from "../lib/payments/verified-payment-event-processor.service";
+import { countVerifiedPaymentWork } from "../lib/payments/verified-payment-event-processor.service";
 import { listPendingCustomerOrderIntents } from "../lib/notifications/customer-order-publication";
 import { emailWorkWhere } from "../lib/notifications/email-delivery-recovery";
 import { hasRequiredDomainNotificationWork } from "../lib/notifications/required-domain-intake";
@@ -135,7 +135,7 @@ async function main() {
   }
 
   async function hasWork(name: ProductionProcessor) {
-    if (name === "consume-verified-payment-events") return (await createPrismaVerifiedPaymentEventRepository(prisma).listCandidates(1)).length > 0;
+    if (name === "consume-verified-payment-events") return (await countVerifiedPaymentWork(1)) > 0;
     if (name === "apply-paystack-webhook-events") return !!await prisma.paymentWebhookEvent.findFirst({ where: { provider: "PAYSTACK", OR: [{ processingStatus: "RECEIVED" }, { processingStatus: "PROCESSING", leaseExpiresAt: { lt: new Date() } }] }, select: { id: true } });
     if (name === "settle-marketplace-store-orders") return !!await prisma.marketplaceStoreSettlementJob.findFirst({ where: dueMarketplaceSettlementJobsWhere(), select: { id: true } });
     if (name === "initialize-marketplace-store-orders") {

@@ -37,6 +37,7 @@ vi.mock("@/lib/db/prisma", () => ({
       update: vi.fn(),
     },
     payment: {
+      findMany: vi.fn(async () => []),
       findUnique: vi.fn(),
       update: vi.fn(),
     },

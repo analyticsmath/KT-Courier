@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { beforeAll, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/db/prisma";
 import { ManagedMarketingService } from "@/lib/advertising/managed-marketing.service";
+import { buildPaystackReceiptPosting } from "@/lib/payments/providers/paystack/paystack-ledger-posting-policy";
 import { postLedgerJournal } from "@/lib/services/ledger-posting.service";
 import { ensureLedgerAccount, ensureWalletForOwner } from "@/lib/services/wallet-account.service";
 import { syncSystemPermissions } from "@/lib/auth/permissions";
@@ -64,6 +65,34 @@ describe("Phase B managed-marketing revenue/reporting PostgreSQL production-serv
     await service.recordPerformance(admin(), request.publicReference, { operationId: `${marker}-PERFORMANCE`, periodStartsAt: new Date("2032-02-02T00:00:00.000Z"), periodEndsAt: new Date("2032-02-03T00:00:00.000Z"), impressions: 1000, clicks: 50, conversions: 4, externalReference: "manual-revenue-proof" });
     const report = await service.getOwnReport(storeActor(), request.publicReference);
     expect(report.commercial.reconciliationStatus).toBe("RECONCILED"); expect(report.performance).toEqual({ impressions: 1000, clicks: 50, conversions: 4 });
+  });
+
+  it("recognizes a canonical production Verify API recovery receipt without fabricating a signed webhook", async () => {
+    const tag = `${marker}-VERIFY`;
+    const request = await approvedCampaign(tag);
+    const prepared = await service.preparePayment(storeActor(), request.publicReference, `${tag}-PAYMENT`);
+    const payment = await prisma.payment.findUniqueOrThrow({ where: { publicReference: prepared.publicReference } });
+    const platform = await ensureWalletForOwner({ ownerType: "PLATFORM", ownerId: "platform", currency: "ZAR" });
+    const [cash, held] = await Promise.all([
+      ensureLedgerAccount({ walletId: platform.id, code: "PLATFORM-CASH-CLEARING-ZAR", purpose: "CASH_CLEARING", category: "ASSET", currency: "ZAR" }),
+      ensureLedgerAccount({ walletId: platform.id, code: "PLATFORM-CUSTOMER-FUNDS-HELD-ZAR", purpose: "HELD", category: "LIABILITY", currency: "ZAR" }),
+    ]);
+    // Synthetic evidence is confined to the existing disposable CI database;
+    // no transaction is sent to Paystack.
+    const providerId = String(BigInt("0x" + randomUUID().replaceAll("-", "").slice(0, 12)));
+    const attempt = await prisma.paymentAttempt.create({ data: { paymentId: payment.id, publicReference: `pat_${tag}`.slice(0, 80), attemptNumber: 1, provider: "PAYSTACK", idempotencyKey: `${tag}-ATTEMPT`, requestHash: "a".repeat(64), merchantReference: `kt:payment:${payment.publicReference}:attempt:1`, status: "SUCCEEDED", amount: payment.amount, currency: "ZAR", providerEnvironment: "PRODUCTION", providerCredentialVersion: "proof-v1", providerReference: providerId, providerStatusCode: "success", completedAt: new Date(), providerConfirmedAt: new Date() } });
+    const receipt = await postLedgerJournal(buildPaystackReceiptPosting({ paymentPublicReference: payment.publicReference, attemptPublicReference: attempt.publicReference ?? `attempt-${attempt.attemptNumber}`, eventPublicReference: `verify:${attempt.merchantReference}`, providerPaymentId: providerId, amount: payment.amount.toFixed(2), cashClearingAccountId: cash.id, customerFundsHeldAccountId: held.id }));
+    await prisma.$transaction(async tx => {
+      await tx.payment.update({ where: { id: payment.id }, data: { provider: "PAYSTACK", status: "SUCCEEDED", version: { increment: 1 }, successfulAttemptId: attempt.id, successLedgerJournalId: receipt.id, providerConfirmedAt: new Date(), succeededAt: new Date(), reconciliationStatus: "RESOLVED", metadata: { verifiedVia: "PAYSTACK_VERIFY_API" } } });
+      await tx.paymentStatusHistory.create({ data: { paymentId: payment.id, attemptId: attempt.id, fromStatus: payment.status, toStatus: "SUCCEEDED", reasonCode: "PAYSTACK_VERIFY_API_CONFIRMED", actorType: "PROVIDER", metadata: { providerPaymentId: providerId, ledgerJournalReference: receipt.reference } } });
+    });
+    const recognized = await service.recognizeVerifiedPayment(payment.id);
+    expect((await service.recognizeVerifiedPayment(payment.id)).id).toBe(recognized.id);
+    expect(recognized.grossAmount.toFixed(2)).toBe("115.00");
+    expect(recognized.revenueAmount.toFixed(2)).toBe("100.00");
+    expect(recognized.taxAmount.toFixed(2)).toBe("15.00");
+    expect((await prisma.payment.findUniqueOrThrow({ where: { id: payment.id } })).successWebhookEventId).toBeNull();
+    expect(await prisma.paymentWebhookEvent.count({ where: { paymentId: payment.id } })).toBe(0);
   });
 
   it("orders performance records by recordedAt DESC in request queries", async () => {

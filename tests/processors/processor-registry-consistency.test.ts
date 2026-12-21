@@ -13,6 +13,7 @@ import { completeProcessorRun, listProcessorRuns } from "@/lib/processors/lease-
 
 const dryRunDb = vi.hoisted(() => ({
   storeEarning: { findMany: vi.fn(async () => []), update: vi.fn() },
+  payment: { findMany: vi.fn(async () => []) },
   paymentVerifiedEventIntent: {
     findMany: vi.fn(async () => []),
     update: vi.fn(),

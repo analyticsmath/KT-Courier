@@ -44,6 +44,18 @@ export async function hasVerifiedRecoveryReceiptForNotification(tx: Prisma.Trans
   return payment !== null && payment.statusHistory[0]?.id === historyId && matchesRecoveredReceipt(payment, true);
 }
 
+/** A successful provider API response must have a complete immutable receipt
+ * before a background worker may deliver a paid non-parcel service. Unlike
+ * loyalty evidence, marketplace finalization must not require an order to
+ * have already been created. */
+export async function hasRecoveredDownstreamReceipt(tx: Prisma.TransactionClient, paymentId: string, subject: "MARKETPLACE_CHECKOUT" | "SUBSCRIPTION_INVOICE" | "MANAGED_MARKETING_REQUEST") {
+  const payment = await tx.payment.findUnique({ where: { id: paymentId }, include: evidence });
+  if (!payment || payment.subjectType !== subject || payment.orderId || !matchesRecoveredReceipt(payment)) return false;
+  if (subject === "MARKETPLACE_CHECKOUT") return payment.purpose === "ORDER" && Boolean(payment.marketplaceCheckoutId) && !payment.subscriptionInvoiceId && !payment.managedMarketingRequestId;
+  if (subject === "SUBSCRIPTION_INVOICE") return payment.purpose === "SUBSCRIPTION" && Boolean(payment.subscriptionInvoiceId) && !payment.marketplaceCheckoutId && !payment.marketplaceOrderId && !payment.managedMarketingRequestId;
+  return payment.purpose === "AD_PURCHASE" && Boolean(payment.managedMarketingRequestId) && !payment.marketplaceCheckoutId && !payment.marketplaceOrderId && !payment.subscriptionInvoiceId;
+}
+
 function matchesRecoveredReceipt(p: Receipt, allowWebhookBackfill = false): boolean {
   const a = p.successfulAttempt;
   const j = p.successLedgerJournal;

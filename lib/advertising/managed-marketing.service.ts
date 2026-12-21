@@ -9,6 +9,7 @@ import { recordAdminActivity } from "@/lib/services/admin-activity.service";
 import { postLedgerJournalWithinTransaction } from "@/lib/services/ledger-posting.service";
 import { ensureLedgerAccount, ensureWalletForOwner } from "@/lib/services/wallet-account.service";
 import { AdvertisingFundingService } from "@/lib/advertising/funding.service";
+import { hasRecoveredDownstreamReceipt } from "@/lib/payments/verified-parcel-receipt";
 import { resolveManagedMarketingReceiptHoldingAccount } from "./managed-marketing-receipt";
 import { assertPaymentSubjectIntegrity } from "@/lib/payments/payment-subject-policy";
 import { runSerializableTransaction } from "@/lib/db/transaction-runner";
@@ -780,17 +781,20 @@ export class ManagedMarketingService {
     const taxPayable = await ensureLedgerAccount({ walletId: platform.id, code: "PLATFORM-MANAGED-MARKETING-TAX-PAYABLE-ZAR", purpose: "MANAGED_MARKETING_TAX_PAYABLE", category: "LIABILITY", currency: "ZAR" });
     const { revenue } = await AdvertisingFundingService.getPlatformAccounts();
     return runSerializableTransaction(async (tx: any) => {
+      await tx.$queryRaw`SELECT "id" FROM "Payment" WHERE "id" = ${paymentId} FOR UPDATE`;
       const payment = await tx.payment.findUnique({ where: { id: paymentId }, include: { managedMarketingRequest: true, successLedgerJournal: { include: { entries: { include: { account: true } } } }, successfulAttempt: true, successWebhookEvent: true } });
-      if (!payment?.managedMarketingRequest || payment.subjectType !== "MANAGED_MARKETING_REQUEST" || payment.purpose !== "AD_PURCHASE" || payment.status !== "SUCCEEDED" || payment.currency !== "ZAR" || !payment.successLedgerJournal || payment.successfulAttempt?.status !== "SUCCEEDED" || payment.successWebhookEvent?.processingStatus !== "APPLIED" || !payment.successWebhookEvent.signatureVerified || !payment.successWebhookEvent.merchantVerified || !payment.successWebhookEvent.amountVerified || !payment.successWebhookEvent.providerDataVerified) throw new ManagedMarketingRequestError("MANAGED_MARKETING_BILLING_EVIDENCE_INVALID", "Verified managed marketing payment evidence is incomplete.");
-      const existing = await tx.managedMarketingBillingEvidence.findUnique({ where: { paymentId } });
-      if (existing) return existing;
+      if (!payment?.managedMarketingRequest || !payment.userId || payment.managedMarketingRequest.requesterUserId !== payment.userId || payment.subjectType !== "MANAGED_MARKETING_REQUEST" || payment.purpose !== "AD_PURCHASE" || payment.status !== "SUCCEEDED" || payment.currency !== "ZAR" || !payment.successLedgerJournal || payment.successfulAttempt?.status !== "SUCCEEDED") throw new ManagedMarketingRequestError("MANAGED_MARKETING_BILLING_EVIDENCE_INVALID", "Verified managed marketing payment evidence is incomplete.");
       const attempt = payment.successfulAttempt;
       const event = payment.successWebhookEvent;
-      if (attempt.paymentId !== payment.id || event.paymentId !== payment.id || event.attemptId !== attempt.id ||
-        event.ledgerJournalId !== payment.successLedgerJournal.id || event.merchantReference !== attempt.merchantReference ||
-        event.provider !== attempt.provider || !attempt.amount.equals(payment.amount) || attempt.currency !== payment.currency) {
+      const webhookVerified = event?.processingStatus === "APPLIED" && event.signatureVerified && event.merchantVerified && event.amountVerified && event.providerDataVerified &&
+        event.paymentId === payment.id && event.attemptId === attempt.id && event.ledgerJournalId === payment.successLedgerJournal.id &&
+        event.merchantReference === attempt.merchantReference && event.provider === attempt.provider;
+      const recoveredVerified = !event && await hasRecoveredDownstreamReceipt(tx, payment.id, "MANAGED_MARKETING_REQUEST");
+      if (attempt.paymentId !== payment.id || !attempt.amount.equals(payment.amount) || attempt.currency !== payment.currency || (!webhookVerified && !recoveredVerified)) {
         throw new ManagedMarketingRequestError("MANAGED_MARKETING_BILLING_EVIDENCE_INVALID", "Verified attempt, webhook and receipt do not describe the same campaign payment.");
       }
+      const existing = await tx.managedMarketingBillingEvidence.findUnique({ where: { paymentId } });
+      if (existing) return existing;
       const request = payment.managedMarketingRequest;
       const amounts = this.committedCommercialAmounts(request);
       if (!payment.amount.equals(amounts.gross)) throw new ManagedMarketingRequestError("MANAGED_MARKETING_BILLING_EVIDENCE_INVALID", "Verified payment amount does not match committed managed marketing commercial evidence.");

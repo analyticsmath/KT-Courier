@@ -304,18 +304,18 @@ export const PROCESSOR_HANDLERS: Record<ImplementedProcessorName, ProcessorHandl
   },
   "consume-verified-payment-events": async ({ mode, batchSize }) => {
     if (mode === "DRY_RUN") {
-      const { createPrismaVerifiedPaymentEventRepository } = await import(
+      const { countVerifiedPaymentWork } = await import(
         "@/lib/payments/verified-payment-event-processor.service"
       );
-      const candidates = await createPrismaVerifiedPaymentEventRepository(prisma).listCandidates(batchSize);
+      const candidateCount = await countVerifiedPaymentWork(batchSize);
       return {
-        itemsExamined: candidates.length,
+        itemsExamined: candidateCount,
         itemsClaimed: 0,
         itemsCompleted: 0,
-        itemsSkipped: candidates.length,
+        itemsSkipped: candidateCount,
         itemsRetried: 0,
         itemsReconciled: 0,
-        safeSummary: `[DRY_RUN] Evaluated ${candidates.length} verified payment event intents; 0 mutated.`,
+        safeSummary: `[DRY_RUN] Evaluated ${candidateCount} verified payment event intents; 0 mutated.`,
       };
     }
     const { consumeVerifiedPaymentEvents } = await import("@/lib/payments/verified-payment-event-processor.service");
@@ -425,20 +425,20 @@ export const PROCESSOR_HANDLERS: Record<ImplementedProcessorName, ProcessorHandl
 
   "finalize-paid-marketplace-checkouts": async ({ mode, batchSize }) => {
     if (mode === "DRY_RUN") {
-      const { createPrismaVerifiedPaymentEventRepository } = await import(
+      const { countVerifiedPaymentWork } = await import(
         "@/lib/payments/verified-payment-event-processor.service"
       );
-      const candidates = await createPrismaVerifiedPaymentEventRepository(prisma).listCandidates(batchSize, [
+      const candidateCount = await countVerifiedPaymentWork(batchSize, [
         "MARKETPLACE_CHECKOUT",
       ]);
       return {
-        itemsExamined: candidates.length,
+        itemsExamined: candidateCount,
         itemsClaimed: 0,
         itemsCompleted: 0,
-        itemsSkipped: candidates.length,
+        itemsSkipped: candidateCount,
         itemsRetried: 0,
         itemsReconciled: 0,
-        safeSummary: `[DRY_RUN] Evaluated ${candidates.length} paid checkout intents; 0 mutated.`,
+        safeSummary: `[DRY_RUN] Evaluated ${candidateCount} paid checkout intents; 0 mutated.`,
       };
     }
     const { consumeVerifiedPaymentEvents } = await import("@/lib/payments/verified-payment-event-processor.service");
