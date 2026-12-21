@@ -4,9 +4,10 @@
 export function isMarketplaceLoyaltyFulfilled(input: {
   orderStatus: string;
   cashRequired: { isZero(): boolean };
+  cashFundingVerified?: boolean;
   groups: readonly { status: string; derivedStatus: string; financialResolutionStatus: string; operationalScope: string }[];
 }): boolean {
-  return input.orderStatus === "CONFIRMED" && input.cashRequired.isZero() &&
+  return input.orderStatus === "CONFIRMED" && (input.cashRequired.isZero() || input.cashFundingVerified === true) &&
     input.groups.length > 0 && input.groups.every(group =>
       group.operationalScope === "LIVE" && group.status === "SETTLED" && group.derivedStatus === "DELIVERED" &&
       ["UNCHANGED", "REFUND_COMPLETED"].includes(group.financialResolutionStatus));

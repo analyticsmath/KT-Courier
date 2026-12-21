@@ -23,7 +23,7 @@ export async function reconcileCompletedParcelLoyalty(customerUserId: string, pa
   let pendingAlert: AdminAlertEventInput | null = null;
   const result = await withLedgerRetry(() => prisma.$transaction(async tx => {
     pendingAlert = null;
-    const { payment, vatAmount, completed, originalOrderReference, targetUpdatedAt } = await readCustomerRewardEvidenceInTx(tx, customerUserId, paymentId);
+    const { payment, vatAmount, completed, verifiedCashAmount, originalOrderReference, targetUpdatedAt } = await readCustomerRewardEvidenceInTx(tx, customerUserId, paymentId);
 
     // Includes refund reservations so an in-flight refund does not temporarily
     // create redeemable points; replay after refund confirmation/release.
@@ -32,7 +32,7 @@ export async function reconcileCompletedParcelLoyalty(customerUserId: string, pa
     if (prior && prior.userId !== customerUserId) throw new Error("Loyalty source belongs to a different customer.");
     const pointsPerZar = prior?.pointsPerZar ?? (await loadCustomerRewardPolicy(tx)).pointsPerZar;
     const expected = earnedCustomerPoints({
-      providerPaidZar: payment.amount.toFixed(2),
+      providerPaidZar: payment.amount.plus(verifiedCashAmount).toFixed(2),
       vatZar: vatAmount.toFixed(2),
       refundedProviderZar: refunded.toFixed(2),
       paymentVerified: true, orderCompleted: completed, pointsPerZar,
@@ -64,7 +64,7 @@ export async function reconcileCompletedParcelLoyalty(customerUserId: string, pa
     const data = {
       recognizedPoints: expected, pointsPerZar,
       eligibleBasisAmount: new Prisma.Decimal(centsToZar(remainingEligibleCustomerLoyaltyCents({
-        providerPaidZar: payment.amount.toFixed(2),
+        providerPaidZar: payment.amount.plus(verifiedCashAmount).toFixed(2),
         vatZar: vatAmount.toFixed(2),
         refundedProviderZar: refunded.toFixed(2),
       }))),
@@ -87,6 +87,7 @@ export async function reconcileCompletedParcelLoyalty(customerUserId: string, pa
         pointsPerZar, verifiedPaymentReference: payment.publicReference,
         originalOrderReference,
         digitalPaidZar: payment.amount.toFixed(2),
+        verifiedCashZar: verifiedCashAmount.toFixed(2),
         vatZar: vatAmount.toFixed(2),
         settledOrReservedRefundZar: refunded.toFixed(2), completed,
       },

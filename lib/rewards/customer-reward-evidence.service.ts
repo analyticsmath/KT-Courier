@@ -1,6 +1,8 @@
 import { hasRecoveredMarketplaceReceipt, hasRecoveredParcelReceipt } from "@/lib/payments/verified-parcel-receipt";
 import { Prisma } from "@prisma/client";
 import { isMarketplaceLoyaltyFulfilled } from "@/lib/rewards/marketplace-loyalty-completion";
+import { verifiedCustomerCashInTx } from "./customer-cash-evidence";
+import { parseMarketplacePaymentPlan } from "@/lib/marketplace-checkout/payment-plan";
 import { isCanonicalCustomerPaymentReceipt } from "@/lib/rewards/customer-financial-evidence";
 
 /** Shared trusted, locked completion and receipt evidence. Never accepts an
@@ -19,7 +21,7 @@ export async function readCustomerRewardEvidenceInTx(tx: Prisma.TransactionClien
   const payment = await tx.payment.findUniqueOrThrow({
     where: { id: paymentId },
     include: {
-      order: true,
+      order: { include: { cashOnDelivery: true } },
       marketplaceOrder: true,
       marketplaceCheckout: true,
       successWebhookEvent: true,
@@ -40,6 +42,7 @@ export async function readCustomerRewardEvidenceInTx(tx: Prisma.TransactionClien
 
   let vatAmount: Prisma.Decimal;
   let completed = false;
+  let verifiedCashAmount = new Prisma.Decimal(0);
   let originalOrderReference = "UNKNOWN";
   let targetUpdatedAt = payment.updatedAt;
 
@@ -57,6 +60,19 @@ export async function readCustomerRewardEvidenceInTx(tx: Prisma.TransactionClien
     completed = order.status === "DELIVERED" || order.status === "COMPLETED";
     originalOrderReference = payment.order.orderNumber;
     targetUpdatedAt = order.updatedAt;
+    if (payment.order.cashOnDelivery?.cashObligation.gt(0)) {
+      await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "CashOnDelivery" WHERE "orderId"=${payment.order.id} FOR UPDATE`);
+      const cash = await tx.cashOnDelivery.findUniqueOrThrow({ where: { orderId: payment.order.id } });
+      const total = payment.order.priceEstimate;
+      if (!total) throw new Error("Original parcel cash pricing is unavailable.");
+      const evidence = await verifiedCustomerCashInTx(tx, {
+        cash, payment, orderId: payment.order.id, authoritativeTotal: total,
+        digitalRequired: total.minus(cash.cashObligation), cashRequired: cash.cashObligation,
+      });
+      completed = completed && evidence.complete;
+      verifiedCashAmount = evidence.amount;
+      if (evidence.updatedAt > targetUpdatedAt) targetUpdatedAt = evidence.updatedAt;
+    }
   } else if (payment.subjectType === "MARKETPLACE_CHECKOUT") {
     const marketplaceCustId = payment.marketplaceOrder?.customerUserId ?? payment.marketplaceCheckout?.customerUserId;
     if (!payment.marketplaceOrder
@@ -77,17 +93,47 @@ export async function readCustomerRewardEvidenceInTx(tx: Prisma.TransactionClien
     await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "MarketplaceStoreOrder" WHERE "marketplaceOrderId" = ${payment.marketplaceOrder.id} ORDER BY "id" FOR UPDATE`);
     const order = await tx.marketplaceOrder.findUniqueOrThrow({
       where: { id: payment.marketplaceOrder.id },
-      select: { status: true, cashRequired: true, publicReference: true, createdAt: true, storeOrders: {
-        select: { status: true, derivedStatus: true, financialResolutionStatus: true, operationalScope: true,
+      select: { status: true, cashRequired: true, digitalRequired: true, grandTotal: true, publicReference: true, createdAt: true, storeOrders: {
+        select: { id: true, status: true, derivedStatus: true, financialResolutionStatus: true, operationalScope: true,
           history: { orderBy: { createdAt: "desc" }, take: 1, select: { createdAt: true } } },
       } },
     });
     completed = isMarketplaceLoyaltyFulfilled({ orderStatus: order.status, cashRequired: order.cashRequired, groups: order.storeOrders });
+    let cashUpdatedAt: Date | null = null;
+    if (order.cashRequired.gt(0) && order.storeOrders.length === 1) {
+      // The checkout payment policy permits COD only for a single courier
+      // store group. Bind its frozen payment split to the real bridge/order.
+      const group = await tx.marketplaceStoreOrder.findUniqueOrThrow({
+        where: { id: order.storeOrders[0].id },
+        include: { checkoutStoreGroup: true, deliveryBridge: { include: { courierOrder: true } } },
+      });
+      const plan = parseMarketplacePaymentPlan(group.checkoutStoreGroup.paymentPlan);
+      const bridge = group.deliveryBridge;
+      if (plan.mode !== "DEPOSIT_PLUS_COD" || !new Prisma.Decimal(plan.authoritativeTotal).eq(order.grandTotal) ||
+          !new Prisma.Decimal(plan.digitalRequired).eq(order.digitalRequired) || !new Prisma.Decimal(plan.cashRequired).eq(order.cashRequired)) {
+        throw new Error("Marketplace cash reward payment plan is inconsistent.");
+      }
+      if (bridge?.courierOrderId && bridge.courierOrder && !bridge.courierOrder.isQaAcceptance &&
+          !bridge.courierOrder.qaAcceptanceRunId && bridge.deliveryQuoteReference === group.checkoutStoreGroup.deliveryQuoteReference) {
+        await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "CashOnDelivery" WHERE "orderId"=${bridge.courierOrderId} FOR UPDATE`);
+        const cash = await tx.cashOnDelivery.findUnique({ where: { orderId: bridge.courierOrderId } });
+        if (cash) {
+          const evidence = await verifiedCustomerCashInTx(tx, {
+            cash, payment, orderId: bridge.courierOrderId, authoritativeTotal: order.grandTotal,
+            digitalRequired: order.digitalRequired, cashRequired: order.cashRequired,
+          });
+          cashUpdatedAt = evidence.updatedAt;
+          verifiedCashAmount = evidence.amount;
+          completed = isMarketplaceLoyaltyFulfilled({ orderStatus: order.status, cashRequired: order.cashRequired, groups: order.storeOrders, cashFundingVerified: evidence.complete });
+        }
+      }
+    }
     originalOrderReference = order.publicReference;
     targetUpdatedAt = order.storeOrders.reduce((latest, group) => {
       const at = group.history[0]?.createdAt;
       return at && at > latest ? at : latest;
     }, order.createdAt);
+    if (cashUpdatedAt && cashUpdatedAt > targetUpdatedAt) targetUpdatedAt = cashUpdatedAt;
   } else {
     throw new Error("Payment subject type is not eligible for customer loyalty points.");
   }
@@ -104,7 +150,7 @@ export async function readCustomerRewardEvidenceInTx(tx: Prisma.TransactionClien
     : false;
   const attempt = payment.successfulAttempt;
   const verifiedReceipt = webhook
-    ? webhook.paymentId === paymentId && webhook.processingStatus === "APPLIED" &&
+    ? webhook.paymentId === paymentId && webhook.attemptId === attempt?.id && webhook.ledgerJournalId === journal?.id && webhook.processingStatus === "APPLIED" &&
       webhook.provider === payment.provider && webhook.sourceAddressVerified &&
       webhook.signatureVerified && webhook.merchantVerified && webhook.amountVerified &&
       webhook.providerDataVerified && webhook.merchantReference === attempt?.merchantReference
@@ -125,5 +171,5 @@ export async function readCustomerRewardEvidenceInTx(tx: Prisma.TransactionClien
     throw new Error("Verified payment, immutable ledger receipt or tax evidence is incomplete.");
   }
 
-  return { payment, vatAmount, completed, originalOrderReference, targetUpdatedAt };
+  return { payment, vatAmount, completed, verifiedCashAmount, originalOrderReference, targetUpdatedAt };
 }

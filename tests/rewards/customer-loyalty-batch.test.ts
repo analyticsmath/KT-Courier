@@ -48,6 +48,9 @@ describe("manual customer loyalty reconciliation processor", () => {
     expect(query.sql).toContain(`s."derivedStatus" <> 'DELIVERED'`);
     expect(query.sql).toContain('earning."recognizedPoints" > 0');
     expect(query.sql).toContain('"MarketplaceStoreOrderHistory"');
+    expect(query.sql).toContain('"MarketplaceStoreOrderDeliveryBridge"');
+    expect(query.sql).toContain('cash."cashReconciled" = cash."cashObligation"');
+    expect(query.sql).toContain('cash."updatedAt" > earning."updatedAt"');
   });
 
   it("only reports aggregate adjustments; one invalid source never blocks other customers", async () => {

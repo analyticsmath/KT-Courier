@@ -9,11 +9,18 @@ export async function listCashbackCandidates(limit: number) {
       SELECT p."id" AS "paymentId", u."id" AS "customerId",
         p."updatedAt" AS "paymentUpdatedAt", p."paidAt" AS "paidAt",
         GREATEST(p."updatedAt", COALESCE(o."updatedAt",mo."createdAt"),
+          COALESCE((SELECT max(c."updatedAt") FROM "CashOnDelivery" c WHERE c."paymentId"=p."id"), p."updatedAt"),
           COALESCE((SELECT max(h."createdAt") FROM "MarketplaceStoreOrderHistory" h
             JOIN "MarketplaceStoreOrder" s ON s."id"=h."marketplaceStoreOrderId" WHERE s."marketplaceOrderId"=mo."id"), p."updatedAt"),
           COALESCE((SELECT max(d."updatedAt") FROM "PaymentDispute" d WHERE d."paymentId"=p."id"), p."updatedAt")) AS "lastChange",
         (CASE WHEN p."subjectType"='COURIER_ORDER' THEN o."status" IN ('DELIVERED','COMPLETED') AND NOT EXISTS (SELECT 1 FROM "CashOnDelivery" c WHERE c."orderId"=o."id" AND c."cashObligation">0 AND (c."status"<>'RECONCILED' OR c."cashReconciled"<>c."cashObligation"))
-          ELSE mo."status"='CONFIRMED' AND mo."cashRequired"=0
+          ELSE mo."status"='CONFIRMED' AND (mo."cashRequired"=0 OR EXISTS (
+            SELECT 1 FROM "MarketplaceStoreOrder" s
+            JOIN "MarketplaceStoreOrderDeliveryBridge" b ON b."marketplaceStoreOrderId"=s."id"
+            JOIN "CashOnDelivery" c ON c."orderId"=b."courierOrderId"
+            WHERE s."marketplaceOrderId"=mo."id" AND c."paymentId"=p."id" AND NOT c."isQaAcceptance"
+              AND c."status"='RECONCILED' AND c."cashReconciled"=mo."cashRequired"
+              AND c."collectionJournalId" IS NOT NULL AND c."reconciliationJournalId" IS NOT NULL))
             AND EXISTS (SELECT 1 FROM "MarketplaceStoreOrder" s WHERE s."marketplaceOrderId"=mo."id")
             AND NOT EXISTS (SELECT 1 FROM "MarketplaceStoreOrder" s WHERE s."marketplaceOrderId"=mo."id"
               AND (s."status"<>'SETTLED' OR s."derivedStatus"<>'DELIVERED' OR s."operationalScope"<>'LIVE'

@@ -22,7 +22,13 @@ export async function runCustomerParcelLoyaltyBatch(input: {
   // Includes newly completed parcels/marketplace orders and prior earnings with updated refund
   // or delivery state; ensures cancelled orders reverse earned points.
   const marketplaceFulfilled = Prisma.sql`(
-    mo."status" = 'CONFIRMED' AND mo."cashRequired" = 0
+    mo."status" = 'CONFIRMED' AND (mo."cashRequired" = 0 OR EXISTS (
+      SELECT 1 FROM "MarketplaceStoreOrder" s
+      JOIN "MarketplaceStoreOrderDeliveryBridge" b ON b."marketplaceStoreOrderId" = s."id"
+      JOIN "CashOnDelivery" c ON c."orderId" = b."courierOrderId"
+      WHERE s."marketplaceOrderId" = mo."id" AND c."paymentId" = p."id" AND NOT c."isQaAcceptance"
+        AND c."status" = 'RECONCILED' AND c."cashReconciled" = mo."cashRequired"
+        AND c."collectionJournalId" IS NOT NULL AND c."reconciliationJournalId" IS NOT NULL))
     AND EXISTS (SELECT 1 FROM "MarketplaceStoreOrder" s WHERE s."marketplaceOrderId" = mo."id")
     AND NOT EXISTS (SELECT 1 FROM "MarketplaceStoreOrder" s WHERE s."marketplaceOrderId" = mo."id"
       AND (s."operationalScope" <> 'LIVE' OR s."status" <> 'SETTLED' OR s."derivedStatus" <> 'DELIVERED'
@@ -35,6 +41,7 @@ export async function runCustomerParcelLoyaltyBatch(input: {
       JOIN "Order" o ON o."id" = p."orderId"
       JOIN "User" u ON u."id" = o."customerId"
       LEFT JOIN "CustomerLoyaltyEarning" earning ON earning."paymentId" = p."id"
+      LEFT JOIN "CashOnDelivery" cash ON cash."orderId" = o."id"
       WHERE p."subjectType" = 'COURIER_ORDER'
         AND NOT p."isQaAcceptance" AND p."qaAcceptanceRunId" IS NULL
         AND NOT o."isQaAcceptance" AND o."qaAcceptanceRunId" IS NULL
@@ -51,10 +58,12 @@ export async function runCustomerParcelLoyaltyBatch(input: {
         AND p."successfulAttemptId" IS NOT NULL
         AND u."role" = 'CUSTOMER' AND u."status" = 'ACTIVE'
         AND (
-          (earning."paymentId" IS NULL AND o."status" IN ('DELIVERED', 'COMPLETED'))
+          (earning."paymentId" IS NULL AND o."status" IN ('DELIVERED', 'COMPLETED')
+            AND (cash."id" IS NULL OR cash."cashObligation" = 0 OR (cash."status" = 'RECONCILED' AND NOT cash."isQaAcceptance"
+              AND cash."cashReconciled" = cash."cashObligation" AND cash."collectionJournalId" IS NOT NULL AND cash."reconciliationJournalId" IS NOT NULL)))
           OR
           (earning."paymentId" IS NOT NULL AND
-            (p."updatedAt" > earning."updatedAt" OR o."updatedAt" > earning."updatedAt"))
+            (p."updatedAt" > earning."updatedAt" OR o."updatedAt" > earning."updatedAt" OR cash."updatedAt" > earning."updatedAt"))
         )
       UNION ALL
       SELECT p."id" AS "paymentId", mo."customerUserId" AS "customerUserId", p."createdAt" AS "createdAt"
@@ -88,6 +97,10 @@ export async function runCustomerParcelLoyaltyBatch(input: {
           (earning."paymentId" IS NOT NULL AND
             (p."updatedAt" > earning."updatedAt" OR mo."createdAt" > earning."updatedAt"
               OR (earning."recognizedPoints" > 0 AND NOT ${marketplaceFulfilled})
+              OR EXISTS (SELECT 1 FROM "MarketplaceStoreOrder" s
+                JOIN "MarketplaceStoreOrderDeliveryBridge" b ON b."marketplaceStoreOrderId" = s."id"
+                JOIN "CashOnDelivery" c ON c."orderId" = b."courierOrderId"
+                WHERE s."marketplaceOrderId" = mo."id" AND c."updatedAt" > earning."updatedAt")
               OR EXISTS (SELECT 1 FROM "MarketplaceStoreOrder" s
                 JOIN "MarketplaceStoreOrderHistory" h ON h."marketplaceStoreOrderId" = s."id"
                 WHERE s."marketplaceOrderId" = mo."id" AND h."createdAt" > earning."updatedAt")))

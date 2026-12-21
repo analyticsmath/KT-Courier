@@ -18,6 +18,7 @@ describe("marketplace loyalty completion", () => {
     expect(isMarketplaceLoyaltyFulfilled({ ...input, groups: [{ ...delivered, financialResolutionStatus: "REFUND_COMPLETED" }] })).toBe(true);
     expect(isMarketplaceLoyaltyFulfilled({ ...input, groups: [{ ...delivered, operationalScope: "HISTORICAL" }] })).toBe(false);
     expect(isMarketplaceLoyaltyFulfilled({ ...input, cashRequired: new Prisma.Decimal(1) })).toBe(false);
+    expect(isMarketplaceLoyaltyFulfilled({ ...input, cashRequired: new Prisma.Decimal(1), cashFundingVerified: true })).toBe(true);
     expect(isMarketplaceLoyaltyFulfilled({ ...input, orderStatus: "CANCELLED" })).toBe(false);
   });
 });

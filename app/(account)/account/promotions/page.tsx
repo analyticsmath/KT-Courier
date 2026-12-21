@@ -47,7 +47,7 @@ export default async function PromotionsPage() {
           <p className="text-sm">{offer.description}</p>
           <p className="text-sm">Minimum net spend R {offer.minimumAmount.toFixed(2)} · {offer.perCustomerLimit} use(s) · ends {formatCustomerDateTime(offer.endsAt.toISOString())}</p>
         </article>)}</div> : <p>No current cashback offers for your account.</p>}
-        <p className="mt-3 text-sm">Cashback is credited only after a qualifying completed, verified card payment. VAT, wallet-funded amounts and refunds are excluded. Limits and available offer budget apply. Only one offer per order; refunds or cancelled fulfilment may reduce or recover the award.</p>
+        <p className="mt-3 text-sm">Cashback is credited only after a qualifying completed order with verified external payment and any required reconciled cash. VAT, wallet-funded amounts and refunds are excluded. Limits and available offer budget apply. Only one offer per order; refunds or cancelled fulfilment may reduce or recover the award.</p>
       </OperationalPanel>
       <OperationalPanel title="My cashback activity">
         <EditorialTable caption="My cashback records" mobileMode="stack" rows={cashbackHistory.map(row => ({ ...row, id: row.paymentId }))} emptyState={<p>No cashback awards yet.</p>} columns={[

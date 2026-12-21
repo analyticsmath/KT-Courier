@@ -59,6 +59,7 @@ export type OrdinaryReferralFinancialStatus =
 export function verifyOrdinaryReferralPaymentEvidence(
   payment: OrdinaryReferralPaymentEvidence,
   referredUserId: string,
+  verified?: { cashFunding: boolean; recoveredProvider: boolean },
 ): OrdinaryReferralFinancialStatus {
   if (!referredUserId || payment.userId !== referredUserId ||
       !["COURIER_ORDER", "MARKETPLACE_CHECKOUT"].includes(payment.subjectType) ||
@@ -70,25 +71,25 @@ export function verifyOrdinaryReferralPaymentEvidence(
   const attempt = payment.successfulAttempt;
   const webhook = payment.successWebhookEvent;
   const journal = payment.successLedgerJournal;
-  if (!attempt || !webhook || !journal || payment.status !== "SUCCEEDED" ||
+  if (!attempt || !journal || payment.status !== "SUCCEEDED" ||
       !payment.succeededAt || !payment.providerConfirmedAt || !payment.provider ||
       !["CLEAR", "RESOLVED"].includes(payment.reconciliationStatus) ||
       attempt.paymentId !== payment.id || attempt.status !== "SUCCEEDED" ||
       attempt.provider !== payment.provider || attempt.currency !== "ZAR" ||
       !attempt.amount.equals(payment.amount) ||
-      webhook.paymentId !== payment.id || webhook.attemptId !== attempt.id ||
+      (webhook ? (webhook.paymentId !== payment.id || webhook.attemptId !== attempt.id ||
       webhook.provider !== payment.provider || webhook.merchantReference !== attempt.merchantReference ||
       webhook.processingStatus !== "APPLIED" || !webhook.sourceAddressVerified ||
       !webhook.signatureVerified || !webhook.merchantVerified ||
       !webhook.amountVerified || !webhook.providerDataVerified ||
-      webhook.ledgerJournalId !== journal.id ||
+      webhook.ledgerJournalId !== journal.id) : !(payment.provider === "PAYSTACK" && verified?.recoveredProvider)) ||
       journal.type !== "EXTERNAL_PAYMENT_RECEIPT" || journal.currency !== "ZAR" ||
       journal.correlationId !== payment.publicReference ||
       !journal.totalDebits.equals(payment.amount) || !journal.totalCredits.equals(payment.amount) ||
       !isCanonicalExternalPaymentReceipt({ amount: payment.amount, entries: journal.entries })) {
     return "UNVERIFIED_PROVIDER_FUNDING";
   }
-  if (attempt.providerEnvironment !== "PRODUCTION" || webhook.environment !== "PRODUCTION") {
+  if (attempt.providerEnvironment !== "PRODUCTION" || (webhook && webhook.environment !== "PRODUCTION")) {
     // Sandbox receipts can prove integration correctness but cannot fund an
     // actual customer/store reward liability or real production refund.
     return "SANDBOX_PAYMENT";
@@ -103,7 +104,7 @@ export function verifyOrdinaryReferralPaymentEvidence(
         !["DELIVERED", "COMPLETED"].includes(payment.order.status) ||
         (payment.order.cashOnDelivery &&
           (payment.order.cashOnDelivery.cashObligation.greaterThan(0) &&
-            payment.order.cashOnDelivery.status !== "RECONCILED"))) {
+            (payment.order.cashOnDelivery.status !== "RECONCILED" || !verified?.cashFunding)))) {
       return "INCOMPLETE_FULFILMENT";
     }
   } else {
@@ -111,7 +112,7 @@ export function verifyOrdinaryReferralPaymentEvidence(
         payment.marketplaceOrder.customerUserId !== referredUserId ||
         payment.marketplaceOrder.status !== "CONFIRMED" ||
         // External provider funding for a deposit cannot stand in for COD.
-        payment.marketplaceOrder.cashRequired.greaterThan(0) ||
+        (payment.marketplaceOrder.cashRequired.greaterThan(0) && !verified?.cashFunding) ||
         payment.marketplaceOrder.storeOrders.length === 0 ||
         payment.marketplaceOrder.storeOrders.some(store =>
           store.status !== "SETTLED" || store.derivedStatus !== "DELIVERED" ||

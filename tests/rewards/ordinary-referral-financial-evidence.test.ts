@@ -105,7 +105,10 @@ describe("source-verified first-paid referral financial predicate (read-only)", 
     } }, "customer-1")).toBe("INCOMPLETE_FULFILMENT");
     expect(verifyOrdinaryReferralPaymentEvidence({ ...source, order: {
       ...source.order!, cashOnDelivery: { cashObligation: money("50.00"), status: "RECONCILED" },
-    } }, "customer-1")).toBe("VERIFIED_FIRST_PAID_ORDER");
+    } }, "customer-1")).toBe("INCOMPLETE_FULFILMENT");
+    expect(verifyOrdinaryReferralPaymentEvidence({ ...source, order: {
+      ...source.order!, cashOnDelivery: { cashObligation: money("50.00"), status: "RECONCILED" },
+    } }, "customer-1", { cashFunding: true, recoveredProvider: false })).toBe("VERIFIED_FIRST_PAID_ORDER");
   });
 
   it("requires every marketplace store to be financially settled and physically delivered, without unverified cash", () => {
@@ -127,6 +130,9 @@ describe("source-verified first-paid referral financial predicate (read-only)", 
     expect(verifyOrdinaryReferralPaymentEvidence({ ...checked, marketplaceOrder: {
       ...marketplace, cashRequired: money("50.00"),
     } }, "customer-1")).toBe("INCOMPLETE_FULFILMENT");
+    expect(verifyOrdinaryReferralPaymentEvidence({ ...checked, marketplaceOrder: {
+      ...marketplace, cashRequired: money("50.00"),
+    } }, "customer-1", { cashFunding: true, recoveredProvider: false })).toBe("VERIFIED_FIRST_PAID_ORDER");
     expect(verifyOrdinaryReferralPaymentEvidence({ ...checked, marketplaceOrder: {
       ...marketplace, storeOrders: [
         { status: "SETTLED", derivedStatus: "DELIVERED", financialResolutionStatus: "UNCHANGED" },

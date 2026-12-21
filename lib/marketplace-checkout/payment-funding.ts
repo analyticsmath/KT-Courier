@@ -122,6 +122,7 @@ export async function assertMarketplaceCashJournals(tx: Pick<Prisma.TransactionC
     if (reversed) throw invalid();
     return;
   }
+  let remittanceJournalIds = [...ids];
   let validReconciliation = Boolean(
     reconciliation && cod.cashReconciled.equals(cod.cashCollected) && validTranche(reconciliation, `cod:${cod.publicReference}:reconciliation`),
   );
@@ -135,8 +136,12 @@ export async function assertMarketplaceCashJournals(tx: Pick<Prisma.TransactionC
       include: { entries: { include: { account: true } } },
     });
     const tranches = [...partials, reconciliation];
+    remittanceJournalIds = [...ids, ...partials.map(j => j.id)];
     const total = tranches.reduce((sum, j) => sum.plus(j.totalDebits), new Prisma.Decimal(0));
     validReconciliation = tranches.every(j => validTranche(j, null)) && total.equals(cod.cashCollected);
   }
   if (ids.length !== 2 || !cod.collectorDriverId || !collection || !reconciliation || rows.length !== 2 || !validCollection || !validReconciliation) throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "Cash settlement receipt journals do not match the original driver custody and bank remittance.");
+  if (rows.some(j => j.reversalOfJournalId) || await tx.ledgerJournal.findFirst({
+    where: { reversalOfJournalId: { in: remittanceJournalIds } }, select: { id: true },
+  })) throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "Cash settlement receipt has been reversed.");
 }

@@ -77,9 +77,11 @@ describe("marketplace deposit COD commercial and funding flow", () => {
     const entry = (code: string, direction: string) => ({ account: { code }, direction, amount: d("100.00") });
     const common = { type: "GENERAL", currency: "ZAR", totalDebits: d("100.00"), totalCredits: d("100.00") };
     const journals = [{ ...common, id: "collect-1", sourceReference: "cod:COD-1:collection", entries: [entry("DRIVER-COD-CASH-DRIVER1","DEBIT"),entry("PLATFORM-CUSTOMER-FUNDS-HELD-ZAR","CREDIT")] }, { ...common, id: "bank-1", sourceReference: "cod:COD-1:reconciliation", entries: [entry("PLATFORM-CASH-CLEARING-ZAR","DEBIT"),entry("DRIVER-COD-CASH-DRIVER1","CREDIT")] }];
-    const db = { ledgerJournal: { findMany: vi.fn().mockResolvedValue(journals) } };
+    const db = { ledgerJournal: { findMany: vi.fn().mockResolvedValue(journals), findFirst: vi.fn().mockResolvedValue(null) } };
     const cod = { publicReference: "COD-1", collectorDriverId: "driver-1", cashCollected: d("100.00"), cashReconciled: d("100.00"), collectionJournalId: "collect-1", reconciliationJournalId: "bank-1" };
     await expect(assertMarketplaceCashJournals(db as never,cod)).resolves.toBeUndefined();
+    db.ledgerJournal.findFirst.mockResolvedValueOnce({ id: "reversal" });
+    await expect(assertMarketplaceCashJournals(db as never,cod)).rejects.toThrow(/reversed/i);
     journals[1].sourceReference = "cod:OTHER:reconciliation"; await expect(assertMarketplaceCashJournals(db as never,cod)).rejects.toThrow();
   });
 });

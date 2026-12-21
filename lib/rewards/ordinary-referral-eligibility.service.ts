@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { ORDINARY_REFERRAL_PROGRAM, ORDINARY_REFERRAL_SOURCE } from "./ordinary-referral.service";
+import { readCustomerRewardEvidenceInTx } from "./customer-reward-evidence.service";
 import { sameReferralPhone } from "./ordinary-referral-phone";
 import {
   verifyOrdinaryReferralPaymentEvidence, type OrdinaryReferralFinancialStatus,
@@ -96,7 +97,21 @@ export async function inspectOrdinaryReferralEligibility(
   if (payment.succeededAt && payment.succeededAt < event.createdAt) {
     return respond("PAYMENT_PREDATES_ATTRIBUTION", payment.id);
   }
-  const status = verifyOrdinaryReferralPaymentEvidence(payment, event.targetUserId);
+  const requiresCash = Boolean(payment.order?.cashOnDelivery?.cashObligation.gt(0) || payment.marketplaceOrder?.cashRequired.gt(0));
+  const requiresRecoveredReceipt = payment.provider === "PAYSTACK" && !payment.successWebhookEvent;
+  let verified: { cashFunding: boolean; recoveredProvider: boolean } | undefined;
+  if (requiresCash || requiresRecoveredReceipt) {
+    try {
+      const evidence = await readCustomerRewardEvidenceInTx(db, event.targetUserId, payment.id);
+      // The canonical source checks the same receipt and its immutable cash
+      // custody evidence. Payment verification alone never confirms delivery.
+      if (!evidence.completed) return respond("INCOMPLETE_FULFILMENT", payment.id, "INCOMPLETE_FULFILMENT");
+      verified = { cashFunding: evidence.verifiedCashAmount.gt(0), recoveredProvider: requiresRecoveredReceipt };
+    } catch {
+      return respond("UNVERIFIED_PROVIDER_FUNDING", payment.id, "UNVERIFIED_PROVIDER_FUNDING");
+    }
+  }
+  const status = verified ? verifyOrdinaryReferralPaymentEvidence(payment, event.targetUserId, verified) : verifyOrdinaryReferralPaymentEvidence(payment, event.targetUserId);
   if (status !== "VERIFIED_FIRST_PAID_ORDER") return respond(status, payment.id, status);
   return respond("VERIFIED_FIRST_PAID_ORDER", payment.id, status);
 }
