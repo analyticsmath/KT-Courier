@@ -37,6 +37,19 @@ describe("marketplace verified recovery loyalty evidence", () => {
     findUnique.mockResolvedValue({ ...receipt, successLedgerJournal: { ...receipt.successLedgerJournal, totalCredits: new Prisma.Decimal(1) } });
     expect(await hasVerifiedRecoveryReceiptForNotification(tx, receipt.id, "history-1")).toBe(false);
   });
+  it("still confirms captured funds when only downstream application is held, without allowing new money effects", async () => {
+    const held = { ...receipt, purpose: "ORDER", reconciliationStatus: "REQUIRED" };
+    const findUnique = vi.fn().mockResolvedValue(held);
+    const findMany = vi.fn().mockResolvedValue([{ reason: "APPLICATION_FAILURE_AFTER_VERIFICATION", provider: "PAYSTACK", attemptId: "attempt" }]);
+    const tx = { payment: { findUnique }, paymentReconciliationCase: { findMany } } as unknown as Prisma.TransactionClient;
+    expect(await hasVerifiedRecoveryReceiptForNotification(tx, receipt.id, "history-1")).toBe(true);
+    expect(await hasRecoveredDownstreamReceipt(tx, receipt.id, "MARKETPLACE_CHECKOUT")).toBe(false);
+    expect(check(held)).toBe(false);
+    findMany.mockResolvedValue([{ reason: "AMOUNT_MISMATCH", provider: "PAYSTACK", attemptId: "attempt" }]);
+    expect(await hasVerifiedRecoveryReceiptForNotification(tx, receipt.id, "history-1")).toBe(false);
+    findMany.mockResolvedValue([]);
+    expect(await hasVerifiedRecoveryReceiptForNotification(tx, receipt.id, "history-1")).toBe(false);
+  });
   it("accepts strictly subject-bound recovery receipts without requiring a completed effect", async () => {
     const findUnique = vi.fn().mockResolvedValue({ ...receipt, purpose: "ORDER", marketplaceOrderId: null });
     const tx = { payment: { findUnique } } as unknown as Prisma.TransactionClient;

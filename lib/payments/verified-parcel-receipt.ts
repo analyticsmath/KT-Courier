@@ -41,7 +41,22 @@ export function matchesRecoveredMarketplaceReceipt(p: Receipt): boolean {
 /** Validate the canonical recovery receipt even if a signed webhook arrived later. */
 export async function hasVerifiedRecoveryReceiptForNotification(tx: Prisma.TransactionClient, paymentId: string, historyId: string) {
   const payment = await tx.payment.findUnique({ where: { id: paymentId }, include: evidence });
-  return payment !== null && payment.statusHistory[0]?.id === historyId && matchesRecoveredReceipt(payment, true);
+  if (!payment || payment.statusHistory[0]?.id !== historyId) return false;
+  // A verified capture and successful fulfilment are different facts.
+  // A downstream application failure may hold the service for review, but
+  // must not suppress the customer's already-proven payment confirmation.
+  // Do not make this exception for disputes, conflicting provider evidence
+  // or an unapplied/unknown reconciliation state.
+  let onlyApplicationFailure = false;
+  if (payment.reconciliationStatus === "REQUIRED") {
+    const cases = await tx.paymentReconciliationCase.findMany({
+      where: { paymentId, status: { in: ["OPEN", "MONITORING"] } },
+      select: { reason: true, provider: true, attemptId: true },
+    });
+    onlyApplicationFailure = cases.length > 0 && cases.every(c => c.reason === "APPLICATION_FAILURE_AFTER_VERIFICATION" &&
+      c.provider === "PAYSTACK" && c.attemptId === payment.successfulAttemptId);
+  }
+  return matchesRecoveredReceipt(payment, true, onlyApplicationFailure);
 }
 
 /** A successful provider API response must have a complete immutable receipt
@@ -56,13 +71,13 @@ export async function hasRecoveredDownstreamReceipt(tx: Prisma.TransactionClient
   return payment.purpose === "AD_PURCHASE" && Boolean(payment.managedMarketingRequestId) && !payment.marketplaceCheckoutId && !payment.marketplaceOrderId && !payment.subscriptionInvoiceId;
 }
 
-function matchesRecoveredReceipt(p: Receipt, allowWebhookBackfill = false): boolean {
+function matchesRecoveredReceipt(p: Receipt, allowWebhookBackfill = false, allowApplicationReconciliation = false): boolean {
   const a = p.successfulAttempt;
   const j = p.successLedgerJournal;
   const h = p.statusHistory[0];
   if (p.isQaAcceptance || p.qaAcceptanceRunId ||
       p.provider !== "PAYSTACK" || p.status !== "SUCCEEDED" || p.currency !== "ZAR" ||
-      !p.providerConfirmedAt || !p.succeededAt || p.reconciliationStatus !== "RESOLVED" ||
+      !p.providerConfirmedAt || !p.succeededAt || (p.reconciliationStatus !== "RESOLVED" && !allowApplicationReconciliation) ||
       (!allowWebhookBackfill && p.successWebhookEventId) || fields(p.metadata)?.verifiedVia !== "PAYSTACK_VERIFY_API" ||
       !a || a.id !== p.successfulAttemptId || a.paymentId !== p.id || a.provider !== p.provider ||
       a.providerEnvironment !== "PRODUCTION" || a.status !== "SUCCEEDED" || a.providerStatusCode !== "success" ||
