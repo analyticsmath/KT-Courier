@@ -92,10 +92,13 @@ describe("Phase D Processors, Worker Loop, Capability Matrix & Governance Proof 
       "process-privacy-requests",
       "process-data-retention",
       "reconcile-customer-parcel-loyalty",
+      "reconcile-customer-cashback",
     ] as const;
 
     const beforeSubsCount = await prisma.subscriptionRenewalJob.count();
     const beforeWebhookDeliveries = await prisma.developerWebhookDelivery.count();
+    const beforeCashbackEvaluations = await prisma.customerCashbackEvaluation.count();
+    const beforeCashbackRecoveries = await prisma.customerCashbackRecovery.count();
 
     const dryRunPrefixTargets = new Set([
       "process-subscription-renewals",
@@ -123,6 +126,8 @@ describe("Phase D Processors, Worker Loop, Capability Matrix & Governance Proof 
 
     expect(await prisma.subscriptionRenewalJob.count()).toBe(beforeSubsCount);
     expect(await prisma.developerWebhookDelivery.count()).toBe(beforeWebhookDeliveries);
+    expect(await prisma.customerCashbackEvaluation.count()).toBe(beforeCashbackEvaluations);
+    expect(await prisma.customerCashbackRecovery.count()).toBe(beforeCashbackRecoveries);
 
     // Commercial APPLY remains fail-closed when production validation locks are false
     const lockedApplyTargets = [
@@ -217,15 +222,15 @@ describe("Phase D Processors, Worker Loop, Capability Matrix & Governance Proof 
     expect(afterResult.status).toBe("DRY_RUN_COMPLETED");
   });
 
-  it("CR-158..160: covers all 33 registry jobs via 30 loop + 3 delegated composites, isolates failing peers, and records honest ACTIVATION_GATED readiness", async () => {
+  it("CR-158..160: covers every registry job exactly once through the loop or delegated composites, isolates failing peers, and records honest ACTIVATION_GATED readiness", async () => {
     const registryNames = Object.keys(PROCESSOR_REGISTRY).sort();
-    const coveredSet = new Set<string>([
+    const coveredJobs = [
       ...productionProcessors,
       ...Object.keys(DELEGATED_COMPOSITE_PROCESSORS),
-    ]);
-    expect(productionProcessors).toHaveLength(30);
-    expect(Object.keys(DELEGATED_COMPOSITE_PROCESSORS)).toHaveLength(3);
-    expect([...coveredSet].sort()).toEqual(registryNames);
+    ];
+    expect(coveredJobs.sort()).toEqual(registryNames);
+    expect(productionProcessors).toContain("reconcile-customer-cashback");
+    expect(Object.keys(PROCESSOR_HANDLERS).sort()).toEqual(registryNames);
 
     // Every delegated composite points to an active loop processor
     for (const parent of Object.values(DELEGATED_COMPOSITE_PROCESSORS)) {
@@ -317,7 +322,11 @@ describe("Phase D Processors, Worker Loop, Capability Matrix & Governance Proof 
       readinessBlockers: ["COMMERCIAL_GATE_BLOCKED_SUBSCRIPTIONS_PRODUCTION_LOCKED"],
       commercialActivationSummary: "PARTIAL_ACTIVATION_GATED",
       activationGatedProcessors: ["process-subscription-renewals"],
-      registryCoverage: { totalRegistered: 29, scheduledCount: 26, delegatedCompositeCount: 3 },
+      registryCoverage: {
+        totalRegistered: Object.keys(PROCESSOR_REGISTRY).length,
+        scheduledCount: productionProcessors.length,
+        delegatedCompositeCount: Object.keys(DELEGATED_COMPOSITE_PROCESSORS).length,
+      },
       results: [
         { name: "process-earning-lifecycle", status: "COMPLETED", itemsCompleted: 0, itemsRetried: 0 },
       ],

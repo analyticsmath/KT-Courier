@@ -17,7 +17,7 @@ import {
 import { PROCESSOR_REGISTRY } from "@/lib/processors/processor-registry";
 
 describe("production processor orchestration", () => {
-  it("settles marketplace jobs after verified payment finalization and accounts for all 33 registered processors", () => {
+  it("settles marketplace jobs after verified payment finalization and accounts for every registered processor exactly once", () => {
     expect(productionProcessors).toEqual([
       "apply-paystack-webhook-events",
       "consume-verified-payment-events",
@@ -51,11 +51,11 @@ describe("production processor orchestration", () => {
       "process-valid-click-charges",
       "deliver-developer-webhooks",
     ]);
-    const covered = new Set<string>([
+    const covered = [
       ...productionProcessors,
       ...Object.keys(DELEGATED_COMPOSITE_PROCESSORS),
-    ]);
-    expect(covered.size).toBe(Object.keys(PROCESSOR_REGISTRY).length);
+    ];
+    expect(covered.sort()).toEqual(Object.keys(PROCESSOR_REGISTRY).sort());
   });
   it("keeps commercial processors fail-closed when gated and opens automatically when authorized (CR-158/159)", async () => {
     const hasPending = vi.fn().mockResolvedValue(true);
