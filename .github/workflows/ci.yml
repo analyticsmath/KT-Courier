@@ -7,11 +7,14 @@ on:
   pull_request:
     branches:
       - main
+  workflow_dispatch:
 
-# Only the newest PR revision needs a complete CI matrix; never cancel
-# a main-branch push, whose results are part of the production audit trail.
+# GitHub's default concurrency group retains only one pending run, even
+# with cancel-in-progress disabled. A branch-wide group silently cancels
+# pending main pushes. Each non-PR run therefore gets an independent group;
+# only superseded revisions of the same pull request share a group.
 concurrency:
-  group: kt-ci-${{ github.event.pull_request.number || github.ref }}
+  group: kt-ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:

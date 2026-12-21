@@ -8,10 +8,12 @@ on:
     branches: [main]
 permissions:
   contents: read
-# PR revisions supersede one another; a main push or signed release should
-# complete its certification so that the exact deployment SHA has a receipt.
+# GitHub cancels an older pending run in a shared concurrency group even
+# when cancel-in-progress is false. Give every push, tag and dispatch its
+# own group so exact-release certification cannot be silently superseded.
+# PR revisions alone share a group and supersede one another.
 concurrency:
-  group: production-certification-${{ github.ref }}
+  group: production-certification-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   KT_CERTIFICATION_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}

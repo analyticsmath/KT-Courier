@@ -76,6 +76,9 @@ test("every main update and PR is eligible, with dispatch and release tags prese
   assert.equal("workflow_dispatch" in workflow.on, true);
   assert.deepEqual(workflow.on.push.branches, ["main"]);
   assert.deepEqual(workflow.on.push.tags, ["release-*"]);
+  assert.deepEqual(ciWorkflow.on.push.branches, ["main"]);
+  assert.equal("workflow_dispatch" in ciWorkflow.on, true);
+  for (const filter of ["paths", "paths-ignore", "branches-ignore", "types"]) assert.equal(filter in ciWorkflow.on.push, false);
 });
 
 test("all certification jobs check out the same exact PR head or dispatch/tag SHA", () => {
@@ -118,10 +121,13 @@ test("finance targets use a separate disposable invocation before the unchanged 
   assert.doesNotMatch(planSource, /withdrawal-finance-admin\.spec\.ts/);
 });
 
-test("CI and certification cancel superseded PRs only, never main push audits", () => {
-  assert.equal(ciWorkflow.concurrency.group, "kt-ci-${{ github.event.pull_request.number || github.ref }}");
+test("CI and certification use independent groups per non-PR run, retaining only same-PR supersession", () => {
+  // A shared branch/ref or commit-only group can discard an older pending
+  // main push or dispatch even when cancel-in-progress is false.
+  const expression = "${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}";
+  assert.equal(ciWorkflow.concurrency.group, `kt-ci-${expression}`);
   assert.equal(ciWorkflow.concurrency["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}");
-  assert.equal(workflow.concurrency.group, "production-certification-${{ github.ref }}");
+  assert.equal(workflow.concurrency.group, `production-certification-${expression}`);
   assert.equal(workflow.concurrency["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}");
 });
 
