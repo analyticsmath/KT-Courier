@@ -16,5 +16,9 @@ export function parcelWalletPreview(payable: string, available: string, requeste
   const balance = cents(available);
   const spend = cents(requested.trim() || "0");
   if (due === null || balance === null || spend === null || spend > due || spend > balance) return null;
-  return { wallet: zar(spend), external: zar(due - spend), maximum: zar(balance < due ? balance : due) };
+  // A nonzero external charge must meet Paystack's R1 ZAR minimum.
+  const partialMaximum = due > 100n ? due - 100n : 0n;
+  const maximum = balance >= due ? due : balance < partialMaximum ? balance : partialMaximum;
+  if (spend > maximum || (spend > 0n && due !== spend && due - spend < 100n)) return null;
+  return { wallet: zar(spend), external: zar(due - spend), maximum: zar(maximum) };
 }

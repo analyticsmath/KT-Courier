@@ -4,6 +4,7 @@ import { Prisma } from "@prisma/client";
 import {
   zarToSubunitCents,
   assertValidPaystackTransactionAmount,
+  assertValidPaystackChargeAmount,
   validatePaystackAuthorizationUrl,
   MAX_PAYSTACK_TRANSACTION_CENTS,
   PaystackClient,
@@ -815,4 +816,11 @@ describe("Paystack 24 Deterministic Contract Test Suite", () => {
       expect(parseResult.data.event).toBe("refund.processed");
     }
   });
+});
+
+
+it("rejects charges below R1 while preserving valid small partial refunds", () => {
+  expect(() => assertValidPaystackChargeAmount(99)).toThrow(/at least R1/);
+  expect(() => assertValidPaystackChargeAmount(100)).not.toThrow();
+  expect(() => assertValidPaystackTransactionAmount(1)).not.toThrow();
 });

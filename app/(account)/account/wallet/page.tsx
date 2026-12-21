@@ -63,7 +63,7 @@ export default async function CustomerWalletPage() {
           ]}
         />
       </OperationalPanel>
-      <OperationalPanel title="Wallet boundary"><p className="text-sm leading-6 text-[var(--eo-text-secondary)]">Your wallet receives qualifying refunds, referral rewards and redeemed loyalty credits, and can be spent on parcel bookings and marketplace store orders. An authorized Super Admin can add eligible wallet credit. Customers cannot directly top up, transfer between accounts, or withdraw wallet funds as cash.</p></OperationalPanel>
+      <OperationalPanel title="Wallet boundary"><p className="text-sm leading-6 text-[var(--eo-text-secondary)]">Your wallet receives qualifying refunds, referral rewards, cashback and redeemed loyalty credits, and can be spent on parcel bookings and marketplace store orders. An authorized Super Admin can add eligible wallet credit. Customers cannot directly top up, transfer between accounts, or withdraw wallet funds as cash.</p></OperationalPanel>
     </CustomerPage>
   );
 }

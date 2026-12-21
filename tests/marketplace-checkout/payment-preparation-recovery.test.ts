@@ -84,6 +84,21 @@ describe("marketplace payment preparation crash recovery", () => {
     expect(resume).not.toHaveBeenCalled();
   });
 
+  it("replays a verified wallet-only settlement for finalization without Paystack", async () => {
+    const prepare = vi.fn(), resume = vi.fn();
+    const settled = { ...payment, status: "SUCCEEDED", provider: "MANUAL", successLedgerJournalId: "wallet-journal", metadata: { walletSettled: true, walletAmount: "35.70", walletOwnerId: "customer-1" }, latestAttemptNumber: 0 };
+    const result = await prepareMarketplaceCheckoutPayment(
+      { readCheckout: async () => ({ ...base, status: "PAYMENT_CONFIRMED", reservationActive: false, payment: settled }) },
+      { prepareMarketplacePayment: prepare, resumeMarketplaceProviderAction: resume }, command,
+    );
+    expect(result).toMatchObject({ walletSettled: true, replayed: true, providerAction: null, amount: "35.70" });
+    expect(prepare).not.toHaveBeenCalled(); expect(resume).not.toHaveBeenCalled();
+    await expect(prepareMarketplaceCheckoutPayment(
+      { readCheckout: async () => ({ ...base, status: "PAYMENT_CONFIRMED", reservationActive: false, payment: { ...settled, successLedgerJournalId: null } }) },
+      { prepareMarketplacePayment: prepare, resumeMarketplaceProviderAction: resume }, command,
+    )).rejects.toMatchObject({ code: "CHECKOUT_REVIEW_REQUIRED" });
+  });
+
   it("rejects mismatch of frozen financial fingerprint before any provider work", async () => {
     const resume = vi.fn();
     await expect(prepareMarketplaceCheckoutPayment(

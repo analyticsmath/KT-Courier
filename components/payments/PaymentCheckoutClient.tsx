@@ -201,7 +201,7 @@ export function PaymentCheckoutClient({
           </div>
           <p id="wallet-result" role="status">{preview
             ? `Wallet R ${preview.wallet} · Paystack R ${preview.external}`
-            : `Enter up to R ${limits.maximum} with no more than two decimal places.`}</p>
+            : `Enter up to R ${limits.maximum} with no more than two decimal places. Paystack requires at least R1.00 unless the full amount is paid by wallet.`}</p>
           {preparationPending && !busy && <p>Payment could not be confirmed. Retry the same amount or refresh this order to check its status.</p>}
         </div>
       )}

@@ -7,6 +7,7 @@ import { useSearchParams } from "next/navigation";
 import styles from "./commerce.module.css";
 import tx from "./transaction-design.module.css";
 import { storeDeliveryQuotePreviews, storeDeliveryQuotePreviewTotals, type StoreDeliveryQuotePreview } from "@/lib/marketplace-checkout/delivery-quote-preview";
+import { parcelWalletPreview } from "@/lib/payments/parcel-wallet-preview";
 import { CheckoutPaymentSummary } from "./CheckoutPaymentSummary";
 import { GuestCheckoutEmailUpdates } from "./GuestCheckoutEmailUpdates";
 import {
@@ -103,6 +104,22 @@ function CheckoutSession({ checkoutRef, eftAvailable }: { checkoutRef: string | 
   const [loading, setLoading] = useState(Boolean(checkoutRef));
   const [submitting, setSubmitting] = useState(false);
   const [paymentChannel, setPaymentChannel] = useState<"CARD" | "EFT">("CARD");
+  const [customerAccount, setCustomerAccount] = useState(false);
+  const [walletAvailable, setWalletAvailable] = useState<string | null>(null);
+  const [walletRequested, setWalletRequested] = useState("");
+  const [walletStatus, setWalletStatus] = useState<string | null>(null);
+  const [walletRevision, setWalletRevision] = useState(0);
+  const [paymentStatusCheckRequired, setPaymentStatusCheckRequired] = useState(false);
+  const paymentInFlight = useRef(false);
+  const paymentIntent = useRef<{ fingerprint: string; operationId: string } | null>(null);
+  const digitalPayable = checkout?.totals.digitalRequired ?? checkout?.totals.grandTotal ?? "0.00";
+  const walletLimits = customerAccount && checkout?.status === "RESERVED" && walletAvailable !== null
+    ? parcelWalletPreview(digitalPayable, walletAvailable, "") : null;
+  const walletPreview = walletLimits && walletAvailable !== null ? parcelWalletPreview(digitalPayable, walletAvailable, walletRequested) : null;
+  const walletInvalid = Boolean((walletLimits && !walletPreview) || (checkout?.status === "RESERVED" && walletRequested.trim() && !walletLimits));
+  const walletOnly = Boolean(walletPreview && walletPreview.wallet !== "0.00" && walletPreview.external === "0.00");
+  const externalPayable = walletPreview?.external ?? digitalPayable;
+  const externalTooSmall = !walletOnly && Number(externalPayable) < 1;
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [deliveryReviewRequired, setDeliveryReviewRequired] = useState(false);
   const [storePickupReviewRequired, setStorePickupReviewRequired] = useState(false);
@@ -175,6 +192,7 @@ function CheckoutSession({ checkoutRef, eftAvailable }: { checkoutRef: string | 
       .then((data) => {
         if (ignore) return;
         setCheckout(data.checkout);
+        setCustomerAccount(Boolean(data.account));
         const saved = data.checkout as PublicCheckoutData;
         // These fields are returned only for an authenticated CUSTOMER who
         // owns this checkout. Guests never see another account's address book.
@@ -203,8 +221,8 @@ function CheckoutSession({ checkoutRef, eftAvailable }: { checkoutRef: string | 
         setAddrPostalCode(saved.deliveryAddress?.postalCode ?? address?.postalCode ?? "");
         setAddrInstructions(saved.deliveryAddress?.deliveryInstructions ?? address?.instructions ?? "");
         setMappedAddress(address?.mapped ?? null);
-        if (data.checkout.status === "RESERVED") {
-          setCurrentStep(6);
+        if (["RESERVED", "PAYMENT_PREPARING", "PAYMENT_PENDING", "PAYMENT_CONFIRMED", "COMPLETING", "RECONCILIATION_REQUIRED", "CANCELLED", "EXPIRED"].includes(data.checkout.status)) {
+          setCurrentStep(5);
         } else if (data.checkout.status === "COMPLETED") {
           setOrderComplete(true);
           setCurrentStep(7);
@@ -221,6 +239,23 @@ function CheckoutSession({ checkoutRef, eftAvailable }: { checkoutRef: string | 
       ignore = true;
     };
   }, [checkoutRef]);
+
+  useEffect(() => {
+    if (!customerAccount || currentStep !== 5 || checkout?.status !== "RESERVED") return;
+    let ignore = false;
+    setWalletStatus(null);
+    setWalletAvailable(null);
+    fetch("/api/customer-wallet", { cache: "no-store" })
+      .then(async response => response.ok ? response.json() : null)
+      .then(data => {
+        if (ignore) return;
+        const balance = data?.wallet?.availableBalance;
+        if (data?.wallet?.currency === "ZAR" && typeof balance === "string" && /^\d+(\.\d{2})?$/.test(balance)) setWalletAvailable(balance);
+        else { setWalletRequested(""); setWalletStatus("Wallet balance is temporarily unavailable. Wallet contribution cleared; card or EFT can still be used."); }
+      })
+      .catch(() => { if (!ignore) { setWalletRequested(""); setWalletStatus("Wallet balance is temporarily unavailable. Wallet contribution cleared; card or EFT can still be used."); } });
+    return () => { ignore = true; };
+  }, [customerAccount, currentStep, checkout?.status, walletRevision]);
 
   // Step 1 Submission: Contact
   const handleSaveContact = async (e: React.FormEvent) => {
@@ -543,57 +578,78 @@ function CheckoutSession({ checkoutRef, eftAvailable }: { checkoutRef: string | 
     }
   };
 
+  // The response and owner-scoped read are the only sources of payment outcome.
+  async function refreshCheckoutPaymentStatus() {
+    const activeRef = checkoutRef || checkout?.reference;
+    if (!activeRef) return;
+    const response = await fetch(`/api/checkout/${encodeURIComponent(activeRef)}`, { cache: "no-store" });
+    if (!response.ok) throw new Error("Could not refresh checkout. Try again before making another payment.");
+    const data = await response.json();
+    if (data.checkout?.reference !== activeRef) throw new Error("Checkout status did not match this order.");
+    setCheckout(previous => retainCheckoutPresentation(data.checkout, previous));
+    setPaymentStatusCheckRequired(false);
+    if (data.checkout.status === "RESERVED" && customerAccount) setWalletRevision(v => v+1);
+    if (data.checkout.status === "COMPLETED") { setOrderComplete(true); setCurrentStep(7); }
+  }
+
+  async function checkPaymentStatus() {
+    if (paymentInFlight.current) return;
+    paymentInFlight.current = true;
+    setSubmitting(true); setErrorMessage(null);
+    try { await refreshCheckoutPaymentStatus(); }
+    catch (err) { setErrorMessage(err instanceof Error ? err.message : "Could not refresh checkout."); }
+    finally { paymentInFlight.current = false; setSubmitting(false); }
+  }
+
   // Step 5: Prepare Payment & Finalize
   const handlePreparePayment = async () => {
-    if (!checkout) return;
+    if (!checkout || paymentInFlight.current || walletInvalid || (checkout.status === "RESERVED" && externalTooSmall) || paymentStatusCheckRequired || !["RESERVED","PAYMENT_PENDING"].includes(checkout.status)) return;
+    paymentInFlight.current = true;
     setSubmitting(true);
     setErrorMessage(null);
-
     const activeRef = checkoutRef || checkout.reference;
-
     try {
-      const payOpId = `pay-${crypto.randomUUID()}`;
-      const payHash = await computeHash(`pay:${activeRef}:${payOpId}`);
-      const res = await fetch(`/api/checkout/${activeRef}/prepare-payment`, {
+      const walletAmount = checkout.status === "RESERVED" && walletPreview?.wallet !== "0.00" ? walletPreview?.wallet : undefined;
+      const fingerprint = JSON.stringify({ reference: activeRef, version: checkout.version, walletAmount: walletAmount ?? null, channel: paymentChannel });
+      if (paymentIntent.current?.fingerprint !== fingerprint) paymentIntent.current = { fingerprint, operationId: `pay-${crypto.randomUUID()}` };
+      const payOpId = paymentIntent.current.operationId;
+      const payHash = await computeHash(`${fingerprint}:${payOpId}`);
+      const res = await fetch(`/api/checkout/${encodeURIComponent(activeRef)}/prepare-payment`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          checkoutVersion: checkout.version,
-          operationId: payOpId,
-          requestHash: payHash,
-          channel: paymentChannel,
-        }),
+        body: JSON.stringify({ checkoutVersion: checkout.version, operationId: payOpId, requestHash: payHash,
+          ...(walletAmount ? { walletAmount } : {}), channel: walletOnly ? "CARD" : paymentChannel }),
       });
-
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || err.message || "Payment initialization failed.");
       }
-
       const result = await res.json();
-      if (
-        result.providerAction?.type === "REDIRECT_GET" &&
-        typeof result.providerAction?.endpoint === "string"
-      ) {
-        window.location.assign(result.providerAction.endpoint);
+      if (result.walletSettled === true) {
+        // No Paystack redirect for a wallet-only ledger payment. Confirm the
+        // marketplace order from the owned checkout, not the wallet response.
+        setPaymentStatusCheckRequired(true);
+        await refreshCheckoutPaymentStatus();
         return;
       }
-
-      // Backward-compatible guard for any older response shape still in flight.
-      if (
-        result.providerAction?.type === "REDIRECT" &&
-        typeof result.providerAction?.url === "string"
-      ) {
-        window.location.assign(result.providerAction.url);
+      const target = result.providerAction?.type === "REDIRECT_GET" ? result.providerAction.endpoint
+        : result.providerAction?.type === "REDIRECT" ? result.providerAction.url : null;
+      if (typeof target === "string") {
+        const url = new URL(target);
+        if (url.protocol !== "https:" || !["checkout.paystack.com", "standard.paystack.co"].includes(url.hostname) ||
+            url.username || url.password || (url.port && url.port !== "443")) throw new Error("The payment gateway returned an invalid checkout URL.");
+        window.location.assign(url.toString());
         return;
       }
-
-      setErrorMessage(
-        "Payment authorization is pending but no safe Paystack redirect was returned. Refresh the checkout before retrying."
-      );
+      setPaymentStatusCheckRequired(true);
+      await refreshCheckoutPaymentStatus();
+      setErrorMessage("No payment redirect was returned. Check the current payment status before continuing.");
     } catch (err) {
+      // We never infer that a failed response means no payment was created.
+      setPaymentStatusCheckRequired(true);
       setErrorMessage(err instanceof Error ? err.message : "Payment preparation failed.");
     } finally {
+      paymentInFlight.current = false;
       setSubmitting(false);
     }
   };
@@ -1177,6 +1233,20 @@ function CheckoutSession({ checkoutRef, eftAvailable }: { checkoutRef: string | 
               </h2>
 
               <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                {checkout.status === "RESERVED" && !paymentStatusCheckRequired && (
+                  <>
+                  {walletStatus && <p role="status">{walletStatus}</p>}
+                  {walletLimits && walletLimits.maximum !== "0.00" && (
+                    <fieldset style={{ border: "1px solid var(--kt-public-border-subtle)", padding: 12 }}>
+                      <legend>Use wallet balance (optional)</legend>
+                      <p>Available {formatMoney(walletAvailable)}. Use up to {formatMoney(walletLimits.maximum)} toward the online amount.</p>
+                      <label htmlFor="marketplace-wallet">Wallet contribution (ZAR)</label>
+                      <input id="marketplace-wallet" inputMode="decimal" value={walletRequested} maxLength={22} onChange={event => setWalletRequested(event.target.value)} disabled={submitting} aria-invalid={walletInvalid} aria-describedby="marketplace-wallet-preview" />
+                      <button type="button" onClick={() => setWalletRequested(walletLimits.maximum)} disabled={submitting}>Use maximum</button>
+                      <p id="marketplace-wallet-preview" role="status">{walletPreview ? `Wallet ${formatMoney(walletPreview.wallet)} · Paystack ${formatMoney(walletPreview.external)}` : "Enter a valid amount. Leave at least R1 for Paystack or pay the full online amount with your wallet."}</p>
+                    </fieldset>
+                  )}
+                  {!walletOnly && <>
                 <div
                   style={{
                     padding: "16px",
@@ -1212,14 +1282,16 @@ function CheckoutSession({ checkoutRef, eftAvailable }: { checkoutRef: string | 
                   {eftAvailableState
                     ? `You will be securely redirected to Paystack to complete your ${paymentChannel === "EFT" ? "Instant EFT" : "card"} authorization for `
                     : "You will be securely redirected to Paystack to complete your card authorization for "}
-                  <strong>{formatMoney(checkout?.totals.digitalRequired ?? checkout?.totals.grandTotal)}</strong>.
-                </p>
+                  <strong>{formatMoney(externalPayable)}</strong>.
+                </p></>}
+                {walletOnly && <p>The online amount will be paid from your wallet. No Paystack redirect is required.</p>}
+                {externalTooSmall && <p role="alert">The online amount must be at least R1 for Paystack. Pay in full with an available wallet balance or revise your cart.</p>}
 
                 <button
                   type="button"
                   onClick={handlePreparePayment}
                   className={tx.checkoutPrimary}
-                  disabled={submitting}
+                  disabled={submitting || walletInvalid || externalTooSmall}
                   style={{
                     marginTop: 8,
                     padding: "14px 24px",
@@ -1232,8 +1304,14 @@ function CheckoutSession({ checkoutRef, eftAvailable }: { checkoutRef: string | 
                     cursor: submitting ? "not-allowed" : "pointer",
                   }}
                 >
-                  {submitting ? "Initiating Paystack Gateway..." : `Pay ${formatMoney(checkout?.totals.digitalRequired ?? checkout?.totals.grandTotal)} with Paystack \u2192`}
-                </button>
+                  {submitting ? "Preparing payment…" : walletOnly ? `Pay ${formatMoney(digitalPayable)} from wallet` : `Pay ${formatMoney(externalPayable)} with Paystack →`}
+                </button></>)}
+                {(checkout.status !== "RESERVED" || paymentStatusCheckRequired) && <>
+                  <p role="status">{["CANCELLED","EXPIRED"].includes(checkout.status) ? "This checkout ended. Return to your cart to start again." : "Payment or order confirmation may still be processing. Check the latest status before attempting another payment."}</p>
+                  {checkout.status === "PAYMENT_PENDING" && !paymentStatusCheckRequired && <button type="button" onClick={handlePreparePayment} className={tx.checkoutPrimary} disabled={submitting}>Resume existing payment</button>}
+                  <button type="button" onClick={checkPaymentStatus} disabled={submitting}>Check payment status</button>
+                  {["CANCELLED","EXPIRED"].includes(checkout.status) && <Link href="/cart">Return to cart</Link>}
+                </>}
               </div>
             </div>
           )}

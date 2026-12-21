@@ -59,6 +59,12 @@ export function assertValidPaystackTransactionAmount(cents: number): void {
   }
 }
 
+/** Charge limits differ from partial refunds and disbursements. */
+export function assertValidPaystackChargeAmount(cents: number): void {
+  assertValidPaystackTransactionAmount(cents);
+  if (cents < 100) throw new PaymentError("PAYMENT_AMOUNT_INVALID", "Paystack ZAR charges require at least R1.00 (100 cents).");
+}
+
 export function zarToSubunitCents(amount: string | number, maxCents?: number): number {
   const str = typeof amount === "string" ? amount.trim() : amount.toString();
   if (!/^\d+(\.\d{1,2})?$/.test(str)) {
@@ -424,7 +430,7 @@ export class PaystackClient {
     input: PaystackInitializeInput,
     signal?: AbortSignal,
   ): Promise<PaystackInitializeData> {
-    assertValidPaystackTransactionAmount(input.amountCents);
+    assertValidPaystackChargeAmount(input.amountCents);
     const body: Record<string, unknown> = {
       email: input.email,
       amount: input.amountCents,
@@ -491,7 +497,7 @@ export class PaystackClient {
     input: PaystackRecurringChargeInput,
     signal?: AbortSignal,
   ): Promise<PaystackRecurringChargeResult> {
-    assertValidPaystackTransactionAmount(input.amountCents);
+    assertValidPaystackChargeAmount(input.amountCents);
     if (!/^AUTH_[A-Za-z0-9]+$/.test(input.authorizationCode) ||
         !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email) ||
         !/^[a-zA-Z0-9.=-]{12,160}$/.test(input.reference) ||

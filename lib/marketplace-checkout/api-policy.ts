@@ -58,6 +58,12 @@ export function integerField(body: Record<string, unknown>, key: string): number
 
 export function marketplaceError(error: unknown): NextResponse {
   const code = (error as { code?: unknown })?.code;
+  if (code === "PAYMENT_WALLET_INSUFFICIENT_FUNDS" || code === "PAYMENT_WALLET_EXCEEDS_PAYABLE") {
+    return marketplaceJson({ error: "The wallet contribution exceeds your spendable balance or online amount. Refresh checkout and choose a lower amount.", code }, 422);
+  }
+  if (code === "PAYMENT_INVALID_AMOUNT" || code === "PAYMENT_AMOUNT_INVALID") {
+    return marketplaceJson({ error: "Enter a valid payment amount. Paystack requires at least R1.00 unless the full online amount is covered by your wallet.", code }, 422);
+  }
   if (code === "EFT_UNAVAILABLE") {
     return marketplaceJson({
       error: "Instant EFT is currently unavailable until the Paystack EFT channel is approved and activated.",

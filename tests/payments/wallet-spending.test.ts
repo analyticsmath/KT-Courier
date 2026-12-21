@@ -58,6 +58,12 @@ describe("Wallet Spending Logic (Phase 2)", () => {
       });
     });
 
+    it("rejects a sub-R1 external remainder before reserving wallet funds", () => {
+      expect(() => resolveWalletSpendBreakdown({ payableAmount: "50.00", availableBalance: "50.00", requestedWalletAmount: "49.50" })).toThrow(/at least R1/);
+      expect(resolveWalletSpendBreakdown({ payableAmount: "50.00", availableBalance: "50.00", requestedWalletAmount: "49.00" }).remainingProviderAmount).toBe("1.00");
+      expect(resolveWalletSpendBreakdown({ payableAmount: "0.50", availableBalance: "1.00", requestedWalletAmount: "0.50" }).mode).toBe("WALLET_ONLY");
+    });
+
     it("rejects non-positive payable amounts", () => {
       expect(() =>
         resolveWalletSpendBreakdown({

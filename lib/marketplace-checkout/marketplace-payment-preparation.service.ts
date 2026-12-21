@@ -102,7 +102,7 @@ export type MarketplacePaymentPreparationRepository = Readonly<{
     acceptedFingerprint: string | null; reservationActive?: boolean;
     payment?: {
       id: string; publicReference: string; amount: string; currency: string;
-      fingerprint?: string | null; status?: string; latestAttemptNumber?: number;
+      fingerprint?: string | null; status?: string; latestAttemptNumber?: number; provider?: string | null; successLedgerJournalId?: string | null;
       providerAction?: Readonly<{ type: "REDIRECT_GET"; endpoint: string }> | null;
       metadata?: Record<string, unknown> | null;
     } | null;
@@ -122,8 +122,10 @@ export async function prepareMarketplaceCheckoutPayment(
   }>,
 ): Promise<MarketplacePaymentPreparationResult> {
   const checkout = await repository.readCheckout(input.checkoutReference);
-  if (!checkout || !["RESERVED", "PAYMENT_PREPARING", "PAYMENT_PENDING"].includes(checkout.status)
-    || !checkout.acceptedFingerprint || checkout.currency !== "ZAR" || checkout.reservationActive === false) {
+  const existingWalletSettlement = checkout?.payment?.status === "SUCCEEDED" && checkout.payment.provider === "MANUAL" &&
+    Boolean(checkout.payment.successLedgerJournalId) && checkout.payment.metadata?.walletSettled === true;
+  if (!checkout || (!["RESERVED", "PAYMENT_PREPARING", "PAYMENT_PENDING"].includes(checkout.status) && !(existingWalletSettlement && ["PAYMENT_CONFIRMED", "COMPLETED"].includes(checkout.status)))
+    || !checkout.acceptedFingerprint || checkout.currency !== "ZAR" || (checkout.reservationActive === false && !existingWalletSettlement)) {
     throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "A reserved accepted checkout is required before payment preparation.");
   }
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.payerEmail) || input.payerEmail.length > 254) {
@@ -167,6 +169,13 @@ export async function prepareMarketplaceCheckoutPayment(
     if (!paymentMatchesEquivalence || checkout.payment.currency !== "ZAR"
       || (checkout.payment.fingerprint && checkout.payment.fingerprint !== checkout.acceptedFingerprint)) {
       throw new MarketplaceCheckoutError("CHECKOUT_OPERATION_CONFLICT", "Existing payment belongs to different checkout evidence.");
+    }
+    if (existingWalletSettlement) {
+      if (!checkout.customerUserId || checkout.payment.amount !== payable || meta?.walletAmount !== payable || meta?.walletOwnerId !== checkout.customerUserId) {
+        throw new MarketplaceCheckoutError("CHECKOUT_OPERATION_CONFLICT", "Existing wallet settlement belongs to different checkout evidence.");
+      }
+      return Object.freeze({ paymentReference: checkout.payment.publicReference, paymentId: checkout.payment.id, amount: payable,
+        currency: "ZAR" as const, providerAction: null, replayed: true, walletSettled: true });
     }
     if (checkout.payment.providerAction || effectiveApproval?.approved || isLocalFullFlowAllowed()) {
       return Object.freeze({

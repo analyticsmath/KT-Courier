@@ -170,6 +170,7 @@ export async function prepareOrderPayment(
       ) {
         throw new PaymentError("PAYMENT_CONCURRENCY_CONFLICT", "Payment policy changed. Reload before preparing payment.");
       }
+      if (freshSubject.amount.lt("1.00")) throw new PaymentError("PAYMENT_INVALID_AMOUNT", "Paystack requires at least R1.00. Pay the entire amount with wallet or choose another order.");
       const qaOrder =
         typeof tx.order?.findUnique === "function"
           ? await tx.order.findUnique({ where: { id: subject.subjectId }, select: { isQaAcceptance: true, qaAcceptanceRunId: true } })
@@ -493,6 +494,7 @@ export async function prepareMarketplaceCheckoutPayment(
       }
     }
 
+    if (new Prisma.Decimal(command.amount).lt("1.00")) throw new PaymentError("PAYMENT_INVALID_AMOUNT", "Paystack requires at least R1.00. Pay the entire online amount with wallet or revise the checkout.");
     const payment = await tx.payment.create({ data: {
       publicReference: newPublicPaymentReference(), subjectType: "MARKETPLACE_CHECKOUT", marketplaceCheckoutId: command.checkoutId,
       orderId: null, userId: subject.customerUserId ?? null, provider: null, purpose: "ORDER", status: "CREATED",

@@ -13,6 +13,10 @@ export async function POST(request: NextRequest, context: { params: Promise<{ re
     const body = await readMarketplaceJson(request);
     assertExactKeys(body, ["checkoutVersion", "operationId", "requestHash", "walletAmount", "channel"]);
     const { reference } = await context.params;
+    if (body.walletAmount !== undefined && body.walletAmount !== null &&
+        (typeof body.walletAmount !== "string" || !/^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(body.walletAmount.trim()))) {
+      throw new MarketplaceCheckoutError("CART_LINE_INVALID", "Enter a valid wallet contribution.");
+    }
     const walletAmount = typeof body.walletAmount === "string" && body.walletAmount.trim()
       ? body.walletAmount.trim()
       : undefined;

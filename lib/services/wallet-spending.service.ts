@@ -354,6 +354,11 @@ export function resolveWalletSpendBreakdown(input: {
 
   const walletAmount = walletDec.toFixed(2);
   const remainingDec = payableDec.sub(walletDec);
+  // Paystack ZAR charges must be at least R1; a fully wallet-funded
+  // payment is permitted at any positive amount. Validate before reserving funds.
+  if (remainingDec.gt(0) && remainingDec.lt("1.00")) {
+    throw new PaymentError("PAYMENT_INVALID_AMOUNT", "Paystack requires at least R1.00. Choose a smaller wallet contribution or pay the entire amount from your wallet.");
+  }
   const remainingProviderAmount = remainingDec.toFixed(2);
   const mode = walletDec.equals(payableDec)
     ? "WALLET_ONLY"
