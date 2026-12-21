@@ -155,7 +155,7 @@ describe("signed parcel digital release scope", () => {
   });
 
   it("sends the expected profile to the authority and stops using its cached lease on scope revocation", async () => {
-    const fetchImpl = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response(JSON.stringify(snapshot()), { status: 200 }));
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(snapshot()), { status: 200 }));
     const approved = await resolveVerifiedCommercialReleaseAuthorization({ env, now, allowLoopbackForTest: true, fetchImpl });
     expect(approved.authorized).toBe(true);
     expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))).toMatchObject({ expectedLaunchProfile: "PARCEL_DIGITAL_V1" });

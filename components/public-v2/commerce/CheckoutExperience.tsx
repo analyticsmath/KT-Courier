@@ -105,14 +105,18 @@ function CheckoutSession({ checkoutRef, eftAvailable }: { checkoutRef: string | 
   const [submitting, setSubmitting] = useState(false);
   const [paymentChannel, setPaymentChannel] = useState<"CARD" | "EFT">("CARD");
   const [customerAccount, setCustomerAccount] = useState(false);
-  const [walletAvailable, setWalletAvailable] = useState<string | null>(null);
+  const [walletLookup, setWalletLookup] = useState<{ key: string; balance: string | null; message: string | null } | null>(null);
   const [walletRequested, setWalletRequested] = useState("");
-  const [walletStatus, setWalletStatus] = useState<string | null>(null);
   const [walletRevision, setWalletRevision] = useState(0);
   const [paymentStatusCheckRequired, setPaymentStatusCheckRequired] = useState(false);
   const paymentInFlight = useRef(false);
   const paymentIntent = useRef<{ fingerprint: string; operationId: string } | null>(null);
   const digitalPayable = checkout?.totals.digitalRequired ?? checkout?.totals.grandTotal ?? "0.00";
+  // Derive availability from the current checkout revision rather than clearing
+  // state in an effect. A previous response cannot fund a refreshed checkout.
+  const walletLookupKey = customerAccount && checkout?.status === "RESERVED" ? `${checkout.version}:${walletRevision}:${digitalPayable}` : null;
+  const walletAvailable = walletLookupKey !== null && walletLookup?.key === walletLookupKey ? walletLookup.balance : null;
+  const walletStatus = walletLookupKey !== null && walletLookup?.key === walletLookupKey ? walletLookup.message : null;
   const walletLimits = customerAccount && checkout?.status === "RESERVED" && walletAvailable !== null
     ? parcelWalletPreview(digitalPayable, walletAvailable, "") : null;
   const walletPreview = walletLimits && walletAvailable !== null ? parcelWalletPreview(digitalPayable, walletAvailable, walletRequested) : null;
@@ -241,21 +245,28 @@ function CheckoutSession({ checkoutRef, eftAvailable }: { checkoutRef: string | 
   }, [checkoutRef]);
 
   useEffect(() => {
-    if (!customerAccount || currentStep !== 5 || checkout?.status !== "RESERVED") return;
+    if (walletLookupKey === null) return;
     let ignore = false;
-    setWalletStatus(null);
-    setWalletAvailable(null);
+    const unavailable = () => {
+      if (ignore) return;
+      setWalletRequested("");
+      setWalletLookup({ key: walletLookupKey, balance: null, message: "Wallet balance is temporarily unavailable. Wallet contribution cleared; card or EFT can still be used." });
+    };
     fetch("/api/customer-wallet", { cache: "no-store" })
       .then(async response => response.ok ? response.json() : null)
       .then(data => {
         if (ignore) return;
         const balance = data?.wallet?.availableBalance;
-        if (data?.wallet?.currency === "ZAR" && typeof balance === "string" && /^\d+(\.\d{2})?$/.test(balance)) setWalletAvailable(balance);
-        else { setWalletRequested(""); setWalletStatus("Wallet balance is temporarily unavailable. Wallet contribution cleared; card or EFT can still be used."); }
+        if (data?.wallet?.currency !== "ZAR" || typeof balance !== "string") return unavailable();
+        const limits = parcelWalletPreview(digitalPayable, balance, "");
+        if (!limits) return unavailable();
+        const noContribution = limits.maximum === "0.00";
+        if (noContribution) setWalletRequested("");
+        setWalletLookup({ key: walletLookupKey, balance, message: noContribution ? "No wallet contribution is available for this payment." : null });
       })
-      .catch(() => { if (!ignore) { setWalletRequested(""); setWalletStatus("Wallet balance is temporarily unavailable. Wallet contribution cleared; card or EFT can still be used."); } });
+      .catch(unavailable);
     return () => { ignore = true; };
-  }, [customerAccount, currentStep, checkout?.status, walletRevision]);
+  }, [walletLookupKey, digitalPayable]);
 
   // Step 1 Submission: Contact
   const handleSaveContact = async (e: React.FormEvent) => {

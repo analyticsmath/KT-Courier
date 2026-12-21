@@ -59,3 +59,29 @@ it("does not expose or fetch a wallet for guest checkouts", async () => {
   expect(host.textContent).not.toContain("Use wallet balance");
   expect(fetchMock.mock.calls.some(([url])=>url==="/api/customer-wallet")).toBe(false);
 });
+
+it("invalidates a stale wallet balance immediately on payment recovery and clears the selection if the refreshed balance is exhausted", async () => {
+  let walletReads = 0;
+  let resolveBalance!: (value: ReturnType<typeof reply>) => void;
+  const refreshed = new Promise<ReturnType<typeof reply>>(resolve => { resolveBalance = resolve; });
+  fetchMock.mockImplementation(async (url: string) => {
+    if (url.endsWith("/delivery-services")) return reply({services:[]});
+    if (url === "/api/customer-wallet") {
+      walletReads++;
+      return walletReads === 1 ? reply({wallet:{availableBalance:"50.00",currency:"ZAR"}}) : refreshed;
+    }
+    if (url.endsWith("/prepare-payment")) return reply({walletSettled:true,providerAction:null});
+    return reply({checkout,account:{name:"Buyer",email:"buyer@example.test"},savedAddresses:[]});
+  });
+  await act(async () => { root.render(React.createElement(CheckoutExperience)); await new Promise(resolve=>setTimeout(resolve,0)); });
+  await click("Use maximum");
+  await click("from wallet");
+  expect(walletReads).toBe(2);
+  expect(host.textContent).not.toContain("Use wallet balance");
+  const payButton = () => Array.from(host.querySelectorAll("button")).find(button => button.textContent?.includes("with Paystack"));
+  expect(payButton()?.disabled).toBe(true);
+  await act(async () => { resolveBalance(reply({wallet:{availableBalance:"0.00",currency:"ZAR"}})); await refreshed; });
+  expect(host.textContent).toContain("No wallet contribution is available for this payment.");
+  expect(payButton()?.disabled).toBe(false);
+  expect(host.textContent).not.toContain("Your order is confirmed");
+});
