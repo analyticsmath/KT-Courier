@@ -32,6 +32,8 @@ export const PROMOTIONS_PRODUCTION_VALIDATION_APPROVED = true as const;
 export const PROMOTIONS_PRODUCTION_BLOCK_REASON = "COMMERCE_DISABLED_BY_GLOBAL_SWITCH" as const;
 
 export type PromotionOperation =
+  | "CAMPAIGN_CONFIGURE"
+  | "CAMPAIGN_SUSPEND"
   | "CAMPAIGN_CREATE"
   | "CAMPAIGN_UPDATE"
   | "CAMPAIGN_SUBMIT"
@@ -52,6 +54,8 @@ const LIABILITY_CLEANUP_OPERATIONS = new Set<PromotionOperation>([
   "RELEASE",
   "REVERSAL",
   "RECONCILIATION",
+  "CAMPAIGN_CONFIGURE",
+  "CAMPAIGN_SUSPEND",
 ]);
 
 export class PromotionsProductionLockedError extends Error {

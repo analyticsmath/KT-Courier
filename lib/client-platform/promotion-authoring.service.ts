@@ -91,7 +91,7 @@ const include = {
       targets: true,
       codes: { select: { maskedDisplay: true } },
       budget: true,
-      _count: { select: { redemptions: true } },
+      _count: { select: { redemptions: true, allowlist: true } },
     },
   },
 };
@@ -106,6 +106,8 @@ export function promotionDraftProjection(c: Campaign) {
     );
   return {
     reference: c.publicReference,
+    ownerType: c.ownerType,
+    targetedCustomerCount: v._count.allowlist ?? 0,
     name: c.name,
     status: v.status,
     description: v.promotionDescription ?? "",

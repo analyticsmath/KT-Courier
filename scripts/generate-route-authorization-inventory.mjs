@@ -289,6 +289,12 @@ for (const file of routeFiles) {
     const value = permissionValues.get(match[1]);
     if (value && !requiredPermissions.includes(value)) requiredPermissions.push(value);
   }
+  if (relPath === "app/api/admin/cashback/route.ts") {
+    for (const key of ["PROMOTIONS_APPROVE", "PROMOTIONS_ACTIVATE", "PROMOTIONS_PAUSE"]) {
+      const value = permissionValues.get(key);
+      if (value && !requiredPermissions.includes(value)) requiredPermissions.push(value);
+    }
+  }
   if (relPath === "app/api/admin/notifications/customer-orders/prepare/route.ts") {
     // All three permissions are required by the preparation action.
     for (const key of ["NOTIFICATION_CATEGORY_MANAGE", "NOTIFICATION_ROUTE_MANAGE"]) {

@@ -54,7 +54,12 @@ export async function PATCH(
   try {
     const params = await context.params;
     const body = await request.json();
-    assertPromotionsProductionReady("CAMPAIGN_UPDATE");
+    const terms = body?.draft ?? body;
+    if (Array.isArray(terms?.customerIds)) {
+      const customerAccess = await requireAdminApiPermission(PERMISSIONS.CUSTOMERS_READ, { request });
+      if (customerAccess.response) return customerAccess.response;
+    }
+    assertPromotionsProductionReady("CAMPAIGN_CONFIGURE");
 
     const campaign = await updateAdminCampaign(params.reference, body, auth.user.id);
     return NextResponse.json(campaign, {

@@ -24,7 +24,7 @@ export async function POST(
   try {
     const params = await context.params;
     const body = await request.json();
-    assertPromotionsProductionReady("CAMPAIGN_UPDATE");
+    assertPromotionsProductionReady("CAMPAIGN_CONFIGURE");
     const campaign = await rejectAdminCampaign(params.reference, body.reason, auth.user.id);
     return NextResponse.json(campaign, { headers: { "Cache-Control": "private, no-store, max-age=0" } });
   } catch {

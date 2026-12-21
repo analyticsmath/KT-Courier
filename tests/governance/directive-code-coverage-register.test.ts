@@ -100,15 +100,15 @@ describe("F07 / P2-02 & §7.6 Directive Proof Index and Processor Execution Matr
     expect(CONFLICT_PRECEDENCE_AUTHORITY[3]?.authority).toContain("Updated Details");
   });
 
-  it("maps every one of the 33 registered processors accurately across productionProcessors (30) and delegated composites (3)", () => {
+  it("maps every one of the 34 registered processors accurately across productionProcessors (31) and delegated composites (3)", () => {
     const registryNames = Object.keys(PROCESSOR_REGISTRY).sort() as ProcessorName[];
     const matrixNames = Object.keys(PROCESSOR_EXECUTION_MATRIX).sort() as ProcessorName[];
-    expect(registryNames).toHaveLength(33);
+    expect(registryNames).toHaveLength(34);
     expect(matrixNames).toEqual(registryNames);
 
     const scheduledSet = new Set<string>(productionProcessors);
     const delegatedSet = new Set<string>(Object.keys(DELEGATED_COMPOSITE_PROCESSORS));
-    expect(scheduledSet.size).toBe(30);
+    expect(scheduledSet.size).toBe(31);
     expect(delegatedSet.size).toBe(3);
 
     for (const name of registryNames) {

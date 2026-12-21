@@ -18,12 +18,12 @@ export async function POST(
 ) {
   const originFailure = await enforceSameOriginRequest(request);
   if (originFailure) return originFailure;
-  const auth = await requireAdminApiPermission(PERMISSIONS.PROMOTIONS_MANAGE, { request });
+  const auth = await requireAdminApiPermission(PERMISSIONS.PROMOTIONS_END, { request });
   if (auth.response) return auth.response;
 
   try {
     const params = await context.params;
-    assertPromotionsProductionReady("CAMPAIGN_UPDATE");
+    assertPromotionsProductionReady("CAMPAIGN_SUSPEND");
     const campaign = await endAdminCampaign(params.reference, auth.user.id);
     return NextResponse.json(campaign, { headers: { "Cache-Control": "private, no-store, max-age=0" } });
   } catch {

@@ -3,11 +3,28 @@ import { db } from "@/lib/db";
 import { Prisma, PromotionReconciliationStatus } from "@prisma/client";
 import { safeOperationalText } from "@/lib/operations/phase5-repository";
 import { createHash, createHmac, randomUUID } from "node:crypto";
-import { couponData, PromotionDraftSchema, PromotionUpdateSchema, promotionDraftProjection, versionData } from "@/lib/client-platform/promotion-authoring.service";
+import { z } from "zod";
+import { couponData, PromotionDraftSchema, promotionDraftProjection, versionData } from "@/lib/client-platform/promotion-authoring.service";
 import { recordBudgetMovement } from "./promotion-budget.service";
 import { computeCodeFingerprint, computeCodeHmac, maskPromotionCode } from "./promotion-code-policy";
 
-const adminCampaignProjectionInclude = { versions: { orderBy: { versionNumber: "desc" as const }, take: 1, include: { targets: true, codes: { select: { maskedDisplay: true } }, budget: true, _count: { select: { redemptions: true } } } } };
+export const AdminPromotionDraftSchema = PromotionDraftSchema.safeExtend({
+  customerIds: z.array(z.string().min(1).max(128)).max(1000).default([]),
+}).superRefine((draft, ctx) => {
+  if (new Set(draft.customerIds).size !== draft.customerIds.length) ctx.addIssue({ code: "custom", path: ["customerIds"], message: "Select each customer once." });
+});
+const AdminPromotionUpdateSchema = z.object({ draft: AdminPromotionDraftSchema, expectedRevision: z.number().int().nonnegative() }).strict();
+
+async function validateAdminAudience(tx: Prisma.TransactionClient, ids: string[]) {
+  if (ids.length && await tx.user.count({ where: { id: { in: ids }, status: "ACTIVE", role: "CUSTOMER", isQaAcceptance: false } }) !== ids.length) {
+    throw new Error("Select active commercial customer accounts.");
+  }
+}
+function audienceData(ids: string[]) {
+  return ids.length ? { allowlist: { create: ids.map(customerUserId => ({ customerUserId })) }, eligibility: { create: { rule: "SPECIFIC_CUSTOMER_ALLOWLIST" as const } } } : {};
+}
+
+const adminCampaignProjectionInclude = { versions: { orderBy: { versionNumber: "desc" as const }, take: 1, include: { targets: true, codes: { select: { maskedDisplay: true } }, budget: true, _count: { select: { redemptions: true, allowlist: true } } } } };
 
 export async function listAdminPromotions() {
   const campaigns = await db.promotionCampaign.findMany({ include: adminCampaignProjectionInclude, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 100 });
@@ -19,13 +36,14 @@ export async function createAdminCampaign(raw: unknown, actorUserId: string) {
 }
 
 export async function createPlatformCampaign(raw: unknown, actorUserId: string) {
-  assertPromotionsProductionReady("CAMPAIGN_CREATE");
+  assertPromotionsProductionReady("CAMPAIGN_CONFIGURE");
   if (!actorUserId?.trim()) throw new Error("An administrator is required.");
-  const draft = PromotionDraftSchema.parse(raw);
+  const draft = AdminPromotionDraftSchema.parse(raw);
   const code = couponData(draft);
   const internalCode = `PLATFORM_${draft.requestId}`;
-  const requestHash = createHash("sha256").update(JSON.stringify({ ...draft, coupon: code?.codeHmac ?? null })).digest("hex");
-  const include = { versions: { orderBy: { versionNumber: "desc" as const }, take: 1, include: { targets: true, codes: { select: { maskedDisplay: true } }, budget: true, _count: { select: { redemptions: true } } } } };
+  const { customerIds, ...untargetedDraft } = draft;
+  const requestHash = createHash("sha256").update(JSON.stringify({ ...untargetedDraft, ...(customerIds.length ? { customerIds: [...customerIds].sort() } : {}), coupon: code?.codeHmac ?? null })).digest("hex");
+  const include = { versions: { orderBy: { versionNumber: "desc" as const }, take: 1, include: { targets: true, codes: { select: { maskedDisplay: true } }, budget: true, _count: { select: { redemptions: true, allowlist: true } } } } };
   return db.$transaction(async tx => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${internalCode},0))`;
     const prior = await tx.promotionCampaign.findUnique({ where: { internalCode }, include });
@@ -39,6 +57,7 @@ export async function createPlatformCampaign(raw: unknown, actorUserId: string) 
       tx.catalogCategory.count({ where: { id: { in: draft.categoryIds } } }),
     ]);
     if (productCount !== draft.productIds.length || categoryCount !== draft.categoryIds.length) throw new Error("PROMOTION_TARGET_SCOPE");
+    await validateAdminAudience(tx, draft.customerIds);
     const targets = [
       ...draft.productIds.map(id => ({ targetType: "PRODUCT" as const, targetReference: id })),
       ...draft.categoryIds.map(id => ({ targetType: "CATEGORY" as const, targetReference: id })),
@@ -46,7 +65,7 @@ export async function createPlatformCampaign(raw: unknown, actorUserId: string) 
     ];
     const campaign = await tx.promotionCampaign.create({ data: {
       publicReference: `PROMO_${randomUUID()}`, internalCode, ownerType: "PLATFORM", name: draft.name, purpose: draft.description,
-      versions: { create: { ...versionData(draft), publicReference: `PV_${randomUUID()}`, versionNumber: 1, fundingType: "PLATFORM_FUNDED", platformFundingShareBps: 10000, storeFundingShareBps: 0, targets: { create: targets }, ...(code ? { codes: { create: code } } : {}), statusHistory: { create: { toStatus: "DRAFT", actorUserId, operationId: `platform-draft:${draft.requestId}`, reason: "Administrator created platform promotion draft" } } } },
+      versions: { create: { ...versionData(draft), publicReference: `PV_${randomUUID()}`, versionNumber: 1, fundingType: "PLATFORM_FUNDED", platformFundingShareBps: 10000, storeFundingShareBps: 0, targets: { create: targets }, ...audienceData(draft.customerIds), ...(code ? { codes: { create: code } } : {}), statusHistory: { create: { toStatus: "DRAFT", actorUserId, operationId: `platform-draft:${draft.requestId}`, reason: "Administrator created platform promotion draft" } } } },
     }, include });
     await tx.adminActivityLog.create({ data: { actorUserId, action: "CREATE", entityType: "PromotionCampaign", entityId: campaign.id, message: "Administrator created platform promotion draft", metadata: { requestHash } } });
     return promotionDraftProjection(campaign);
@@ -60,11 +79,11 @@ export async function getAdminCampaign(reference: string) {
 }
 
 export async function updateAdminCampaign(reference: string, raw: unknown, actorUserId: string) {
-  assertPromotionsProductionReady("CAMPAIGN_UPDATE");
+  assertPromotionsProductionReady("CAMPAIGN_CONFIGURE");
   if (!reference?.trim() || reference.length > 200 || !actorUserId?.trim()) throw new Error("Invalid campaign action.");
-  const { draft, expectedRevision } = PromotionUpdateSchema.parse(raw);
+  const { draft, expectedRevision } = AdminPromotionUpdateSchema.parse(raw);
   const code = couponData(draft);
-  const include = { versions: { orderBy: { versionNumber: "desc" as const }, take: 1, include: { targets: true, codes: { select: { maskedDisplay: true } }, budget: true, _count: { select: { redemptions: true } } } } };
+  const include = { versions: { orderBy: { versionNumber: "desc" as const }, take: 1, include: { targets: true, codes: { select: { maskedDisplay: true } }, budget: true, _count: { select: { redemptions: true, allowlist: true } } } } };
   return db.$transaction(async tx => {
     const campaign = await tx.promotionCampaign.findFirst({ where: { publicReference: reference, ownerType: "PLATFORM" }, include });
     const version = campaign?.versions[0];
@@ -80,11 +99,17 @@ export async function updateAdminCampaign(reference: string, raw: unknown, actor
       tx.promotionCodeBatch.count({ where: { campaignVersionId: version.id, status: "COMPLETED" } }),
     ]);
     if (productCount !== draft.productIds.length || categoryCount !== draft.categoryIds.length) throw new Error("PROMOTION_TARGET_SCOPE");
+    if (version._count.allowlist && (!raw || typeof raw !== "object" || !("draft" in raw) || !raw.draft || typeof raw.draft !== "object" || !("customerIds" in raw.draft))) throw new Error("Targeted campaigns require an explicit reviewed customer selection.");
     if (nonDraftCodes || approvedBudget || generatedBatches) throw new Error("A campaign with issued codes or an approved budget cannot be edited.");
+    await validateAdminAudience(tx, draft.customerIds);
     const targets = [...draft.productIds.map(id => ({ targetType: "PRODUCT" as const, targetReference: id })), ...draft.categoryIds.map(id => ({ targetType: "CATEGORY" as const, targetReference: id })), ...(draft.productIds.length || draft.categoryIds.length ? [] : [{ targetType: "ALL_ELIGIBLE_MARKETPLACE_LINES" as const, targetReference: "*" }])];
     await tx.promotionCampaignVersionTarget.deleteMany({ where: { campaignVersionId: version.id } });
+    if (draft.customerIds.length || version._count.allowlist) {
+      await tx.promotionCampaignVersionCustomerAllowlist.deleteMany({ where: { campaignVersionId: version.id } });
+      await tx.promotionCampaignVersionEligibility.deleteMany({ where: { campaignVersionId: version.id, rule: "SPECIFIC_CUSTOMER_ALLOWLIST" } });
+    }
     await tx.promotionCode.deleteMany({ where: { campaignVersionId: version.id, status: "DRAFT" } });
-    await tx.promotionCampaignVersion.update({ where: { id: version.id }, data: { ...versionData(draft), status: "DRAFT", clientDraftRevision: { increment: 1 }, targets: { create: targets }, ...(code ? { codes: { create: code } } : {}) } });
+    await tx.promotionCampaignVersion.update({ where: { id: version.id }, data: { ...versionData(draft), status: "DRAFT", clientDraftRevision: { increment: 1 }, targets: { create: targets }, ...audienceData(draft.customerIds), ...(code ? { codes: { create: code } } : {}) } });
     const updated = await tx.promotionCampaign.updateMany({ where: { id: campaign.id, status: current.status }, data: { name: draft.name, purpose: draft.description, status: "DRAFT" } });
     if (updated.count !== 1) throw new Error("Campaign changed; reload before editing.");
     if (current.status === "REJECTED") await tx.promotionStatusHistory.create({ data: { campaignVersionId: version.id, fromStatus: "REJECTED", toStatus: "DRAFT", actorUserId, reason: "Administrator revised rejected campaign", operationId: `promotion-revision:${randomUUID()}` } });
@@ -94,12 +119,12 @@ export async function updateAdminCampaign(reference: string, raw: unknown, actor
 }
 
 export async function submitAdminCampaign(reference: string, actorUserId: string) {
-  assertPromotionsProductionReady("CAMPAIGN_SUBMIT");
+  assertPromotionsProductionReady("CAMPAIGN_CONFIGURE");
   return transitionReviewCampaign(reference, actorUserId, "UNDER_REVIEW");
 }
 
 export async function approveAdminCampaign(reference: string, actorUserId: string) {
-  assertPromotionsProductionReady("CAMPAIGN_APPROVE");
+  assertPromotionsProductionReady("CAMPAIGN_CONFIGURE");
   return transitionReviewCampaign(reference, actorUserId, "APPROVED");
 }
 
@@ -125,7 +150,7 @@ export async function transitionOwnedStoreCampaign(reference: string, actorUserI
 }
 
 async function transitionActiveCampaign(reference: string, actorUserId: string, target: "ACTIVE" | "PAUSED" | "ENDED", activation = false, storeId?: string) {
-  assertPromotionsProductionReady(target === "ACTIVE" ? "CAMPAIGN_ACTIVATE" : "CAMPAIGN_UPDATE");
+  assertPromotionsProductionReady(target === "ACTIVE" ? "CAMPAIGN_ACTIVATE" : "CAMPAIGN_SUSPEND");
   if (!reference?.trim() || reference.length > 200 || !actorUserId?.trim()) throw new Error("Invalid campaign action.");
   return db.$transaction(async (tx) => {
     const campaign = await tx.promotionCampaign.findFirst({ where: { publicReference: reference, ...(storeId ? { ownerType: "STORE", ownerStoreId: storeId } : {}) }, include: { versions: { where: { status: { in: activation ? ["APPROVED", "ACTIVE", "PAUSED"] : ["ACTIVE", "PAUSED"] } }, include: { budget: true }, take: 2 } } });
@@ -152,7 +177,7 @@ async function transitionActiveCampaign(reference: string, actorUserId: string, 
 }
 
 export async function rejectAdminCampaign(reference: string, reason: unknown, actorUserId: string) {
-  assertPromotionsProductionReady("CAMPAIGN_UPDATE");
+  assertPromotionsProductionReady("CAMPAIGN_CONFIGURE");
   if (typeof reason !== "string" || reason.trim().length < 10 || reason.length > 1000) throw new Error("A review reason of 10 to 1000 characters is required.");
   return transitionReviewCampaign(reference, actorUserId, "REJECTED", safeOperationalText(reason, 1000));
 }
@@ -177,6 +202,35 @@ async function transitionReviewCampaign(reference: string, actorUserId: string, 
     await tx.promotionEventIntent.create({ data: { eventType: `PROMOTION_${target}`, dedupeKey: operationId, payload: { campaignId: campaign.id, campaignVersionId: version.id } } });
     await tx.adminActivityLog.create({ data: { actorUserId, action: "STATUS_CHANGE", entityType: "PromotionCampaign", entityId: campaign.id, message: `Promotion campaign moved to ${target}.`, metadata: { fromStatus: expected, toStatus: target } } });
     return { reference: campaign.publicReference, status: target };
+  });
+}
+
+/** Initial approved budget is a separate auditable configuration decision,
+ * not a customer wallet credit, payment or publication. */
+export async function approveInitialAdminCampaignBudget(reference: string, actorUserId: string) {
+  assertPromotionsProductionReady("CAMPAIGN_CONFIGURE");
+  if (!reference.trim() || reference.length > 200 || !actorUserId.trim()) throw new Error("Invalid budget approval.");
+  return db.$transaction(async tx => {
+    const campaign = await tx.promotionCampaign.findUnique({ where: { publicReference: reference }, include: { versions: { orderBy: { versionNumber: "desc" }, take: 1 } } });
+    const version = campaign?.versions[0];
+    if (!campaign || !version) throw new Error("Campaign not found.");
+    await tx.$queryRaw`SELECT "id" FROM "PromotionCampaignVersion" WHERE "id"=${version.id} FOR UPDATE`;
+    const current = await tx.promotionCampaignVersion.findUniqueOrThrow({ where: { id: version.id }, include: { campaign: true, budget: true } });
+    if (current.status !== "APPROVED" || current.campaign.status !== "APPROVED" || !current.approvedAt || !current.approvedByUserId || !current.submittedByUserId ||
+        current.approvedByUserId === current.submittedByUserId || actorUserId === current.submittedByUserId ||
+        !current.proposedBudgetAmount?.gt(0) || current.currency !== "ZAR" || current.endsAt <= new Date()) throw new Error("Independent current approval and a positive proposed budget are required.");
+    const amount = current.proposedBudgetAmount;
+    const operationId = `promotion-initial-budget:${current.id}`;
+    const requestHash = createHash("sha256").update(JSON.stringify({ versionId: current.id, amount: amount.toFixed(2), approval: current.approvedAt.toISOString() })).digest("hex");
+    if (current.budget) {
+      const prior = await tx.promotionBudgetMovement.findUnique({ where: { operationId_movementType: { operationId, movementType: "APPROVED_INCREASE" } } });
+      if (!prior || prior.budgetId !== current.budget.id || prior.requestHash !== requestHash || !prior.amount.eq(amount)) throw new Error("Existing budget requires finance review.");
+      return { reference, amount: prior.amount.toFixed(2), approved: true };
+    }
+    const budget = await tx.promotionBudget.create({ data: { campaignVersionId: current.id, currency: "ZAR", status: "ACTIVE", approvedAmount: amount } });
+    await tx.promotionBudgetMovement.create({ data: { budgetId: budget.id, operationId, requestHash, movementType: "APPROVED_INCREASE", amount, balanceAfter: amount, currency: "ZAR" } });
+    await tx.adminActivityLog.create({ data: { actorUserId, action: "UPDATE", entityType: "PromotionCampaign", entityId: campaign.id, message: "Independently approved initial campaign budget", metadata: { versionId: current.id, budgetId: budget.id, amount: amount.toFixed(2), operationId } } });
+    return { reference, amount: amount.toFixed(2), approved: true };
   });
 }
 

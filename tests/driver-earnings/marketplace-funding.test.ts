@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Prisma } from "@prisma/client";
 import { settlement } from "./fixtures";
 const mocks = vi.hoisted(() => ({
-  db: { $transaction: vi.fn(), $queryRaw: vi.fn(), driverEarning: { findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn() }, orderAssignment: { findUnique: vi.fn() }, payment: { findUnique: vi.fn() }, marketplaceStoreOrderDeliveryBridge: { findUnique: vi.fn() }, ledgerAccount: { findFirst: vi.fn() }, ledgerJournal: { findMany: vi.fn() } },
+  db: { $transaction: vi.fn(), $queryRaw: vi.fn(), driverEarning: { findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn() }, orderAssignment: { findUnique: vi.fn() }, payment: { findUnique: vi.fn() }, marketplaceStoreOrderDeliveryBridge: { findUnique: vi.fn() }, ledgerAccount: { findFirst: vi.fn() }, ledgerJournal: { findMany: vi.fn(), findFirst: vi.fn() } },
   ensure: vi.fn(), accounts: vi.fn(), post: vi.fn(),
 }));
 vi.mock("@/lib/db/prisma", () => ({ prisma: mocks.db }));
@@ -17,6 +17,7 @@ const bridge = () => ({ courierOrder: { orderNumber: "KT-0017", pricingQuoteId: 
 beforeEach(() => {
   vi.resetAllMocks();
   mocks.db.$transaction.mockImplementation(work => work(mocks.db)); mocks.db.$queryRaw.mockResolvedValue([{ id: "locked" }]);
+  mocks.db.ledgerJournal.findFirst.mockResolvedValue(null);
   mocks.db.driverEarning.findUnique.mockResolvedValue(null); mocks.db.driverEarning.findFirst.mockResolvedValue(null);
   mocks.ensure.mockResolvedValue({ driver: { publicReference: "DRV-1017" }, wallet: { id: "wallet-17" }, account: { id: "payable-1" } }); mocks.accounts.mockResolvedValue({ payable: { id: "payable-1" } }); mocks.post.mockResolvedValue({ id: "earning-journal-1", reference: "EARN-1" });
   mocks.db.orderAssignment.findUnique.mockResolvedValue({ id: "assignment-17", version: 7, driverProfileId: "driver-17", orderId: "order-17", status: "COMPLETED", completedAt: new Date("2026-07-17T08:00:00.000Z"), proofOfDelivery: { assignmentId: "assignment-17", driverProfileId: "driver-17", orderId: "order-17", deliveredAt: new Date("2026-07-17T08:00:00.000Z") }, operationalEvents: [{ eventType: "DELIVERY_COMPLETED" }], events: [{ eventType: "ASSIGNMENT_COMPLETED" }] });

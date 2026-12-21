@@ -46,7 +46,12 @@ export async function POST(request: NextRequest) {
 
   try {
     const body = await request.json();
-    assertPromotionsProductionReady("CAMPAIGN_CREATE");
+    const terms = body?.draft ?? body;
+    if (Array.isArray(terms?.customerIds) && terms.customerIds.length) {
+      const customerAccess = await requireAdminApiPermission(PERMISSIONS.CUSTOMERS_READ, { request });
+      if (customerAccess.response) return customerAccess.response;
+    }
+    assertPromotionsProductionReady("CAMPAIGN_CONFIGURE");
 
     const campaign = await createPlatformCampaign(body, auth.user.id);
     return NextResponse.json(campaign, {

@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { requireAdminPagePermission } from "@/lib/auth/guards";
+import { hasPermission } from "@/lib/auth/permissions";
+import { AdminPromotionDraftForm } from "@/components/admin/AdminPromotionManager";
 import { PERMISSIONS } from "@/lib/auth/permission-keys";
 import { ProtectedPageFrame } from "@/components/protected-v2/surfaces/ProtectedPageFrame";
 import { ProtectedPageHeader } from "@/components/protected-v2/surfaces/ProtectedPageHeader";
@@ -8,6 +10,8 @@ import { listAdminPromotionRecords } from "@/lib/client-platform/promotion-autho
 export default async function Page() {
   const user = await requireAdminPagePermission(PERMISSIONS.PROMOTIONS_READ),
     rows = await listAdminPromotionRecords(user);
+  const can = (permissionKey: string) => hasPermission({ userId: user.id, role: user.role, permissionKey });
+  const [canManage, canTarget] = await Promise.all([can(PERMISSIONS.PROMOTIONS_MANAGE), can(PERMISSIONS.CUSTOMERS_READ)]);
   return (
     <ProtectedPageFrame>
       <ProtectedPageHeader
@@ -15,6 +19,7 @@ export default async function Page() {
         description="Review submitted business campaign rules and monitor their recorded status."
       />
       <OperationalPanel title="Cashback programmes"><Link href="/admin/cashback" className="underline">Manage cashback offers, awards and recovery</Link></OperationalPanel>
+      {canManage && <OperationalPanel title="Create a platform promotion"><AdminPromotionDraftForm canTargetCustomers={canTarget} /></OperationalPanel>}
       <OperationalPanel title="Latest 100 campaigns">
         {!rows.length ? (
           <p>No promotion campaigns are recorded.</p>

@@ -29,6 +29,6 @@ it("binds each action to its scoped permission and administrator", async () => {
   expect(mock.auth).toHaveBeenCalledWith(PERMISSIONS.PROMOTIONS_ACTIVATE, expect.anything());
   expect(mock.resume).toHaveBeenCalledWith("campaign", "admin");
   expect((await end(request(), context)).status).toBe(200);
-  expect(mock.auth).toHaveBeenCalledWith(PERMISSIONS.PROMOTIONS_MANAGE, expect.anything());
+  expect(mock.auth).toHaveBeenCalledWith(PERMISSIONS.PROMOTIONS_END, expect.anything());
   expect(mock.end).toHaveBeenCalledWith("campaign", "admin");
 });

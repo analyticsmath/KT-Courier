@@ -9,7 +9,7 @@ import { Decimal } from "@prisma/client/runtime/library";
 import { expirePromotionReservations } from "@/lib/promotions/promotion-reservation-expiry-batch";
 import { createReconciliationCase } from "@/lib/promotions/promotion-reconciliation.service";
 import { scanPromotionBudgetReconciliation } from "@/lib/promotions/promotion-reconciliation-scan";
-import { activateAdminCampaign, approveAdminCampaign, createPlatformCampaign, endAdminCampaign, generateCodeBatch, getAdminCampaign, getAuditTrail, getBudgetTracking, getCampaignPerformance, getDisputeLedger, increaseAdminCampaignBudget, listAdminPromotions, monitorPromotionReconciliation, pauseAdminCampaign, rejectAdminCampaign, resolvePromotionReconciliation, resumeAdminCampaign, submitAdminCampaign, updateAdminCampaign } from "@/lib/promotions/admin-promotions.service";
+import { activateAdminCampaign, approveAdminCampaign, approveInitialAdminCampaignBudget, createPlatformCampaign, endAdminCampaign, generateCodeBatch, getAdminCampaign, getAuditTrail, getBudgetTracking, getCampaignPerformance, getDisputeLedger, increaseAdminCampaignBudget, listAdminPromotions, monitorPromotionReconciliation, pauseAdminCampaign, rejectAdminCampaign, resolvePromotionReconciliation, resumeAdminCampaign, submitAdminCampaign, updateAdminCampaign } from "@/lib/promotions/admin-promotions.service";
 import { requireDisposableStoreSettlementDatabase } from "@/scripts/disposable-store-settlement-guard";
 import { createSession } from "@/lib/auth/session";
 import { validatePromotionCode } from "@/lib/promotions/promotion-code.service";
@@ -76,6 +76,16 @@ it("requires independent review and records a single campaign decision", async (
   expect(persisted.versions[0].approvedByUserId).toBe(reviewer.id);
   expect(persisted.versions[0].budget).toBeNull();
   expect(persisted.versions[0].statusHistory.filter(row => row.toStatus === "APPROVED")).toHaveLength(1);
+  await expect(approveInitialAdminCampaignBudget(campaign.reference, adminId)).rejects.toThrow(/Independent/);
+  const budgetApprovals = await Promise.all([
+    approveInitialAdminCampaignBudget(campaign.reference, reviewer.id),
+    approveInitialAdminCampaignBudget(campaign.reference, reviewer.id),
+  ]);
+  expect(budgetApprovals).toEqual([{ reference: campaign.reference, amount: "100.00", approved: true }, { reference: campaign.reference, amount: "100.00", approved: true }]);
+  const initialBudget = await prisma.promotionBudget.findUniqueOrThrow({ where: { campaignVersionId: persisted.versions[0].id }, include: { movements: true } });
+  expect(initialBudget.approvedAmount.toFixed(2)).toBe("100.00");
+  expect(initialBudget.movements).toHaveLength(1);
+  expect(initialBudget.movements[0].movementType).toBe("APPROVED_INCREASE");
   const rejected = await createPlatformCampaign({ ...draft, requestId: randomUUID() }, adminId);
   await submitAdminCampaign(rejected.reference, adminId);
   await expect(rejectAdminCampaign(rejected.reference, "short", reviewer.id)).rejects.toThrow("review reason");

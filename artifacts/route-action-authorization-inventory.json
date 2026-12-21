@@ -1,13 +1,13 @@
 {
   "summary": {
-    "totalRoutes": 817,
+    "totalRoutes": 821,
     "totalServerActions": 0,
     "publicRoutes": 76,
-    "authenticatedRoutes": 736,
-    "permissionGatedRoutes": 583,
+    "authenticatedRoutes": 740,
+    "permissionGatedRoutes": 587,
     "webhookSignatureRoutes": 5,
     "rateLimitedRoutes": 314,
-    "generatedAt": "2026-12-17T10:00:57.875Z"
+    "generatedAt": "2026-12-21T01:38:30.246Z"
   },
   "serverActions": [],
   "routes": [
@@ -524,6 +524,53 @@
       "idempotencyEnforced": false,
       "bolaOwnershipValidated": true,
       "originProtection": "NOT_APPLICABLE_READ_ONLY",
+      "remediationStatus": "COMPLIANT",
+      "authorizationEvidence": "Static route inventory; service authority and runtime behavior require separate verification."
+    },
+    {
+      "routePath": "app/api/admin/cashback/customers/route.ts",
+      "httpMethods": [
+        "GET"
+      ],
+      "authorizationMechanism": "ADMIN_SESSION_PERMISSION",
+      "requiredRoles": [
+        "ADMIN",
+        "SUPER_ADMIN"
+      ],
+      "requiredPermissions": [
+        "promotions.manage",
+        "customers.read"
+      ],
+      "rateLimitingApplied": false,
+      "idempotencyEnforced": false,
+      "bolaOwnershipValidated": true,
+      "originProtection": "NOT_APPLICABLE_READ_ONLY",
+      "remediationStatus": "COMPLIANT",
+      "authorizationEvidence": "Static route inventory; service authority and runtime behavior require separate verification."
+    },
+    {
+      "routePath": "app/api/admin/cashback/route.ts",
+      "httpMethods": [
+        "GET",
+        "POST"
+      ],
+      "authorizationMechanism": "ADMIN_SESSION_PERMISSION",
+      "requiredRoles": [
+        "ADMIN",
+        "SUPER_ADMIN"
+      ],
+      "requiredPermissions": [
+        "promotions.read",
+        "promotions.manage",
+        "customers.read",
+        "promotions.approve",
+        "promotions.activate",
+        "promotions.pause"
+      ],
+      "rateLimitingApplied": false,
+      "idempotencyEnforced": false,
+      "bolaOwnershipValidated": true,
+      "originProtection": "ENFORCED_IN_ROUTE",
       "remediationStatus": "COMPLIANT",
       "authorizationEvidence": "Static route inventory; service authority and runtime behavior require separate verification."
     },
@@ -2548,9 +2595,9 @@
         "customers.update"
       ],
       "rateLimitingApplied": false,
-      "idempotencyEnforced": false,
+      "idempotencyEnforced": true,
       "bolaOwnershipValidated": true,
-      "originProtection": "DELEGATED_TO_GUARD_HELPER",
+      "originProtection": "ENFORCED_IN_ROUTE",
       "remediationStatus": "COMPLIANT",
       "authorizationEvidence": "Static route inventory; service authority and runtime behavior require separate verification."
     },
@@ -5888,6 +5935,26 @@
       "authorizationEvidence": "Static route inventory; service authority and runtime behavior require separate verification."
     },
     {
+      "routePath": "app/api/admin/promotions/[reference]/approve-initial-budget/route.ts",
+      "httpMethods": [
+        "POST"
+      ],
+      "authorizationMechanism": "ADMIN_SESSION_PERMISSION",
+      "requiredRoles": [
+        "ADMIN",
+        "SUPER_ADMIN"
+      ],
+      "requiredPermissions": [
+        "promotions.budget.manage"
+      ],
+      "rateLimitingApplied": false,
+      "idempotencyEnforced": false,
+      "bolaOwnershipValidated": true,
+      "originProtection": "ENFORCED_IN_ROUTE",
+      "remediationStatus": "COMPLIANT",
+      "authorizationEvidence": "Static route inventory; service authority and runtime behavior require separate verification."
+    },
+    {
       "routePath": "app/api/admin/promotions/[reference]/approve/route.ts",
       "httpMethods": [
         "POST"
@@ -5918,7 +5985,7 @@
         "SUPER_ADMIN"
       ],
       "requiredPermissions": [
-        "promotions.manage"
+        "promotions.end"
       ],
       "rateLimitingApplied": false,
       "idempotencyEnforced": false,
@@ -6058,7 +6125,8 @@
       ],
       "requiredPermissions": [
         "promotions.read",
-        "promotions.manage"
+        "promotions.manage",
+        "customers.read"
       ],
       "rateLimitingApplied": false,
       "idempotencyEnforced": false,
@@ -6100,12 +6168,33 @@
       ],
       "requiredPermissions": [
         "promotions.read",
-        "promotions.manage"
+        "promotions.manage",
+        "customers.read"
       ],
       "rateLimitingApplied": false,
       "idempotencyEnforced": false,
       "bolaOwnershipValidated": true,
       "originProtection": "ENFORCED_IN_ROUTE",
+      "remediationStatus": "COMPLIANT",
+      "authorizationEvidence": "Static route inventory; service authority and runtime behavior require separate verification."
+    },
+    {
+      "routePath": "app/api/admin/promotions/targets/route.ts",
+      "httpMethods": [
+        "GET"
+      ],
+      "authorizationMechanism": "ADMIN_SESSION_PERMISSION",
+      "requiredRoles": [
+        "ADMIN",
+        "SUPER_ADMIN"
+      ],
+      "requiredPermissions": [
+        "promotions.manage"
+      ],
+      "rateLimitingApplied": false,
+      "idempotencyEnforced": false,
+      "bolaOwnershipValidated": true,
+      "originProtection": "NOT_APPLICABLE_READ_ONLY",
       "remediationStatus": "COMPLIANT",
       "authorizationEvidence": "Static route inventory; service authority and runtime behavior require separate verification."
     },
@@ -12235,7 +12324,7 @@
       "requiredPermissions": [],
       "rateLimitingApplied": true,
       "idempotencyEnforced": false,
-      "bolaOwnershipValidated": false,
+      "bolaOwnershipValidated": true,
       "originProtection": "DELEGATED_TO_GUARD_HELPER",
       "remediationStatus": "COMPLIANT",
       "authorizationEvidence": "Static route inventory; service authority and runtime behavior require separate verification."

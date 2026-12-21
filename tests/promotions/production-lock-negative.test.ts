@@ -78,6 +78,10 @@ describe("Promotions Production Lock — Comprehensive Negative & Proof Suite", 
     expect(() => assertPromotionsProductionReady("RELEASE", undefined, env)).not.toThrow();
     expect(() => assertPromotionsProductionReady("REVERSAL", undefined, env)).not.toThrow();
     expect(() => assertPromotionsProductionReady("RECONCILIATION", undefined, env)).not.toThrow();
+    expect(() => assertPromotionsProductionReady("CAMPAIGN_CONFIGURE", undefined, env)).not.toThrow();
+    expect(() => assertPromotionsProductionReady("CAMPAIGN_SUSPEND", undefined, env)).not.toThrow();
+    expect(() => assertPromotionsProductionReady("CAMPAIGN_ACTIVATE", undefined, env)).toThrow();
+    expect(() => assertPromotionsProductionReady("RESERVATION", undefined, env)).toThrow();
   });
 
   it("enables approved promotions in production ONLY when KT_COMMERCE_ENABLED=true without switch conflict", () => {
