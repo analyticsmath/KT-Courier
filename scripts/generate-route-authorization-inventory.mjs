@@ -248,6 +248,11 @@ for (const file of routeFiles) {
   // This delegated handler performs scoped origin/rate checks and binds its
   // mandatory operationId to the canonical CSV receipt, not the route wrapper.
   const delegatedInventoryUpload = content.includes("storeInventoryUploadPost");
+  // Both wallet mutations delegate mandatory operationId validation to their
+  // strict command validators and post a source-bound idempotent journal.
+  const delegatedWalletMutation = hasMutation && content.includes("requireSuperAdminApi") &&
+    ((content.includes("validateAdminWalletGrant(body)") && content.includes("creditCustomerWalletBySuperAdmin(")) ||
+     (content.includes("validateAdminWalletReversal(body)") && content.includes("reverseCustomerWalletGrantBySuperAdmin(")));
   const delegatedOfferAction = content.includes("storeOfferAction") && /,\s*"(?:submit|pause|archive|resume)"\s*\)/.test(content);
   if (delegatedInventoryUpload) requiredPermissions = ["catalog_inventory.manage"];
   if (delegatedOfferAction) requiredPermissions = [/,\s*"submit"\s*\)/.test(content) ? "catalog.submit" : "catalog.manage"];
@@ -413,7 +418,7 @@ for (const file of routeFiles) {
     requiredRoles,
     requiredPermissions,
     rateLimitingApplied: hasRateLimit,
-    idempotencyEnforced: hasIdempotency || delegatedInventoryUpload || delegatedOfferAction,
+    idempotencyEnforced: hasIdempotency || delegatedInventoryUpload || delegatedOfferAction || delegatedWalletMutation,
     bolaOwnershipValidated: hasBola || authMechanism.includes("ADMIN"),
     originProtection,
     remediationStatus: needsOriginReview ? "REVIEW_REQUIRED_ORIGIN_PROTECTION" : "COMPLIANT",

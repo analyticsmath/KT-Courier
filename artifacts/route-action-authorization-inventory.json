@@ -1,13 +1,13 @@
 {
   "summary": {
-    "totalRoutes": 821,
+    "totalRoutes": 822,
     "totalServerActions": 0,
     "publicRoutes": 76,
-    "authenticatedRoutes": 740,
-    "permissionGatedRoutes": 587,
+    "authenticatedRoutes": 741,
+    "permissionGatedRoutes": 588,
     "webhookSignatureRoutes": 5,
-    "rateLimitedRoutes": 314,
-    "generatedAt": "2026-12-21T01:38:30.246Z"
+    "rateLimitedRoutes": 315,
+    "generatedAt": "2026-12-21T13:27:59.592Z"
   },
   "serverActions": [],
   "routes": [
@@ -9179,6 +9179,23 @@
       "authorizationEvidence": "Static route inventory; service authority and runtime behavior require separate verification."
     },
     {
+      "routePath": "app/api/admin/users/[id]/wallet-credit/reverse/route.ts",
+      "httpMethods": [
+        "POST"
+      ],
+      "authorizationMechanism": "SUPER_ADMIN_SESSION",
+      "requiredRoles": [
+        "SUPER_ADMIN"
+      ],
+      "requiredPermissions": [],
+      "rateLimitingApplied": true,
+      "idempotencyEnforced": true,
+      "bolaOwnershipValidated": true,
+      "originProtection": "ENFORCED_IN_ROUTE",
+      "remediationStatus": "COMPLIANT",
+      "authorizationEvidence": "Static route inventory; service authority and runtime behavior require separate verification."
+    },
+    {
       "routePath": "app/api/admin/users/[id]/wallet-credit/route.ts",
       "httpMethods": [
         "POST"
@@ -9189,7 +9206,7 @@
       ],
       "requiredPermissions": [],
       "rateLimitingApplied": true,
-      "idempotencyEnforced": false,
+      "idempotencyEnforced": true,
       "bolaOwnershipValidated": true,
       "originProtection": "ENFORCED_IN_ROUTE",
       "remediationStatus": "COMPLIANT",

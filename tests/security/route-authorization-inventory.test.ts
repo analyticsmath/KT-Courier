@@ -145,6 +145,18 @@ describe("P1R-009: Route and Server Action Authorization Inventory Drift Prevent
     }
   });
 
+  it("indexes both owner wallet mutations with the exact role and replay controls", () => {
+    const artifact = JSON.parse(fs.readFileSync(artifactPath, "utf8"));
+    for (const suffix of ["route.ts", "reverse/route.ts"]) {
+      const entry = artifact.routes.find((r: { routePath: string }) => r.routePath === `app/api/admin/users/[id]/wallet-credit/${suffix}`);
+      expect(entry).toMatchObject({
+        httpMethods: ["POST"], authorizationMechanism: "SUPER_ADMIN_SESSION",
+        requiredRoles: ["SUPER_ADMIN"], rateLimitingApplied: true,
+        idempotencyEnforced: true, originProtection: "ENFORCED_IN_ROUTE",
+      });
+    }
+  });
+
   it("tracks new customer-review and finance/driver dual-permission routes accurately", () => {
     const content = JSON.parse(fs.readFileSync(artifactPath, "utf8"));
     const get = (routePath: string) =>
