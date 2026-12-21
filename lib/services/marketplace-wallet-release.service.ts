@@ -48,14 +48,14 @@ export async function releaseMarketplaceWalletReservationInTx(tx: Prisma.Transac
       typeof evidence.amount === "string" && new Prisma.Decimal(evidence.amount).eq(amount);
   };
   if (!reservation || reservation.idempotencyKey !== `wallet-reserve:${operationId}` ||
-      reservation.sourceReference !== `WALLET_RESERVE:${checkout.publicReference}` ||
+      reservation.sourceReference !== `WALLET_RESERVE:${checkout.publicReference}`.toUpperCase() ||
       !matches(reservation, "WALLET_SPEND_RESERVATION")) invalid();
 
   // A previous consumption or a mismatched historic receipt needs independent
   // reconciliation, not another debit against the pooled wallet reserve.
   const consumed = await tx.ledgerJournal.findUnique({ where: { idempotencyKey: `wallet-consume:paystack:wallet-consume:${payment.publicReference}` } });
   if (consumed) invalid();
-  const existing = await tx.ledgerJournal.findUnique({ where: { sourceReference: `WALLET_RELEASE:${checkout.publicReference}` }, include });
+  const existing = await tx.ledgerJournal.findUnique({ where: { sourceReference: `WALLET_RELEASE:${checkout.publicReference}`.toUpperCase() }, include });
   const keyedRelease = await tx.ledgerJournal.findUnique({ where: { idempotencyKey: `wallet-release:${operationId}` } });
   if ((existing && !matches(existing, "WALLET_SPEND_RELEASE")) || (keyedRelease && keyedRelease.id !== existing?.id)) invalid();
   const released = existing ? { journalId: existing.id } : await releaseWalletSpendWithinTransaction(tx, {

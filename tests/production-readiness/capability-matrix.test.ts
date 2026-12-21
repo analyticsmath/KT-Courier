@@ -91,7 +91,7 @@ function makeAcceptance(key: AcceptanceRecord["evidence"]["key"]): AcceptanceRec
 }
 
 describe("Central Read-Only Capability Matrix (F08 / CR-162 / CR-165)", () => {
-  it("reports sourceImplemented true while keeping unconfigured/locked capabilities honestly blocked", () => {
+  it("distinguishes a real promotions code gap from unconfigured or locked capabilities", () => {
     const now = new Date("2026-11-15T10:00:00.000Z");
     const matrix = buildCapabilityMatrix({
       now,
@@ -114,9 +114,11 @@ describe("Central Read-Only Capability Matrix (F08 / CR-162 / CR-165)", () => {
 
     expect(matrix.length).toBeGreaterThanOrEqual(17);
     for (const row of matrix) {
-      expect(row.sourceImplemented).toBe(true);
+      expect(row.sourceImplemented).toBe(row.key !== "PROMOTIONS");
       expect(row.eligibleForLiveUse).toBe(false);
     }
+
+    expect(matrix.find(row => row.key === "PROMOTIONS")).toMatchObject({ sourceImplemented: false, eligibleForLiveUse: false, lastBlockerCode: "PARCEL_COUPONS_AND_CASHBACK_CODE_GAP" });
 
     const eft = matrix.find((r) => r.key === "PAYSTACK_EFT");
     expect(eft?.externalEntitlementApproved).toBe(false);
