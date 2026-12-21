@@ -100,7 +100,12 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
             tone={["PAID", "CASH_RECONCILED"].includes(paymentReadiness.status) ? "success" : ["CASH_DUE_ON_DELIVERY", "DEPOSIT_PAID_CASH_DUE", "CASH_COLLECTED"].includes(paymentReadiness.status) ? "information" : "warning"}
           />
           <dl className="eo-definition-list mt-3">
-            {paymentReadiness.amount && <div><dt>Digital amount</dt><dd>ZAR {paymentReadiness.amount}</dd></div>}
+            {paymentReadiness.amount && <div><dt>{paymentReadiness.paymentScope === "MARKETPLACE_CHECKOUT"
+              ? (paymentReadiness.status === "PAID" ? "Verified marketplace checkout total" : "Marketplace checkout payment record")
+              : ["PAID", "DEPOSIT_PAID_CASH_DUE"].includes(paymentReadiness.status) ? "Verified digital amount"
+              : paymentReadiness.status === "CASH_COLLECTED" ? "Total paid / collected (remittance pending)"
+              : paymentReadiness.status === "CASH_RECONCILED" ? "Total paid / reconciled"
+              : "Recorded amount (not verified for fulfilment)"}</dt><dd>ZAR {paymentReadiness.amount}</dd></div>}
             {paymentReadiness.cashDue && <div><dt>Cash due on delivery</dt><dd>ZAR {paymentReadiness.cashDue}</dd></div>}
             {paymentReadiness.paymentReference && <div><dt>Payment reference</dt><dd><Link href={`/admin/payments?publicReference=${encodeURIComponent(paymentReadiness.paymentReference)}`} className="eo-inline-action">{paymentReadiness.paymentReference}</Link></dd></div>}
             <div><dt>Dispatch eligibility</dt><dd>{paymentReadiness.dispatchEligible ? "Payment requirement satisfied" : "Blocked until verified"}</dd></div>

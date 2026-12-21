@@ -27,6 +27,8 @@ export type CourierPaymentReadiness = Readonly<{
   dispatchEligible: boolean;
   paymentReference: string | null;
   amount: string | null;
+  /** A linked marketplace payment covers the whole checkout, not just this delivery. */
+  paymentScope?: "MARKETPLACE_CHECKOUT";
   cashDue: string | null;
   reasonCode: CourierPaymentReasonCode | null;
   reasonMessage: string;
@@ -251,7 +253,7 @@ export function classifyCourierPayment(evidence: CourierOrderPaymentEvidence): C
         paymentReference: payment.publicReference,
         amount: isCashCollectedOrReconciled
           ? funded.add(collected).toFixed(2)
-          : payment.amount.toFixed(2),
+          : funded.toFixed(2),
         cashDue: isCashCollectedOrReconciled ? "0.00" : cashDue,
         reasonCode: null,
         reasonMessage: isCashCollectedOrReconciled
@@ -265,7 +267,9 @@ export function classifyCourierPayment(evidence: CourierOrderPaymentEvidence): C
       status: "PAID",
       dispatchEligible: true,
       paymentReference: payment.publicReference,
-      amount: payment.amount.toFixed(2),
+      amount: new Prisma.Decimal(payment.amount.toFixed(2)).add(
+        splitWallet ? (evidence.splitWalletReceipt?.amount ?? 0) : 0,
+      ).toFixed(2),
       cashDue,
       reasonCode: null,
       reasonMessage: "Verified digital payment and immutable ledger receipt recorded.",
@@ -367,7 +371,10 @@ export async function listCourierPaymentReadiness(
       }
       splitWalletReceipt = await proof;
     }
-    return [order.id, classifyCourierPayment({ ...order, splitWalletReceipt })] as const;
+    const readiness = classifyCourierPayment({ ...order, splitWalletReceipt });
+    return [order.id, !order.payments.length && payment
+      ? Object.freeze({ ...readiness, paymentScope: "MARKETPLACE_CHECKOUT" as const })
+      : readiness] as const;
   })));
   return new Map(orderIds.map((id) => [id, byId.get(id) ?? empty("UNKNOWN", "UNKNOWN")]));
 }

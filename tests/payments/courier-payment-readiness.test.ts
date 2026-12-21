@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { describeCourierOrderPaymentSplitFromDb } from "@/lib/services/courier-payment-split-summary";
 import { describe, expect, it, vi } from "vitest";
 import { getCourierPaymentReadiness, requirePaymentBeforeCourierProgress } from "@/lib/services/courier-payment-readiness.service";
 const payment = { id: "payment-id", subjectType: "COURIER_ORDER", orderId: "order-1", isQaAcceptance: false, publicReference: "pay_123", status: "SUCCEEDED", amount: { toFixed: () => "205.85" }, successLedgerJournalId: "journal_1", providerConfirmedAt: new Date(), provider: "PAYSTACK", succeededAt: new Date() };
@@ -123,7 +124,7 @@ describe("courier payment readiness", () => {
       events: [{ safeEvidence: { walletJournalId: "posted-wallet-consume-journal", walletAmount: "25.00", providerAmount: "60.00" } }],
     } });
     expect(await getCourierPaymentReadiness("order-1", db as never)).toMatchObject({
-      status: "DEPOSIT_PAID_CASH_DUE", dispatchEligible: true, cashDue: "85.00",
+      status: "DEPOSIT_PAID_CASH_DUE", dispatchEligible: true, cashDue: "85.00", amount: "85.00",
     });
   });
   it("refuses split-wallet COD when journal link is missing or wallet/provider sums disagree", async () => {
@@ -147,7 +148,7 @@ describe("courier payment readiness", () => {
       });
     }
   });
-  it("uses parent checkout payment for bridged marketplace courier orders", async () => { const db=query({...base,marketplaceStoreOrderBridge:{storeOrder:{marketplaceOrder:{payment}}}}); expect(await getCourierPaymentReadiness("order-1",db as never)).toMatchObject({status:"PAID",dispatchEligible:true,paymentReference:"pay_123"}); });
+  it("uses parent checkout payment for bridged marketplace courier orders", async () => { const db=query({...base,marketplaceStoreOrderBridge:{storeOrder:{marketplaceOrder:{payment}}}}); expect(await getCourierPaymentReadiness("order-1",db as never)).toMatchObject({status:"PAID",dispatchEligible:true,paymentReference:"pay_123",paymentScope:"MARKETPLACE_CHECKOUT"}); });
   it("missing orders cannot be cleared for dispatch", async () => { const db = { order: { findMany: vi.fn().mockResolvedValue([]) } }; expect(await getCourierPaymentReadiness("missing", db as never)).toMatchObject({status:"UNKNOWN",dispatchEligible:false}); });
 });
 
@@ -280,7 +281,7 @@ describe("courier receipt and split-wallet custody safeguards", () => {
   });
   it("accepts actual split consumption for ordinary digital parcels", async () => {
     const db = query({ ...base, payments: [{ ...payment, metadata: splitMeta }] });
-    expect(await getCourierPaymentReadiness("order-1", db as never)).toMatchObject({ status: "PAID", dispatchEligible: true });
+    expect(await getCourierPaymentReadiness("order-1", db as never)).toMatchObject({ status: "PAID", dispatchEligible: true, amount: "230.85" });
     expect(db.ledgerJournal.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { idempotencyKey: "wallet-consume:paystack:wallet-consume:pay_123" } }));
   });
   it.each(["missing", "reversed", "wrong-subject", "wrong-owner", "wrong-amount"])("holds ordinary digital parcels for %s split evidence", async defect => {
@@ -296,5 +297,74 @@ describe("courier receipt and split-wallet custody safeguards", () => {
     const db = query({ ...base, payments: [{ ...payment, status: "PROVIDER_PENDING", successLedgerJournalId: null, metadata: splitMeta }] }, null);
     expect(await getCourierPaymentReadiness("order-1", db as never)).toMatchObject({ status: "PAYMENT_REQUIRED", dispatchEligible: false });
     expect(db.ledgerJournal.findUnique).not.toHaveBeenCalled();
+  });
+});
+
+describe("courier payment notification amounts", () => {
+  const captured = {
+    ...payment, amount: new Prisma.Decimal("60.00"),
+    successLedgerJournal: { reversalOfJournalId: null, reversalJournal: null },
+    metadata: splitMeta,
+  };
+  const order = {
+    ...base, orderNumber: "KT-TEST-1", priceEstimate: new Prisma.Decimal("170.00"),
+    payments: [captured],
+  };
+  const summaryDb = (override: Record<string, unknown> = {}, journal: ReturnType<typeof splitJournal> | null = splitJournal()) => ({
+    order: { findUnique: vi.fn().mockResolvedValue({ ...order, ...override }) },
+    ledgerJournal: { findUnique: vi.fn().mockResolvedValue(journal) },
+  });
+  const cod = {
+    policyMode: "DEPOSIT_PLUS_COD", status: "READY_FOR_COLLECTION", paymentId: captured.id,
+    authoritativePayable: new Prisma.Decimal("170.00"), digitalRequired: new Prisma.Decimal("85.00"),
+    digitalPaid: new Prisma.Decimal("85.00"), cashObligation: new Prisma.Decimal("85.00"),
+    events: [{ eventType: "DEPOSIT_VERIFIED", safeEvidence: { walletJournalId: "posted-wallet-consume-journal", walletAmount: "25.00", providerAmount: "60.00" } }],
+  };
+  it("certifies the exact consumed wallet and provider amounts, not the original quote", async () => {
+    const db = summaryDb();
+    const summary = await describeCourierOrderPaymentSplitFromDb(db as never, order.id, captured.publicReference);
+    expect(summary).toMatchObject({ totalZar: "85.00", depositPaidZar: "85.00", walletPaidZar: "25.00", providerPaidZar: "60.00" });
+    expect(summary?.paymentConfirmedBody).toContain("R25.00 wallet + R60.00 online");
+    expect(db.order.findUnique).toHaveBeenCalledWith(expect.objectContaining({
+      select: expect.objectContaining({ payments: expect.objectContaining({ where: expect.objectContaining({ publicReference: captured.publicReference }) }) }),
+    }));
+  });
+  it("never substitutes a different receipt or the unpaid quote", async () => {
+    await expect(describeCourierOrderPaymentSplitFromDb(summaryDb() as never, order.id, "different-payment")).resolves.toBeNull();
+    await expect(describeCourierOrderPaymentSplitFromDb(summaryDb({ payments: [] }) as never, order.id)).resolves.toBeNull();
+  });
+  it("refuses unconsumed or reversed wallet reservations", async () => {
+    await expect(describeCourierOrderPaymentSplitFromDb(summaryDb({}, null) as never, order.id)).resolves.toBeNull();
+    const reversed = { ...splitJournal(), reversalJournal: { id: "reversal" } };
+    await expect(describeCourierOrderPaymentSplitFromDb(summaryDb({}, reversed) as never, order.id)).resolves.toBeNull();
+  });
+  it("refuses reversed provider evidence", async () => {
+    const reversed = { ...captured, successLedgerJournal: { reversalOfJournalId: null, reversalJournal: { id: "reversal" } } };
+    await expect(describeCourierOrderPaymentSplitFromDb(summaryDb({ payments: [reversed] }) as never, order.id)).resolves.toBeNull();
+  });
+  it("reports a genuinely paid split deposit separately from the remaining cash", async () => {
+    const summary = await describeCourierOrderPaymentSplitFromDb(summaryDb({ cashOnDelivery: cod }) as never, order.id, captured.publicReference);
+    expect(summary).toMatchObject({ mode: "DEPOSIT_PLUS_COD", totalZar: "170.00", depositPaidZar: "85.00", cashDueZar: "85.00" });
+  });
+  it.each([
+    { status: "PENDING" },
+    { paymentId: "different-payment" },
+    { digitalPaid: new Prisma.Decimal("60.00") },
+    { events: [] },
+  ])("does not confirm an unactivated or mismatched deposit (%o)", async invalid => {
+    await expect(describeCourierOrderPaymentSplitFromDb(summaryDb({ cashOnDelivery: { ...cod, ...invalid } }) as never, order.id)).resolves.toBeNull();
+  });
+  it("attributes a wallet-only payment to its own ledger receipt", async () => {
+    const walletOnly = { ...captured, provider: "MANUAL", metadata: { walletSettled: true, walletAmount: "60.00", walletJournalId: captured.successLedgerJournalId } };
+    const summary = await describeCourierOrderPaymentSplitFromDb(summaryDb({ payments: [walletOnly] }) as never, order.id);
+    expect(summary).toMatchObject({ walletPaidZar: "60.00", providerPaidZar: "0.00", totalZar: "60.00" });
+    const mismatched = { ...walletOnly, metadata: { ...walletOnly.metadata, walletAmount: "85.00" } };
+    await expect(describeCourierOrderPaymentSplitFromDb(summaryDb({ payments: [mismatched] }) as never, order.id)).resolves.toBeNull();
+  });
+  it("distinguishes authorised full cash terms from digital confirmation", async () => {
+    const full = { ...cod, policyMode: "FULL_COD", digitalPaid: new Prisma.Decimal(0), digitalRequired: new Prisma.Decimal(0), cashObligation: new Prisma.Decimal("170.00"), events: [] };
+    const db = summaryDb({ cashOnDelivery: full, payments: [] });
+    await expect(describeCourierOrderPaymentSplitFromDb(db as never, order.id)).resolves.toMatchObject({ mode: "FULL_COD", depositPaidZar: "0.00", cashDueZar: "170.00" });
+    await expect(describeCourierOrderPaymentSplitFromDb(db as never, order.id, "unknown-ref")).resolves.toBeNull();
   });
 });

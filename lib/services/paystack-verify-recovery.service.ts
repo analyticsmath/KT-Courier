@@ -974,7 +974,7 @@ export async function recoverPaystackAttemptViaVerify(input: {
               aggregateReference: `parcel:${freshPayment.orderId ?? freshPayment.publicReference}`,
               title:
                 split?.adminPaidTitle ??
-                `Parcel order paid (${freshPayment.publicReference})`,
+                `Parcel provider payment verified (${freshPayment.publicReference})`,
               summary:
                 split?.adminPaidSummary ??
                 `Paystack Verify API confirmed R${freshPayment.amount.toFixed(2)}.`,

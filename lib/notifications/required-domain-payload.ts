@@ -69,8 +69,13 @@ export async function resolveRequiredDomainPayload(db: Prisma.TransactionClient,
         orderNumber: true,
         status: true,
         payments: {
-          where: { subjectType: "COURIER_ORDER", status: "SUCCEEDED", successLedgerJournalId: { not: null } },
-          take: 5,
+          where: {
+            subjectType: "COURIER_ORDER", status: "SUCCEEDED", successLedgerJournalId: { not: null },
+            ...(intent.eventType === "COURIER_PAYMENT_CONFIRMED" && typeof raw.paymentReference === "string"
+              ? { publicReference: raw.paymentReference } : {}),
+          },
+          orderBy: [{ succeededAt: "desc" }, { createdAt: "desc" }],
+          take: 1,
           select: { publicReference: true },
         },
         cashOnDelivery: {

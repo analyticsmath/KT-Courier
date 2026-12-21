@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { verifiedSplitWalletReceipt } from "@/lib/payments/verified-split-wallet-receipt";
 import { isHighRiskCashPolicyEvidence } from "@/lib/settings/high-risk-region-policy";
 
 type SplitDbClient = Pick<
@@ -45,10 +46,10 @@ export async function describeCourierOrderPaymentSplitFromDb(
     select: {
       id: true,
       orderNumber: true,
-      priceEstimate: true,
       pricingSnapshot: true,
       cashOnDelivery: {
         select: {
+          paymentId: true,
           policyMode: true,
           status: true,
           authoritativePayable: true,
@@ -56,8 +57,9 @@ export async function describeCourierOrderPaymentSplitFromDb(
           digitalPaid: true,
           cashObligation: true,
           events: {
-            take: 5,
-            orderBy: { createdAt: "asc" },
+            where: { eventType: { in: ["DEPOSIT_VERIFIED", "COMMITTED"] } },
+            take: 2,
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
             select: { eventType: true, safeEvidence: true },
           },
         },
@@ -67,6 +69,7 @@ export async function describeCourierOrderPaymentSplitFromDb(
           subjectType: "COURIER_ORDER",
           status: "SUCCEEDED",
           successLedgerJournalId: { not: null },
+          ...(paymentReference ? { publicReference: paymentReference } : {}),
         },
         orderBy: [{ succeededAt: "desc" }, { createdAt: "desc" }],
         take: 1,
@@ -74,9 +77,13 @@ export async function describeCourierOrderPaymentSplitFromDb(
           id: true,
           publicReference: true,
           provider: true,
+          subjectType: true,
+          orderId: true,
+          isQaAcceptance: true,
           amount: true,
           metadata: true,
           successLedgerJournalId: true,
+          successLedgerJournal: { select: { reversalOfJournalId: true, reversalJournal: { select: { id: true } } } },
         },
       },
     },
@@ -86,11 +93,14 @@ export async function describeCourierOrderPaymentSplitFromDb(
 
   const cod = order.cashOnDelivery;
   const payment = paymentReference
-    ? order.payments.find((p) => p.publicReference === paymentReference) ??
-      order.payments[0]
+    ? order.payments.find((p) => p.publicReference === paymentReference)
     : order.payments[0];
 
   if (cod?.policyMode === "FULL_COD") {
+    // Acceptance on cash terms is not a digital payment confirmation.
+    if (paymentReference ||
+        !["READY_FOR_COLLECTION", "COLLECTED", "UNDER_RECONCILIATION", "RECONCILED"].includes(cod.status) ||
+        !cod.digitalRequired.isZero() || !cod.digitalPaid.isZero() || !cod.cashObligation.greaterThan(0)) return null;
     const pricingPolicy =
       order.pricingSnapshot &&
       typeof order.pricingSnapshot === "object" &&
@@ -128,26 +138,35 @@ export async function describeCourierOrderPaymentSplitFromDb(
     });
   }
 
+  // A missing or reversed receipt is not a full payment; never fall back to
+  // a different successful attempt or to the original (possibly discounted) quote.
+  if (!payment?.successLedgerJournalId || !payment.successLedgerJournal ||
+      payment.successLedgerJournal.reversalOfJournalId || payment.successLedgerJournal.reversalJournal) return null;
+  const meta =
+    payment.metadata &&
+    typeof payment.metadata === "object" &&
+    !Array.isArray(payment.metadata)
+      ? (payment.metadata as Record<string, unknown>)
+      : {};
   let walletPaid = new Prisma.Decimal(0);
-  let providerPaid = new Prisma.Decimal(0);
-
-  if (payment) {
-    const meta =
-      payment.metadata &&
-      typeof payment.metadata === "object" &&
-      !Array.isArray(payment.metadata)
-        ? (payment.metadata as Record<string, unknown>)
-        : {};
-    if (meta.walletSettled === true && isValidSplitAmount(meta.walletAmount)) {
-      walletPaid = new Prisma.Decimal(meta.walletAmount);
-    } else if (
-      meta.walletSplit === true &&
-      isValidSplitAmount(meta.walletAmount)
-    ) {
-      walletPaid = new Prisma.Decimal(meta.walletAmount);
-      providerPaid = payment.amount;
-    } else {
-      providerPaid = payment.amount;
+  let providerPaid = payment.amount;
+  if (meta.walletSettled === true) {
+    if (payment.provider !== "MANUAL" || !isValidSplitAmount(meta.walletAmount) ||
+        !payment.amount.equals(meta.walletAmount) || meta.walletJournalId !== payment.successLedgerJournalId) return null;
+    walletPaid = payment.amount;
+    providerPaid = new Prisma.Decimal(0);
+  } else if (meta.walletSplit === true) {
+    // The wallet portion counts only after its exact reservation was consumed
+    // into the unreversed, ownership-matched financial journal.
+    const receipt = await verifiedSplitWalletReceipt(db, payment).catch(() => null);
+    if (!receipt) return null;
+    walletPaid = receipt.amount;
+    if (cod?.policyMode === "DEPOSIT_PLUS_COD") {
+      const deposit = cod.events.find(event => event.eventType === "DEPOSIT_VERIFIED")?.safeEvidence;
+      if (!deposit || typeof deposit !== "object" || Array.isArray(deposit) ||
+          (deposit as Record<string, unknown>).walletJournalId !== receipt.journalId ||
+          (deposit as Record<string, unknown>).walletAmount !== walletPaid.toFixed(2) ||
+          (deposit as Record<string, unknown>).providerAmount !== providerPaid.toFixed(2)) return null;
     }
   }
 
@@ -155,9 +174,12 @@ export async function describeCourierOrderPaymentSplitFromDb(
 
   if (cod?.policyMode === "DEPOSIT_PLUS_COD") {
     const cashDue = cod.cashObligation;
-    const depositPaid = cod.digitalPaid.greaterThan(0)
-      ? cod.digitalPaid
-      : totalDigitallyVerified;
+    if (cod.paymentId !== payment.id ||
+        !["READY_FOR_COLLECTION", "COLLECTED", "UNDER_RECONCILIATION", "RECONCILED"].includes(cod.status) ||
+        !cod.digitalPaid.equals(cod.digitalRequired) ||
+        !totalDigitallyVerified.equals(cod.digitalPaid) ||
+        !cod.digitalPaid.greaterThan(0) || !cashDue.greaterThan(0)) return null;
+    const depositPaid = cod.digitalPaid;
     const cashDueZar = cashDue.toFixed(2);
     const depositPaidZar = depositPaid.toFixed(2);
     const totalZar = cod.authoritativePayable.toFixed(2);
@@ -191,9 +213,8 @@ export async function describeCourierOrderPaymentSplitFromDb(
     });
   }
 
-  const paidZar = totalDigitallyVerified.greaterThan(0)
-    ? totalDigitallyVerified.toFixed(2)
-    : (order.priceEstimate ?? new Prisma.Decimal(0)).toFixed(2);
+  if (!totalDigitallyVerified.greaterThan(0)) return null;
+  const paidZar = totalDigitallyVerified.toFixed(2);
 
   const digitalBreakdown =
     walletPaid.greaterThan(0) && providerPaid.greaterThan(0)

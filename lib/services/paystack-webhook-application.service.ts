@@ -1239,7 +1239,7 @@ export async function applyPaystackWebhookEvent(
           eventType: isCourier ? "PARCEL_ORDER_PAID" : "MARKETPLACE_ORDER_PAID",
           aggregateReference: `${isCourier ? "parcel" : "marketplace"}:${refId}`,
           title: isCourier
-            ? (split?.adminPaidTitle ?? `Parcel order paid (${freshPayment.publicReference})`)
+            ? (split?.adminPaidTitle ?? `Parcel provider payment verified (${freshPayment.publicReference})`)
             : `Store marketplace order paid (${freshPayment.publicReference})`,
           summary: isCourier
             ? (split?.adminPaidSummary ?? `Paystack verified payment of R${freshPayment.amount.toFixed(2)}.`)
