@@ -7,7 +7,7 @@ const now = new Date("2026-12-23T10:00:00Z");
 const facts = { identity: false, operationalPolicy: false, commission: false, globalRevision: 1, documentCount: 0, discoverable: false, now };
 const createStore = (id: string, overrides: Partial<Store> = {}) => ({
   id, slug: id, name: "Fixture", status: "PENDING", isQaAcceptance: false,
-  contactEmail: "private-fixture@example.test", contactPhone: null, addressLine1: "private fixture address",
+  contactName: "Fixture contact", contactEmail: "private-fixture@example.test", contactPhone: "+27820001234", addressLine1: "private fixture address",
   operatingHours: null, defaultPickupAddress: null, savedAddresses: [],
   ownerUser: { status: "ACTIVE", emailVerifiedAt: now },
   commerceReadinessRevision: 1, checkoutCertification: null, storefrontDocument: null, ...overrides,

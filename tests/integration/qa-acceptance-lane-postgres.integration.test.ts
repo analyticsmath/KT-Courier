@@ -235,7 +235,7 @@ describe("GitHub Issue #40 — Isolated QA Acceptance Lane End-to-End (PostgreSQ
     skuPrefix: string,
   ) => Promise<{ offerRef: string; variantRef: string }>;
 
-  const QA_TEST_SECRET = ["sk", "test", "qa40_isolated_secret_0123456789"].join("_");
+  const QA_TEST_SECRET = ["sk", "test", randomUUID().replaceAll("-", "")].join("_");
 
   beforeEach(() => {
     vi.stubEnv("QA_ACCEPTANCE_LANE_ENABLED", "true");
@@ -526,7 +526,7 @@ describe("GitHub Issue #40 — Isolated QA Acceptance Lane End-to-End (PostgreSQ
         name: "Kaventra Tech Supply",
         slug: qaStoreSlug,
         status: "PENDING",
-        contactEmail: kaventraOwner.email,
+        contactName: "Synthetic store contact", contactEmail: kaventraOwner.email,
         contactPhone: "+27820003333",
       },
     });
@@ -591,7 +591,7 @@ describe("GitHub Issue #40 — Isolated QA Acceptance Lane End-to-End (PostgreSQ
         name: `Live Control Store ${tag}`,
         slug: `live-control-${tag}`,
         status: "ACTIVE",
-        contactEmail: liveStoreOwner.email,
+        contactName: "Synthetic store contact", contactPhone: "+27820001234", contactEmail: liveStoreOwner.email,
         operatingHours: DEFAULT_STORE_OPERATING_HOURS,
       },
     });
@@ -932,7 +932,7 @@ describe("GitHub Issue #40 — Isolated QA Acceptance Lane End-to-End (PostgreSQ
       select: { version: true },
     });
 
-    // Stub fetch at HTTP boundary -> assert Authorization Bearer is strictly sk_test_qa40..., NEVER sk_live_!
+    // Stub fetch at HTTP boundary -> assert Authorization Bearer uses only the generated isolated test value.
     const authHeadersSeen: string[] = [];
     let paystackRef = "";
     vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request, init?: RequestInit) => {

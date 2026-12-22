@@ -371,7 +371,7 @@ describe("locked two-person store certification and activation (isolated Postgre
     const store = await prisma.store.create({ data: {
       name: "Disposable certified merchant", slug: "cert-" + label, ownerUserId: owner.id, status: "PENDING",
       operatingHours: DEFAULT_STORE_OPERATING_HOURS,
-      contactEmail: owner.email, contactPhone: "+27820001111",
+      contactName: "Synthetic store contact", contactEmail: owner.email, contactPhone: "+27820001111",
     } });
     ids.store = store.id;
     const pickup = await prisma.address.create({ data: {
@@ -578,7 +578,7 @@ describe("locked two-person store certification and activation (isolated Postgre
         ownerUserId: owner.id,
         status: "ACTIVE",
         operatingHours: DEFAULT_STORE_OPERATING_HOURS,
-        contactEmail: owner.email,
+        contactName: "Synthetic store contact", contactEmail: owner.email,
         contactPhone: "+27820002222",
       },
     });

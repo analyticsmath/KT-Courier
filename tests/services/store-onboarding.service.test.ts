@@ -131,7 +131,7 @@ describe("store onboarding 5-state projection", () => {
       activeInventoryLocations: 1, draftOrActiveProducts: 1, sellableOffers: 1,
     }));
     expect(res.ownerActionBlockers).toEqual(expect.arrayContaining([
-      "Save a business phone or email in Store settings.",
+      "Save the business contact person, valid phone and email in Store settings.",
       "Confirm the actual trading and courier collection hours in Store settings.",
     ]));
     expect(res.nextAction).toMatchObject({ actor: "OWNER", href: "/store/profile#business-profile" });

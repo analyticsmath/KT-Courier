@@ -32,9 +32,16 @@ export const storeOperatingHoursConfiguredSql = Prisma.sql`
  * on every public query. Never infer spendability from cached catalogue rows.
  * Correlations use the source table's fixed, quoted SQL identifiers.
  */
+export const storeBusinessContactConfiguredSql = Prisma.sql`
+  char_length(regexp_replace(COALESCE(store."contactName", ''), '^[[:space:]]+|[[:space:]]+$', '', 'g')) >= 2
+  AND regexp_replace(COALESCE(store."contactEmail", ''), '^[[:space:]]+|[[:space:]]+$', '', 'g') ~ '^[^[:space:]@]+@[^[:space:]@]+[.][^[:space:]@]+$'
+  AND regexp_replace(COALESCE(store."contactPhone", ''), '^[[:space:]]+|[[:space:]]+$', '', 'g') ~ '^[+()0-9 .-]+$'
+  AND regexp_replace(COALESCE(store."contactPhone", ''), '[^0-9]', '', 'g') ~ '^[0-9]{7,15}$'
+`;
+
 const approvedCheckoutEvidence = Prisma.sql`
   BTRIM(store."name") <> ''
-  AND (BTRIM(COALESCE(store."contactEmail", '')) <> '' OR BTRIM(COALESCE(store."contactPhone", '')) <> '')
+  AND (${storeBusinessContactConfiguredSql})
   AND (${storeOperatingHoursConfiguredSql})
   AND cert."status" = 'APPROVED'
   AND cert."expiresAt" > CURRENT_TIMESTAMP

@@ -198,7 +198,7 @@ describe("Bounded Engineering Closeout E01-E07 (Disposable PostgreSQL)", { timeo
   let categoryId!: string;
   let productTypeId!: string;
 
-  const QA_TEST_SECRET = ["sk", "test", "closeout_isolated_secret_012345"].join("_");
+  const QA_TEST_SECRET = ["sk", "test", randomUUID().replaceAll("-", "")].join("_");
   const RELEASE_SHA = "29480f652095ab6ce6d3ba5094dcffb7a8f30810";
 
   const mockRouteCalc = async () => ({
@@ -494,7 +494,7 @@ describe("Bounded Engineering Closeout E01-E07 (Disposable PostgreSQL)", { timeo
         name: "Kaventra Tech Supply",
         slug: qaStoreSlug,
         status: "PENDING",
-        contactEmail: kaventraOwner.email,
+        contactName: "Synthetic store contact", contactEmail: kaventraOwner.email,
         contactPhone: "+27820003334",
       },
     });
@@ -558,7 +558,7 @@ describe("Bounded Engineering Closeout E01-E07 (Disposable PostgreSQL)", { timeo
         name: `Commercial Store ${tag}`,
         slug: `comm-store-${tag}`,
         status: "ACTIVE",
-        contactEmail: liveStoreOwner.email,
+        contactName: "Synthetic store contact", contactEmail: liveStoreOwner.email,
         operatingHours: DEFAULT_STORE_OPERATING_HOURS,
         contactPhone: "+27820004445",
       },

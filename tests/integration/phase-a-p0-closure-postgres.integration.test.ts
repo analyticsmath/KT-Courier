@@ -323,7 +323,7 @@ describe("Phase A P0 closure contracts (F01-F04 / CR-064..075, CR-082..095)", { 
       });
 
       const storeA = await prisma.store.create({
-        data: { ownerUserId: ownerCustomerRole.id, name: `${tag} Store A`, slug: `${tag}-a`, status: "ACTIVE", contactEmail: ownerCustomerRole.email },
+        data: { ownerUserId: ownerCustomerRole.id, name: `${tag} Store A`, slug: `${tag}-a`, status: "ACTIVE", contactName: "Synthetic store contact", contactPhone: "+27820001234", contactEmail: ownerCustomerRole.email },
       });
       const storeB = await prisma.store.create({
         data: { ownerUserId: ownerStoreRole.id, name: `${tag} Store B`, slug: `${tag}-b`, status: "ACTIVE", contactEmail: ownerStoreRole.email },
@@ -332,7 +332,7 @@ describe("Phase A P0 closure contracts (F01-F04 / CR-064..075, CR-082..095)", { 
       // of storeA AND also owns storeStaffOwned (so omitting explicit storeContextId
       // is ambiguous -> STORE_CONTEXT_AMBIGUOUS / denied).
       const storeStaffOwned = await prisma.store.create({
-        data: { ownerUserId: financeStaff.id, name: `${tag} Staff Owned Store`, slug: `${tag}-staff-own`, status: "ACTIVE", contactEmail: financeStaff.email },
+        data: { ownerUserId: financeStaff.id, name: `${tag} Staff Owned Store`, slug: `${tag}-staff-own`, status: "ACTIVE", contactName: "Synthetic store contact", contactPhone: "+27820001234", contactEmail: financeStaff.email },
       });
 
       await prisma.storeEmployeeMembership.createMany({
@@ -429,7 +429,7 @@ describe("Phase A P0 closure contracts (F01-F04 / CR-064..075, CR-082..095)", { 
         data: { email: `${tag}-fin-comp@example.test`, role: "ADMIN", status: "ACTIVE", emailVerifiedAt: new Date() },
       });
       const store = await prisma.store.create({
-        data: { ownerUserId: owner.id, name: `${tag} Store`, slug: tag, status: "ACTIVE", contactEmail: owner.email },
+        data: { ownerUserId: owner.id, name: `${tag} Store`, slug: tag, status: "ACTIVE", contactName: "Synthetic store contact", contactPhone: "+27820001234", contactEmail: owner.email },
       });
       await prisma.storeEmployeeMembership.create({
         data: { storeId: store.id, userId: employee.id, invitedByUserId: owner.id, email: employee.email, roleLabel: "Finance", permissions: ["finance", "deliveries", "orders"], status: "ACTIVE", acceptedAt: new Date() },
@@ -470,7 +470,7 @@ describe("Phase A P0 closure contracts (F01-F04 / CR-064..075, CR-082..095)", { 
       expect(calls.count).toBe(1);
 
       const attemptRow = await prisma.paymentAttempt.findUniqueOrThrow({ where: { id: session.attempt.id } });
-      const secretKey = "sk_test_f01_webhook_disposable_only";
+      const secretKey = ["sk", "test", randomUUID().replaceAll("-", "")].join("_");
       const providerId = randomInt(100_000_000, 999_999_999);
       const rawBody = JSON.stringify({
         event: "charge.success",
@@ -609,7 +609,7 @@ describe("Phase A P0 closure contracts (F01-F04 / CR-064..075, CR-082..095)", { 
           slug: `f03-${label}`,
           status: "PENDING",
           operatingHours: DEFAULT_STORE_OPERATING_HOURS,
-          contactEmail: owner.email,
+          contactName: "Synthetic store contact", contactEmail: owner.email,
           contactPhone: "+27820001234",
         },
       });
@@ -1099,7 +1099,7 @@ describe("Phase A P0 closure contracts (F01-F04 / CR-064..075, CR-082..095)", { 
 
       // CR-087 + CR-090: Late charge.success webhook settles order as CANCELLED, never revives CONFIRMED, restores R40 wallet & creates R75 refund, replay is a no-op
       const attempt = await prisma.paymentAttempt.findUniqueOrThrow({ where: { id: session.attempt.id } });
-      const secretKey = "sk_test_f04_late_webhook";
+      const secretKey = ["sk", "test", randomUUID().replaceAll("-", "")].join("_");
       const providerId = randomInt(100_000_000, 999_999_999);
       const rawBody = JSON.stringify({
         event: "charge.success",

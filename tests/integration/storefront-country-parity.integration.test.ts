@@ -191,7 +191,7 @@ async function createEligibleStoreBase(options: {
       slug: `cp-store-${shortTag}`,
       status: "PENDING",
       operatingHours: DEFAULT_STORE_OPERATING_HOURS,
-      contactEmail: owner.email,
+      contactName: "Synthetic store contact", contactEmail: owner.email,
       contactPhone: "+27820001234",
       ...(options.legacyStoreAddressOnly
         ? {

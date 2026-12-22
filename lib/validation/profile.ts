@@ -1,3 +1,4 @@
+import { validStoreBusinessPhone } from "@/lib/storefront/store-business-contact";
 import { z } from "zod";
 import { StoreOperatingHoursSchema } from "@/lib/qa-acceptance/operating-hours";
 
@@ -27,7 +28,7 @@ export const StoreProfileUpdateSchema = z.object({
     .max(100, "Contact person name is too long")
     .trim()
     .optional(),
-  businessPhone: z.string().max(30, "Phone number is too long").trim().optional(),
+  businessPhone: z.string().max(30, "Phone number is too long").trim().refine(value => value === "" || validStoreBusinessPhone(value), "Enter a valid business phone number").optional(),
   businessEmail: z
     .union([z.string().email("Enter a valid email address").trim(), z.literal("")])
     .optional(),

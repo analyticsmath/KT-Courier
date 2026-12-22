@@ -110,7 +110,11 @@ export async function createDisposableCheckoutAuthorities() {
   const globalPolicyRevision = hasSystemSettingFindUnique ? await getGlobalCommercePolicyRevision() : 1;
 
   for (const slug of ["e2e-store", "e2e-other-store"]) {
-    const initialStore = await prisma.store.findUniqueOrThrow({ where: { slug } });
+    // Contact details are part of the same synthetic merchant checkout authority.
+    // This function has already verified the disposable database identity.
+    const initialStore = await prisma.store.update({ where: { slug }, data: {
+      contactName: "Synthetic store contact", contactPhone: "+27820001234", contactEmail: `${slug}@ktcouriers.local`,
+    } });
     await prisma.storeSellerLegalIdentity.create({ data: { storeId: initialStore.id, publicReference: `DISPOSABLE-SELLER-${slug}`, identityVersion: "disposable-v1", legalName: "Disposable browser seller; not a production legal entity", vatRegistrationStatus: "NOT_REGISTERED", status: "APPROVED", effectiveFrom: new Date("2026-01-01") } });
     // Activate store commission BEFORE reading store.commerceReadinessRevision and
     // creating the checkout certificate, since activation bumps readiness revision.

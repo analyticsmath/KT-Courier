@@ -344,7 +344,7 @@ describe("P0 Shipment Documents, CompanyProfile SAVEPOINT, POD & Scoped Tracking
         name: `Store ${prefix}`,
         slug: `store-${prefix}`,
         status: "ACTIVE",
-        contactEmail: `${prefix}-store@example.test`,
+        contactName: "Synthetic store contact", contactPhone: "+27820001234", contactEmail: `${prefix}-store@example.test`,
         province: "Gauteng",
       },
     });

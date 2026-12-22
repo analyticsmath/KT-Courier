@@ -219,7 +219,7 @@ test.describe("Vendor onboarding cockpit, VAT display, validation UX & increment
         name: `V005 Approved Empty ${tag}`,
         slug: `v005-approved-empty-${tag}`,
         status: "ACTIVE",
-        contactEmail: emptyEmail,
+        contactName: "Synthetic store contact", contactPhone: "+27820001234", contactEmail: emptyEmail,
       },
     });
     createdStoreIds.push(emptyStore.id);
@@ -563,7 +563,7 @@ test.describe("Vendor onboarding cockpit, VAT display, validation UX & increment
         name: `V006 Store ${tag}`,
         slug: `v006-store-${tag}`,
         status: "ACTIVE",
-        contactEmail: email,
+        contactName: "Synthetic store contact", contactPhone: "+27820001234", contactEmail: email,
       },
     });
     createdStoreIds.push(store.id);

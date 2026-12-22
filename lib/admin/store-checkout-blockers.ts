@@ -34,7 +34,7 @@ export function describeStoreCheckoutBlockers(input: AdminStoreCheckoutFacts): s
   if (input.status !== "ACTIVE") blockers.push("Store account needs activation");
   if (!input.name.trim()) blockers.push("Store name missing");
   if (!input.operatingHoursConfigured) blockers.push("Valid trading and collection hours required");
-  if (!input.businessContactReady) blockers.push("Business email or phone is required");
+  if (!input.businessContactReady) blockers.push("Business contact name, valid email and phone are required");
   if (!Number.isSafeInteger(input.publishedOfferCount) || input.publishedOfferCount < 1) {
     blockers.push("No published products available");
   }

@@ -1,3 +1,4 @@
+import { hasCompleteStoreBusinessContact } from "@/lib/storefront/store-business-contact";
 import { createHash } from "node:crypto";
 import { computeStorePickupFingerprint } from "./store-pickup-fingerprint";
 import { getGlobalCommercePolicyRevision } from "./commerce-readiness-revision";
@@ -44,6 +45,7 @@ export async function getStorePickupOperationalPreflight(
     select: {
       id: true,
       status: true,
+      contactName: true,
       contactEmail: true,
       contactPhone: true,
       operatingHours: true,
@@ -143,7 +145,7 @@ export async function getStorePickupOperationalPreflight(
     accountStatus: store.status,
     ...evaluateStorePickupPreflight({
       status: store.status,
-      hasContact: Boolean(store.contactEmail?.trim() || store.contactPhone?.trim()),
+      hasContact: hasCompleteStoreBusinessContact(store),
       pickupConfigured: Boolean(pickup) && !evidence.missing.some(item => ["Street address missing", "City missing", "Province missing", "Country not supported"].includes(item)),
       suburbValid,
       postalCodeValid,

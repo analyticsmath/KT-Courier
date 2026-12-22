@@ -1,3 +1,4 @@
+import { hasCompleteStoreBusinessContact } from "@/lib/storefront/store-business-contact";
 import { evaluateLiveCommerceActivation } from "@/lib/runtime/commercial-release-authority.server";
 import { prisma } from "@/lib/db/prisma";
 import { parseStoreOperatingHours } from "@/lib/qa-acceptance/operating-hours";
@@ -331,7 +332,7 @@ export function deriveStoreOnboardingProjection(
     }
   }
   if (!facts.businessContactReady) {
-    ownerActionBlockers.push("Save a business phone or email in Store settings.");
+    ownerActionBlockers.push("Save the business contact person, valid phone and email in Store settings.");
   }
   if (!facts.operatingHoursConfigured) {
     ownerActionBlockers.push("Confirm the actual trading and courier collection hours in Store settings.");
@@ -490,7 +491,7 @@ export function deriveStoreOnboardingProjection(
         {
           label: "Business contact",
           done: facts.businessContactReady,
-          detail: facts.businessContactReady ? "Business phone or email recorded" : "Add a business phone or email",
+          detail: facts.businessContactReady ? "Named business contact, phone and email recorded" : "Add the contact name, business phone and email",
         },
         {
           label: "Trading & collection hours",
@@ -800,6 +801,7 @@ export async function getStoreOnboardingByStoreId(
       name: true,
       status: true,
       isQaAcceptance: true,
+      contactName: true,
       contactEmail: true,
       contactPhone: true,
       operatingHours: true,
@@ -1073,7 +1075,7 @@ export async function getStoreOnboardingByStoreId(
     currentGlobalPolicyRevision,
     hasApprovedSellerIdentity,
     sellerIdentityStatus,
-    businessContactReady: Boolean(store.contactEmail?.trim() || store.contactPhone?.trim()),
+    businessContactReady: hasCompleteStoreBusinessContact(store),
     operatingHoursConfigured: Boolean(parseStoreOperatingHours(store.operatingHours)),
     pickup,
     activeInventoryLocations,

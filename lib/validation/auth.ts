@@ -1,3 +1,4 @@
+import { validStoreBusinessPhone } from "@/lib/storefront/store-business-contact";
 import { StoreSignupLocationSchema } from "./address-book";
 import { z } from "zod";
 
@@ -45,10 +46,10 @@ export const CustomerSignupSchema = z
 
 export const StoreSignupSchema = z
   .object({
-    storeName: z.string().min(2, "Store name must be at least 2 characters").trim(),
-    contactPerson: z.string().min(2, "Contact person name is required").trim(),
+    storeName: z.string().trim().min(2, "Store name must be at least 2 characters").max(100),
+    contactPerson: z.string().trim().min(2, "Contact person name is required").max(100),
     email: emailField,
-    phone: z.string().min(1, "Phone number is required").trim(),
+    phone: z.string().trim().max(30).refine(validStoreBusinessPhone, "Enter a valid business phone number"),
     businessAddress: z.string().trim().max(500).optional(),
     businessLocation: StoreSignupLocationSchema.optional(),
     password: passwordField,

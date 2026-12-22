@@ -15,7 +15,7 @@ const options = {
   zoneChecker: async () => ({ matched: true, regionId: "region", regionName: "Fixture region", withinMaxDistance: true, warningMessage: null, calculationType: "geometric_haversine" as const }),
   serviceCatalogLoader: async () => [{ id: "svc", version: 1, active: true, provinces: ["Gauteng"], regionIds: ["region"] }],
 };
-const record = () => ({ id: "store", status: "ACTIVE", contactEmail: "fixture@example.test", operatingHours: DEFAULT_STORE_OPERATING_HOURS, commerceReadinessRevision: 1, defaultPickupAddress: pickup, savedAddresses: [pickup], checkoutCertification: certificate });
+const record = () => ({ id: "store", status: "ACTIVE", contactName: "Fixture contact", contactPhone: "+27820001234", contactEmail: "fixture@example.test", operatingHours: DEFAULT_STORE_OPERATING_HOURS, commerceReadinessRevision: 1, defaultPickupAddress: pickup, savedAddresses: [pickup], checkoutCertification: certificate });
 beforeEach(() => {
   vi.resetAllMocks();
   mocks.store.mockImplementation(async () => record());

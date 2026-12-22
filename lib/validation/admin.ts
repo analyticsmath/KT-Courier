@@ -1,3 +1,4 @@
+import { validStoreBusinessPhone } from "@/lib/storefront/store-business-contact";
 import { z } from "zod";
 import { StoreOperatingHoursSchema } from "@/lib/qa-acceptance/operating-hours";
 
@@ -25,7 +26,7 @@ export const AdminStoreUpdateSchema = z.object({
   contactEmail: z
     .union([z.string().email("Enter a valid email address").trim(), z.literal("")])
     .optional(),
-  contactPhone: z.string().max(30).trim().optional(),
+  contactPhone: z.string().max(30).trim().refine(value => value === "" || validStoreBusinessPhone(value), "Enter a valid business phone number").optional(),
   addressLine1: z.string().max(200).trim().optional(),
   addressLine2: z.string().max(200).trim().optional(),
   city: z.string().max(100).trim().optional(),

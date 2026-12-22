@@ -25,8 +25,9 @@ import { submitProductReview } from "@/lib/client-platform/product-reviews.servi
 import { AdvertisingProductionLockedError } from "@/lib/advertising/production-lock";
 
 import { readStoreApplicationFollowUp, readStoreApplicationFollowUpSummaries, saveStoreApplicationFollowUp } from "@/lib/admin/store-application-follow-up";
+import { hasCompleteStoreBusinessContact } from "@/lib/storefront/store-business-contact";
 import { readStoreReadinessCensus } from "@/lib/admin/store-readiness-census";
-import { activePublicStoreDocumentSql, storeOperatingHoursConfiguredSql } from "@/lib/storefront/sql-store-publication";
+import { activePublicStoreDocumentSql, storeBusinessContactConfiguredSql, storeOperatingHoursConfiguredSql } from "@/lib/storefront/sql-store-publication";
 import { DEFAULT_STORE_OPERATING_HOURS, parseStoreOperatingHours } from "@/lib/qa-acceptance/operating-hours";
 
 const tag = randomUUID().slice(0, 8);
@@ -77,6 +78,15 @@ describe("Section 4 functional gaps verified against isolated PostgreSQL", () =>
       await prisma.adminActivityLog.deleteMany({ where: { entityType: "StoreApplicationFollowUp", entityId: store.id } });
       await prisma.store.delete({ where: { id: store.id } });
       await prisma.user.deleteMany({ where: { id: { in: [owner.id, first.id, second.id] } } });
+    }
+  });
+
+  it("requires the same merchant contact name, email and phone in JavaScript and public PostgreSQL eligibility", async () => {
+    const complete = { contactName: "Owner Name", contactEmail: "owner@example.test", contactPhone: "+27 (82) 123-4567" };
+    const cases = [complete, { ...complete, contactName: null }, { ...complete, contactName: " " }, { ...complete, contactEmail: null }, { ...complete, contactEmail: "not-an-email" }, { ...complete, contactPhone: null }, { ...complete, contactPhone: "+2782" }, { ...complete, contactPhone: "not-a-phone" }];
+    for (const contact of cases) {
+      const [row] = await prisma.$queryRaw<{ ready: boolean }[]>(Prisma.sql`SELECT (${storeBusinessContactConfiguredSql}) AS ready FROM (SELECT ${contact.contactName}::text AS "contactName", ${contact.contactEmail}::text AS "contactEmail", ${contact.contactPhone}::text AS "contactPhone") store`);
+      expect(row.ready).toBe(hasCompleteStoreBusinessContact(contact));
     }
   });
 

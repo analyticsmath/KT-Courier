@@ -1,3 +1,4 @@
+import { hasCompleteStoreBusinessContact } from "@/lib/storefront/store-business-contact";
 import Link from "next/link";
 import { Prisma } from "@prisma/client";
 import { activePublicStoreDocumentSql } from "@/lib/storefront/sql-store-publication";
@@ -15,6 +16,7 @@ import { vendorReviewChecklist } from "@/lib/admin/vendor-review-checklist";
 import { getStoreCommissionReadiness } from "@/lib/admin/store-commission-readiness";
 import { readStoreApplicationFollowUp } from "@/lib/admin/store-application-follow-up";
 import { StoreApplicationFollowUpPanel } from "@/components/admin/StoreApplicationFollowUpPanel";
+import { StoreBusinessContactEditor } from "@/components/admin/StoreBusinessContactEditor";
 import { StoreOperatingHoursEditor } from "@/components/admin/StoreOperatingHoursEditor";
 import { formatStoreOperatingHoursSummary } from "@/lib/qa-acceptance/operating-hours";
 import { StoreAccountApproval } from "@/components/admin/StoreAccountApproval";
@@ -110,7 +112,7 @@ export default async function AdminStoreDossier({ params }: { params: Promise<{ 
     pickup: pickupCandidate,
     certification,
     operatingHoursConfigured: Boolean(store.operatingHours),
-    businessContactReady: Boolean(store.contactEmail?.trim() || store.contactPhone?.trim()),
+    businessContactReady: hasCompleteStoreBusinessContact(store),
     hasApprovedSellerIdentity,
     hasActiveOperationalPolicy,
     hasActiveCommissionPlan,
@@ -216,7 +218,7 @@ export default async function AdminStoreDossier({ params }: { params: Promise<{ 
     hasOwner: Boolean(owner),
     ownerActive: owner?.status === "ACTIVE",
     ownerEmailVerified: Boolean(owner?.emailVerifiedAt),
-    hasBusinessContact: Boolean(store.contactEmail || store.contactPhone || owner?.storeProfile?.businessEmail || owner?.storeProfile?.businessPhone),
+    hasBusinessContact: hasCompleteStoreBusinessContact(store),
     hasPickupAddress: store.pickupReadiness.checkoutPickupConfigured && store.pickupReadiness.missing.length === 0,
     hasApprovedSellerIdentity,
     publishedOfferCount,
@@ -238,6 +240,7 @@ export default async function AdminStoreDossier({ params }: { params: Promise<{ 
       <StoreRecommendationEditor storeId={store.id} initialRank={store.recommendedRank} active={store.status === "ACTIVE"} />
     </OperationalPanel>}
     <StoreRepairCockpit storeId={store.id} storeName={store.name} isPubliclyVisible={isPubliclyVisible} eligibility={eligible} payableScope={payableScope} projectionStatus={projectedVisible === null ? "Unknown" : storefront?.publicStatus ?? "Not projected"} projectionIndexedAt={storefront?.indexedAt?.toISOString()} blockers={blockers} gates={gates} />
+    {canUpdate && <OperationalPanel title="Business contacts" description="Save the owner-confirmed contact name, email and phone for marketplace readiness."><StoreBusinessContactEditor storeId={id} initial={{ contactName: store.contactName, contactEmail: store.contactEmail, contactPhone: store.contactPhone }} /></OperationalPanel>}
     <OperationalPanel title="Application follow-up" description="Assign an administrator and privately record owner contact and next steps.">
       <StoreApplicationFollowUpPanel key={followUp.lastEventId ?? "initial"} storeId={id} current={followUp} canUpdate={canUpdate} actorId={admin.id} isSuperAdmin={admin.role === "SUPER_ADMIN"} />
     </OperationalPanel>

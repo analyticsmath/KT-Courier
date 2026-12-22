@@ -154,7 +154,7 @@ export const CHECKOUT_CAPABILITY_BLOCKER_MESSAGES: Readonly<
   Record<CheckoutCapabilityBlockerCode, string>
 > = Object.freeze({
   TRADING_HOURS_REQUIRED: "Confirm valid trading and collection hours in store settings before requesting certification.",
-  BUSINESS_CONTACT_REQUIRED: "Save a business email or phone number in store settings.",
+  BUSINESS_CONTACT_REQUIRED: "Save a contact person, valid business email and phone number in store settings.",
   MISSING_STREET:
     "Save a complete South African street address, city, and province in the store's collection settings.",
   MISSING_SUBURB:

@@ -283,7 +283,7 @@ test.describe("Phase A P0 browser closure workflows (F01..F04)", () => {
           name: `Phase A Store A ${suffix}`,
           slug: `pa-store-a-${suffix}`,
           status: "ACTIVE",
-          contactEmail: owner.email,
+          contactName: "Synthetic store contact", contactPhone: "+27820001234", contactEmail: owner.email,
         },
       });
       createdStoreIds.push(storeA.id);
@@ -294,7 +294,7 @@ test.describe("Phase A P0 browser closure workflows (F01..F04)", () => {
           name: `Phase A Store B ${suffix}`,
           slug: `pa-store-b-${suffix}`,
           status: "ACTIVE",
-          contactEmail: staff.email,
+          contactName: "Synthetic store contact", contactPhone: "+27820001234", contactEmail: staff.email,
         },
       });
       createdStoreIds.push(storeB.id);
@@ -626,7 +626,7 @@ test.describe("Phase A P0 browser closure workflows (F01..F04)", () => {
         name: `Phase A Cert Store ${suffix}`,
         slug: `pa-cert-store-${suffix}`,
         status: "ACTIVE",
-        contactEmail: storeOwner.email,
+        contactName: "Synthetic store contact", contactPhone: "+27820001234", contactEmail: storeOwner.email,
         operatingHours: DEFAULT_STORE_OPERATING_HOURS,
       },
     });

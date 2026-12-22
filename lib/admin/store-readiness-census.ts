@@ -1,3 +1,4 @@
+import { hasCompleteStoreBusinessContact } from "@/lib/storefront/store-business-contact";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { getGlobalCommercePolicyRevision } from "./commerce-readiness-revision";
@@ -10,7 +11,7 @@ import { activePublicStoreDocumentSql } from "@/lib/storefront/sql-store-publica
 
 const storeSelect = {
   id: true, slug: true, name: true, status: true, isQaAcceptance: true,
-  contactEmail: true, contactPhone: true, addressLine1: true, operatingHours: true,
+  contactName: true, contactEmail: true, contactPhone: true, addressLine1: true, operatingHours: true,
   defaultPickupAddress: true,
   savedAddresses: { where: { type: "PICKUP" }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
   ownerUser: { select: { status: true, emailVerifiedAt: true } },
@@ -34,7 +35,7 @@ type Facts = { identity: boolean; operationalPolicy: boolean; commission: boolea
 export function classifyCensusStore(store: CensusStore, facts: Facts): CensusRow {
   const pickup = selectStorePickupCandidate(store.id, store.defaultPickupAddress, store.savedAddresses);
   const collection = describeStoreCollectionEvidence(pickup);
-  const contactReady = Boolean(store.contactEmail?.trim() || store.contactPhone?.trim());
+  const contactReady = hasCompleteStoreBusinessContact(store);
   const blockers = describeStoreCheckoutBlockers({
     status: store.status, name: store.name, publishedOfferCount: facts.documentCount,
     pickup, certification: store.checkoutCertification,

@@ -42,11 +42,11 @@ export default async function StoreProfilePage() {
   });
   const sellerIdentity = access.owner ? await getStoreSellerIdentityState(access.store.id) : null;
   const defaultValues = {
-    storeName: profile?.storeProfile?.storeName ?? profile?.store?.name ?? "",
+    storeName: profile?.store?.name ?? profile?.storeProfile?.storeName ?? "",
     contactPerson:
-      profile?.storeProfile?.contactPerson ?? access.store.contactName ?? profile?.user.name ?? "",
-    businessPhone: profile?.storeProfile?.businessPhone ?? access.store.contactPhone ?? "",
-    businessEmail: profile?.storeProfile?.businessEmail ?? access.store.contactEmail ?? "",
+      profile?.store ? profile.store.contactName ?? "" : profile?.storeProfile?.contactPerson ?? profile?.user.name ?? "",
+    businessPhone: profile?.store ? profile.store.contactPhone ?? "" : profile?.storeProfile?.businessPhone ?? "",
+    businessEmail: profile?.store ? profile.store.contactEmail ?? "" : profile?.storeProfile?.businessEmail ?? "",
     addressLine1: profile?.store?.address.addressLine1 ?? "",
     addressLine2: profile?.store?.address.addressLine2 ?? "",
     city: profile?.store?.address.city ?? "",

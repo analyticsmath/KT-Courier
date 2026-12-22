@@ -1,3 +1,4 @@
+import { hasCompleteStoreBusinessContact } from "@/lib/storefront/store-business-contact";
 import { Prisma } from "@prisma/client";
 import { parseStoreOperatingHours, type StoreOperatingHours } from "@/lib/qa-acceptance/operating-hours";
 import { prisma } from "@/lib/db/prisma";
@@ -135,7 +136,7 @@ export async function listStores(
         pickup,
         certification: store.checkoutCertification,
         operatingHoursConfigured: Boolean(parseStoreOperatingHours(store.operatingHours)),
-        businessContactReady: Boolean(store.contactEmail?.trim() || store.contactPhone?.trim()),
+        businessContactReady: hasCompleteStoreBusinessContact(store),
         hasApprovedSellerIdentity: approvedIdentityStoreIds.has(store.id),
         hasActiveOperationalPolicy,
         hasActiveCommissionPlan: activeCommissionPlanScopes.has(`STORE:${store.id}`),
@@ -272,24 +273,32 @@ export async function adminUpdateStore(
   id: string,
   input: AdminUpdateStoreInput
 ) {
-  return prisma.store.update({
-    where: { id },
-    data: {
-      ...(input.name !== undefined && { name: input.name }),
-      ...(input.contactName !== undefined && { contactName: input.contactName || null }),
-      ...(input.contactEmail !== undefined && { contactEmail: input.contactEmail || null }),
-      ...(input.contactPhone !== undefined && { contactPhone: input.contactPhone || null }),
-      ...(input.addressLine1 !== undefined && { addressLine1: input.addressLine1 || null }),
-      ...(input.addressLine2 !== undefined && { addressLine2: input.addressLine2 || null }),
-      ...(input.city !== undefined && { city: input.city || null }),
-      ...(input.province !== undefined && { province: input.province || null }),
-      ...(input.postalCode !== undefined && { postalCode: input.postalCode || null }),
-      ...(input.operatingHours !== undefined && { operatingHours: input.operatingHours as Prisma.InputJsonValue }),
-      ...(input.operatingHours !== undefined || input.contactEmail !== undefined || input.contactPhone !== undefined ||
-        input.name !== undefined || input.addressLine1 !== undefined || input.addressLine2 !== undefined ||
-        input.city !== undefined || input.province !== undefined || input.postalCode !== undefined
-          ? { commerceReadinessRevision: { increment: 1 } } : {}),
-     },
+  return prisma.$transaction(async tx => {
+    await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "Store" WHERE "id" = ${id} FOR UPDATE`);
+    const prior = await tx.store.findUniqueOrThrow({ where: { id } });
+    const normalize = (value: string | null | undefined) => (value ?? "").trim();
+    const contactFields = ["name", "contactName", "contactEmail", "contactPhone", "addressLine1", "addressLine2", "city", "province", "postalCode"] as const;
+    const changed = contactFields.some(key => input[key] !== undefined && normalize(input[key]) !== normalize(prior[key])) ||
+      (input.operatingHours !== undefined && JSON.stringify(input.operatingHours) !== JSON.stringify(parseStoreOperatingHours(prior.operatingHours)));
+    if (!changed) return prior;
+    const updated = await tx.store.update({
+      where: { id },
+      data: {
+        ...(input.name !== undefined && { name: input.name }),
+        ...(input.contactName !== undefined && { contactName: input.contactName || null }),
+        ...(input.contactEmail !== undefined && { contactEmail: input.contactEmail || null }),
+        ...(input.contactPhone !== undefined && { contactPhone: input.contactPhone || null }),
+        ...(input.addressLine1 !== undefined && { addressLine1: input.addressLine1 || null }),
+        ...(input.addressLine2 !== undefined && { addressLine2: input.addressLine2 || null }),
+        ...(input.city !== undefined && { city: input.city || null }),
+        ...(input.province !== undefined && { province: input.province || null }),
+        ...(input.postalCode !== undefined && { postalCode: input.postalCode || null }),
+        ...(input.operatingHours !== undefined && { operatingHours: input.operatingHours as Prisma.InputJsonValue }),
+        commerceReadinessRevision: { increment: 1 },
+      },
+    });
+    await rebuildStorefrontStoreDocument(id, tx);
+    return updated;
   });
 }
 

@@ -133,7 +133,8 @@ export async function updateStoreProfile(
 
   const operatingHoursChanged = input.operatingHours !== undefined &&
     JSON.stringify(input.operatingHours) !== JSON.stringify(parseStoreOperatingHours(store.operatingHours));
-  const businessContactChanged = (input.businessPhone !== undefined && normalized(input.businessPhone) !== normalized(store.contactPhone)) ||
+  const businessContactChanged = (input.contactPerson !== undefined && normalized(input.contactPerson) !== normalized(store.contactName)) ||
+    (input.businessPhone !== undefined && normalized(input.businessPhone) !== normalized(store.contactPhone)) ||
     (input.businessEmail !== undefined && normalized(input.businessEmail) !== normalized(store.contactEmail));
   const readinessChanged = nameChanged || addressChanged || operatingHoursChanged || businessContactChanged;
 

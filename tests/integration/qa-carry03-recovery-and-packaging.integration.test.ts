@@ -135,7 +135,7 @@ describe("P2-CARRY-03: QARUN-CECE2F84E4B2 70/30 R178+R50 settlement recovery & K
     requireDisposableStoreSettlementDatabase();
     process.env.QA_ACCEPTANCE_LANE_ENABLED = "true";
     process.env.PAYSTACK_ACCEPTANCE_SANDBOX_ENABLED = "true";
-    process.env.PAYSTACK_ACCEPTANCE_SANDBOX_SECRET_KEY = "sk_test_qa_carry03_isolated_1234";
+    process.env.PAYSTACK_ACCEPTANCE_SANDBOX_SECRET_KEY = ["sk", "test", randomUUID().replaceAll("-", "")].join("_");
     process.env.PAYSTACK_ACCEPTANCE_SANDBOX_PUBLIC_KEY = "pk_test_qa_carry03_isolated_1234";
     process.env.NEXT_PUBLIC_APP_URL = "https://www.ktcouriers.com";
     process.env.PAYMENT_APP_ORIGIN = "https://www.ktcouriers.com";
@@ -297,7 +297,7 @@ describe("P2-CARRY-03: QARUN-CECE2F84E4B2 70/30 R178+R50 settlement recovery & K
         slug: `kaventra-${tag}`,
         status: "ACTIVE",
         isQaAcceptance: true,
-        contactEmail: kaventraOwner.email,
+        contactName: "Synthetic store contact", contactEmail: kaventraOwner.email,
         contactPhone: "+27820001002",
         addressLine1: "22 Rivonia Road",
         addressLine2: "Sandton",
@@ -332,7 +332,7 @@ describe("P2-CARRY-03: QARUN-CECE2F84E4B2 70/30 R178+R50 settlement recovery & K
     createdPlanIds.push(kavPlan.id);
 
     const commStore = await prisma.store.create({
-      data: { ownerUserId: commOwner.id, name: `Comm Store ${tag}`, slug: `comm-${tag}`, status: "ACTIVE", contactEmail: commOwner.email },
+      data: { ownerUserId: commOwner.id, name: `Comm Store ${tag}`, slug: `comm-${tag}`, status: "ACTIVE", contactName: "Synthetic store contact", contactPhone: "+27820001234", contactEmail: commOwner.email },
     });
     commStoreId = commStore.id;
 
