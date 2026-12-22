@@ -50,7 +50,7 @@ export async function setSubscriptionRenewalState(input: Input, database = prism
     // Refuse when any upcoming invoice is already in a payment or recovery
     // workflow. Serializable isolation fences concurrent renewal preparation.
     const cycles = await tx.subscriptionBillingCycle.findMany({ where: { contractId: c.id, periodStart: { gte: c.currentPeriodEnd } }, include: { invoice: { select: { status: true, payment: { select: { id: true } } } }, renewalJob: { select: { status: true, attemptCount: true } } } });
-    if (cycles.length !== 1 || cycles.some(cycle => cycle.status !== "SCHEDULED" || cycle.billingDate <= at || cycle.periodStart.getTime() !== c.currentPeriodEnd!.getTime() || cycle.invoice?.status !== "ISSUED" || !!cycle.invoice.payment || !!cycle.renewalJob)) throw conflict("The next invoice is not in an untouched scheduled state. Contact support before changing renewal.");
+    if (cycles.length !== 1 || cycles.some(cycle => cycle.status !== "SCHEDULED" || cycle.billingDate <= at || cycle.periodStart.getTime() !== c.currentPeriodEnd!.getTime() || cycle.invoice?.status !== "ISSUED" || !!cycle.invoice.payment || (cycle.renewalJob !== null && (cycle.renewalJob.status !== "PENDING" || cycle.renewalJob.attemptCount !== 0)))) throw conflict("The next invoice is not in an untouched scheduled state. Contact support before changing renewal.");
     if (!pausing) {
       if (!await ready()) throw new SubscriptionError("CONSOLIDATED_VALIDATION_NOT_APPROVED", "Renewal cannot be re-enabled until membership sales are authorised.");
       if (!pa.authorisedAt || !pa.providerTokenReferenceEncrypted || !pa.providerTokenFingerprint) throw conflict("Payment authority must be verified before resuming renewal.");

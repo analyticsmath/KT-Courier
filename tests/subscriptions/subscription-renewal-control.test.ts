@@ -15,7 +15,7 @@ function fixture(status: "ACTIVE" | "PAUSED" = "ACTIVE") {
     subscriptionContractChange: { create: vi.fn() },
     subscriptionContractStatusHistory: { create: vi.fn() },
     subscriptionOperationReceipt: { findUnique: vi.fn().mockResolvedValue(null), create: vi.fn() },
-    subscriptionBillingCycle: { findMany: vi.fn().mockResolvedValue([{ periodStart: next, billingDate: next, status: "SCHEDULED", invoice: { status: "ISSUED", payment: null }, renewalJob: null }]) },
+    subscriptionBillingCycle: { findMany: vi.fn().mockResolvedValue([{ periodStart: next, billingDate: next, status: "SCHEDULED", invoice: { status: "ISSUED", payment: null }, renewalJob: { status: "PENDING", attemptCount: 0 } }]) },
     store: { findUnique: vi.fn().mockResolvedValue({ ownerUserId: "owner" }) },
     userPermission: { findFirst: vi.fn().mockResolvedValue(null) },
     subscriptionStoreBillingAuthority: { findFirst: vi.fn().mockResolvedValue(null) },
