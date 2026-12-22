@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Prisma generation is deferred to Phase 26.5. */
 import { Prisma } from "@prisma/client";
+import { createHash } from "node:crypto";
 import { prisma } from "@/lib/db/prisma";
 import { SubscriptionError } from "@/lib/subscriptions/errors";
 import type { SubscriptionCancellationRepository } from "@/lib/subscriptions/subscription-cancellation.service";
@@ -8,6 +9,9 @@ import type { SubscriptionProviderSynchronizationRepository } from "@/lib/subscr
 
 const db = prisma as any;
 const reference = (prefix: string, value: string) => `${prefix}_${value.replace(/[^A-Za-z0-9_-]/g, "").slice(-48)}`;
+const cancellationRequestHash = (contractId: string, input: { payerUserId: string; operationId: string; legalPolicyVersion: string }) => createHash("sha256").update(JSON.stringify(["CANCELLATION_REQUEST", contractId, input.payerUserId, input.operationId, input.legalPolicyVersion])).digest("hex");
+const cancellationRef = (prefix: string, contractId: string, operationId: string) => `${prefix}_${createHash("sha256").update(JSON.stringify([contractId, operationId])).digest("hex")}`;
+const cancellationConflict = () => new SubscriptionError("SUBSCRIPTION_CONTRACT_CONFLICT", "This cancellation operation was already used with different membership terms or another action.");
 const providerAuthority = (authority: any, contract: any) => authority?.providerSubscriptionReference
   ? Object.freeze({ authorityReference: authority.publicReference, contractReference: contract.publicReference, providerSubscriptionReference: authority.providerSubscriptionReference, tokenFingerprint: authority.providerTokenFingerprint ?? null })
   : undefined;
@@ -30,17 +34,33 @@ export function createPrismaSubscriptionCancellationRepository(database: any = d
         await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "SubscriptionContract" WHERE "publicReference" = ${input.contractReference} FOR UPDATE`);
         const contract = await tx.subscriptionContract.findUnique({ where: { publicReference: input.contractReference }, include: { paymentAuthority: true } });
         if (!contract || contract.payerUserId !== input.payerUserId || (contract.storeId && !input.storePayerAuthorised) || !contract.currentPeriodEnd) throw new SubscriptionError("SUBSCRIPTION_ACCESS_DENIED", "Subscription cancellation is not available to this payer.");
-        const prior = await tx.subscriptionContractStatusHistory.findUnique({ where: { contractId_operationId: { contractId: contract.id, operationId: input.operationId } } });
-        if (prior) return { outcome: "REPLAY" as const, contractReference: contract.publicReference, effectiveAt: contract.cancellationEffectiveAt ?? contract.currentPeriodEnd };
+        const requestHash = cancellationRequestHash(contract.id, input);
+        const [prior, priorReceipt] = await Promise.all([
+          tx.subscriptionContractStatusHistory.findUnique({ where: { contractId_operationId: { contractId: contract.id, operationId: input.operationId } } }),
+          tx.subscriptionOperationReceipt.findUnique({ where: { operationId: input.operationId } }),
+        ]);
+        if (prior || priorReceipt) {
+          if (!prior || !priorReceipt || prior.toStatus !== "CANCELLATION_SCHEDULED" || prior.actorUserId !== input.payerUserId || priorReceipt.contractId !== contract.id || priorReceipt.operationType !== "CANCELLATION_REQUEST" || priorReceipt.outcome !== "SCHEDULED") throw cancellationConflict();
+          // Legacy receipts hashed only the ID; the immutable notice provides the
+          // missing policy-version and contract binding for an exact historical replay.
+          if (priorReceipt.requestHash !== requestHash) {
+            if (priorReceipt.requestHash !== `CANCELLATION_REQUEST:${input.operationId}`) throw cancellationConflict();
+            const notice = await tx.subscriptionCancellationNotice.findUnique({ where: { publicReference: reference("subcancel", input.operationId) } });
+            if (!notice || notice.contractId !== contract.id || notice.legalPolicyVersion !== input.legalPolicyVersion || notice.safeEvidence?.operationId !== input.operationId) throw cancellationConflict();
+          }
+          const effectiveAt = new Date(priorReceipt.safeEvidence?.effectiveAt ?? "");
+          if (!Number.isFinite(effectiveAt.getTime())) throw new SubscriptionError("SUBSCRIPTION_RECONCILIATION_REQUIRED", "Cancellation receipt has no verified effective date.");
+          return { outcome: "REPLAY" as const, contractReference: contract.publicReference, effectiveAt };
+        }
         if (contract.status === "CANCELLATION_SCHEDULED") return { outcome: "REPLAY" as const, contractReference: contract.publicReference, effectiveAt: contract.cancellationEffectiveAt ?? contract.currentPeriodEnd };
         if (!["ACTIVE", "PAST_DUE", "GRACE", "SUSPENDED"].includes(contract.status) || contract.contractTermType !== "ROLLING_MONTH_TO_MONTH") throw new SubscriptionError("SUBSCRIPTION_CONTRACT_TRANSITION_INVALID", "Subscription is not in a cancellable rolling state.");
         const effectiveAt = contract.currentPeriodEnd;
         await tx.subscriptionContract.update({ where: { id: contract.id }, data: { status: "CANCELLATION_SCHEDULED", cancellationScheduledAt: new Date(), cancellationEffectiveAt: effectiveAt, version: { increment: 1 } } });
-        await tx.subscriptionCancellationNotice.upsert({ where: { publicReference: reference("subcancel", input.operationId) }, create: { publicReference: reference("subcancel", input.operationId), contractId: contract.id, requestType: "ROLLING_END_OF_PERIOD", proposedEffectiveAt: effectiveAt, legalPolicyVersion: input.legalPolicyVersion, safeEvidence: { operationId: input.operationId } }, update: {} });
+        await tx.subscriptionCancellationNotice.create({ data: { publicReference: cancellationRef("subcancel", contract.id, input.operationId), contractId: contract.id, requestType: "ROLLING_END_OF_PERIOD", proposedEffectiveAt: effectiveAt, legalPolicyVersion: input.legalPolicyVersion, safeEvidence: { operationId: input.operationId } } });
         await tx.subscriptionRenewalJob.updateMany({ where: { contractId: contract.id, billingCycle: { periodStart: { gte: effectiveAt } }, status: { notIn: ["COMPLETED", "CANCELLED"] } }, data: { status: "CANCELLED", completedAt: new Date(), lastSafeError: "CANCELLATION_SCHEDULED" } });
         await tx.subscriptionContractStatusHistory.create({ data: { contractId: contract.id, fromStatus: contract.status, toStatus: "CANCELLATION_SCHEDULED", actorType: "PAYER", actorUserId: input.payerUserId, operationId: input.operationId, safeMetadata: { effectiveAt: effectiveAt.toISOString() } } });
-        await tx.subscriptionEventIntent.upsert({ where: { contractId_type_operationId: { contractId: contract.id, type: "SUBSCRIPTION_CANCELLATION_SCHEDULED", operationId: input.operationId } }, create: { publicReference: reference("subevt", input.operationId), contractId: contract.id, type: "SUBSCRIPTION_CANCELLATION_SCHEDULED", operationId: input.operationId, safePayload: { effectiveAt: effectiveAt.toISOString() } }, update: {} });
-        await receipt(tx, contract.id, input.operationId, "CANCELLATION_REQUEST", "SCHEDULED", { effectiveAt: effectiveAt.toISOString() });
+        await tx.subscriptionEventIntent.create({ data: { publicReference: cancellationRef("subevt", contract.id, input.operationId), contractId: contract.id, type: "SUBSCRIPTION_CANCELLATION_SCHEDULED", operationId: input.operationId, safePayload: { effectiveAt: effectiveAt.toISOString() } } });
+        await tx.subscriptionOperationReceipt.create({ data: { publicReference: cancellationRef("subop", contract.id, input.operationId), contractId: contract.id, operationId: input.operationId, operationType: "CANCELLATION_REQUEST", requestHash, outcome: "SCHEDULED", safeEvidence: { effectiveAt: effectiveAt.toISOString() }, completedAt: new Date() } });
         return { outcome: "SCHEDULED" as const, contractReference: contract.publicReference, effectiveAt, authorityReference: contract.paymentAuthority?.publicReference };
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     },
