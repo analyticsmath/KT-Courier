@@ -18,7 +18,6 @@ export function StoreSellerIdentityForm({ currentReference }: { currentReference
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [status, setStatus] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [identityVersion, setIdentityVersion] = useState("");
-  const [identityVersionTouched, setIdentityVersionTouched] = useState(false);
   const [legalNameDraft, setLegalNameDraft] = useState("");
   const [tradingNameDraft, setTradingNameDraft] = useState("");
   const [vatStatus, setVatStatus] = useState<"NOT_REGISTERED" | "REGISTERED">("NOT_REGISTERED");
@@ -27,11 +26,9 @@ export function StoreSellerIdentityForm({ currentReference }: { currentReference
   const [evidenceReference, setEvidenceReference] = useState("");
   const [documentFile, setDocumentFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
-  function syncSuggestedIdentityVersion(nextTrading: string, nextLegal: string) {
-    if (identityVersionTouched) return;
-    const candidate = suggestSellerIdentityVersion(nextTrading || nextLegal);
-    setIdentityVersion(candidate);
-  }
+  // A placeholder is an example, not a submitted version. The server
+  // allocates the next unused version when the owner leaves this field empty.
+  const suggestedVersion = suggestSellerIdentityVersion(tradingNameDraft || legalNameDraft) || "PAMMY_BAKES_V1";
   async function uploadEvidence() {
     if (!documentFile || uploading) return;
     setUploading(true); setError(""); setFieldErrors({}); setStatus("");
@@ -99,8 +96,8 @@ export function StoreSellerIdentityForm({ currentReference }: { currentReference
       ) : null}
     </fieldset>
     <div className="grid gap-4 sm:grid-cols-2">
-      <div><label htmlFor="seller-legal-name">Legal seller name</label><Input id="seller-legal-name" name="legalName" value={legalNameDraft} onChange={event => { const next = event.target.value; setLegalNameDraft(next); syncSuggestedIdentityVersion(tradingNameDraft, next); }} error={fieldErrors.legalName} required maxLength={240} helpText="For an individual seller, enter the legal name of the owner, not just the shop name." /></div>
-      <label>Trading name (optional)<Input name="tradingName" value={tradingNameDraft} onChange={event => { const next = event.target.value; setTradingNameDraft(next); syncSuggestedIdentityVersion(next, legalNameDraft); }} error={fieldErrors.tradingName} maxLength={160} placeholder="Pammy Bakes" /></label>
+      <div><label htmlFor="seller-legal-name">Legal seller name</label><Input id="seller-legal-name" name="legalName" value={legalNameDraft} onChange={event => setLegalNameDraft(event.target.value)} error={fieldErrors.legalName} required maxLength={240} helpText="For an individual seller, enter the legal name of the owner, not just the shop name." /></div>
+      <label>Trading name (optional)<Input name="tradingName" value={tradingNameDraft} onChange={event => setTradingNameDraft(event.target.value)} error={fieldErrors.tradingName} maxLength={160} placeholder="Pammy Bakes" /></label>
       <div><label htmlFor="seller-registration-reference">Registration reference (optional)</label><Input id="seller-registration-reference" name="registrationReference" error={fieldErrors.registrationReference} maxLength={160} helpText="Leave blank if not formally registered. Do not invent a registration number." /></div>
       <div>
         <label htmlFor="seller-vat-status">VAT registration status</label>
@@ -150,7 +147,7 @@ export function StoreSellerIdentityForm({ currentReference }: { currentReference
       <details open className="sm:col-span-2 rounded-lg border border-[var(--kt-border)] p-3 text-sm">
         <summary className="cursor-pointer font-semibold">Submission version reference (auto-generated unless specified)</summary>
         <div className="mt-2">
-          <label>Identity version (optional reference, auto-generated if left blank)<Input name="identityVersion" value={identityVersion} onChange={event => { setIdentityVersionTouched(true); setIdentityVersion(event.target.value); }} error={fieldErrors.identityVersion} maxLength={80} pattern={String.raw`[A-Za-z0-9][A-Za-z0-9_.\-]*`} title="Use letters, numbers, underscores, periods or hyphens, without spaces. Example: PAMMY_BAKES_V1" placeholder="Auto-generated (e.g. PAMMY_BAKES_V1)" helpText="Example: PAMMY_BAKES_V1 — no spaces. Auto-suggested from your trading or legal name, or assigned automatically on the server." /></label>
+          <label>Identity version (optional reference, auto-generated if left blank)<Input name="identityVersion" value={identityVersion} onChange={event => setIdentityVersion(event.target.value)} error={fieldErrors.identityVersion} maxLength={80} pattern={String.raw`[A-Za-z0-9][A-Za-z0-9_.\-]*`} title="Use letters, numbers, underscores, periods or hyphens, without spaces. Example: PAMMY_BAKES_V1" placeholder={`Auto-generated (e.g. ${suggestedVersion})`} helpText="Leave blank to always get a new, unused version, including when correcting a previous submission. Enter a reference only if you need to specify one yourself." /></label>
         </div>
       </details>
     </div>
