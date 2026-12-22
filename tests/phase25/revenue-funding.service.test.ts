@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const { tx, post, canonical, wallet, account, candidates, fundingValidity, recurringCandidates, activityValidity, rewardNotice, adminAlert } = vi.hoisted(() => ({
   tx: {
     $queryRaw: vi.fn(), promoterAgreementAcceptance: { findFirst: vi.fn() }, promoterQualification: { findUnique: vi.fn(), findMany: vi.fn(), update: vi.fn() },
-    payment: { findUnique: vi.fn() }, promoterFraudCase: { findFirst: vi.fn() },
+    promoterTeamEdge: { findMany: vi.fn() }, payment: { findUnique: vi.fn() }, promoterFraudCase: { findFirst: vi.fn() },
     promoterReconciliationCase: { findFirst: vi.fn(), updateMany: vi.fn(), create: vi.fn() },
     promoterEarning: { create: vi.fn(), update: vi.fn(), findUnique: vi.fn(), findFirst: vi.fn() },
     commissionPlan: { findUnique: vi.fn() }, driverEarning: { findFirst: vi.fn() },
@@ -27,7 +27,7 @@ const dec = (n: string | number) => new Prisma.Decimal(n);
 const now = new Date("2026-12-01T00:00:00Z");
 const source = { id: "source", amount: dec(10), status: "ACCRUED", accrual: { status: "ACCRUED", reversalLedgerJournalId: null }, ledgerAccount: { purpose: "PLATFORM_REVENUE", wallet: { ownerType: "PLATFORM", ownerId: "platform", isQaIsolated: false } } };
 const earning = { id: "earning", publicReference: "PER-1", status: "ACCRUED_HELD", fundingLedgerJournalId: "fund", grossAmount: dec(2), withdrawnAmount: dec(0), holdUntil: now, revenueFunding: [{ sourceAllocation: source }] };
-const qualification = { id: "qual", publicReference: "PQ-1", holdUntil: now, qualifiedAt: now, status: "QUALIFIED_HELD", paymentId: "payment", courierOrderId: "order", programVersionId: "version", attributionId: "attr", attribution: { publicReference: "PA-1", attributedAt: now, status: "QUALIFIED", programVersion: { commissionPlanVersionId: "plan", program: { code: "KT50" } }, promoterAccount: { id: "promoter", status: "ACTIVE", identityStatus: "VERIFIED", taxProfileStatus: "READY", payoutReadinessStatus: "READY", agreementStatus: "ACCEPTED", complianceEvidence: { evidenceReference: "EVIDENCE-001", reviewedByUserId: "admin", reviewedAt: "2026-12-01T00:00:00Z" }, user: { isQaAcceptance: false, status: "ACTIVE" } } } };
+const qualification = { id: "qual", publicReference: "PQ-1", holdUntil: now, qualifiedAt: now, status: "QUALIFIED_HELD", paymentId: "payment", courierOrderId: "order", programVersionId: "version", attributionId: "attr", attribution: { promoterAccountId: "promoter", publicReference: "PA-1", attributedAt: now, status: "QUALIFIED", programVersion: { commissionPlanVersionId: "plan", program: { code: "KT50" } }, promoterAccount: { id: "promoter", status: "ACTIVE", identityStatus: "VERIFIED", taxProfileStatus: "READY", payoutReadinessStatus: "READY", agreementStatus: "ACCEPTED", complianceEvidence: { evidenceReference: "EVIDENCE-001", reviewedByUserId: "admin", reviewedAt: "2026-12-01T00:00:00Z" }, user: { isQaAcceptance: false, status: "ACTIVE" } } } };
 beforeEach(() => {
   vi.resetAllMocks();
   tx.promoterAgreementAcceptance.findFirst.mockResolvedValue({ id: "agreement" });
@@ -110,6 +110,18 @@ describe("KT50 supplemental accounting", () => {
     tx.commissionAccrual.findMany.mockResolvedValueOnce(original).mockResolvedValueOnce([{ ...original[0], subjectId: "order2", allocations: [{ ...source, id: "source2", amount: dec(10) }] }]);
     expect(await processPromoterRevenueQualification("qual", "accrual", { key: "reward-key" })).toBe("accrued");
     expect(tx.promoterEarning.create).toHaveBeenCalledWith({ data: expect.objectContaining({ rewardKind: "MONTHLY_BONUS", grossAmount: dec(12), revenueFunding: { create: [{ sourceAllocationId: "source", sourceQualificationId: "qual", amount: dec(8) }, { sourceAllocationId: "source2", sourceQualificationId: "qual2", amount: dec(4) }] } }) });
+  });
+  it("pools funding from historical team acquisitions but excludes members who joined after the sale", async () => {
+    candidates.mockResolvedValue([{ ...candidate, kind: "MONTHLY_BONUS", rule: { ...candidate.rule, amountType: "FIXED", amount: 12, trigger: "MONTHLY_QUALIFICATION", fundingScope: "DIRECT_AND_TEAM", maximumTeamDepth: 1 } }]);
+    const childSale = { ...qualification, id: "qual2", courierOrderId: "order2", paymentId: "pay2", qualifiedAt: new Date("2026-11-10"), attribution: { ...qualification.attribution, promoterAccountId: "child" } };
+    const lateSale = { ...childSale, id: "late", attribution: { ...childSale.attribution, promoterAccountId: "late-child" } };
+    tx.promoterQualification.findMany.mockResolvedValue([lateSale, childSale]);
+    tx.promoterTeamEdge.findMany.mockImplementation(({ where }) => where.parentPromoterAccountId ? [{ childPromoterAccountId: "child" }, { childPromoterAccountId: "late-child" }] : where.childPromoterAccountId === "child" ? [{ id: "edge", parentPromoterAccountId: "promoter" }] : []);
+    const original = await tx.commissionAccrual.findMany();
+    tx.commissionAccrual.findMany.mockResolvedValueOnce(original).mockResolvedValueOnce([{ ...original[0], subjectId: "order2", allocations: [{ ...source, id: "source2", amount: dec(10) }] }]);
+    expect(await processPromoterRevenueQualification("qual", "accrual", { key: "reward-key" })).toBe("accrued");
+    expect(tx.promoterEarning.create).toHaveBeenCalledWith({ data: expect.objectContaining({ grossAmount: dec(12), revenueFunding: { create: [{ sourceAllocationId: "source", sourceQualificationId: "qual", amount: dec(8) }, { sourceAllocationId: "source2", sourceQualificationId: "qual2", amount: dec(4) }] } }) });
+    expect(tx.promoterTeamEdge.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ childPromoterAccountId: "late-child", effectiveFrom: { lte: lateSale.qualifiedAt } }) }));
   });
   it("uses the repeat transaction source, separately from the acquisition payment", async () => {
     const input = { type: "COURIER_CUSTOMER" as const, id: "repeat-order" };

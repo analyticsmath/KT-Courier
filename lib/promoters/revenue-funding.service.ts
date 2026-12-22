@@ -12,7 +12,9 @@ import { assertPromotersGovernedReady } from "./production-readiness";
 import { allocatePromoterRevenue, hasReviewedPromoterCompliance, hasCurrentPromoterAgreement } from "./revenue-funding-policy";
 
 import { supplementalFundingValidity } from "./supplemental-funding-validity";
-import { discoverRecurringActivity, recurringCommissionValidity, recurringSource, resolveRecurringCandidates, type ActivityInput } from "./recurring-commission.service";
+import { discoverRecurringActivity, recurringCommissionValidity, requiresRecurringProof, recurringSource, resolveRecurringCandidates, type ActivityInput } from "./recurring-commission.service";
+import { historicalAncestors, potentialMonthlyTeamMembers } from "./historical-team";
+import { teamMonthlyDepth } from "./supplemental-reward-policy";
 import { recordRewardNotice } from "./reward-notification";
 import { recordAdminAlertIntentInTx } from "@/lib/notifications/admin-alert-dispatch.service";
 import { resolveSupplementalCandidates } from "./supplemental-reward-candidates";
@@ -92,7 +94,7 @@ export async function processPromoterRevenueQualification(qualificationId: strin
     if (earning) {
       if (!earning.fundingLedgerJournalId || earning.status === "REVERSED") return "unchanged";
       const supplementalValidity = supplemental ? await supplementalFundingValidity(tx, earning.revenueFunding) : "VALID";
-      const activityValidity = earning.rewardKind === "DELIVERY_COMMISSION" || earning.rewardKind === "CUSTOMER_SPENDING_COMMISSION" ? await recurringCommissionValidity(tx, q, earning.rewardEvidence) : "VALID";
+      const activityValidity = requiresRecurringProof(earning.rewardKind, earning.rewardEvidence) ? await recurringCommissionValidity(tx, q, earning.rewardEvidence) : "VALID";
       const sourceInvalid = supplementalValidity === "INVALID" || activityValidity === "INVALID" || earning.revenueFunding.some(row => row.sourceAllocation.status === "REVERSED" || row.sourceAllocation.accrual.status === "REVERSED" || row.sourceAllocation.accrual.reversalLedgerJournalId);
       const earningFraud = supplemental && await tx.promoterFraudCase.findFirst({ where: { earningId: earning.id, status: { in: ["OPEN", "UNDER_REVIEW", "ACTION_REQUIRED", "CONFIRMED"] } } });
       const confirmedLoss = Boolean(earningFraud && earningFraud.status === "CONFIRMED") || payment.totalRefundedAmount.gt(0) || payment.disputes.some(row => row.status === "LOST") || q.attribution.status === "INVALIDATED" || ["INVALIDATED", "REVERSED"].includes(q.status) || sourceInvalid;
@@ -154,13 +156,16 @@ export async function processPromoterRevenueQualification(qualificationId: strin
     if (candidate?.kind === "MONTHLY_BONUS") {
       const monthStart = new Date(candidate.periodKey + "-01T00:00:00.000Z");
       const monthEnd = new Date(Date.UTC(monthStart.getUTCFullYear(), monthStart.getUTCMonth() + 1, 1));
+      const teamDepth = teamMonthlyDepth(candidate.rule);
+      const members = teamDepth ? await potentialMonthlyTeamMembers(tx, q.programVersionId, account.id, monthStart, monthEnd, teamDepth) : [account.id];
       const monthRows = await tx.promoterQualification.findMany({
         where: { id: { not: q.id }, programVersionId: q.programVersionId, status: "RELEASED", qualifiedAt: { gte: monthStart, lt: monthEnd },
-          attribution: { promoterAccountId: account.id, status: "QUALIFIED" },
+          attribution: { promoterAccountId: { in: members }, status: "QUALIFIED" },
           earning: { is: { fundingLedgerJournalId: { not: null }, status: { in: ["PAYABLE", "PARTIALLY_WITHDRAWN", "WITHDRAWN"] } } } },
         include: { attribution: { include: { programVersion: true } } }, orderBy: { id: "asc" },
       });
       for (const other of monthRows) {
+        if (other.attribution.promoterAccountId !== account.id && (!other.qualifiedAt || !(await historicalAncestors(tx, q.programVersionId, other.attribution.promoterAccountId, other.qualifiedAt, teamDepth)).some(edge => edge.accountId === account.id))) continue;
         if (!await canonicalPromoterQualification(tx, other, other.attribution)) continue;
         const otherSources = await resolveRevenueSources(tx, other);
         if (!otherSources) continue;

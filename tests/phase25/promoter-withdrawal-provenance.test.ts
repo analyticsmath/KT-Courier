@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 const { canonical, pooled, repeatSale } = vi.hoisted(() => ({ canonical: vi.fn(), pooled: vi.fn(), repeatSale: vi.fn() }));
 vi.mock("@/lib/promoters/canonical-reconciliation", () => ({ canonicalPromoterQualification: canonical }));
 vi.mock("@/lib/promoters/supplemental-funding-validity", () => ({ supplementalFundingValidity: pooled }));
-vi.mock("@/lib/promoters/recurring-commission.service", () => ({ recurringCommissionValidity: repeatSale }));
+vi.mock("@/lib/promoters/recurring-commission.service", async importOriginal => ({ ...(await importOriginal<typeof import("@/lib/promoters/recurring-commission.service")>()), recurringCommissionValidity: repeatSale }));
 import { allocateEarningsForWithdrawal, assertPromoterWithdrawalEvidence, settleWithdrawalEarningAllocations } from "@/lib/services/withdrawal-earning-allocation.service";
 const dec = (amount: number) => new Prisma.Decimal(amount);
 const owner = { id: "p", status: "ACTIVE", identityStatus: "VERIFIED", taxProfileStatus: "READY", payoutReadinessStatus: "READY", agreementStatus: "ACCEPTED", complianceEvidence: { evidenceReference: "EVIDENCE-001", reviewedByUserId: "admin", reviewedAt: "2026-12-01T00:00:00Z" }, user: { status: "ACTIVE", isQaAcceptance: false } };
@@ -50,5 +50,12 @@ it("requires the exact supplementary repeat sale to remain paid even when the ac
   repeatSale.mockResolvedValueOnce("INVALID");
   await expect(assertPromoterWithdrawalEvidence(db, withdrawal)).rejects.toMatchObject({ code: "WITHDRAWAL_INVALID_STATE" });
   tx.promoterFraudCase.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: "linked-case" });
+  await expect(assertPromoterWithdrawalEvidence(db, withdrawal)).rejects.toMatchObject({ code: "WITHDRAWAL_INVALID_STATE" });
+});
+
+it("rejects a repeat team commission payout when its repeat sale is invalid", async () => {
+  const supplementary = { ...earning, qualification: null, supplementalQualification: { status: "RELEASED", attribution: {} }, supplementalQualificationId: "source", rewardKind: "TEAM", rewardEvidence: { rule: { activityScope: "BOTH" }, activity: {} } };
+  tx.withdrawalEarningAllocation.findMany.mockResolvedValue([{ allocatedAmount: dec(4), promoterEarning: supplementary }]);
+  repeatSale.mockResolvedValue("INVALID");
   await expect(assertPromoterWithdrawalEvidence(db, withdrawal)).rejects.toMatchObject({ code: "WITHDRAWAL_INVALID_STATE" });
 });

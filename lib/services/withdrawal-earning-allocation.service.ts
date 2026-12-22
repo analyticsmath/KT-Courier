@@ -11,7 +11,7 @@ import {
   resolveOwnerReceivableAccount,
 } from "@/lib/services/payment-dispute.service";
 import { postLedgerJournalWithinTransaction } from "@/lib/services/ledger-posting.service";
-import { recurringCommissionValidity } from "@/lib/promoters/recurring-commission.service";
+import { recurringCommissionValidity, requiresRecurringProof } from "@/lib/promoters/recurring-commission.service";
 import { supplementalFundingValidity } from "@/lib/promoters/supplemental-funding-validity";
 import { canonicalPromoterQualification } from "@/lib/promoters/canonical-reconciliation";
 import { WithdrawalError } from "@/lib/withdrawals/errors";
@@ -210,7 +210,7 @@ export async function allocateEarningsForWithdrawal(
       if (!qualification || ["INVALIDATED", "REVERSED"].includes(qualification.status) || !await canonicalPromoterQualification(tx, qualification, qualification.attribution)) continue;
       if (earning.supplementalQualificationId && await tx.promoterFraudCase.findFirst({ where: { earningId: earning.id, status: { in: ["OPEN", "UNDER_REVIEW", "ACTION_REQUIRED", "CONFIRMED"] } } })) continue;
       if (earning.supplementalQualificationId && await supplementalFundingValidity(tx, earning.revenueFunding) !== "VALID") continue;
-      if (["DELIVERY_COMMISSION", "CUSTOMER_SPENDING_COMMISSION"].includes(earning.rewardKind) && await recurringCommissionValidity(tx, qualification, earning.rewardEvidence) !== "VALID") continue;
+      if (requiresRecurringProof(earning.rewardKind, earning.rewardEvidence) && await recurringCommissionValidity(tx, qualification, earning.rewardEvidence) !== "VALID") continue;
       const allocated = earning.withdrawalAllocations.reduce((sum, row) => sum.add(row.allocatedAmount), new Prisma.Decimal(0));
       const available = earning.grossAmount.sub(earning.reversedAmount).sub(allocated);
       const cents = Math.min(remainingNeededCents, Math.max(0, available.mul(100).toNumber()));
@@ -252,7 +252,7 @@ export async function assertPromoterWithdrawalEvidence(tx: Prisma.TransactionCli
     if (!qualification || ["INVALIDATED", "REVERSED"].includes(qualification.status) || !earning || earning.promoterAccountId !== owner.id || !earning.releaseLedgerJournalId || !earning.revenueFunding.length || earning.revenueFunding.some(row => row.sourceAllocation.status !== "ACCRUED" || row.sourceAllocation.accrual.status !== "ACCRUED") || !["PAYABLE", "PARTIALLY_WITHDRAWN"].includes(earning.status) || !await canonicalPromoterQualification(tx, qualification, qualification.attribution)) throw new WithdrawalError("WITHDRAWAL_INVALID_STATE", "A qualifying sale has changed. Review or cancel this withdrawal before payout.");
     if (earning.supplementalQualificationId && await tx.promoterFraudCase.findFirst({ where: { earningId: earning.id, status: { in: ["OPEN", "UNDER_REVIEW", "ACTION_REQUIRED", "CONFIRMED"] } } })) throw new WithdrawalError("WITHDRAWAL_INVALID_STATE", "A linked reward is under fraud review.");
     if (earning.supplementalQualificationId && await supplementalFundingValidity(tx, earning.revenueFunding) !== "VALID") throw new WithdrawalError("WITHDRAWAL_INVALID_STATE", "A supplemental reward funding sale has changed. Review this withdrawal.");
-    if (["DELIVERY_COMMISSION", "CUSTOMER_SPENDING_COMMISSION"].includes(earning.rewardKind) && await recurringCommissionValidity(tx, qualification, earning.rewardEvidence) !== "VALID") throw new WithdrawalError("WITHDRAWAL_INVALID_STATE", "The original repeat sale no longer supports this promoter commission.");
+    if (requiresRecurringProof(earning.rewardKind, earning.rewardEvidence) && await recurringCommissionValidity(tx, qualification, earning.rewardEvidence) !== "VALID") throw new WithdrawalError("WITHDRAWAL_INVALID_STATE", "The original repeat sale no longer supports this promoter commission.");
     total = total.add(allocation.allocatedAmount);
   }
   if (!total.eq(withdrawal.amount)) throw new WithdrawalError("WITHDRAWAL_INSUFFICIENT_BALANCE", "The exact withdrawal must be backed by released promoter rewards.");

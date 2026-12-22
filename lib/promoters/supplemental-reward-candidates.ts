@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import type { ActivityProof } from "./recurring-commission.service";
 import type { Prisma } from "@prisma/client";
-import { supplementalRewardKey, validateSupplementalRewards, type SupplementalRewardRule } from "./supplemental-reward-policy";
+import { historicalAncestors } from "./historical-team";
+import { supplementalRewardKey, validateSupplementalRewards, teamMonthlyDepth, type SupplementalRewardRule } from "./supplemental-reward-policy";
 
 export type SupplementalCandidate = {
   key: string;
@@ -29,7 +30,7 @@ export async function resolveSupplementalCandidates(tx: Prisma.TransactionClient
   });
   if (!version?.approvedAt || !version.approvedByUserId || version.approvedByUserId === version.draftedByUserId ||
       !version.activatedAt || q.qualifiedAt < version.startsAt || (version.endsAt && q.qualifiedAt >= version.endsAt)) return candidates;
-  const config = validateSupplementalRewards(version, version.rankDefinitions);
+  const config = validateSupplementalRewards(version, version.rankDefinitions, version.qualifyingEventType);
   const directAccount = q.attribution.promoterAccountId;
   const add = async (accountId: string, rules: readonly SupplementalRewardRule[], kind: SupplementalCandidate["kind"], edgeIds: string[]) => {
     const enrollment = await tx.promoterEnrollment.findUnique({ where: { promoterAccountId_programVersionId: { promoterAccountId: accountId, programVersionId: version.id } } });
@@ -44,19 +45,13 @@ export async function resolveSupplementalCandidates(tx: Prisma.TransactionClient
     const key = createHash("sha256").update(supplementalRewardKey(version.id, accountId, rule.code, q.id, kind === "MONTHLY_BONUS" ? periodKey : undefined)).digest("hex");
     candidates.push({ key, accountId, kind, rule, periodKey, evaluationId: evaluation.id, edgeIds: [...edgeIds] });
   };
-  const teamRules = [...(config.teamRules?.rewards ?? [])].sort((a, b) => a.depth - b.depth);
-  const seen = new Set([directAccount]);
-  const edges: string[] = [];
-  let child = directAccount;
-  for (let depth = 1; depth <= (teamRules.at(-1)?.depth ?? 0); depth++) {
-    const matches = await tx.promoterTeamEdge.findMany({ where: { programVersionId: version.id, childPromoterAccountId: child, effectiveFrom: { lte: q.qualifiedAt }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: q.qualifiedAt } }] }, take: 2 });
-    if (matches.length !== 1 || seen.has(matches[0].parentPromoterAccountId)) break;
-    const edge = matches[0];
-    child = edge.parentPromoterAccountId;
-    seen.add(child);
-    edges.push(edge.id);
-    const rules = teamRules.filter(row => row.depth === depth);
-    if (rules.length) await add(child, rules, "TEAM", edges);
+  const teamRules = (config.teamRules?.rewards ?? []).filter(rule => rule.activityScope !== "RECURRING");
+  const teamBonuses = (config.bonusRules?.rewards ?? []).filter(rule => teamMonthlyDepth(rule) > 0);
+  const deepest = Math.max(0, ...teamRules.map(rule => rule.depth), ...teamBonuses.map(teamMonthlyDepth));
+  for (const ancestor of await historicalAncestors(tx, version.id, directAccount, q.qualifiedAt, deepest)) {
+    const rules = teamRules.filter(row => row.depth === ancestor.depth);
+    if (rules.length) await add(ancestor.accountId, rules, "TEAM", ancestor.edgeIds);
+    for (const bonus of teamBonuses.filter(rule => teamMonthlyDepth(rule) >= ancestor.depth)) await add(ancestor.accountId, [bonus], "MONTHLY_BONUS", ancestor.edgeIds);
   }
   for (const rule of config.bonusRules?.rewards ?? []) {
     if (rule.trigger === "MONTHLY_QUALIFICATION" || rule.trigger === "QUALIFIED_TRANSACTION") await add(directAccount, [rule], rule.trigger === "MONTHLY_QUALIFICATION" ? "MONTHLY_BONUS" : "TRANSACTION_BONUS", []);

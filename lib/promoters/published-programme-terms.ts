@@ -27,10 +27,10 @@ export async function getPublishedPromoterRewardTerms(references: readonly strin
       const config = validateSupplementalRewards(row, row.rankDefinitions, row.qualifyingEventType);
       const rankName = (code: string) => row.rankDefinitions.find(rank => rank.code === code)?.displayName ?? code;
       const rate = (rule: { amount: number; amountType: string }) => rule.amountType === "FIXED" ? "R" + rule.amount.toFixed(2) : rule.amount.toFixed(2) + "% of settled platform commission";
-      for (const rule of config.teamRules?.rewards ?? []) supplemental.push("Team level " + rule.depth + " · " + rankName(rule.requiredRankCode) + " or higher · " + rate(rule));
+      for (const rule of config.teamRules?.rewards ?? []) supplemental.push("Team level " + rule.depth + " · " + rankName(rule.requiredRankCode) + " or higher · " + rate(rule) + " · " + (rule.activityScope === "RECURRING" ? "repeat sales only" : rule.activityScope === "BOTH" ? "first and repeat sales" : "first sale only") + (rule.activityWindowDays ? " · " + rule.activityWindowDays + " days for repeat sales" : ""));
       for (const rule of config.bonusRules?.rewards ?? []) {
         const type = rule.trigger === "MONTHLY_QUALIFICATION" ? "Monthly bonus" : rule.trigger === "QUALIFIED_TRANSACTION" ? "Qualified sale bonus" : rule.trigger === "DELIVERY_COMMISSION" ? "Recurring delivery commission" : "Recurring customer spending commission";
-        supplemental.push(type + " · " + rankName(rule.requiredRankCode) + " or higher · " + rate(rule) + ("activityWindowDays" in rule ? " · " + rule.activityWindowDays + " days after first qualification" : ""));
+        supplemental.push(type + " · " + rankName(rule.requiredRankCode) + " or higher · " + rate(rule) + ("activityWindowDays" in rule ? " · " + rule.activityWindowDays + " days after first qualification" : "") + (rule.trigger === "MONTHLY_QUALIFICATION" ? (rule.fundingScope === "DIRECT_AND_TEAM" ? " · own and historical team acquisitions up to level " + rule.maximumTeamDepth : " · own acquisitions") : ""));
       }
     } catch { eligible = false; }
     return [row.publicReference, { eligible, holdDays: row.qualificationHoldDays, direct, supplemental }] as const;

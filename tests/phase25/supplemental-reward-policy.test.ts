@@ -18,6 +18,8 @@ describe("KT50 approved supplemental terms", () => {
       { bonusRules: { rewards: [{ ...bonus, amountType: "PERCENTAGE" }] } },
       { bonusRules: { rewards: [{ ...bonus, amount: 0 }] } },
       { bonusRules: { rewards: [{ ...bonus, amount: 1.001 }] } },
+      { teamRules: { rewards: [{ ...team, activityScope: "RECURRING" }] } },
+      { bonusRules: { rewards: [{ ...bonus, fundingScope: "DIRECT_AND_TEAM" }] } },
     ]) expect(() => validateSupplementalRewards(invalid, ranks)).toThrow();
   });
   it("keys monthly awards once per recipient, version, rule and period, but sale awards per source", () => {
@@ -43,6 +45,16 @@ describe("KT50 historical team and period eligibility", () => {
     expect(result.map(row => [row.kind, row.accountId, row.edgeIds])).toEqual([["TEAM", "parent", ["edge"]], ["MONTHLY_BONUS", "child", []]]);
     expect(tx.promoterTeamEdge.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ effectiveFrom: { lte: sale.qualifiedAt }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: sale.qualifiedAt } }] }) }));
     expect(tx.promoterQualificationEvaluation.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ promoterAccountId_programVersionId_periodKey: expect.objectContaining({ periodKey: "2026-11" }) }) }));
+  });
+  it("uses historical team acquisitions to identify the same monthly reward as own acquisitions", async () => {
+    const tx = db();
+    const stored = await tx.promoterProgramVersion.findUnique();
+    tx.promoterProgramVersion.findUnique.mockResolvedValue({ ...stored, teamRules: { rewards: [{ ...team, activityScope: "RECURRING", activityWindowDays: 120 }] }, bonusRules: { rewards: [{ ...bonus, fundingScope: "DIRECT_AND_TEAM", maximumTeamDepth: 1 }] } });
+    const fromChild = await resolveSupplementalCandidates(tx as unknown as Prisma.TransactionClient, sale, asOf);
+    expect(fromChild.map(row => [row.kind, row.accountId])).toEqual([["MONTHLY_BONUS", "parent"], ["MONTHLY_BONUS", "child"]]);
+    tx.promoterTeamEdge.findMany.mockResolvedValue([]);
+    const own = await resolveSupplementalCandidates(tx as unknown as Prisma.TransactionClient, { ...sale, id: "own", attribution: { promoterAccountId: "parent" } }, asOf);
+    expect(own[0].key).toEqual(fromChild[0].key);
   });
   it("uses only the highest eligible team commission tier at a level", async () => {
     const tx = db();
