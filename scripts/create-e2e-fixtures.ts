@@ -1,4 +1,5 @@
 import bcrypt from "bcryptjs";
+import { DEFAULT_STORE_OPERATING_HOURS } from "@/lib/qa-acceptance/operating-hours";
 import { PrismaClient } from "@prisma/client";
 import { AddressType, DeliveryType, DriverAvailability, DriverOnboardingStatus, DriverStatus, OrderSource, OrderStatus, PermissionEffect, StoreStatus, UserRole, UserStatus, VehicleType } from "@/types/db";
 import { postLedgerJournal } from "@/lib/services/ledger-posting.service";
@@ -35,7 +36,7 @@ async function upsertStore(email: string, slug: string, name: string, passwordHa
     update: { line2: "Central", postalCode: "2001", latitude: -26.2041, longitude: 28.0473 },
     create: { id: `${slug}-pickup-address`, storeId: store.id, type: AddressType.PICKUP, label: "E2E default pickup", line1: "10 E2E Pickup Road", line2: "Central", city: "Johannesburg", province: "Gauteng", postalCode: "2001", country: "South Africa", latitude: -26.2041, longitude: 28.0473, isDefault: true },
   });
-  await prisma.store.update({ where: { id: store.id }, data: { defaultPickupAddressId: address.id } });
+  await prisma.store.update({ where: { id: store.id }, data: { defaultPickupAddressId: address.id, operatingHours: DEFAULT_STORE_OPERATING_HOURS, contactEmail: email } });
   return { user, store };
 }
 

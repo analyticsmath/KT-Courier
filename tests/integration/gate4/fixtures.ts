@@ -1,4 +1,4 @@
-import { DEFAULT_STORE_OPERATING_HOURS } from "@/lib/qa-acceptance/operating-hours";
+import { DEFAULT_STORE_OPERATING_HOURS } from "../../../lib/qa-acceptance/operating-hours.ts";
 import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { PrismaClient, Prisma } from "@prisma/client";

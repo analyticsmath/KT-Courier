@@ -75,10 +75,10 @@ export async function phase25Enrolment(db: Phase25Db, marker: string) {
   return { user, account, program, version, enrollment };
 }
 
-export async function phase25Attribution(db: Phase25Db, marker: string) {
+export async function phase25Attribution(db: Phase25Db, marker: string, options: { existingCustomer?: Awaited<ReturnType<typeof phase25User>>; validityStatus?: "VALID" | "INVALID" } = {}) {
   const fixture = await phase25Enrolment(db, marker);
-  const touch = await db.promoterTouch.create({ data: { publicReference: `${marker}-touch`, promoterAccountId: fixture.account.id, enrollmentId: fixture.enrollment.id, programVersionId: fixture.version.id, touchType: "LINK_VISIT", validityStatus: "VALID", destinationType: "CUSTOMER_REGISTRATION", occurredAt: new Date(Date.now() - 5000), operationId: `${marker}-touch`, requestHash: marker } });
-  const customer = await phase25User(db, `${marker}-customer`, "CUSTOMER");
+  const touch = await db.promoterTouch.create({ data: { publicReference: `${marker}-touch`, promoterAccountId: fixture.account.id, enrollmentId: fixture.enrollment.id, programVersionId: fixture.version.id, touchType: "LINK_VISIT", validityStatus: options.validityStatus ?? "VALID", destinationType: "CUSTOMER_REGISTRATION", occurredAt: new Date((options.existingCustomer?.createdAt.getTime() ?? Date.now()) - 5000), operationId: `${marker}-touch`, requestHash: marker } });
+  const customer = options.existingCustomer ?? await phase25User(db, `${marker}-customer`, "CUSTOMER");
   const attribution = await db.promoterAttribution.create({ data: { publicReference: `${marker}-attribution`, promoterAccountId: fixture.account.id, enrollmentId: fixture.enrollment.id, programVersionId: fixture.version.id, touchId: touch.id, subjectType: "CUSTOMER", customerUserId: customer.id, subjectKey: `CUSTOMER:${customer.id}`, attributedAt: customer.createdAt, expiresAt: new Date(Date.now() + 86400000), operationId: `${marker}-attribution`, requestHash: marker } });
   return { ...fixture, touch, customer, attribution };
 }

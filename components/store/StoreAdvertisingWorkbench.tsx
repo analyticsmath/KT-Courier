@@ -141,6 +141,7 @@ export function StoreAdvertisingWorkbench({
   const [selectedPlacements, setSelectedPlacements] = useState<Record<string, string[]>>({});
   const [targetLocation, setTargetLocation] = useState("");
   const [startsAt, setStartsAt] = useState("");
+  const [earliestStartDate] = useState(() => johannesburgDateKey(new Date(Date.now() + 86400000)));
 
   const [submitting, setSubmitting] = useState(false);
   const [payingReference, setPayingReference] = useState<string | null>(null);
@@ -660,7 +661,7 @@ export function StoreAdvertisingWorkbench({
                 </label>
                 <input
                   type="date"
-                  required min={johannesburgDateKey(new Date(Date.now() + 86400000))}
+                  required min={earliestStartDate}
                   value={startsAt}
                   onChange={(e) => setStartsAt(e.target.value)}
                   style={{
