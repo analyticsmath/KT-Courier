@@ -26,8 +26,9 @@ type Decision = "APPROVE" | "REJECT";
 
 const inputClass = "w-full rounded-lg border border-[--kt-border] bg-[--kt-surface] px-3 py-2 text-sm text-[--kt-text]";
 const supportedOptions = [
-  { dataClass: "PRIVATE_MEDIA", action: "DELETE", label: "Private media — delete" },
+  { dataClass: "PRIVATE_MEDIA", action: "DELETE", label: "Unattached account media — delete" },
   { dataClass: "ACCOUNT_PROFILE", action: "ANONYMIZE", label: "Account profile — anonymize" },
+  { dataClass: "LOCATION_DATA", action: "DELETE", label: "Eligible pre-custody GPS — delete (minimum 90 days)" },
 ] as const;
 
 export function RetentionPoliciesManager({ initialPolicies, canManage, canReview, actorUserId, evaluatedAt: initialEvaluationTime, initialLoadFailed }: Props) {

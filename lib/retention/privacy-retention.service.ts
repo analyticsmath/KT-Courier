@@ -15,6 +15,7 @@ export class RetentionError extends Error { constructor(readonly code: string, m
 const SUPPORTED_POLICY_ACTIONS: Readonly<Record<string, readonly RetentionAction[]>> = {
   ACCOUNT_PROFILE: ["ANONYMIZE"],
   PRIVATE_MEDIA: ["DELETE"],
+  LOCATION_DATA: ["DELETE"],
 };
 
 function isValidRetentionDays(value: unknown): value is number {
@@ -237,9 +238,15 @@ export async function executeAccountAnonymisation(input: { userId: string; polic
   return phase5Repository.retentionExecution.update({ where: { id: String(claimed.id) }, data: { status: "COMPLETED", safeReasonCode: "IDENTITY_REMOVED_FINANCIAL_RELATIONSHIPS_RETAINED" } });
 }
 export async function executeRetentionTarget(input: { dataClass: string; resourceType: string; resourceReference: string; resourceCreatedAt: Date; subjectType: string; subjectReference: string; operationId: string; actorReference: string }) {
-  const policy = await resolveRetentionPolicy(input.dataClass); const eligible = eligibleAt(policy, input.resourceCreatedAt); if (!eligible || eligible > new Date()) throw new RetentionError("RETENTION_NOT_ELIGIBLE");
+  const policy = await resolveRetentionPolicy(input.dataClass);
+  const object = input.dataClass === "PRIVATE_MEDIA" && input.resourceType === "PrivateMediaObject"
+    ? await prisma.privateMediaObject.findUnique({ where: { publicReference: input.resourceReference }, select: { createdAt: true, ownerType: true, ownerId: true } })
+    : null;
+  if (input.dataClass === "PRIVATE_MEDIA" && input.resourceType === "PrivateMediaObject" && !object) throw new RetentionError("RETENTION_RESOURCE_NOT_FOUND");
+  const eligible = eligibleAt(policy, object?.createdAt ?? input.resourceCreatedAt);
+  if (!eligible || eligible > new Date()) throw new RetentionError("RETENTION_NOT_ELIGIBLE");
   const key = `${policy.id}:${input.resourceType}:${input.resourceReference}:${input.operationId}`; const replay = await phase5Repository.retentionExecution.findUnique({ where: { executionKey: key } }); if (replay) return replay;
-  const subjectHold = await evaluateRetentionHolds({ subjectType: input.subjectType, subjectReference: input.subjectReference });
+  const subjectHold = await evaluateRetentionHolds({ subjectType: object?.ownerType ?? input.subjectType, subjectReference: object?.ownerId ?? input.subjectReference });
   const hold = subjectHold.hasHold || input.resourceType !== "PrivateMediaObject"
     ? subjectHold
     : await evaluateRetentionHolds({ subjectType: "PrivateMediaObject", subjectReference: input.resourceReference });
@@ -255,9 +262,9 @@ export async function executeRetentionTarget(input: { dataClass: string; resourc
       });
     } catch (error) {
       if (error instanceof PrivateMediaPolicyError) {
-        if (error.code === "DEPOSIT_PROOF_FINANCIAL_HOLD") {
+        if (["DEPOSIT_PROOF_FINANCIAL_HOLD", "PRIVATE_MEDIA_RETENTION_HOLD", "PRIVATE_MEDIA_EVIDENCE_REVIEW_REQUIRED"].includes(error.code)) {
           status = "HELD";
-          safeReasonCode = "DEPOSIT_PROOF_FINANCIAL_HOLD";
+          safeReasonCode = error.code;
         } else if (error.code === "PRIVATE_MEDIA_NOT_FOUND") {
           throw new RetentionError("RETENTION_RESOURCE_NOT_FOUND");
         } else if (error.code === "PRIVATE_MEDIA_STORAGE_NOT_CONFIGURED" || error.code === "PRIVATE_MEDIA_STORAGE_FAILURE") {

@@ -42,4 +42,3 @@ export type PaymentReconciliationReasonCode =
 
 export const PAYMENT_POLICY_VERSION = "phase10-payment-v1";
 export const PAYMENT_SESSION_POLICY_VERSION = "phase11-provider-session-v1";
-export const PAYMENT_CONFIRMATION_POLICY_VERSION = "phase12-payfast-confirmation-v1";

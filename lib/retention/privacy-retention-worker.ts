@@ -13,6 +13,11 @@ export async function runPrivacyRetentionWorker(input: { operationId: string; ac
   const createdBefore = new Date(now.getTime() - Number(activePolicy.retentionDays) * 86_400_000);
   const media = await client.privateMediaObject.findMany({
     where: {
+      // An age-only filter on all objects can erase valid driver licences,
+      // seller approvals and POD. The generic policy only covers unattached
+      // account media; the service revalidates the account pointer and holds.
+      ownerType: "USER",
+      purpose: "OTHER",
       deletedAt: null,
       status: { in: ["READY", "RETAINED", "DELETE_REQUESTED"] },
       createdAt: { lte: createdBefore },

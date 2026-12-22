@@ -83,7 +83,7 @@ export const RETENTION_POLICY_REGISTRY: Record<string, RetentionPolicyDefinition
   },
   PRECISE_DRIVER_LOCATIONS: {
     category: "PRECISE_DRIVER_LOCATIONS",
-    description: "Raw driver GPS coordinates older than 90 days not tied to open dispute or POD evidence",
+    description: "GPS evidence from cancelled or failed pre-custody orders after a reviewed location policy (at least 90 days), excluding claims, delivery attempts and POD",
     dataAuthority: "DriverLocationEvidence",
     eligibilityField: "createdAt",
     minimumRetentionDays: 90,

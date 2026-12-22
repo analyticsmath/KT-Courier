@@ -9,6 +9,7 @@ import { PERMISSIONS } from "@/lib/auth/permission-keys";
 import { PrivateMediaOwnerType, PrivateMediaPurpose, PrivateMediaStatus, UserRole } from "@/types/db";
 import { createPrivateMediaStorageAdapter, type PrivateMediaStorageAdapter, PrivateMediaStorageError } from "./private-media-storage";
 import { normalizePrivateRaster, PrivateRasterError } from "./normalize-private-raster";
+import { evaluateRetentionHolds } from "@/lib/retention/hold-evaluator";
 
 const MAX_PRIVATE_MEDIA_BYTES = 10 * 1024 * 1024;
 const ALLOWED_MIME_TYPES = new Set(["application/pdf", "image/jpeg", "image/png", "image/webp"]);
@@ -191,17 +192,48 @@ export class PrivateMediaService {
   async requestDeletion(input: Readonly<{ actor: PrivateMediaActor; reference: string }>) {
     const record = await prisma.privateMediaObject.findUnique({ where: { publicReference: input.reference } });
     if (!record) throw new PrivateMediaPolicyError("PRIVATE_MEDIA_NOT_FOUND", 404, "Private media was not found.");
-    const ownsRecord = await this.canAccess(input.actor, record.ownerType, record.ownerId, record.purpose);
+    const ownsRecord = record.ownerType === PrivateMediaOwnerType.USER && record.ownerId === input.actor.userId;
     const canDelete = ownsRecord || await hasPermission({ userId: input.actor.userId, role: input.actor.role, permissionKey: PERMISSIONS.PRIVATE_MEDIA_DELETE });
     if (!canDelete) throw new PrivateMediaPolicyError("PRIVATE_MEDIA_FORBIDDEN", 403, "You cannot delete this private media.");
     if (record.status === PrivateMediaStatus.DELETED) return this.safeMetadata(record);
-    // An attached cash receipt supports a financial custody and reconciliation
-    // audit. Ordinary self-service deletion cannot destroy active ledger evidence.
-    if (record.purpose === PrivateMediaPurpose.DRIVER_CASH_DEPOSIT_RECEIPT) {
-      const linked = await prisma.driverCashDeposit.findFirst({ where: { privateMediaObjectId: record.id }, select: { id: true } });
-      if (linked) throw new PrivateMediaPolicyError("DEPOSIT_PROOF_FINANCIAL_HOLD", 409, "This document is associated with a cash remittance. Request a governed retention review before deletion.");
+    if (record.status === PrivateMediaStatus.PENDING_UPLOAD) throw new PrivateMediaPolicyError("PRIVATE_MEDIA_RETENTION_HOLD", 409, "The upload is still being processed.");
+    // The service is also called by background processors, not just the HTTP
+    // route. Derive hold and retention authority from the stored object.
+    const [objectHold, ownerHold] = await Promise.all([
+      evaluateRetentionHolds({ subjectType: "PrivateMediaObject", subjectReference: record.publicReference }),
+      evaluateRetentionHolds({ subjectType: record.ownerType, subjectReference: record.ownerId }),
+    ]);
+    if (objectHold.hasHold || ownerHold.hasHold || (record.retentionUntil && record.retentionUntil > new Date())) {
+      throw new PrivateMediaPolicyError("PRIVATE_MEDIA_RETENTION_HOLD", 409, "This document cannot be deleted while its retention or legal hold is active or cannot be verified.");
     }
-    await prisma.privateMediaObject.update({ where: { id: record.id }, data: { status: PrivateMediaStatus.DELETE_REQUESTED, deleteRequestedAt: new Date(), version: { increment: 1 } } });
+    if (record.purpose === PrivateMediaPurpose.DRIVER_CASH_DEPOSIT_RECEIPT) {
+      const [linked, remittance] = await Promise.all([
+        prisma.driverCashDeposit.findFirst({ where: { privateMediaObjectId: record.id }, select: { id: true } }),
+        prisma.driverCashRemittanceBatch.findFirst({ where: { privateMediaObjectId: record.id }, select: { id: true } }),
+      ]);
+      if (linked || remittance) throw new PrivateMediaPolicyError("DEPOSIT_PROOF_FINANCIAL_HOLD", 409, "This document is associated with a cash remittance. Request a governed retention review before deletion.");
+    }
+    // Generic deletion has no category-specific authority to retire compliance,
+    // POD, claim, verification, incident or advertising assets. Some of these
+    // are referenced through historical evidence rather than a foreign key.
+    if (record.ownerType !== PrivateMediaOwnerType.USER || record.purpose !== PrivateMediaPurpose.OTHER) {
+      throw new PrivateMediaPolicyError("PRIVATE_MEDIA_EVIDENCE_REVIEW_REQUIRED", 409, "This document is retained as operational evidence. Request a category-specific retention review.");
+    }
+    // Serialize with profile attachment/replacement: an uploaded object can
+    // be retired only when it is not the current avatar. Recheck its version
+    // before revoking availability; an already retired object can be retried.
+    await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${record.ownerId} FOR UPDATE`;
+      const user = await tx.user.findUnique({ where: { id: record.ownerId }, select: { avatarMediaReference: true } });
+      if (!user || user.avatarMediaReference === record.publicReference) {
+        throw new PrivateMediaPolicyError("PRIVATE_MEDIA_EVIDENCE_REVIEW_REQUIRED", 409, "This document is currently associated with an account.");
+      }
+      const changed = await tx.privateMediaObject.updateMany({
+        where: { id: record.id, version: record.version, deletedAt: null },
+        data: { status: PrivateMediaStatus.DELETE_REQUESTED, deleteRequestedAt: record.deleteRequestedAt ?? new Date(), version: { increment: 1 } },
+      });
+      if (changed.count !== 1) throw new PrivateMediaPolicyError("PRIVATE_MEDIA_RETENTION_HOLD", 409, "The document changed. Retry deletion after refreshing.");
+    });
     try {
       await this.storageForProvider(record.storageProvider).delete(record.storageKey);
       return this.safeMetadata(await prisma.privateMediaObject.update({ where: { id: record.id }, data: { status: PrivateMediaStatus.DELETED, deletedAt: new Date(), version: { increment: 1 } } }));

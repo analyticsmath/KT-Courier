@@ -4,6 +4,8 @@ import { RETENTION_POLICY_REGISTRY, type RetentionPolicyDefinition } from "./pol
 import { recordAdminActivity } from "@/lib/services/admin-activity.service";
 import { safeOperationalText } from "@/lib/operations/phase5-repository";
 import { runPrivacyRetentionWorker } from "./privacy-retention-worker";
+import { resolveRetentionPolicy, RetentionError, eligibleAt } from "./privacy-retention.service";
+import type { Prisma } from "@prisma/client";
 
 export interface RetentionRunOptions {
   mode: "DRY_RUN" | "APPLY";
@@ -254,30 +256,61 @@ async function processSinglePolicy(
       }
 
       case "PRECISE_DRIVER_LOCATIONS": {
-        const oldLocations = await withTimeout<Array<{ id: string; driverProfileId: string; orderId?: string | null }>>(
-          db.driverLocationEvidence.findMany({
-            where: { createdAt: { lt: cutoffDate } },
-            select: { id: true, driverProfileId: true, orderId: true },
-            take: Math.min(limit, 500),
-          }),
-          200,
-          [],
-        );
-
+        // Exact GPS evidence is never purged using a bootstrap duration alone.
+        // Only a reviewed effective location policy permits deletion, and
+        // deliveries with custody, POD, failed attempts or disputes remain held
+        // for a separate evidence lifecycle.
+        let activePolicy;
+        try {
+          activePolicy = await resolveRetentionPolicy("LOCATION_DATA");
+        } catch (error) {
+          if (error instanceof RetentionError && error.code === "RETENTION_POLICY_NOT_FOUND") {
+            return { category: policy.category, actionType: policy.actionType, itemsExamined: 0, itemsEligible: 0, itemsHeld: 0, itemsProcessed: 0, itemsFailed: 0, safeOutcome: "No reviewed location retention policy is effective; no GPS evidence was processed." };
+          }
+          throw error;
+        }
+        const locationCutoff = new Date(Math.min(cutoffDate.getTime(), Date.now() - Number(activePolicy.retentionDays) * 86_400_000));
+        const safeScope: Prisma.DriverLocationEvidenceWhereInput = {
+          createdAt: { lte: locationCutoff },
+          order: {
+            status: { in: ["CANCELLED", "FAILED"] },
+            custodyEstablishedAt: null,
+            proofOfDelivery: null,
+            proofEvidence: { none: {} },
+            deliveryAttempts: { none: {} },
+            claims: { none: {} },
+          },
+        };
+        const oldLocations = await targetDb.driverLocationEvidence.findMany({
+          where: safeScope,
+          select: { id: true, publicReference: true, createdAt: true, driverProfileId: true, orderId: true, order: { select: { customerId: true, storeId: true } } },
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+          take: Math.min(limit, 500),
+        });
         itemsExamined = oldLocations.length;
         for (const loc of oldLocations) {
-          const orderHold = loc.orderId ? await evaluateRetentionHolds({ subjectType: "Order", subjectReference: loc.orderId }) : { hasHold: false };
-          const driverHold = await evaluateRetentionHolds({ subjectType: "Driver", subjectReference: loc.driverProfileId });
-
-          if (orderHold.hasHold || driverHold.hasHold) {
+          const holds = await Promise.all([
+            evaluateRetentionHolds({ subjectType: "Order", subjectReference: loc.orderId }),
+            evaluateRetentionHolds({ subjectType: "Driver", subjectReference: loc.driverProfileId }),
+            evaluateRetentionHolds({ subjectType: "DriverLocationEvidence", subjectReference: loc.publicReference }),
+            ...(loc.order.customerId ? [evaluateRetentionHolds({ subjectType: "User", subjectReference: loc.order.customerId })] : []),
+            ...(loc.order.storeId ? [evaluateRetentionHolds({ subjectType: "Store", subjectReference: loc.order.storeId })] : []),
+          ]);
+          if (holds.some(hold => hold.hasHold)) {
             itemsHeld++;
-          } else {
-            itemsEligible++;
-            if (mode === "APPLY") {
-              await withTimeout(db.driverLocationEvidence.delete({ where: { id: loc.id } }), 200, null)
-                .then((res) => (res ? itemsProcessed++ : itemsFailed++));
-            }
+            continue;
           }
+          itemsEligible++;
+          if (mode !== "APPLY") continue;
+          const currentPolicy = await resolveRetentionPolicy("LOCATION_DATA");
+          const eligible = eligibleAt(currentPolicy, loc.createdAt);
+          if (activePolicy.id !== currentPolicy.id || !eligible || eligible > new Date()) {
+            itemsFailed++;
+            continue;
+          }
+          const removed = await targetDb.driverLocationEvidence.deleteMany({ where: { ...safeScope, id: loc.id } });
+          if (removed.count === 1) itemsProcessed++;
+          else itemsFailed++;
         }
         break;
       }

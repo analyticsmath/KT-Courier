@@ -12,47 +12,31 @@ export interface HoldEvaluationResult {
 }
 
 export async function evaluateRetentionHolds(request: HoldEvaluationRequest): Promise<HoldEvaluationResult> {
-  const holds = await phase5Repository.retentionHold.findMany({
-    where: {
-      subjectType: request.subjectType,
-      subjectReference: request.subjectReference,
-      releasedAt: null, // Active hold
-      OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
-    },
-    take: 5,
-  }).catch(() => []);
-
-  if (holds.length === 0) {
-    // Also check wildcard or subject-level hold if subjectReference has user prefix
-    if (request.subjectReference.includes(":")) {
-      const parentRef = request.subjectReference.split(":")[0];
-      const parentHolds = await phase5Repository.retentionHold.findMany({
-        where: {
-          subjectType: request.subjectType,
-          subjectReference: parentRef,
-          releasedAt: null,
-          OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
-        },
-        take: 5,
-      }).catch(() => []);
-
-      if (parentHolds.length > 0) {
-        return {
-          hasHold: true,
-          activeHoldReason: String(parentHolds[0].reasonCode),
-          holdCount: parentHolds.length,
-        };
-      }
-    }
-
-    return { hasHold: false, holdCount: 0 };
+  // Existing holds use both enum-style (DRIVER, USER) and model-style
+  // (Driver, User) subjects. A lookup outage is never permission to destroy data.
+  const separated = request.subjectType.replace(/([a-z])([A-Z])/g, "$1_$2");
+  const subjectTypes = [...new Set([
+    request.subjectType, request.subjectType.toUpperCase(), separated.toUpperCase(),
+    separated.toLowerCase().split("_").map(part => part.charAt(0).toUpperCase() + part.slice(1)).join(""),
+  ])];
+  const references = [request.subjectReference];
+  if (request.subjectReference.includes(":")) references.push(request.subjectReference.split(":")[0]);
+  try {
+    const holds = await phase5Repository.retentionHold.findMany({
+      where: {
+        subjectType: { in: subjectTypes },
+        subjectReference: { in: references },
+        releasedAt: null,
+        OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+      },
+      take: 5,
+    });
+    return holds.length > 0
+      ? { hasHold: true, activeHoldReason: String(holds[0].reasonCode), holdCount: holds.length }
+      : { hasHold: false, holdCount: 0 };
+  } catch {
+    return { hasHold: true, activeHoldReason: "RETENTION_HOLD_LOOKUP_UNAVAILABLE", holdCount: 0 };
   }
-
-  return {
-    hasHold: true,
-    activeHoldReason: String(holds[0].reasonCode),
-    holdCount: holds.length,
-  };
 }
 
 export async function createRetentionHold(input: {
