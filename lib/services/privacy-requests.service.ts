@@ -5,11 +5,11 @@ import { MARKETING_CHANNELS, setMarketingPreference } from "@/lib/privacy/prefer
 import { evaluateRetentionHolds, type HoldEvaluationResult } from "@/lib/retention/hold-evaluator";
 import { phase5Reference, phase5Repository, safeOperationalText } from "@/lib/operations/phase5-repository";
 import { recordAdminActivity } from "./admin-activity.service";
+import { allowedPrivacyTransitions, requiresPrivacyIdentityVerification, type PrivacyRequestStatus } from "@/lib/privacy/request-workflow";
+export { PRIVACY_REQUEST_STATUSES } from "@/lib/privacy/request-workflow";
 
 export const PRIVACY_REQUEST_TYPES = ["ACCESS", "CORRECTION", "DELETION_OR_ANONYMISATION", "OBJECTION", "CONSENT_WITHDRAWAL", "PORTABILITY"] as const;
 export type PrivacyRequestType = (typeof PRIVACY_REQUEST_TYPES)[number];
-export const PRIVACY_REQUEST_STATUSES = ["SUBMITTED", "IDENTITY_VERIFICATION_REQUIRED", "UNDER_REVIEW", "APPROVED", "PARTIALLY_APPROVED", "REJECTED", "PROCESSING", "COMPLETED", "CANCELLED"] as const;
-type PrivacyRequestStatus = (typeof PRIVACY_REQUEST_STATUSES)[number];
 
 export class PrivacyRequestError extends Error { constructor(readonly code: string, message = code) { super(message); this.name = "PrivacyRequestError"; } }
 type PrivacyRequestAuthorityRecord = Record<string, unknown> & {
@@ -49,11 +49,6 @@ function readPrivacyRequestAuthority(record: Record<string, unknown>): PrivacyRe
     decision: record.decision === undefined ? null : record.decision,
   };
 }
-const transitions: Record<PrivacyRequestStatus, readonly PrivacyRequestStatus[]> = {
-  SUBMITTED: ["IDENTITY_VERIFICATION_REQUIRED", "UNDER_REVIEW", "CANCELLED"], IDENTITY_VERIFICATION_REQUIRED: ["UNDER_REVIEW", "REJECTED", "CANCELLED"],
-  UNDER_REVIEW: ["APPROVED", "PARTIALLY_APPROVED", "REJECTED"], APPROVED: ["PROCESSING"], PARTIALLY_APPROVED: ["PROCESSING"],
-  REJECTED: [], PROCESSING: ["COMPLETED"], COMPLETED: [], CANCELLED: [],
-};
 const activeStatuses = ["SUBMITTED", "IDENTITY_VERIFICATION_REQUIRED", "UNDER_REVIEW", "APPROVED", "PARTIALLY_APPROVED", "PROCESSING", "RECEIVED", "VERIFIED", "IN_REVIEW", "FULFILMENT_IN_PROGRESS"];
 
 type PrivacyWriteRepository = Pick<typeof phase5Repository, "privacyRequest" | "privacyRequestEvent" | "privacyRequestExecutionPlan">;
@@ -66,7 +61,7 @@ async function withPrivacyWriteTransaction<T>(operationName: string, work: (repo
 }
 
 function normalizedType(type: string): PrivacyRequestType { return type === "DELETION" ? "DELETION_OR_ANONYMISATION" : type as PrivacyRequestType; }
-function needsVerification(type: PrivacyRequestType) { return type === "DELETION_OR_ANONYMISATION" || type === "ACCESS" || type === "PORTABILITY"; }
+function needsVerification(type: PrivacyRequestType) { return requiresPrivacyIdentityVerification(type); }
 function deletionPlan(userId: string) {
   return { subjectReference: userId, generatedBy: "privacy-request-service", domains: [
     { dataClass: "ACCOUNT_PROFILE", action: "ANONYMIZE", reason: "CURRENT_ACCOUNT_IDENTITY" },
@@ -150,11 +145,10 @@ export async function transitionPrivacyRequest(input: { actorUserId: string; pub
       }
       return { request, changed: false };
     }
-    const current = String(request.status) === "RECEIVED" ? "SUBMITTED" : String(request.status) === "IN_REVIEW" ? "UNDER_REVIEW" : String(request.status) === "FULFILMENT_IN_PROGRESS" ? "PROCESSING" : String(request.status);
-    if (!transitions[current as PrivacyRequestStatus]?.includes(input.nextStatus)) throw new PrivacyRequestError("PRIVACY_REQUEST_INVALID_TRANSITION");
-    if (["UNDER_REVIEW", "APPROVED", "PARTIALLY_APPROVED", "PROCESSING", "COMPLETED"].includes(input.nextStatus) && needsVerification(normalizedType(String(request.requestType))) && request.identityVerificationStatus !== "VERIFIED" && !input.identityVerified) throw new PrivacyRequestError("PRIVACY_IDENTITY_VERIFICATION_REQUIRED");
+    if (!allowedPrivacyTransitions(request.status).includes(input.nextStatus)) throw new PrivacyRequestError("PRIVACY_REQUEST_INVALID_TRANSITION");
+    if (["UNDER_REVIEW", "APPROVED", "PARTIALLY_APPROVED", "PROCESSING", "COMPLETED"].includes(input.nextStatus) && needsVerification(normalizedType(String(request.requestType))) && request.identityVerificationStatus !== "VERIFIED" && !(input.nextStatus === "UNDER_REVIEW" && input.identityVerified)) throw new PrivacyRequestError("PRIVACY_IDENTITY_VERIFICATION_REQUIRED");
     const decision = ["APPROVED", "PARTIALLY_APPROVED", "REJECTED"].includes(input.nextStatus) ? input.nextStatus : request.decision;
-    const updated = await repository.privacyRequest.update({ where: { id: String(request.id) }, data: { status: input.nextStatus, ...(input.identityVerified ? { identityVerificationStatus: "VERIFIED" } : {}), ...(decision ? { decision, decisionReason: safeOperationalText(input.reasonCode, 160), reviewedAt: new Date() } : {}), ...(input.nextStatus === "COMPLETED" ? { completedAt: new Date(), safeOutcome: safeOperationalText(input.reasonCode, 160) } : {}) } });
+    const updated = await repository.privacyRequest.update({ where: { id: String(request.id) }, data: { status: input.nextStatus, ...(input.identityVerified && needsVerification(normalizedType(String(request.requestType))) && input.nextStatus === "UNDER_REVIEW" ? { identityVerificationStatus: "VERIFIED" } : {}), ...(decision ? { decision, decisionReason: safeOperationalText(input.reasonCode, 160), reviewedAt: new Date() } : {}), ...(input.nextStatus === "COMPLETED" ? { completedAt: new Date(), safeOutcome: safeOperationalText(input.reasonCode, 160) } : {}) } });
     await repository.privacyRequestEvent.create({ data: { privacyRequestId: String(request.id), operationId: input.operationId, eventType: input.nextStatus, safeReasonCode: safeOperationalText(input.reasonCode, 80), actorUserId: input.actorUserId } });
     return { request: updated, changed: true };
   });

@@ -2,15 +2,21 @@ import { PrivacyRequestsManager, type PrivacyRequestItem } from "@/components/ad
 import { ProtectedPageFrame, ProtectedPageHeader } from "@/components/protected-v2";
 import { requireAdminPagePermission } from "@/lib/auth/guards";
 import { PERMISSIONS } from "@/lib/auth/permission-keys";
-import { listPrivacyRequests } from "@/lib/services/privacy-requests.service";
+import { hasPermission } from "@/lib/auth/permissions";
+import { listPrivacyRequests, PRIVACY_REQUEST_TYPES } from "@/lib/services/privacy-requests.service";
 
 export default async function PrivacyRequestsPage() {
-  await requireAdminPagePermission(PERMISSIONS.PRIVACY_REQUESTS_READ);
-  const requests = await listPrivacyRequests().catch(() => []);
+  const user = await requireAdminPagePermission(PERMISSIONS.PRIVACY_REQUESTS_READ);
+  const [result, manage, resolve] = await Promise.all([
+    listPrivacyRequests().then(items => ({ items, failed: false })).catch(() => ({ items: [], failed: true })),
+    hasPermission({ userId: user.id, role: user.role, permissionKey: PERMISSIONS.PRIVACY_REQUESTS_MANAGE }),
+    hasPermission({ userId: user.id, role: user.role, permissionKey: PERMISSIONS.PRIVACY_REQUESTS_RESOLVE }),
+  ]);
+  const requests = result.items;
   const initialRequests: PrivacyRequestItem[] = requests.flatMap((request) => {
     const id = stringValue(request.id);
     const publicReference = stringValue(request.publicReference);
-    const requestType = stringOption(request.requestType, ["ACCESS", "DELETION", "CORRECTION"] as const);
+    const requestType = stringOption(request.requestType, [...PRIVACY_REQUEST_TYPES, "DELETION"] as const);
     if (!id || !publicReference || !requestType) return [];
     return [{
       id,
@@ -34,7 +40,7 @@ export default async function PrivacyRequestsPage() {
         description="Manage identity-verified Subject Access & Erasure requests with hold evaluation safeguards."
       />
 
-      <PrivacyRequestsManager initialRequests={initialRequests} />
+      <PrivacyRequestsManager initialRequests={initialRequests} initialLoadFailed={result.failed} canTransition={manage || resolve} />
     </ProtectedPageFrame>
   );
 }

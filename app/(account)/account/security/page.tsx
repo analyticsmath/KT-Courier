@@ -56,7 +56,7 @@ export default async function SecurityPage() {
         createdAt: true,
       },
     }),
-    listOwnPrivacyRequests(authUser.id).catch(() => []),
+    listOwnPrivacyRequests(authUser.id).then(items => ({ items, failed: false })).catch(() => ({ items: [], failed: true })),
   ]);
 
   const userDto: SecurityUserDto = {
@@ -88,13 +88,14 @@ export default async function SecurityPage() {
     createdAt: l.createdAt.toISOString(),
   }));
 
-  const privacyRequestsDto: SecurityPrivacyRequestDto[] = (rawPrivacyRequests as Array<Record<string, unknown>>).map((r) => ({
+  const privacyRequestsDto: SecurityPrivacyRequestDto[] = rawPrivacyRequests.items.map((r) => ({
     id: String(r.id || ""),
     publicReference: String(r.publicReference || ""),
     requestType: String(r.requestType || ""),
     status: String(r.status || "RECEIVED"),
     identityVerificationStatus: String(r.identityVerificationStatus || "REQUIRED"),
     decision: typeof r.decision === "string" ? r.decision : null,
+    completedAt: r.completedAt instanceof Date ? r.completedAt.toISOString() : typeof r.completedAt === "string" ? r.completedAt : null,
     createdAt: r.createdAt instanceof Date ? r.createdAt.toISOString() : String(r.createdAt || new Date().toISOString()),
   }));
 
@@ -109,6 +110,7 @@ export default async function SecurityPage() {
         initialSessions={sessionsDto}
         initialLoginHistory={loginHistoryDto}
         initialPrivacyRequests={privacyRequestsDto}
+        privacyRequestsLoadFailed={rawPrivacyRequests.failed}
       />
     </CustomerPage>
   );

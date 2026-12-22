@@ -6,13 +6,14 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
+import { allowedPrivacyTransitions, canDownloadPrivacyExport, privacyExportExpiry } from "@/lib/privacy/request-workflow";
 
 function generatePrivacyOperationId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     const raw = crypto.randomUUID().replaceAll("-", "").toUpperCase();
     return `DSAROP-${raw.substring(0, 16)}`;
   }
-  return "DSAROP-REQUEST001";
+  return `DSAROP-${Array.from(crypto.getRandomValues(new Uint8Array(12)), value => value.toString(16).padStart(2, "0")).join("").toUpperCase()}`;
 }
 
 export interface SecurityUserDto {
@@ -52,6 +53,7 @@ export interface SecurityPrivacyRequestDto {
   identityVerificationStatus: string;
   decision: string | null;
   createdAt: string;
+  completedAt?: string | null;
 }
 
 interface CustomerSecurityWorkbenchProps {
@@ -59,6 +61,7 @@ interface CustomerSecurityWorkbenchProps {
   initialSessions: SecuritySessionDto[];
   initialLoginHistory: SecurityLoginHistoryDto[];
   initialPrivacyRequests: SecurityPrivacyRequestDto[];
+  privacyRequestsLoadFailed: boolean;
 }
 
 const PRIVACY_REQUEST_TYPES = [
@@ -75,6 +78,7 @@ export function CustomerSecurityWorkbench({
   initialSessions,
   initialLoginHistory,
   initialPrivacyRequests,
+  privacyRequestsLoadFailed,
 }: CustomerSecurityWorkbenchProps) {
   const [sessions, setSessions] = useState<SecuritySessionDto[]>(initialSessions);
   const [privacyRequests, setPrivacyRequests] = useState<SecurityPrivacyRequestDto[]>(initialPrivacyRequests);
@@ -90,6 +94,8 @@ export function CustomerSecurityWorkbench({
   const [submittingPrivacy, setSubmittingPrivacy] = useState(false);
   const [privacyError, setPrivacyError] = useState<string | null>(null);
   const [privacySuccess, setPrivacySuccess] = useState<string | null>(null);
+  const [cancellationTarget, setCancellationTarget] = useState<string | null>(null);
+  const [cancellingPrivacy, setCancellingPrivacy] = useState(false);
 
   async function handleRevokeSession(sessionId: string) {
     setSessionError(null);
@@ -159,9 +165,8 @@ export function CustomerSecurityWorkbench({
     setPrivacySuccess(null);
     setSubmittingPrivacy(true);
 
-    const operationId = generatePrivacyOperationId();
-
     try {
+      const operationId = generatePrivacyOperationId();
       const res = await fetch("/api/privacy/requests", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -191,6 +196,7 @@ export function CustomerSecurityWorkbench({
             identityVerificationStatus: created.identityVerificationStatus || "REQUIRED",
             decision: created.decision || null,
             createdAt: created.createdAt || new Date().toISOString(),
+            completedAt: created.completedAt ?? null,
           },
           ...prev,
         ]);
@@ -202,6 +208,22 @@ export function CustomerSecurityWorkbench({
       setPrivacyError(err instanceof Error ? err.message : "Submission failed.");
     } finally {
       setSubmittingPrivacy(false);
+    }
+  }
+
+  async function cancelPrivacyRequest(reference: string) {
+    setCancellingPrivacy(true); setPrivacyError(null); setPrivacySuccess(null);
+    try {
+      const res = await fetch(`/api/privacy/requests/${encodeURIComponent(reference)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ operationId: generatePrivacyOperationId(), confirmCancellation: true }) });
+      const result = await res.json();
+      if (!res.ok || result.data?.status !== "CANCELLED") throw new Error(result.error ?? "Could not cancel this request.");
+      setPrivacyRequests(prev => prev.map(row => row.publicReference === reference ? { ...row, status: "CANCELLED" } : row));
+      setPrivacySuccess("Privacy request cancelled.");
+      setCancellationTarget(null);
+    } catch (error) {
+      setPrivacyError(error instanceof Error ? error.message : "Could not cancel this request.");
+    } finally {
+      setCancellingPrivacy(false);
     }
   }
 
@@ -479,13 +501,14 @@ export function CustomerSecurityWorkbench({
                   <th className="py-2.5 px-3 font-medium">Status</th>
                   <th className="py-2.5 px-3 font-medium">Verification</th>
                   <th className="py-2.5 px-3 font-medium">Submitted</th>
+                  <th className="py-2.5 px-3 font-medium">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y">
                 {privacyRequests.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="py-6 text-center text-[var(--kt-text-muted)]">
-                      No privacy requests on record.
+                    <td colSpan={6} className="py-6 text-center text-[var(--kt-text-muted)]">
+                      {privacyRequestsLoadFailed ? "Privacy request records could not be loaded. Refresh this page to try again." : "No privacy requests on record."}
                     </td>
                   </tr>
                 ) : (
@@ -511,7 +534,16 @@ export function CustomerSecurityWorkbench({
                       <td className="py-3 px-3 text-[var(--kt-text-muted)]">
                         {req.identityVerificationStatus}
                       </td>
-                      <td className="py-3 px-3">{new Date(req.createdAt).toLocaleDateString()}</td>
+                      <td className="py-3 px-3">{new Date(req.createdAt).toLocaleDateString("en-ZA", { timeZone: "Africa/Johannesburg" })}</td>
+                      <td className="py-3 px-3 space-y-2">
+                        {canDownloadPrivacyExport(req) ? <div>
+                          <a className="font-semibold underline text-[var(--kt-brand-blue)]" href={`/api/privacy/requests/${encodeURIComponent(req.publicReference)}/export`}>Download account data (JSON)</a>
+                          <p className="text-[var(--kt-text-muted)]">Available until {privacyExportExpiry(req)?.toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg" })} SAST</p>
+                        </div> : req.status === "COMPLETED" && ["ACCESS", "PORTABILITY"].includes(req.requestType) ? <span className="text-[var(--kt-text-muted)]">Export unavailable or expired. Contact support.</span> : null}
+                        {allowedPrivacyTransitions(req.status).includes("CANCELLED") && (cancellationTarget === req.publicReference
+                          ? <div className="flex flex-wrap gap-2"><Button size="sm" variant="secondary" disabled={cancellingPrivacy} onClick={() => setCancellationTarget(null)}>Keep request</Button><Button size="sm" variant="primary" disabled={cancellingPrivacy} onClick={() => cancelPrivacyRequest(req.publicReference)}>Confirm cancellation</Button></div>
+                          : <Button size="sm" variant="secondary" onClick={() => setCancellationTarget(req.publicReference)}>Cancel request</Button>)}
+                      </td>
                     </tr>
                   ))
                 )}
