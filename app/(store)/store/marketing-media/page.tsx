@@ -1,3 +1,4 @@
+import { StoreBrandingUploader } from "@/components/store/StoreBrandingUploader";
 import { MarketingArtworkUpload } from "@/components/forms/MarketingArtworkUpload";
 import { requireBusinessPage } from "@/lib/client-platform/business-auth";
 import { ProtectedPageFrame } from "@/components/protected-v2/surfaces/ProtectedPageFrame";
@@ -11,8 +12,9 @@ export default async function MarketingMediaPage() {
       <ProtectedPageHeader
         eyebrow="Merchant growth"
         title="Marketing artwork"
-        description="Upload images for your store's authorized campaign team."
+        description="Manage store cover artwork and upload images for your authorized campaign team. Store branding is not paid advertising."
       />
+      <OperationalPanel title="Store logo and cover artwork"><StoreBrandingUploader /></OperationalPanel>
       <OperationalPanel title="Campaign artwork">
         <MarketingArtworkUpload />
       </OperationalPanel>

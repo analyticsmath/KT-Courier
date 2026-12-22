@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import type { NextRequest } from "next/server";
 import { getCurrentUser } from "@/lib/auth/current-user";
 import { prisma } from "@/lib/db/prisma";
-import { requireBusinessApi } from "@/lib/client-platform/business-auth";
+import { membershipAllows } from "@/lib/client-platform/store-permissions";
+import { PlatformError } from "@/lib/client-platform/contracts";
 import { storeAccess } from "@/lib/client-platform/store-access";
 import { uploadNormalizedStoreImage } from "@/lib/client-platform/catalog-image-upload";
 import { failure, json } from "@/lib/client-platform/api";
@@ -15,13 +16,19 @@ import { CatalogMediaArchiveSchema } from "@/lib/validation/catalog-media";
 import { createProductionCatalogMediaIntakeService } from "@/lib/services/catalog-media-intake.service";
 import { catalogApiError } from "@/lib/catalog/catalog-api-policy";
 
+async function brandingStore(userId: string) {
+  const access = await storeAccess(userId);
+  if (!access.owner && !membershipAllows(access.permissions, "settings") && !membershipAllows(access.permissions, "marketing.artwork")) {
+    throw new PlatformError("STORE_BRANDING_ACCESS_DENIED", "Store artwork or settings access is required.", 403);
+  }
+  return access.store;
+}
+
 export async function GET(request: NextRequest) {
-  const denied = await requireBusinessApi("/api/store/profile-media");
-  if (denied) return denied;
   try {
     const user = await getCurrentUser();
     if (!user) return json({ error: "Sign in to continue." }, 401);
-    const { store } = await storeAccess(user.id, "settings");
+    const store = await brandingStore(user.id);
     const reference = request.nextUrl.searchParams.get("reference");
     const where = { ownerType: "STORE" as const, ownerStoreId: store.id, status: "READY" as const, privacyInspectionPassed: true };
     const orderBy = [{ createdAt: "desc" as const }, { id: "desc" as const }];
@@ -42,12 +49,10 @@ export async function GET(request: NextRequest) {
   } catch (error) { return failure(error); }
 }
 export async function POST(request: NextRequest) {
-  const denied = await requireBusinessApi("/api/store/profile-media");
-  if (denied) return denied;
   try {
     const user = await getCurrentUser();
     if (!user) return json({ error: "Sign in to continue." }, 401);
-    const { store } = await storeAccess(user.id, "settings");
+    const store = await brandingStore(user.id);
     const response = await uploadNormalizedStoreImage(request, user.id, store.id, ["STORE_LOGO", "STORE_HERO"]);
     if (response.ok) await rebuildStorefrontStoreDocument(store.id);
     return response;
@@ -56,12 +61,10 @@ export async function POST(request: NextRequest) {
 
 const RemoveBrandingSchema = CatalogMediaArchiveSchema.extend({ reference: z.string().regex(/^CMA-[A-Z0-9]+$/) }).strict();
 export async function DELETE(request: NextRequest) {
-  const denied = await requireBusinessApi("/api/store/profile-media");
-  if (denied) return denied;
   try {
     const user = await getCurrentUser();
     if (!user) return json({ error: "Sign in to continue." }, 401);
-    const { store } = await storeAccess(user.id, "settings");
+    const store = await brandingStore(user.id);
     const prepared = await mutation(request, `store-branding-remove:${user.id}`);
     if ("response" in prepared) return prepared.response;
     const input = RemoveBrandingSchema.parse(prepared.body);
@@ -71,5 +74,5 @@ export async function DELETE(request: NextRequest) {
     const asset = await service.archiveStoreAsset({ actorUserId: user.id, storeId: store.id, publicReference: input.reference, operationId: input.operationId });
     await rebuildStorefrontStoreDocument(store.id);
     return json({ asset });
-  } catch (error) { return error instanceof z.ZodError ? failure(error) : catalogApiError(error); }
+  } catch (error) { return error instanceof PlatformError || error instanceof z.ZodError ? failure(error) : catalogApiError(error); }
 }
