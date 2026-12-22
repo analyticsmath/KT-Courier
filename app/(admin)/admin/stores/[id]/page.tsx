@@ -309,6 +309,7 @@ export default async function AdminStoreDossier({ params }: { params: Promise<{ 
           </div>
         ) : (
           <StoreCheckoutCertificationPanel
+            key={`${store.id}:${certification?.revision ?? "new"}:${certification?.status ?? "none"}:${store.commerceReadinessRevision}:${globalPolicyRevision}`}
             storeId={store.id}
             initial={certification}
             currentAdminUserId={admin.id}

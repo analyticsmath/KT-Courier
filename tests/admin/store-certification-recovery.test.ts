@@ -51,6 +51,12 @@ describe("certification recovery for existing stores", () => {
     expect(mocks.rebuild).not.toHaveBeenCalled();
   });
 
+  it("cannot replace a current pending real-source proof with legacy manual references", async () => {
+    mocks.cert.mockResolvedValue({ status: "PENDING_REVIEW", evidenceType: REAL_CHECKOUT_PROOF_EVIDENCE_TYPE, expiresAt: new Date(Date.now() + 86400000) });
+    await expect(prepareStoreCheckoutCertification("store", "other-admin", evidence)).rejects.toMatchObject({ code: "CERTIFICATION_ALREADY_APPROVED" });
+    expect(mocks.upsert).not.toHaveBeenCalled();
+  });
+
   it("rejects suspended stores", async () => {
     mocks.store.mockResolvedValue({ status: "SUSPENDED", commerceReadinessRevision: 1, defaultPickupAddress: pickup, savedAddresses: [pickup] });
     await expect(prepareStoreCheckoutCertification("store", "preparer", evidence)).rejects.toMatchObject({ code: "STORE_PICKUP_CHANGED" });

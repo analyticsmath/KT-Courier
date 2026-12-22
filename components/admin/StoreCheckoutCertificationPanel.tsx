@@ -55,6 +55,7 @@ export function StoreCheckoutCertificationPanel({
   const router = useRouter();
   const [status, setStatus] = useState(initialNeedsRenewal ? "RENEWAL_REQUIRED" : initial?.status ?? "NOT_SUBMITTED");
   const [revision, setRevision] = useState(initial?.revision ?? 0);
+  const [preparedByUserId, setPreparedByUserId] = useState(initial?.preparedByUserId ?? null);
   const [evidenceType, setEvidenceType] = useState(initial?.evidenceType ?? null);
   const [engineProofRef, setEngineProofRef] = useState(initial?.engineProofReference ?? null);
   const [engineProofDigest, setEngineProofDigest] = useState(initial?.engineProofDigest ?? null);
@@ -65,6 +66,7 @@ export function StoreCheckoutCertificationPanel({
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [preflightNote, setPreflightNote] = useState("");
   const [data, setData] = useState({
     routeEvidenceReference: "",
     routeEvidenceDigest: "",
@@ -76,6 +78,11 @@ export function StoreCheckoutCertificationPanel({
 
   async function submit(action: "prepare" | "prepare_preflight" | "approve") {
     if (busy) return;
+    const note = preflightNote.trim();
+    if (action === "prepare_preflight" && note && note.length < 24) {
+      setError("Enter at least 24 characters for the optional review note, or leave it empty.");
+      return;
+    }
     setBusy(true); setError(""); setNotice("");
     try {
       const response = await fetch(endpoint, {
@@ -85,7 +92,7 @@ export function StoreCheckoutCertificationPanel({
           action === "prepare"
             ? data
             : action === "prepare_preflight"
-              ? { mode: "PREFLIGHT", ...(data.reviewNote.trim().length >= 24 ? { reviewNote: data.reviewNote.trim() } : {}) }
+              ? { mode: "PREFLIGHT", ...(note ? { reviewNote: note } : {}) }
               : { expectedRevision: revision },
         ),
       });
@@ -94,6 +101,7 @@ export function StoreCheckoutCertificationPanel({
       // The server's status is authoritative. No client-side promotion to Live.
       setStatus(payload.status);
       setRevision(payload.revision);
+      if (action !== "approve") setPreparedByUserId(currentAdminUserId ?? null);
       if (payload.engineProof) {
         setEvidenceType(payload.evidenceType ?? "REAL_STORE_CATALOG_CHECKOUT_CAPABILITY_PROOF");
         setEngineProofRef(payload.engineProof.engineProofReference ?? null);
@@ -133,8 +141,8 @@ export function StoreCheckoutCertificationPanel({
         check is not a real payment or a completed delivery.
       </p>
       <p className="text-sm leading-6">
-        The manual staging evidence fields are optional reference material and cannot by themselves
-        be approved for a live storefront. Never use an unapproved real-money charge as test evidence.
+        No receipt references or hashes need to be entered for the real-source proof. If a step fails,
+        correct the reported store setup problem and retry. No real-money charge is needed.
       </p>
       <dl className="grid gap-3 sm:grid-cols-2 text-sm">
         <div><dt>Certification status</dt><dd className="font-bold">{status.replaceAll("_", " ")}</dd></div>
@@ -174,7 +182,22 @@ export function StoreCheckoutCertificationPanel({
         </div>
       ) : null}
       {status !== "APPROVED" ? (
-        <form className="grid gap-4" onSubmit={e => { e.preventDefault(); void submit("prepare"); }}>
+        <div className="space-y-4">
+          <form className="grid gap-3" onSubmit={e => { e.preventDefault(); void submit("prepare_preflight"); }}>
+            <div>
+              <Label htmlFor="cert-preflight-note">Optional review note (leave blank to use the generated note)</Label>
+              <textarea id="cert-preflight-note" value={preflightNote} minLength={24} maxLength={2000}
+                onChange={e => setPreflightNote(e.target.value)} className="min-h-20 w-full rounded-xl border border-[var(--kt-border)] p-3 text-sm" />
+            </div>
+            <Button type="submit" disabled={busy} loading={busy}>
+              Run real-source checkout capability proof &amp; submit for review
+            </Button>
+          </form>
+          {!(status === "PENDING_REVIEW" && evidenceType === "REAL_STORE_CATALOG_CHECKOUT_CAPABILITY_PROOF") ? (
+            <details className="rounded-lg border border-[var(--kt-border)] p-3">
+              <summary className="cursor-pointer text-sm font-semibold">Optional legacy manual evidence (not sufficient for Live)</summary>
+              <p className="mt-2 text-sm">Only use these fields for authentic existing evidence. The real-source proof above is always required for certification.</p>
+              <form className="mt-4 grid gap-4" onSubmit={e => { e.preventDefault(); void submit("prepare"); }}>
           <div>
             <Label htmlFor="cert-route-ref">Verified staging route reference</Label>
             <Input id="cert-route-ref" value={data.routeEvidenceReference} minLength={12} maxLength={160} required
@@ -201,20 +224,18 @@ export function StoreCheckoutCertificationPanel({
               onChange={e => setData(previous => ({ ...previous, reviewNote: e.target.value }))}
               className="min-h-28 w-full rounded-xl border border-[var(--kt-border)] p-3 text-sm" />
           </div>
-          <div className="flex flex-wrap gap-3">
-            <Button type="button" variant="secondary" disabled={busy} loading={busy} onClick={() => void submit("prepare_preflight")}>
-              Run real-source checkout capability proof &amp; submit for review
-            </Button>
-            <Button type="submit" disabled={busy} loading={busy}>Submit manual route &amp; checkout certification for review</Button>
-          </div>
-        </form>
+                <Button type="submit" variant="secondary" disabled={busy} loading={busy}>Submit manual route &amp; checkout certification for review</Button>
+              </form>
+            </details>
+          ) : null}
+        </div>
       ) : null}
       {status === "PENDING_REVIEW" && evidenceType !== "REAL_STORE_CATALOG_CHECKOUT_CAPABILITY_PROOF" ? (
         <p role="status" className="text-sm">This evidence cannot be approved for a live storefront. Run the real-source checkout capability proof and submit it for review.</p>
       ) : null}
       {status === "PENDING_REVIEW" && evidenceType === "REAL_STORE_CATALOG_CHECKOUT_CAPABILITY_PROOF" ? (
         <div className="space-y-2">
-          {currentAdminUserId && initial?.preparedByUserId === currentAdminUserId ? (
+          {currentAdminUserId && preparedByUserId === currentAdminUserId ? (
             <p role="status" className="text-sm font-medium text-amber-800">
               You prepared this capability proof. Dual-control requires a different administrator (holding <code className="font-mono">stores.approve</code> and <code className="font-mono">orders.read</code>) to independently approve it.
             </p>
@@ -222,11 +243,11 @@ export function StoreCheckoutCertificationPanel({
           <Button
             type="button"
             variant="secondary"
-            disabled={busy || Boolean(currentAdminUserId && initial?.preparedByUserId === currentAdminUserId)}
+            disabled={busy || Boolean(currentAdminUserId && preparedByUserId === currentAdminUserId)}
             loading={busy}
             onClick={() => void submit("approve")}
           >
-            Approve independently reviewed staging evidence
+            Approve independently reviewed checkout proof
           </Button>
         </div>
       ) : null}

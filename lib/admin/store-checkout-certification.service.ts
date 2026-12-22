@@ -201,6 +201,13 @@ export async function prepareStoreCheckoutCertification(
       throw new StoreCertificationError("STORE_PICKUP_CHANGED", "Store or pickup changed; repeat staging checks.");
     }
     const prior = await tx.storeCheckoutCertification.findUnique({ where: { storeId } });
+    // Legacy manual records are informational only. Never let them replace a
+    // current engine proof awaiting independent approval, even if submitted
+    // by a different administrator. Renewal must run the real-source proof.
+    if (prior?.status === "PENDING_REVIEW" &&
+        prior.evidenceType === REAL_CHECKOUT_PROOF_EVIDENCE_TYPE && prior.expiresAt > new Date()) {
+      throw new StoreCertificationError("CERTIFICATION_ALREADY_APPROVED", "A real-source checkout proof is already awaiting review. Use the real-source proof workflow to renew it; manual references cannot replace it.");
+    }
     // A current approved certificate must not be overwritten. Expired or
     // pre-digest legacy certificates require a fresh, independent two-person
     // review; otherwise an old approval would permanently block recovery.

@@ -32,6 +32,27 @@ it("only offers approval for the real-source proof, not manual evidence", async 
       storeId: "store", initial: { ...initial, evidenceType: "CONFIGURATION_CAPABILITY_PREFLIGHT" },
     })));
     expect(host.textContent).toContain("This evidence cannot be approved for a live storefront");
-    expect(host.textContent).not.toContain("Approve independently reviewed staging evidence");
+    expect(host.textContent).not.toContain("Approve independently reviewed checkout proof");
+  } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
+});
+
+
+it("provides the real-source preparation flow without legacy hashes and prevents immediate self approval", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const response = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ status: "PENDING_REVIEW", revision: 1,
+    evidenceType: "REAL_STORE_CATALOG_CHECKOUT_CAPABILITY_PROOF", engineProof: { stageResults: [] } }) });
+  vi.stubGlobal("fetch", response);
+  const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
+  try {
+    await act(async () => root.render(React.createElement(StoreCheckoutCertificationPanel, { storeId: "store", initial: null, currentAdminUserId: "preparer" })));
+    expect(host.querySelector("details")?.open).toBe(false);
+    const form = host.querySelector("#cert-preflight-note")?.closest("form");
+    expect(form?.querySelector("#cert-route-ref")).toBeNull();
+    await act(async () => form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(response).toHaveBeenCalledWith("/api/admin/stores/store/checkout-certification", expect.objectContaining({ method: "POST", body: JSON.stringify({ mode: "PREFLIGHT" }) }));
+    const approval = [...host.querySelectorAll("button")].find(button => button.textContent?.includes("Approve independently reviewed checkout proof"));
+    expect(approval?.disabled).toBe(true);
+    expect(host.querySelector("#cert-route-ref")).toBeNull();
+    expect(host.textContent).toContain("Dual-control requires a different administrator");
   } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
 });

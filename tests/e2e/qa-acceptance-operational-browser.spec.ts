@@ -1365,7 +1365,7 @@ test.describe("Operational Browser Acceptance: E01-E07 & Reconciliation Security
 
     await login(page, admin2Email);
     await page.goto(`/admin/stores/${qaStoreId}#checkout-certification`);
-    await page.getByRole("button", { name: "Approve independently reviewed staging evidence", exact: true }).click();
+    await page.getByRole("button", { name: "Approve independently reviewed checkout proof", exact: true }).click();
     await expect(page.getByText(/Independent certification approved/i)).toBeVisible();
 
     // ─── 5. Private QA Storefront Visibility & Negative Commercial Isolation ───

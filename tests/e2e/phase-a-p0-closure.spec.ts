@@ -870,6 +870,7 @@ test.describe("Phase A P0 browser closure workflows (F01..F04)", () => {
 
     // Store dossier certification workflow
     await page.goto(`/admin/stores/${store.id}`);
+    await page.getByText("Optional legacy manual evidence (not sufficient for Live)", { exact: true }).click();
     await page.locator("#cert-route-ref").fill("pay_fabricated_ref_123");
     await page.locator("#cert-route-digest").fill("a".repeat(64));
     await page.locator("#cert-paid-ref").fill("trx_fabricated_ref_123");
@@ -890,7 +891,7 @@ test.describe("Phase A P0 browser closure workflows (F01..F04)", () => {
     await expect(page.getByText(/REAL STORE CATALOG CHECKOUT CAPABILITY PROOF|REAL_STORE_CATALOG_CHECKOUT_CAPABILITY_PROOF/i)).toBeVisible();
 
     // Self-approval button is legitimately disabled for the preparer; verify UI & backend dual-control independently
-    const approveButton = page.getByRole("button", { name: "Approve independently reviewed staging evidence", exact: true });
+    const approveButton = page.getByRole("button", { name: "Approve independently reviewed checkout proof", exact: true });
     await expect(page.getByText(/Dual-control requires a different administrator/i)).toBeVisible();
     await expect(approveButton).toBeDisabled();
     const selfApproveResponse = await page.evaluate(
@@ -911,7 +912,7 @@ test.describe("Phase A P0 browser closure workflows (F01..F04)", () => {
     await logout(page);
     await login(page, admin2.email);
     await page.goto(`/admin/stores/${store.id}`);
-    const approveButtonAdmin2 = page.getByRole("button", { name: "Approve independently reviewed staging evidence", exact: true });
+    const approveButtonAdmin2 = page.getByRole("button", { name: "Approve independently reviewed checkout proof", exact: true });
     await expect(approveButtonAdmin2).toBeEnabled();
     const approveResPromise = page.waitForResponse(
       (res) => res.url().endsWith(`/api/admin/stores/${store.id}/checkout-certification`) && res.request().method() === "PATCH",
