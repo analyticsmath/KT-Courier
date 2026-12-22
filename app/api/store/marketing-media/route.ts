@@ -17,7 +17,7 @@ export async function POST(req: NextRequest) {
   const u = await getCurrentUser();
   if (!u) return json({ error: "Sign in to continue." }, 401);
   try {
-    const store = (await storeAccess(u.id, "marketing")).store;
+    const store = (await storeAccess(u.id, "marketing.artwork")).store;
     const rate = await checkIpRateLimit(
       req,
       `marketing-image:${u.id}`,

@@ -265,7 +265,7 @@ export class PrivateMediaService {
       const owner = await prisma.store.findUnique({ where: { id: ownerId }, select: { ownerUserId: true } });
       if(owner?.ownerUserId === actor.userId)return true;
       if(purpose!==PrivateMediaPurpose.OTHER)return false;
-      try{return (await storeAccess(actor.userId,"marketing")).store.id===ownerId;}catch{return false;}
+      try{return (await storeAccess(actor.userId,"marketing.artwork")).store.id===ownerId;}catch{return false;}
     }
     if (ownerType === PrivateMediaOwnerType.INCIDENT) {
       // Incident evidence is restricted to the established private-media read

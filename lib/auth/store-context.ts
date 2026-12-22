@@ -1,3 +1,4 @@
+import { membershipAllows } from "@/lib/client-platform/store-permissions";
 import { prisma } from "@/lib/db/prisma";
 import type { Store, PrismaClient, Prisma } from "@prisma/client";
 import type { AuthenticatedUser } from "@/types/domain";
@@ -35,8 +36,7 @@ export async function getStoreForUser(
       take: 2,
     });
     return rows.length === 1 &&
-      Array.isArray(rows[0].permissions) &&
-      rows[0].permissions.includes(section)
+      membershipAllows(rows[0].permissions, section)
       ? rows[0].store
       : null;
   } catch {

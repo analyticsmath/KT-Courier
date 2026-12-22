@@ -70,6 +70,7 @@ export const PROTECTED_NAVIGATION_REGISTRY: readonly ProtectedNavigationItem[] =
   { id: "store-referrals", label: "Refer and earn", href: "/store/referrals", icon: "people", group: "Growth", contexts: C.STORE },
   { id: "store-promotions", label: "Coupons and promotions", href: "/store/promotions", icon: "chart", group: "Growth", contexts: C.STORE },
   { id: "store-advertising", label: "Advertising", href: "/store/advertising", icon: "chart", group: "Growth", contexts: C.STORE },
+  { id: "store-marketing-media", label: "Marketing artwork", href: "/store/marketing-media", icon: "chart", group: "Growth", contexts: C.STORE },
   { id: "store-notifications", label: "Notifications", href: "/store/notifications", icon: "bell", group: "Account", mobilePriority: 5, contexts: C.STORE },
   { id: "store-support-history", label:"Support access history", href:"/store/support-history", icon:"shield", group:"Account", contexts:C.STORE },
   { id: "store-profile", label: "Store settings", href: "/store/profile", icon: "store", group: "Account", contexts: C.STORE },

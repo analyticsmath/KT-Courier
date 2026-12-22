@@ -1,3 +1,4 @@
+import { membershipAllows } from "@/lib/client-platform/store-permissions";
 import { MarketingArtworkUpload } from "@/components/forms/MarketingArtworkUpload";
 import { requireBusinessPage } from "@/lib/client-platform/business-auth";
 import type { Metadata } from "next";
@@ -195,7 +196,7 @@ export default async function StoreAdvertisingPage() {
           instructions: r.instructions ?? null,
           status: r.status,
           payment: r.payment ?? null,
-          canPay: r.requesterUserId === user.id,
+          canPay: r.requesterUserId === user.id && (access.owner || (membershipAllows(access.permissions, "marketing.funding") && membershipAllows(access.permissions, "finance"))),
           executionMode: r.executionMode,
           priceAmount: baseAmount,
           taxAmount: taxAmount,
@@ -256,7 +257,7 @@ export default async function StoreAdvertisingPage() {
         title="Store advertising & campaigns"
         description="Launch governed promotional campaigns, schedule cross-channel placements, and analyze reach and engagement."
       />
-      <OperationalPanel title="Campaign artwork"><MarketingArtworkUpload/></OperationalPanel>
+      {(access.owner || membershipAllows(access.permissions, "marketing.artwork")) && <OperationalPanel title="Campaign artwork"><MarketingArtworkUpload/></OperationalPanel>}
       <StoreAdvertisingWorkbench
         initialPackages={initialPackages}
         initialRequests={initialRequests}

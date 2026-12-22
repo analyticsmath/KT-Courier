@@ -204,7 +204,7 @@ async function assertManagedMarketingPaymentPayable(tx: Prisma.TransactionClient
   }) : null;
   if (!request || !store || request.requesterUserId !== payerId || (explicitStoreId && explicitStoreId !== request.storeId) ||
     ["SUSPENDED", "DISABLED"].includes(store.status) ||
-    (store.ownerUserId !== payerId && !store.employeeMemberships.some(m => membershipAllows(m.permissions, "finance")))) {
+    (store.ownerUserId !== payerId && !store.employeeMemberships.some(m => membershipAllows(m.permissions, "finance") && membershipAllows(m.permissions, "marketing.funding")))) {
     throw new PaymentError("PAYMENT_PAYER_NOT_AUTHORIZED", "Campaign payment is not available in this store workspace.");
   }
   assertPaymentSubjectIntegrity({ subjectType: "MANAGED_MARKETING_REQUEST", userId: payment.userId, orderId: payment.orderId, marketplaceCheckoutId: payment.marketplaceCheckoutId, marketplaceOrderId: payment.marketplaceOrderId, subscriptionInvoiceId: payment.subscriptionInvoiceId, managedMarketingRequestId: payment.managedMarketingRequestId, managedMarketingRequesterUserId: request.requesterUserId });

@@ -24,7 +24,7 @@ export async function POST(
   const session = await getCurrentUser();
   if (!session) return unauthorized();
 
-  const store = await getStoreForUser(session.id, undefined, "marketing");
+  const store = await getStoreForUser(session.id, undefined, "marketing.promotions");
   if (!store) return forbidden("No store found for this account.");
 
   try {

@@ -25,7 +25,7 @@ it("blocks cross-origin mutations before accessing the store", async () => {
 it("passes the authorized store and actual actor to both actions", async () => {
   expect((await pause(request(), context)).status).toBe(200);
   expect((await end(request(), context)).status).toBe(200);
-  expect(mock.store).toHaveBeenCalledWith("store-user", undefined, "marketing");
+  expect(mock.store).toHaveBeenCalledWith("store-user", undefined, "marketing.promotions");
   expect(mock.pause).toHaveBeenCalledWith("store-id", "promotion-ref", "store-user");
   expect(mock.end).toHaveBeenCalledWith("store-id", "promotion-ref", "store-user");
 });

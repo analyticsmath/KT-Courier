@@ -69,7 +69,7 @@ const moneyStatus = (paid: Prisma.Decimal, amount: Prisma.Decimal) =>
         : "UNPAID";
 export async function storeExpenses(userId: string, raw: unknown = {}) {
   const input = ExpenseQuerySchema.parse(raw),
-    a = await storeAccess(userId, "finance"),
+    a = await storeAccess(userId, "finance.reports"),
     range = expenseDates(input),
     dates = { gte: range.start, lt: range.end },
     storeId = a.store.id,

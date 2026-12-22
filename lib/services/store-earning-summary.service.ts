@@ -7,7 +7,7 @@ import { formatStoreEarningMoney } from "@/lib/store-earnings/store-earning-mone
 const zero = () => new Prisma.Decimal(0);
 
 export async function getStoreEarningSummaryForOwner(userId: string) {
-  let access;try { access=await storeAccess(userId,"finance"); }catch{throw new StoreEarningError("STORE_EARNING_FORBIDDEN","Finance access is required.");}
+  let access;try { access=await storeAccess(userId,"finance.earnings"); }catch{throw new StoreEarningError("STORE_EARNING_FORBIDDEN","Finance access is required.");}
   if(access.store.status!=="ACTIVE")throw new StoreEarningError("STORE_EARNING_FORBIDDEN","An active business is required.");
   return summarizeStoreEarnings(access.store.id);
 }

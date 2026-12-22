@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
 import {
   STORE_MODULES,
+  STORE_MODULE_LABELS,
   STORE_ROLE_PRESETS,
   type StoreModule,
 } from "@/lib/client-platform/store-permissions";
@@ -140,7 +141,7 @@ export function BusinessEmployees({initialEmployees}:{initialEmployees:BusinessE
                   )
                 }
               />
-              {m}
+              {STORE_MODULE_LABELS[m]}
             </label>
           ))}
         </fieldset>

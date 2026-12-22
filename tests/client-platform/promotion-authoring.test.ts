@@ -117,7 +117,7 @@ describe("business promotion authoring", () => {
   });
   it("writes exact basis points, proposed budget and actual actor without activating or funding", async () => {
     await createBusinessPromotion("employee", draft);
-    expect(access).toHaveBeenCalledWith("employee", "marketing");
+    expect(access).toHaveBeenCalledWith("employee", "marketing.promotions");
     const data = db.promotionCampaign.create.mock.calls[0][0].data;
     expect(data.ownerStoreId).toBe("actual-store");
     expect(data.versions.create.percentageValue.toString()).toBe("1234");

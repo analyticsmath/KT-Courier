@@ -11,7 +11,7 @@ export async function submitStoreCampaign(userId: string, reference: string, inp
 
 async function transitionStoreCampaign(storeId: string, reference: string, actorUserId: string, target: "PAUSED" | "ENDED") {
   assertPromotionsProductionReady("CAMPAIGN_UPDATE");
-  const access = await storeAccess(actorUserId, "marketing");
+  const access = await storeAccess(actorUserId, "marketing.promotions");
   if (access.store.id !== storeId) throw new Error("Store promotion not found.");
   return transitionOwnedStoreCampaign(reference, actorUserId, storeId, target);
 }

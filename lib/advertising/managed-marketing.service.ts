@@ -1,3 +1,4 @@
+import { moduleForPermission } from "@/lib/client-platform/store-permissions";
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createHash, randomUUID, randomBytes } from "node:crypto";
 import { Prisma } from "@prisma/client";
@@ -314,7 +315,9 @@ export class ManagedMarketingService {
 
   private async requireStoreRequestPermission(actor: ManagedMarketingRequestActor, permission: string) {
     if (!(await hasPermission({ userId: actor.actorUserId, role: actor.actorRole, permissionKey: permission }))) throw new ManagedMarketingRequestError("MANAGED_MARKETING_REQUEST_FORBIDDEN", "You are not permitted to manage this marketing request.");
-    const store = await getStoreForUser(actor.actorUserId, undefined, "marketing");
+    const section = moduleForPermission(permission);
+    if (!section) throw new ManagedMarketingRequestError("MANAGED_MARKETING_REQUEST_FORBIDDEN", "Unknown marketing permission.");
+    const store = await getStoreForUser(actor.actorUserId, undefined, section);
     if (!store) throw new ManagedMarketingRequestError("MANAGED_MARKETING_STORE_NOT_FOUND", "No owned store is available for this account.");
     return store;
   }

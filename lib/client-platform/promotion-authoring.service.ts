@@ -138,7 +138,7 @@ export function promotionDraftProjection(c: Campaign) {
   };
 }
 export async function listBusinessPromotions(userId: string) {
-  const a = await storeAccess(userId, "marketing");
+  const a = await storeAccess(userId, "marketing.promotions");
   const rows = await prisma.promotionCampaign.findMany({
     where: { ownerType: "STORE", ownerStoreId: a.store.id },
     include,
@@ -148,7 +148,7 @@ export async function listBusinessPromotions(userId: string) {
   return rows.map(promotionDraftProjection);
 }
 export async function getBusinessPromotion(userId: string, reference: string) {
-  const a = await storeAccess(userId, "marketing");
+  const a = await storeAccess(userId, "marketing.promotions");
   const c = await prisma.promotionCampaign.findFirst({
     where: {
       publicReference: reference,
@@ -162,7 +162,7 @@ export async function getBusinessPromotion(userId: string, reference: string) {
   return promotionDraftProjection(c);
 }
 export async function businessPromotionTargets(userId: string) {
-  const a = await storeAccess(userId, "marketing");
+  const a = await storeAccess(userId, "marketing.promotions");
   const offers = await prisma.storeCatalogOffer.findMany({
     where: { storeId: a.store.id, status: { not: "ARCHIVED" } },
     select: {
@@ -295,7 +295,7 @@ function targetData(storeId: string, d: z.infer<typeof PromotionDraftSchema>) {
 }
 export async function createBusinessPromotion(userId: string, raw: unknown) {
   const d = PromotionDraftSchema.parse(raw),
-    a = await storeAccess(userId, "marketing");
+    a = await storeAccess(userId, "marketing.promotions");
   if (a.store.status !== "ACTIVE")
     throw new PlatformError(
       "BUSINESS_INACTIVE",
@@ -381,7 +381,7 @@ export async function updateBusinessPromotion(
 ) {
   const input = PromotionUpdateSchema.parse(raw),
     d = input.draft,
-    a = await storeAccess(userId, "marketing"),
+    a = await storeAccess(userId, "marketing.promotions"),
     code = couponData(d);
   return prisma.$transaction(async (tx) => {
     const c = await tx.promotionCampaign.findFirst({
@@ -456,7 +456,7 @@ export async function submitBusinessPromotion(
   raw: unknown,
 ) {
   const input = PromotionSubmitSchema.parse(raw),
-    a = await storeAccess(userId, "marketing");
+    a = await storeAccess(userId, "marketing.promotions");
   return prisma.$transaction(async (tx) => {
     const c = await tx.promotionCampaign.findFirst({
       where: {
@@ -537,7 +537,7 @@ export async function businessPromotionFinancialView(
   userId: string,
   reference: string,
 ) {
-  const a = await storeAccess(userId, "marketing");
+  const a = await storeAccess(userId, "marketing.promotions");
   const c = await prisma.promotionCampaign.findFirst({
     where: {
       publicReference: reference,

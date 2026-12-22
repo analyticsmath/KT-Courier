@@ -8,14 +8,14 @@ export const EmployeeInviteSchema = z
   .object({
     email: z.email().transform((v) => v.trim().toLowerCase()),
     roleLabel: z.string().trim().min(2).max(80),
-    permissions: z.array(z.enum(STORE_MODULES)).max(8),
+    permissions: z.array(z.enum(STORE_MODULES)).max(STORE_MODULES.length),
   })
   .strict();
 export const EmployeeUpdateSchema = z
   .object({
     id: z.string().cuid(),
     roleLabel: z.string().trim().min(2).max(80),
-    permissions: z.array(z.enum(STORE_MODULES)).max(8),
+    permissions: z.array(z.enum(STORE_MODULES)).max(STORE_MODULES.length),
     status: z.enum(["ACTIVE", "DISABLED", "REMOVED"]),
   })
   .strict();

@@ -26,6 +26,8 @@ import {
 import {
   membershipAllows,
   moduleForStorePath,
+  moduleForPermission,
+  STORE_MODULES,
 } from "@/lib/client-platform/store-permissions";
 import { createHash } from "node:crypto";
 const store = { id: "store-1", ownerUserId: "owner", status: "ACTIVE" };
@@ -68,6 +70,35 @@ describe("employee authorization", () => {
     await expect(storeAccess("worker", "finance")).rejects.toMatchObject({
       status: 403,
     });
+  });
+  it("grants granular read/report access but never inherits parent finance or access to money", async () => {
+    db.storeEmployeeMembership.findMany.mockResolvedValue([
+      { store, permissions: ["finance.reports", "finance.earnings"] },
+    ]);
+    await expect(storeAccess("worker", "finance.reports")).resolves.toMatchObject({ owner: false });
+    await expect(storeAccess("worker", "finance.earnings")).resolves.toMatchObject({ owner: false });
+    await expect(storeAccess("worker", "finance")).rejects.toMatchObject({ status: 403 });
+    expect(membershipAllows(["finance.reports"], moduleForStorePath("/store/wallet"))).toBe(false);
+    expect(membershipAllows(["finance.reports"], moduleForPermission("payments.create"))).toBe(false);
+    expect(membershipAllows(["finance.reports"], moduleForPermission("store_report.read"))).toBe(true);
+    expect(membershipAllows(["finance.earnings"], moduleForPermission("store_earnings.reverse"))).toBe(false);
+  });
+  it("separates promotions, advertising, artwork and funding without breaking legacy grants", () => {
+    expect(membershipAllows(["marketing.artwork"], moduleForStorePath("/api/store/marketing-media"))).toBe(true);
+    expect(membershipAllows(["marketing.artwork"], moduleForStorePath("/store/advertising"))).toBe(false);
+    expect(membershipAllows(["marketing.advertising"], moduleForStorePath("/api/store/ads/campaigns/ref/funding"))).toBe(false);
+    expect(membershipAllows(["marketing.advertising"], moduleForStorePath("/api/store/managed-marketing/requests/ref/payment"))).toBe(false);
+    expect(membershipAllows(["marketing.advertising"], moduleForPermission("managed_marketing_requests.pay_own"))).toBe(false);
+    expect(membershipAllows(["marketing.advertising"], moduleForPermission("advertising.fund_own_store"))).toBe(false);
+    expect(membershipAllows(["marketing.promotions"], moduleForStorePath("/store/advertising"))).toBe(false);
+    expect(membershipAllows(["marketing"], "marketing.artwork")).toBe(true);
+    expect(membershipAllows(["marketing"], "marketing.funding")).toBe(true);
+    expect(membershipAllows(["finance"], "finance.earnings")).toBe(true);
+    expect(membershipAllows(["marketing.funding"], "marketing")).toBe(false);
+  });
+  it("allows the complete set of explicit grants in invitations without allowing unknown grants", () => {
+    expect(EmployeeInviteSchema.safeParse({ email: "worker@example.com", roleLabel: "Staff", permissions: [...STORE_MODULES] }).success).toBe(true);
+    expect(EmployeeInviteSchema.safeParse({ email: "worker@example.com", roleLabel: "Staff", permissions: ["finance.owner"] }).success).toBe(false);
   });
   it("reserves employee administration for the owner", async () => {
     await expect(ownedBusiness("worker")).rejects.toMatchObject({

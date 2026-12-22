@@ -26,7 +26,7 @@ beforeEach(() => {
 describe("business expense history", () => {
   it("scopes every source to the actual Finance business", async () => {
     await storeExpenses("employee", query);
-    expect(access).toHaveBeenCalledWith("employee", "finance");
+    expect(access).toHaveBeenCalledWith("employee", "finance.reports");
     expect(db.order.findMany.mock.calls[0][0].where.storeId).toBe("business");
     expect(
       db.subscriptionInvoice.findMany.mock.calls[0][0].where.contract.storeId,

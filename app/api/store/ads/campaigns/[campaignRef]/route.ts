@@ -28,7 +28,7 @@ export async function GET(
   const session = await getCurrentUser();
   if (!session) return unauthorized();
 
-  const store = await getStoreForUser(session.id, undefined, "marketing");
+  const store = await getStoreForUser(session.id, undefined, "marketing.advertising");
   if (!store) return forbidden("No store found for this account.");
 
   try {
@@ -57,7 +57,7 @@ export async function PATCH(
   const session = await getCurrentUser();
   if (!session) return unauthorized();
 
-  const store = await getStoreForUser(session.id, undefined, "marketing");
+  const store = await getStoreForUser(session.id, undefined, "marketing.advertising");
   if (!store) return forbidden("No store found for this account.");
 
   try {

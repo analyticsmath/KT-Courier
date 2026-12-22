@@ -1,3 +1,4 @@
+import { moduleForPermission } from "@/lib/client-platform/store-permissions";
 import { storeAccess } from "@/lib/client-platform/store-access";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
@@ -85,7 +86,9 @@ export async function storeMarketingActor(
       ),
     };
   try {
-    await storeAccess(user.id, "marketing");
+    const section = moduleForPermission(permission);
+    if (!section) throw new Error("Unknown marketing permission");
+    await storeAccess(user.id, section);
   } catch {
     return {
       response: NextResponse.json(
