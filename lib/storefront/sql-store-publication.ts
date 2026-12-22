@@ -46,8 +46,8 @@ const approvedCheckoutEvidence = Prisma.sql`
   AND cert."checkoutEvidenceDigest" ~ '^[a-f0-9]{64}$'
   AND cert."evidenceType" = 'REAL_STORE_CATALOG_CHECKOUT_CAPABILITY_PROOF'
   AND cert."engineProofDigest" ~ '^[a-f0-9]{64}$'
-  AND BTRIM(COALESCE(cert."proofOfferReference", '')) <> ''
-  AND BTRIM(COALESCE(cert."proofPriceVersionReference", '')) <> ''
+  AND COALESCE(cert."proofOfferReference", '') ~ '[^[:space:]]'
+  AND COALESCE(cert."proofPriceVersionReference", '') ~ '[^[:space:]]'
   AND cert."sourceCommerceReadinessRevision" = store."commerceReadinessRevision"
   AND cert."globalPolicyRevision" = COALESCE(
     (
