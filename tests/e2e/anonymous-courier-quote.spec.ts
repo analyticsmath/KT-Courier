@@ -65,9 +65,10 @@ for (const width of [1440, 390]) test(`anonymous canonical courier quote, privat
   expect((await page.context().cookies()).find(cookie => cookie.name === "kt_public_quote")?.value).toBe(ownedCookie.value);
   // The signed-in booking renders online payment and 50/50 deposit + cash; an unapproved
   // 50/50 cash method remains visible and disabled instead of disappearing or being accepted.
-  const onlineChoice = page.getByRole("radio", { name: /Card \/ online payment/i });
+  const onlineChoice = page.getByRole("radio", { name: /^Pay in full online\b/i });
   const depositChoice = page.getByRole("radio", { name: /^50% online deposit \+ 50% cash on delivery\b/i });
   await expect(onlineChoice).toBeChecked();
+  await expect(onlineChoice).toHaveValue("DIGITAL_ONLY");
   await expect(depositChoice).toBeDisabled();
   await expect(page.getByRole("status").filter({ hasText: /Cash on delivery is not currently enabled/i })).toBeVisible();
   const retiredFullCash = await page.request.post(endpoint, { headers: { origin: process.env.E2E_BASE_URL! }, data: { pickupContactName: "Disposable sender", pickupContactPhone: "+27820000000", pickupContactEmail: `sender-${width}@ktcouriers.local`, recipientName: "Disposable recipient", recipientPhone: "+27820000001", recipientEmail: `recipient-${width}@ktcouriers.local`, paymentMethod: "FULL_COD" } });

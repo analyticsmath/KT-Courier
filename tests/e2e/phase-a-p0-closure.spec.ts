@@ -1,3 +1,4 @@
+import { DEFAULT_STORE_OPERATING_HOURS } from "@/lib/qa-acceptance/operating-hours";
 import { createHash, randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import sharp from "sharp";
@@ -538,12 +539,12 @@ test.describe("Phase A P0 browser closure workflows (F01..F04)", () => {
     await login(page, customer.email);
     await page.goto(`/quote/book?reference=${quote.id}`);
     await expect(page.getByRole("heading", { name: "Complete your delivery" })).toBeVisible();
-    const unavailable = page.getByText("Online payment is temporarily unavailable. Both card payment and a cash deposit require online checkout. No payment has been started.", { exact: true });
+    const unavailable = page.getByText("No eligible card, EFT or wallet funding is currently available. No payment has been started.", { exact: true });
     await expect(unavailable).toBeVisible();
     await expect(page.getByRole("heading", { name: "R129.00 · Standard", exact: true })).toBeVisible();
     await expect(page.getByLabel("Sender name", { exact: true })).toHaveCount(0);
     await expect(page.getByLabel("Recipient name", { exact: true })).toHaveCount(0);
-    await expect(page.getByRole("radio", { name: /^Card \/ online payment/i })).toHaveCount(0);
+    await expect(page.getByRole("radio", { name: /^Pay in full online\b/i })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Book and continue to payment", exact: true })).toHaveCount(0);
     expect(bookingRequests).toBe(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
@@ -567,7 +568,7 @@ test.describe("Phase A P0 browser closure workflows (F01..F04)", () => {
     await expect(unavailable).toHaveCount(0);
     await expect(page.getByLabel("Sender name", { exact: true })).toBeVisible();
     await expect(page.getByLabel("Recipient name", { exact: true })).toBeVisible();
-    await expect(page.getByRole("radio", { name: /^Card \/ online payment/i })).toBeEnabled();
+    await expect(page.getByRole("radio", { name: /^Pay in full online\b/i })).toBeEnabled();
     await expect(page.getByRole("radio", { name: /^50% online deposit/i })).toBeDisabled();
     await expect(page.getByRole("button", { name: "Book and continue to payment", exact: true })).toBeEnabled();
     expect(bookingRequests).toBe(0);
@@ -626,6 +627,7 @@ test.describe("Phase A P0 browser closure workflows (F01..F04)", () => {
         slug: `pa-cert-store-${suffix}`,
         status: "ACTIVE",
         contactEmail: storeOwner.email,
+        operatingHours: DEFAULT_STORE_OPERATING_HOURS,
       },
     });
     createdStoreIds.push(store.id);

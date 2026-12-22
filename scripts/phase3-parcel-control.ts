@@ -1,3 +1,4 @@
+import { DEFAULT_STORE_OPERATING_HOURS } from "../lib/qa-acceptance/operating-hours";
 import { createHash } from "node:crypto";
 import { prisma } from "../lib/db/prisma";
 import { makeDisposableParcelPickupAddress } from "./phase3-owned-pickup-fixture";
@@ -52,7 +53,7 @@ export async function executeParcelControl<T = unknown>(action: string, tag: str
     const customer = await prisma.user.create({ data: { email, name: "Disposable packaging customer", role: "CUSTOMER", status: "ACTIVE", passwordHash: password, emailVerifiedAt: new Date() } });
     await prisma.customerProfile.create({ data: { userId: customer.id, displayName: "Disposable packaging customer" } });
     const existing = await prisma.store.findMany({ select: { id: true } });
-    const store = await prisma.store.create({ data: { slug: `e2e-${tag}`, name: "Disposable measured packaging store", ownerUserId: maker.id, status: "ACTIVE", contactEmail: makerEmail, contactPhone: "+27820000000" } });
+    const store = await prisma.store.create({ data: { slug: `e2e-${tag}`, name: "Disposable measured packaging store", ownerUserId: maker.id, status: "ACTIVE", contactEmail: makerEmail, contactPhone: "+27820000000", operatingHours: DEFAULT_STORE_OPERATING_HOURS } });
     if (!base.defaultPickupAddress) throw new Error("Disposable acceptance seed is missing its own verified pickup address.");
     const ownedPickup = await prisma.address.create({
       data: makeDisposableParcelPickupAddress(store.id, base.defaultPickupAddress),

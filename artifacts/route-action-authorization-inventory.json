@@ -1,13 +1,13 @@
 {
   "summary": {
-    "totalRoutes": 824,
+    "totalRoutes": 825,
     "totalServerActions": 0,
-    "publicRoutes": 76,
+    "publicRoutes": 77,
     "authenticatedRoutes": 743,
     "permissionGatedRoutes": 590,
     "webhookSignatureRoutes": 5,
     "rateLimitedRoutes": 317,
-    "generatedAt": "2026-12-22T09:09:53.535Z"
+    "generatedAt": "2026-12-22T16:17:31.505Z"
   },
   "serverActions": [],
   "routes": [
@@ -13144,6 +13144,21 @@
       "idempotencyEnforced": false,
       "bolaOwnershipValidated": true,
       "originProtection": "DELEGATED_TO_GUARD_HELPER",
+      "remediationStatus": "COMPLIANT",
+      "authorizationEvidence": "Static route inventory; service authority and runtime behavior require separate verification."
+    },
+    {
+      "routePath": "app/api/public/parcel-handling-policy/route.ts",
+      "httpMethods": [
+        "GET"
+      ],
+      "authorizationMechanism": "PUBLIC_BY_DESIGN",
+      "requiredRoles": [],
+      "requiredPermissions": [],
+      "rateLimitingApplied": false,
+      "idempotencyEnforced": false,
+      "bolaOwnershipValidated": false,
+      "originProtection": "NOT_APPLICABLE_READ_ONLY",
       "remediationStatus": "COMPLIANT",
       "authorizationEvidence": "Static route inventory; service authority and runtime behavior require separate verification."
     },

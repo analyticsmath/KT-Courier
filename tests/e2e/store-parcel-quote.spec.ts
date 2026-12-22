@@ -84,7 +84,10 @@ for (const width of [1440, 390]) test(`store saved pin to parcel booking at ${wi
   const screenshot = await page.screenshot({ fullPage: true, path: path.join(screenshotDirectory, `store-quote-${width}.png`) });
   await info.attach(`store-quote-${width}`, { body: screenshot, contentType: "image/png" });
   for (const [label, value] of [["Sender name", "Disposable sender"], ["Sender phone", "+27820000000"], ["Sender email for pickup code", "sender@example.test"], ["Recipient name", "Disposable recipient"], ["Recipient email for delivery code", "recipient@example.test"], ["Recipient phone", "+27820000001"]]) await page.getByLabel(label, { exact: true }).fill(value);
-  await page.getByLabel("Future collection (optional)").fill(johannesburgDateKey(new Date(Date.now() + 48 * 60 * 60 * 1000)) + "T10:00");
+  const schedule = page.getByLabel("Future collection (optional) — SAST", { exact: true });
+  await expect(schedule).toBeEnabled();
+  const collectionDay = johannesburgDateKey(new Date(Date.now() + 48 * 60 * 60 * 1000));
+  await schedule.fill(collectionDay + "T10:00");
   const bookedResponse = page.waitForResponse(response => response.url().endsWith(`/api/public/delivery-quotes/${dto.id}/book`) && response.request().method() === "POST");
   await page.getByRole("button", { name: "Book and continue to payment" }).click();
   const booked = await bookedResponse;
@@ -94,6 +97,7 @@ for (const width of [1440, 390]) test(`store saved pin to parcel booking at ${wi
   expect(saved.storeId).toBe(store.id);
   expect(saved.pricingQuoteId).toBe(dto.id);
   expect(saved.status).toBe("PENDING");
+  expect(saved.scheduledFor?.toISOString()).toBe(new Date(`${collectionDay}T10:00:00+02:00`).toISOString());
   expect(saved.scheduledFor?.toISOString()).toBe(booked.request().postDataJSON().scheduledFor);
   expect(await prisma.payment.count({ where: { orderId: order.id, status: "SUCCEEDED" } })).toBe(0);
   await expect(page).toHaveURL(url => url.pathname === `/orders/${encodeURIComponent(order.orderNumber)}/payment` && url.searchParams.get("storeId") === store.id);

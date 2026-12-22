@@ -157,7 +157,7 @@ for (const file of routeFiles) {
     requiredRoles = ["PROMOTER"];
     permissionGatedCount++;
     authenticatedCount++;
-  } else if (content.includes("requireBusinessApi")) {
+  } else if (content.includes("requireBusinessApi") || (content.includes("storeAccess(") && content.includes("membershipAllows("))) {
     authMechanism = "BUSINESS_SESSION_EXACT_MODULE";
     requiredRoles = ["CUSTOMER", "STORE"];
     authenticatedCount++;
