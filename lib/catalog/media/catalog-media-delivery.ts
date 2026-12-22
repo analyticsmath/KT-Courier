@@ -48,7 +48,7 @@ export class CatalogMediaDeliveryService {
         "Content-Type": evidence.mimeType,
         "Content-Length": String(target.byteSize),
         "Content-Disposition": `inline; filename="catalog-media.${extension}"`,
-        "Cache-Control": "public, max-age=300, stale-while-revalidate=60",
+        "Cache-Control": evidence.associationRole === "SELLER_BANNER" ? "no-store" : "public, max-age=300, stale-while-revalidate=60",
         "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": "default-src 'none'; sandbox",
       },

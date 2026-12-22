@@ -1,3 +1,4 @@
+import { publicSellerBannerMedia } from "@/lib/promotions/seller-storefront-banner.service";
 import { prisma } from "@/lib/db/prisma";
 import { CatalogMediaDeliveryService, type CatalogMediaDeliveryRepository } from "@/lib/catalog/media/catalog-media-delivery";
 import { createProductionCatalogMediaDeliveryStorageAdapter } from "@/lib/catalog/media/catalog-media-storage-adapter";
@@ -24,6 +25,12 @@ export class PrismaCatalogMediaDeliveryRepository implements CatalogMediaDeliver
 
     if (!asset || asset.status !== "READY" || !asset.privacyInspectionPassed) return null;
 
+    // Banners are not product assets or store branding. They require their
+    // own reviewed, currently visible merchandising record and public store.
+    if (asset.purpose === "STORE_PROMOTIONAL_BANNER") {
+      if (!asset.ownerStoreId || !await publicSellerBannerMedia(publicReference, asset.ownerStoreId)) return null;
+      return { publicReference: asset.publicReference, storageKey: asset.storageKey, storageProvider: asset.storageProvider, status: asset.status, mimeType: asset.mimeType, byteSize: asset.byteSize, checksum: asset.checksum, privacyInspectionPassed: asset.privacyInspectionPassed, associationRole: "SELLER_BANNER", productPublicationStatus: "PUBLISHED", snapshotStatus: "PUBLISHED" };
+    }
     // 1. PRODUCT subject evidence
     const association = asset.productMedia[0];
     if (association) {

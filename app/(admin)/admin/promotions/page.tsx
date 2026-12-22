@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { SellerBannerManager } from "@/components/store/SellerBannerManager";
+import { listSellerBanners } from "@/lib/promotions/seller-storefront-banner.service";
 import { requireAdminPagePermission } from "@/lib/auth/guards";
 import { hasPermission } from "@/lib/auth/permissions";
 import { AdminPromotionDraftForm } from "@/components/admin/AdminPromotionManager";
@@ -11,7 +13,7 @@ export default async function Page() {
   const user = await requireAdminPagePermission(PERMISSIONS.PROMOTIONS_READ),
     rows = await listAdminPromotionRecords(user);
   const can = (permissionKey: string) => hasPermission({ userId: user.id, role: user.role, permissionKey });
-  const [canManage, canTarget] = await Promise.all([can(PERMISSIONS.PROMOTIONS_MANAGE), can(PERMISSIONS.CUSTOMERS_READ)]);
+  const [canManage, canTarget, canReview, banners] = await Promise.all([can(PERMISSIONS.PROMOTIONS_MANAGE), can(PERMISSIONS.CUSTOMERS_READ), can(PERMISSIONS.PROMOTIONS_APPROVE), listSellerBanners()]);
   return (
     <ProtectedPageFrame>
       <ProtectedPageHeader
@@ -20,6 +22,7 @@ export default async function Page() {
       />
       <OperationalPanel title="Cashback programmes"><Link href="/admin/cashback" className="underline">Manage cashback offers, awards and recovery</Link></OperationalPanel>
       {canManage && <OperationalPanel title="Create a platform promotion"><AdminPromotionDraftForm canTargetCustomers={canTarget} /></OperationalPanel>}
+      <OperationalPanel title="Merchant storefront artwork"><SellerBannerManager initial={banners} admin canReview={canReview} /></OperationalPanel>
       <OperationalPanel title="Latest 100 campaigns">
         {!rows.length ? (
           <p>No promotion campaigns are recorded.</p>

@@ -620,6 +620,7 @@ model Store {
   catalogImportJobs              CatalogImportJob[]                  @relation("CatalogImportJobs")
   storefrontDocuments            StorefrontProductDocument[]         @relation("StorefrontDocumentStore")
   storefrontDocument             StorefrontStoreDocument?
+  storefrontBanners              SellerStorefrontBanner[]
   marketplaceCartGroups          MarketplaceCartStoreGroup[]
   marketplaceCheckoutGroups      MarketplaceCheckoutStoreGroup[]
   marketplaceStoreOrders         MarketplaceStoreOrder[]
@@ -7971,6 +7972,7 @@ enum CatalogMediaPurpose {
   BRAND_LOGO
   STORE_LOGO
   STORE_HERO
+  STORE_PROMOTIONAL_BANNER
   COMPLIANCE_DOCUMENT
 }
 
@@ -8647,6 +8649,7 @@ model CatalogMediaAsset {
   categoryImages                   CatalogCategory[]                 @relation("CatalogCategoryImage")
   brandLogos                       CatalogBrand[]                    @relation("CatalogBrandLogo")
   managedMarketingRequestCreatives ManagedMarketingRequestCreative[]
+  sellerStorefrontBanners          SellerStorefrontBanner[]
 
   @@index([ownerType, ownerStoreId, status], map: "CatalogMediaAsset_owner_status_idx")
   @@index([checksum])
@@ -15391,4 +15394,37 @@ model CustomerCashbackRecovery {
   evaluation           CustomerCashbackEvaluation @relation(fields: [paymentId], references: [paymentId], onDelete: Restrict)
 
   @@unique([paymentId, revision])
+}
+
+// Merchant artwork is distinct from paid advertising and existing branding.
+enum SellerStorefrontBannerStatus {
+  SUBMITTED
+  APPROVED
+  ACTIVE
+  PAUSED
+  REJECTED
+  WITHDRAWN
+}
+model SellerStorefrontBanner {
+  id String @id @default(cuid())
+  publicReference String @unique
+  storeId String
+  assetId String
+  altText String
+  productReference String?
+  startsAt DateTime
+  endsAt DateTime
+  status SellerStorefrontBannerStatus @default(SUBMITTED)
+  submittedByUserId String
+  reviewedByUserId String?
+  reviewedAt DateTime?
+  reviewReason String?
+  operationHash String
+  version Int @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  store Store @relation(fields: [storeId], references: [id], onDelete: Restrict)
+  asset CatalogMediaAsset @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  @@index([storeId, status, startsAt, endsAt])
+  @@index([assetId, status])
 }

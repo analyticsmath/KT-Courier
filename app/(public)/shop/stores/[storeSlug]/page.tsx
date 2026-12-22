@@ -8,6 +8,7 @@ import { storefrontFilterHasCrawlRisk } from "@/lib/storefront/search/storefront
 import { publicStorefrontPageExposureAllowed } from "@/lib/storefront/storefront-page-access";
 import { PostgresStorefrontSearchAdapter } from "@/lib/storefront/search/storefront-search-adapter";
 import { StorefrontSearchService } from "@/lib/storefront/search/storefront-search.service";
+import { publicSellerBanner } from "@/lib/promotions/seller-storefront-banner.service";
 import { notFound } from "next/navigation";
 
 export async function generateMetadata({
@@ -47,6 +48,7 @@ export default async function StorePage({
   if (!storeSlug) notFound();
   const store = await getStorefrontStore(storeSlug);
   if (!store) notFound();
+  const banner = await publicSellerBanner(store.slug);
   const requested = parseMarketplaceSearchParams(await searchParams);
   const filters = { ...requested, store: store.slug };
   const result = await new StorefrontSearchService(new PostgresStorefrontSearchAdapter()).search(filters);
@@ -55,6 +57,12 @@ export default async function StorePage({
     <main className={styles.commerceRoot} id="storefront-content">
       {/* Branded Store Hero */}
       <StoreHero store={store} />
+      {banner && <section aria-label="Store promotion" className="mx-auto my-5 max-w-6xl px-4">
+        <a href={banner.href} className="block overflow-hidden rounded-xl border">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={`/api/catalog/media/${banner.assetReference}`} alt={banner.altText} className="h-auto w-full object-contain" loading="lazy" />
+        </a>
+      </section>}
 
       {/* Scoped Store Catalog Results */}
       <CommerceResultsLayout

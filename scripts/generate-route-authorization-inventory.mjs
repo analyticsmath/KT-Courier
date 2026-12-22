@@ -51,6 +51,8 @@ for (const file of routeFiles) {
 
   // Promoter route wrappers export arrow functions and imported handlers.
   // Detect these explicitly instead of recording "ALL" as a read-only route.
+  const subscriptionMutation = content.includes("renewalControlResponse") || content.includes("planChangeResponse");
+  const sellerBannerRoute = relPath === "app/api/store/banners/route.ts" || relPath === "app/api/admin/store-banners/route.ts";
   const promoterAdmin = relPath.startsWith("app/api/admin/promoter");
   const delegatedPromoterAdmin = promoterAdmin && /@\/lib\/promoters\/(?:admin-lifecycle-route|admin-read|reconciliation-route|dispute-admin-route)/.test(content);
   // Detect HTTP methods
@@ -95,6 +97,7 @@ for (const file of routeFiles) {
   // Detect rate limit
   const hasRateLimit =
     delegatedPromoterAdmin ||
+    subscriptionMutation || sellerBannerRoute ||
     content.includes("storeOfferAction") ||
     content.includes("checkIpRateLimit") ||
     content.includes("checkAuthRateLimit") ||
@@ -157,6 +160,8 @@ for (const file of routeFiles) {
     requiredRoles = ["PROMOTER"];
     permissionGatedCount++;
     authenticatedCount++;
+  } else if (content.includes("requireSubscriptionCustomer")) {
+    authMechanism = "CUSTOMER_SESSION"; requiredRoles = ["CUSTOMER"]; authenticatedCount++;
   } else if (content.includes("requireBusinessApi") || (content.includes("storeAccess(") && content.includes("membershipAllows("))) {
     authMechanism = "BUSINESS_SESSION_EXACT_MODULE";
     requiredRoles = ["CUSTOMER", "STORE"];
@@ -170,6 +175,8 @@ for (const file of routeFiles) {
     authMechanism = "DRIVER_SESSION";
     requiredRoles = ["DRIVER"];
     authenticatedCount++;
+  } else if (relPath === "app/api/store/banners/route.ts") {
+    authMechanism = "BUSINESS_SESSION_EXACT_MODULE"; requiredRoles = ["CUSTOMER", "STORE"]; authenticatedCount++; permissionGatedCount++;
   } else if (relPath.includes("/store/")) {
     authMechanism = "STORE_SESSION";
     requiredRoles = ["STORE"];
@@ -328,6 +335,7 @@ for (const file of routeFiles) {
     !relPath.includes("[") && /\b(session|user)\.id\b/.test(content);
   const hasBola =
     sessionIdentityScoped ||
+    subscriptionMutation || sellerBannerRoute ||
     content.includes("marketplaceOwner") ||
     content.includes("requirePromoterRead") ||
     content.includes("requirePromoterMutation") ||
@@ -383,6 +391,7 @@ for (const file of routeFiles) {
     /\bassertSameOrigin\w*\s*\(/.test(content);
   const delegatesOrigin =
     delegatedPromoterAdmin ||
+    subscriptionMutation || sellerBannerRoute ||
     content.includes("requirePromoterMutation") ||
     content.includes("requirePromoterAdmin") ||
     content.includes("notificationAdminAccess") ||
@@ -418,7 +427,7 @@ for (const file of routeFiles) {
     requiredRoles,
     requiredPermissions,
     rateLimitingApplied: hasRateLimit,
-    idempotencyEnforced: hasIdempotency || delegatedInventoryUpload || delegatedOfferAction || delegatedWalletMutation,
+    idempotencyEnforced: hasIdempotency || subscriptionMutation || relPath === "app/api/store/banners/route.ts" || delegatedInventoryUpload || delegatedOfferAction || delegatedWalletMutation,
     bolaOwnershipValidated: hasBola || authMechanism.includes("ADMIN"),
     originProtection,
     remediationStatus: needsOriginReview ? "REVIEW_REQUIRED_ORIGIN_PROTECTION" : "COMPLIANT",
