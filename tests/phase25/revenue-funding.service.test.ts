@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-const { tx, post, canonical, wallet, account, candidates, fundingValidity } = vi.hoisted(() => ({
+const { tx, post, canonical, wallet, account, candidates, fundingValidity, recurringCandidates, activityValidity, rewardNotice, adminAlert } = vi.hoisted(() => ({
   tx: {
     $queryRaw: vi.fn(), promoterAgreementAcceptance: { findFirst: vi.fn() }, promoterQualification: { findUnique: vi.fn(), findMany: vi.fn(), update: vi.fn() },
     payment: { findUnique: vi.fn() }, promoterFraudCase: { findFirst: vi.fn() },
@@ -10,7 +10,7 @@ const { tx, post, canonical, wallet, account, candidates, fundingValidity } = vi
     commissionAccrual: { findMany: vi.fn() }, promoterRevenueFunding: { groupBy: vi.fn() },
     ledgerAccount: { findUnique: vi.fn() }, withdrawalEarningAllocation: { findFirst: vi.fn() },
     promoterEventIntent: { create: vi.fn() },
-  }, post: vi.fn(), canonical: vi.fn(), wallet: vi.fn(), account: vi.fn(), candidates: vi.fn(), fundingValidity: vi.fn(),
+  }, post: vi.fn(), canonical: vi.fn(), wallet: vi.fn(), account: vi.fn(), candidates: vi.fn(), fundingValidity: vi.fn(), recurringCandidates: vi.fn(), activityValidity: vi.fn(), rewardNotice: vi.fn(), adminAlert: vi.fn(),
 }));
 vi.mock("@/lib/db/prisma", () => ({ prisma: { $transaction: (fn: (db: unknown) => unknown) => fn(tx) } }));
 vi.mock("@/lib/promoters/production-readiness", () => ({ assertPromotersGovernedReady: vi.fn() }));
@@ -19,6 +19,9 @@ vi.mock("@/lib/services/ledger-posting.service", () => ({ postLedgerJournalWithi
 vi.mock("@/lib/services/wallet-account.service", () => ({ ensureWalletForOwnerInTx: wallet, ensureLedgerAccountInTx: account }));
 vi.mock("@/lib/promoters/supplemental-reward-candidates", () => ({ resolveSupplementalCandidates: candidates }));
 vi.mock("@/lib/promoters/supplemental-funding-validity", () => ({ supplementalFundingValidity: fundingValidity }));
+vi.mock("@/lib/promoters/recurring-commission.service", async importOriginal => ({ ...await importOriginal<typeof import("@/lib/promoters/recurring-commission.service")>(), resolveRecurringCandidates: recurringCandidates, recurringCommissionValidity: activityValidity }));
+vi.mock("@/lib/promoters/reward-notification", () => ({ recordRewardNotice: rewardNotice }));
+vi.mock("@/lib/notifications/admin-alert-dispatch.service", () => ({ recordAdminAlertIntentInTx: adminAlert }));
 import { processPromoterRevenueQualification } from "@/lib/promoters/revenue-funding.service";
 const dec = (n: string | number) => new Prisma.Decimal(n);
 const now = new Date("2026-12-01T00:00:00Z");
@@ -33,6 +36,7 @@ beforeEach(() => {
   canonical.mockResolvedValue(true);
   candidates.mockResolvedValue([]);
   fundingValidity.mockResolvedValue("VALID");
+  activityValidity.mockResolvedValue("VALID");
   tx.commissionPlan.findUnique.mockResolvedValue({ id: "plan", scopeKey: "PROMOTER:KT50", approvedByUserId: "checker", createdByUserId: "maker", effectiveFrom: now, effectiveUntil: null, status: "ACTIVE", basisType: "ORDER_SUBTOTAL", calculationVersion: "v1", rules: [{ id: "rule", publicReference: "rule-ref", ruleCode: "REWARD", priority: 1, beneficiaryType: "PROMOTER", allocationType: "BENEFICIARY_COMMISSION_PAYABLE", calculationMethod: "PERCENTAGE_BPS", rateBasisPoints: 200, fixedAmount: null, minimumAmount: null, maximumAmount: null, isRequired: true }] });
   tx.driverEarning.findFirst.mockResolvedValue({ commissionCharges: [{ commissionAllocation: { accrualId: "source-accrual" } }] });
   tx.commissionAccrual.findMany.mockResolvedValue([{ id: "source-accrual", subjectType: "COURIER_ORDER", subjectId: "order", basisSnapshot: { subjectType: "COURIER_ORDER", subjectId: "order", subjectPublicReference: "ORD-1", pricingReference: "quote", pricingVersion: "v1", authoritativeAt: now.toISOString(), subtotal: "100.00", tax: "0.00", total: "100.00", currency: "ZAR" }, allocations: [source] }]);
@@ -41,6 +45,7 @@ beforeEach(() => {
   account.mockImplementation((_tx, input) => ({ id: input.purpose, walletId: input.walletId, currentBalance: "2.00" }));
   post.mockResolvedValue({ id: "ledger" });
   tx.promoterEarning.create.mockResolvedValue({ id: "earning" });
+  tx.promoterReconciliationCase.create.mockResolvedValue({ publicReference: "CASE-1" });
 });
 describe("KT50 financial worker", () => {
   it("accrues exactly R2 from platform expense, never the driver's earning", async () => {
@@ -49,6 +54,7 @@ describe("KT50 financial worker", () => {
       expect.objectContaining({ accountId: "PLATFORM_PROMOTION_EXPENSE", direction: "DEBIT", amount: "2.00" }),
       expect.objectContaining({ accountId: "COMMISSION_PAYABLE", direction: "CREDIT", amount: "2.00" }),
     ] }));
+    expect(rewardNotice).toHaveBeenCalledWith(tx, expect.objectContaining({ phase: "accrued" }));
     expect(tx.promoterEarning.create).toHaveBeenCalledWith({ data: expect.objectContaining({ fundingLedgerJournalId: "ledger", revenueFunding: { create: [{ sourceAllocationId: "source", amount: dec(2) }] } }) });
   });
   it("does not accrue when the sale is unverified or the platform revenue is exhausted", async () => {
@@ -57,6 +63,7 @@ describe("KT50 financial worker", () => {
     tx.promoterRevenueFunding.groupBy.mockResolvedValueOnce([{ sourceAllocationId: "source", _sum: { amount: dec(9) } }]);
     expect(await processPromoterRevenueQualification("qual")).toBe("reconciliation");
     expect(post).not.toHaveBeenCalled();
+    expect(adminAlert).toHaveBeenCalledWith(tx, expect.objectContaining({ eventType: "KT50_RECONCILIATION_REQUIRED", aggregateReference: "CASE-1" }));
   });
   it("releases a mature reward through an immutable ledger transfer", async () => {
     tx.promoterQualification.findUnique.mockResolvedValue({ ...qualification, earning });
@@ -103,6 +110,21 @@ describe("KT50 supplemental accounting", () => {
     tx.commissionAccrual.findMany.mockResolvedValueOnce(original).mockResolvedValueOnce([{ ...original[0], subjectId: "order2", allocations: [{ ...source, id: "source2", amount: dec(10) }] }]);
     expect(await processPromoterRevenueQualification("qual", "accrual", { key: "reward-key" })).toBe("accrued");
     expect(tx.promoterEarning.create).toHaveBeenCalledWith({ data: expect.objectContaining({ rewardKind: "MONTHLY_BONUS", grossAmount: dec(12), revenueFunding: { create: [{ sourceAllocationId: "source", sourceQualificationId: "qual", amount: dec(8) }, { sourceAllocationId: "source2", sourceQualificationId: "qual2", amount: dec(4) }] } }) });
+  });
+  it("uses the repeat transaction source, separately from the acquisition payment", async () => {
+    const input = { type: "COURIER_CUSTOMER" as const, id: "repeat-order" };
+    const activity = { ...input, paymentId: "repeat-payment", ledgerJournalId: "repeat-ledger", completedAt: "2026-11-15T00:00:00.000Z", amount: "100.00" };
+    recurringCandidates.mockResolvedValue([{ ...candidate, kind: "CUSTOMER_SPENDING_COMMISSION", activity }]);
+    tx.promoterQualification.findUnique.mockResolvedValue({ ...qualification, status: "RELEASED", earning: released, attribution: { ...qualification.attribution, programVersion: { ...qualification.attribution.programVersion, qualificationHoldDays: 7 } } });
+    const original = await tx.commissionAccrual.findMany();
+    tx.commissionAccrual.findMany.mockResolvedValue([{ ...original[0], subjectId: "repeat-order", allocations: [{ ...source, id: "repeat-source" }] }]);
+    expect(await processPromoterRevenueQualification("qual", "accrual", { key: "reward-key", activity: input })).toBe("accrued");
+    expect(tx.driverEarning.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ orderId: "repeat-order", paymentId: "repeat-payment" }) }));
+    expect(tx.promoterEarning.create).toHaveBeenCalledWith({ data: expect.objectContaining({ supplementalQualificationId: "qual", rewardKind: "CUSTOMER_SPENDING_COMMISSION", rewardEvidence: expect.objectContaining({ activity }), holdUntil: new Date("2026-11-22T00:00:00.000Z"), revenueFunding: { create: [{ sourceAllocationId: "repeat-source", sourceQualificationId: "qual", amount: dec(5) }] } }) });
+    tx.promoterEarning.findFirst.mockResolvedValue({ ...released, id: "repeat", rewardKey: "reward-key", rewardKind: "CUSTOMER_SPENDING_COMMISSION", rewardEvidence: { activity } });
+    activityValidity.mockResolvedValue("INVALID");
+    expect(await processPromoterRevenueQualification("qual", "reversal", { earningId: "repeat" })).toBe("reversed");
+    expect(tx.promoterQualification.update).not.toHaveBeenCalled();
   });
   it("reverses a lost pooled funding source independently, without modifying the direct qualification", async () => {
     tx.promoterEarning.findFirst.mockResolvedValue({ ...released, id: "bonus", rewardKey: "reward-key" });

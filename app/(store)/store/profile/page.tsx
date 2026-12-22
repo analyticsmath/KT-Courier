@@ -24,10 +24,14 @@ export default async function StoreProfilePage() {
   const access = await requireBusinessPage("/store/profile");
   const user = await getCurrentUser();
   if (!user) redirect("/login");
-  const [profile, pickupState, onboarding] = await Promise.all([
+  const [profile, pickupState, onboarding, evidenceDocuments] = await Promise.all([
     getStoreProfile(user.id),
     getStorePickupAddress(user.id, "settings"),
     access.owner ? getStoreOnboardingByStoreId(access.store.id) : Promise.resolve(null),
+    access.owner ? prisma.privateMediaObject.findMany({
+      where: { ownerType: "STORE", ownerId: access.store.id, purpose: "STORE_VERIFICATION_DOCUMENT", status: "READY" },
+      select: { publicReference: true, createdAt: true }, orderBy: [{ createdAt: "desc" }, { id: "asc" }], take: 100,
+    }) : Promise.resolve([]),
   ]);
   const avatar = await prisma.user.findUnique({
     where: { id: user.id },
@@ -61,7 +65,7 @@ export default async function StoreProfilePage() {
         <ProfileAvatar hasAvatar={!!avatar?.avatarMediaReference} />
       </OperationalPanel>
       <OperationalPanel title="Store photos"><StoreBrandingUploader /></OperationalPanel>
-      {sellerIdentity ? <div id="seller-identity"><OperationalPanel title="Legal seller identity"><p>{sellerIdentity.currentIdentity ? `Approved version: ${sellerIdentity.currentIdentity.identityVersion}` : "Seller identity requires independent review before checkout."}</p><StoreSellerIdentityForm currentReference={sellerIdentity.currentIdentity?.publicReference ?? null} /><ul className="mt-4 space-y-2">{sellerIdentity.proposals.map(item => <li key={item.reference}>{item.input.identityVersion} · {item.status.replaceAll("_", " ")}{/^PMO-[a-f0-9-]{36}$/.test(item.input.sourceEvidenceReference) ? <a className="ml-3 underline" href={`/api/private-media/${encodeURIComponent(item.input.sourceEvidenceReference)}`}>Download submitted document</a> : null}</li>)}</ul></OperationalPanel></div> : null}
+      {sellerIdentity ? <div id="seller-identity"><OperationalPanel title="Legal seller identity"><p>{sellerIdentity.currentIdentity ? `Approved version: ${sellerIdentity.currentIdentity.identityVersion}` : "Seller identity requires independent review before checkout."}</p><StoreSellerIdentityForm currentReference={sellerIdentity.currentIdentity?.publicReference ?? null} existingEvidence={evidenceDocuments.map(item => ({ publicReference: item.publicReference, uploadedAt: item.createdAt.toISOString() }))} /><ul className="mt-4 space-y-2">{sellerIdentity.proposals.map(item => <li key={item.reference}>{item.input.identityVersion} · {item.status.replaceAll("_", " ")}{/^PMO-[a-f0-9-]{36}$/.test(item.input.sourceEvidenceReference) ? <a className="ml-3 underline" href={`/api/private-media/${encodeURIComponent(item.input.sourceEvidenceReference)}`}>Download submitted document</a> : null}</li>)}</ul></OperationalPanel></div> : null}
       <div id="business-profile">
       <OperationalPanel
         title="Store identity"

@@ -60,13 +60,13 @@ export function validateRankConfiguration(input: unknown): RankConfiguration {
 }
 
 /** Prisma rows also contain internal metadata; only the editable fields are validated. */
-export function validateStoredRankConfiguration(version: { rankDefinitions?: unknown; qualificationRules?: unknown; teamRules?: unknown; bonusRules?: unknown }) {
+export function validateStoredRankConfiguration(version: { rankDefinitions?: unknown; qualificationRules?: unknown; teamRules?: unknown; bonusRules?: unknown; qualifyingEventType?: string }) {
   const select = (rows: unknown, keys: string[]) => Array.isArray(rows) ? rows.map(row => Object.fromEntries(keys.filter(key => row[key] !== undefined).map(key => [key, row[key]]))) : rows;
   const configuration = validateRankConfiguration({
     rankDefinitions: select(version.rankDefinitions, ["code", "displayName", "rankOrder", "qualificationRuleCodes", "benefitConfiguration"]),
     qualificationRules: select(version.qualificationRules, ["code", "type", "configuration", "required"]),
   });
-  validateSupplementalRewards(version, configuration.rankDefinitions);
+  validateSupplementalRewards(version, configuration.rankDefinitions, version.qualifyingEventType);
   return configuration;
 }
 

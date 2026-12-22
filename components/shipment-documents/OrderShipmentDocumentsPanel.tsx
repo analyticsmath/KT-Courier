@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { downloadAuthorizedPdfBlob } from "@/lib/shipment-documents/client-download";
@@ -31,6 +31,7 @@ export function OrderShipmentDocumentsPanel({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const shareUrlField = useRef<HTMLInputElement>(null);
 
   const storeQuery = explicitStoreId ? `?storeId=${encodeURIComponent(explicitStoreId)}` : "";
   const storeInlineQuery = explicitStoreId
@@ -173,9 +174,20 @@ export function OrderShipmentDocumentsPanel({
   }
 
   async function copyShareUrl() {
-    if (!freshShareUrl || typeof navigator === "undefined" || !navigator.clipboard) return;
-    await navigator.clipboard.writeText(freshShareUrl);
-    setCopied(true);
+    if (!freshShareUrl) return;
+    setCopied(false);
+    setErrorMessage(null);
+    try {
+      if (typeof navigator === "undefined" || !navigator.clipboard) throw new Error("Clipboard unavailable");
+      await navigator.clipboard.writeText(freshShareUrl);
+      setCopied(true);
+    } catch {
+      // The token is intentionally shown just once: offer manual selection
+      // rather than losing the only copy when clipboard permissions are denied.
+      shareUrlField.current?.focus();
+      shareUrlField.current?.select();
+      setStatusMessage("Automatic copying is unavailable. Copy the selected tracking link manually before leaving this page.");
+    }
   }
 
   return (
@@ -403,9 +415,9 @@ export function OrderShipmentDocumentsPanel({
                 Copy this tracking link now — for security, the full token is shown only once:
               </p>
               <div className="flex flex-wrap items-center gap-2">
-                <code className="flex-1 break-all rounded bg-white px-2.5 py-1.5 text-xs text-slate-900 border border-blue-100">
-                  {freshShareUrl}
-                </code>
+                <input ref={shareUrlField} aria-label="One-time recipient tracking link" readOnly value={freshShareUrl}
+                  onFocus={(event) => event.currentTarget.select()}
+                  className="min-w-0 flex-1 rounded bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 border border-blue-100" />
                 <button
                   type="button"
                   onClick={() => void copyShareUrl()}

@@ -44,6 +44,13 @@ describe("KT50 historical team and period eligibility", () => {
     expect(tx.promoterTeamEdge.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ effectiveFrom: { lte: sale.qualifiedAt }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: sale.qualifiedAt } }] }) }));
     expect(tx.promoterQualificationEvaluation.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ promoterAccountId_programVersionId_periodKey: expect.objectContaining({ periodKey: "2026-11" }) }) }));
   });
+  it("uses only the highest eligible team commission tier at a level", async () => {
+    const tx = db();
+    const stored = await tx.promoterProgramVersion.findUnique();
+    tx.promoterProgramVersion.findUnique.mockResolvedValue({ ...stored, teamRules: { rewards: [{ ...team, code: "BASE_RATE", requiredRankCode: "STARTER", amount: 2 }, team] } });
+    const result = await resolveSupplementalCandidates(tx as unknown as Prisma.TransactionClient, sale, asOf);
+    expect(result.filter(row => row.kind === "TEAM").map(row => row.rule.code)).toEqual(["LEVEL_ONE"]);
+  });
   it("excludes cycles, ambiguous ancestry, below-rank or unqualified promoters, and incomplete periods", async () => {
     const tx = db();
     tx.promoterTeamEdge.findMany.mockResolvedValue([{ id: "self", parentPromoterAccountId: "child" }]);

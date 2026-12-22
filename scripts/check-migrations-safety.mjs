@@ -31,6 +31,14 @@ const dangerousPatterns = [
 ];
 const approvedDestructiveOperations = [
   {
+    migration: "20261222020000_kt50_recurring_commissions",
+    label: "DROP CONSTRAINT",
+    statement: /^\s*ALTER\s+TABLE\s+"PromoterEarning"\s+DROP\s+CONSTRAINT\s+"PromoterEarning_source_shape_check"\s*;\s*$/i,
+    sha256: "d9676ee8a493be755efd0166417c5615460dfbd193ed2d9e9b26d35db0e2c90b",
+    reason: "Adds a stricter replacement source-shape check before removing the previous one in the same transaction; allows the two independently identifiable recurring reward kinds without removing any source or ledger requirements.",
+  },
+
+  {
     migration: "20261217030100_promoter_revenue_funding",
     label: "DROP CONSTRAINT",
     statement: /^\s*ALTER\s+TABLE\s+"WithdrawalEarningAllocation"\s+DROP\s+CONSTRAINT\s+"WithdrawalEarningAllocation_earning_fk_xor_check"\s*;\s*$/i,

@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- the generated promoter delegates are intentionally deferred in this repository. */
 import { prisma } from "@/lib/db/prisma";
+import { getPublishedPromoterRewardTerms, type PublishedPromoterRewardTerms } from "@/lib/promoters/published-programme-terms";
 import { getPromoterProgrammeProgress } from "@/lib/promoters/team-qualification.service";
 import { hasPermission } from "@/lib/auth/permissions";
 import type { UserRole } from "@/types/db";
@@ -223,13 +224,20 @@ export async function getPromoterReferralCodes(accountId: string): Promise<Array
   return rows.map((row: DbRow) => ({ id: row.publicReference, publicReference: row.publicReference, maskedDisplay: row.maskedDisplay, status: row.status, startsAt: row.startsAt ?? null, expiresAt: row.expiresAt ?? null, createdAt: row.createdAt, channelName: row.channel?.name ?? null }));
 }
 
-export async function getPromoterProgramRecords(accountId: string): Promise<Array<{ id: string; publicReference: string; name: string; targetType: string; status: string; enrollmentStatus: string | null; startsAt: Date; endsAt: Date | null }>> {
-  const rows = await (prisma as any).promoterProgramVersion.findMany({
+export type PromoterProgramRecord = {
+  id: string; publicReference: string; name: string; targetType: string; status: string;
+  enrollmentStatus: string | null; startsAt: Date; endsAt: Date | null;
+  rewardTerms?: PublishedPromoterRewardTerms;
+};
+
+export async function getPromoterProgramRecords(accountId: string): Promise<PromoterProgramRecord[]> {
+  const rows = await prisma.promoterProgramVersion.findMany({
     where: { status: "ACTIVE", program: { status: "ACTIVE" }, startsAt: { lte: new Date() }, OR: [{ endsAt: null }, { endsAt: { gt: new Date() } }] },
     select: { publicReference: true, status: true, startsAt: true, endsAt: true, program: { select: { name: true, targetType: true } }, enrollments: { where: { promoterAccountId: accountId }, select: { status: true }, take: 1 } },
     orderBy: [{ createdAt: "desc" }, { id: "asc" }],
   });
-  return rows.map((row: DbRow) => ({ id: row.publicReference, publicReference: row.publicReference, name: row.program.name, targetType: row.program.targetType, status: row.status, enrollmentStatus: row.enrollments[0]?.status ?? null, startsAt: row.startsAt, endsAt: row.endsAt ?? null }));
+  const terms = await getPublishedPromoterRewardTerms(rows.map(row => row.publicReference));
+  return rows.map(row => ({ id: row.publicReference, publicReference: row.publicReference, name: row.program.name, targetType: row.program.targetType, status: row.status, enrollmentStatus: row.enrollments[0]?.status ?? null, startsAt: row.startsAt, endsAt: row.endsAt ?? null, rewardTerms: terms.get(row.publicReference) }));
 }
 
 export async function getPromoterProgramRecord(accountId: string, reference: string) {

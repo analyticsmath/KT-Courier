@@ -58,8 +58,8 @@ function ProgrammeForm({ onSave, busy, initial, replacement = false }: { onSave:
     setFormError("");
     const configuration = rankEditorPayload(rankConfig);
     const rewardTerms = rewardPayload(rewards);
-    try { validateRankConfiguration(configuration); validateSupplementalRewards(rewardTerms, configuration.rankDefinitions); } catch (error) { setFormError(error instanceof Error ? error.message : "Check the rank and rule definitions."); return; }
     const form = new FormData(event.currentTarget);
+    try { validateRankConfiguration(configuration); validateSupplementalRewards(rewardTerms, configuration.rankDefinitions, String(form.get("qualifyingEventType"))); } catch (error) { setFormError(error instanceof Error ? error.message : "Check the rank and rule definitions."); return; }
     const get = (name: string) => String(form.get(name) ?? "").trim();
     const date = (name: string) => new Date(get(name)).toISOString();
     const optionalInt = (name: string) => get(name) ? { [name]: Number(get(name)) } : {};
@@ -91,7 +91,7 @@ function ProgrammeForm({ onSave, busy, initial, replacement = false }: { onSave:
     <label>Effective from<input required type="datetime-local" name="startsAt" defaultValue={replacement ? "" : dateValue("startsAt")} className={control}/></label>
     <label>Effective until (optional)<input type="datetime-local" name="endsAt" defaultValue={replacement ? "" : dateValue("endsAt")} className={control}/></label>
     <PromoterRankEditor value={rankConfig} onChange={setRankConfig} busy={busy}/>
-    <PromoterRewardEditor value={rewards} onChange={setRewards} ranks={rankEditorPayload(rankConfig).rankDefinitions} busy={busy}/>
+    <PromoterRewardEditor value={rewards} onChange={setRewards} ranks={rankEditorPayload(rankConfig).rankDefinitions} target={target} busy={busy}/>
     {formError && <p role="alert" className="sm:col-span-2 text-red-700">{formError}</p>}
     <div className="sm:col-span-2"><button type="submit" className={primary} disabled={busy}>Save programme draft</button></div>
   </form>;

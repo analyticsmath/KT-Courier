@@ -30,8 +30,8 @@ type PeriodRange = { start: Date; end: Date };
 
 /** Read the same canonical evidence for live progress and closed-month evaluation.
  * Qualified targets use the qualification date, not the original sign-up date. */
-export async function readPromoterPeriodMetrics(tx: Prisma.TransactionClient, programVersionId: string, promoterAccountId: string, range: PeriodRange, maxDepth = 6): Promise<PromoterPeriodMetrics> {
-  const teamIds = await descendants(tx, programVersionId, promoterAccountId, Math.max(1, Math.min(12, Math.trunc(maxDepth) || 6)), range.end);
+export async function readPromoterPeriodMetrics(tx: Prisma.TransactionClient, programVersionId: string, promoterAccountId: string, range: PeriodRange, maxDepth = 12): Promise<PromoterPeriodMetrics> {
+  const teamIds = await descendants(tx, programVersionId, promoterAccountId, Math.max(1, Math.min(12, Math.trunc(maxDepth) || 12)), range.end);
   const date = { gte: range.start, lt: range.end };
   const where: Prisma.PromoterQualificationWhereInput = { programVersionId, status: { in: [...verified] }, qualifiedAt: date, attribution: { promoterAccountId, status: "QUALIFIED" } };
   const [direct, activity, qualifications, teamQualified] = await Promise.all([
@@ -134,7 +134,7 @@ export class PromoterTeamQualificationService {
       const effectiveStart = new Date(Math.max(range.start.getTime(), enrolment.enrolledAt.getTime(), version.startsAt.getTime(), version.activatedAt?.getTime() ?? 0));
       const effectiveEnd = new Date(Math.min(range.end.getTime(), version.endsAt?.getTime() ?? Infinity, version.endedAt?.getTime() ?? Infinity));
       if (effectiveStart >= effectiveEnd) throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "The enrolment and programme were not effective in this period.");
-      const metrics = await readPromoterPeriodMetrics(tx, version.id, input.promoterAccountId, { start: effectiveStart, end: effectiveEnd }, Number(input.maxTeamDepth) || 6);
+      const metrics = await readPromoterPeriodMetrics(tx, version.id, input.promoterAccountId, { start: effectiveStart, end: effectiveEnd });
       const ruleResults = evaluatePromoterRules(version.qualificationRules, metrics);
       const resultsByCode = new Map(ruleResults.map((item: any) => [item.code, item]));
       const qualifiedAll = ruleResults.filter((item: any) => item.required).every((item: any) => item.passed);

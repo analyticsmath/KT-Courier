@@ -256,6 +256,7 @@ export async function POST(req: NextRequest) {
           requestHash: createHash("sha256").update(operationId).digest("hex"),
         } });
         await tx.promoterEventIntent.create({ data: { eventType: "PROMOTER_APPLICATION_SUBMITTED", promoterAccountId: account.id, aggregateReference: account.publicReference, operationId: "event:" + operationId, safePayload: { source: "SIGNUP" } } });
+        adminAlertEvent = { eventType: "NEW_PROMOTER_APPLICATION", aggregateReference: account.publicReference, title: "New KT50 promoter application", summary: "A new promoter application is available for independent review." };
       }
 
       // The optional ordinary customer/store attribution is bound atomically

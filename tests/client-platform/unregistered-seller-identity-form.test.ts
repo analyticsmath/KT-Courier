@@ -23,6 +23,14 @@ describe("unregistered seller identity onboarding", () => {
     expect(html).toMatch(/id="seller-evidence-reference"[^>]*readonly=""/i);
   });
 
+  it("lets a returning store owner choose an already uploaded private verification document", () => {
+    const reference = "PMO-12345678-1234-1234-1234-123456789abc";
+    const html = renderToStaticMarkup(createElement(StoreSellerIdentityForm, { currentReference: null, existingEvidence: [{ publicReference: reference, uploadedAt: "2026-12-10T10:00:00.000Z" }] }));
+    expect(html).toContain("Use a previously uploaded verification document");
+    expect(html).toContain('value="' + reference + '"');
+    expect(html).toContain("2026-12-10");
+    expect(html).toContain("a new review is still required");
+  });
   it("auto-suggests canonical identityVersion from trading or legal name without spaces", () => {
     expect(suggestSellerIdentityVersion("Pammy Bakes")).toBe("PAMMY_BAKES_V1");
     expect(suggestSellerIdentityVersion("Pammy's Bakery & Cafe", 2)).toBe("PAMMYS_BAKERY_CAFE_V2");

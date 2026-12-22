@@ -13,7 +13,7 @@ function defaultUtcDateTimeLocal(): string {
   return now.toISOString().slice(0, 16);
 }
 
-export function StoreSellerIdentityForm({ currentReference }: { currentReference: string | null }) {
+export function StoreSellerIdentityForm({ currentReference, existingEvidence = [] }: { currentReference: string | null; existingEvidence?: readonly { publicReference: string; uploadedAt: string }[] }) {
   const router = useRouter(), pending = useRef(false), command = useRef<{ signature: string; body: Record<string, unknown> } | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [status, setStatus] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -24,6 +24,7 @@ export function StoreSellerIdentityForm({ currentReference }: { currentReference
   const [invoiceClassification, setInvoiceClassification] = useState<"RECEIPT" | "TAX_INVOICE">("RECEIPT");
   const [effectiveFromDefault] = useState(() => defaultUtcDateTimeLocal());
   const [evidenceReference, setEvidenceReference] = useState("");
+  const [availableEvidence, setAvailableEvidence] = useState(() => [...existingEvidence]);
   const [documentFile, setDocumentFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   // A placeholder is an example, not a submitted version. The server
@@ -37,7 +38,10 @@ export function StoreSellerIdentityForm({ currentReference }: { currentReference
       const response = await fetch("/api/store/seller-identity/documents", { method: "POST", body: data });
       const reply = await response.json();
       if (!response.ok || !reply.document?.publicReference) { setError(reply.error ?? "Document upload could not be confirmed."); return; }
-      setEvidenceReference(reply.document.publicReference);
+      const reference = String(reply.document.publicReference);
+      setAvailableEvidence(current => [{ publicReference: reference, uploadedAt: new Date().toISOString() }, ...current.filter(doc => doc.publicReference !== reference)]);
+      setEvidenceReference(reference);
+      setDocumentFile(null);
       setStatus("Private document uploaded and linked automatically. Submit the seller details below to send it for review.");
     } catch { setError("Document upload could not be confirmed. Please retry."); }
     finally { setUploading(false); }
@@ -84,13 +88,24 @@ export function StoreSellerIdentityForm({ currentReference }: { currentReference
     </div>
     <fieldset className="space-y-3 rounded-lg border p-4" disabled={busy || uploading}>
       <legend className="font-bold">Supporting document</legend>
+      {availableEvidence.length > 0 && <div className="space-y-1">
+        <label htmlFor="seller-existing-evidence">Use a previously uploaded verification document</label>
+        <select id="seller-existing-evidence" className="min-h-11 w-full rounded border p-2" value={evidenceReference} onChange={event => {
+          setEvidenceReference(event.target.value); setDocumentFile(null); setError(""); setFieldErrors({}); setStatus(event.target.value ? "Existing private document selected for this submission." : "");
+        }}>
+          <option value="">Select a document or upload a new one</option>
+          {availableEvidence.map(doc => <option key={doc.publicReference} value={doc.publicReference}>{doc.uploadedAt.slice(0, 10)} · {doc.publicReference}</option>)}
+        </select>
+        <p className="text-xs">Only your store’s available verification documents are listed. Choose the correct current evidence; a new review is still required.</p>
+      </div>}
+
       <label htmlFor="seller-evidence-file">Verification file</label>
       <FileInput id="seller-evidence-file" accept="application/pdf,image/jpeg,image/png,image/webp" onChange={event => { setDocumentFile(event.target.files?.[0] ?? null); setEvidenceReference(""); setStatus(""); }} />
       <p className="text-sm">PDF, JPEG, PNG or WebP, up to 10 MB. The system generates your internal document reference automatically upon upload.</p>
       <Button type="button" disabled={!documentFile || uploading} onClick={uploadEvidence}>{uploading ? "Uploading document…" : "Upload supporting document"}</Button>
       {/^PMO-[a-f0-9-]{36}$/.test(evidenceReference) ? (
         <div className="rounded-md border border-emerald-300 bg-emerald-50 p-2 text-xs text-emerald-900">
-          Verification document uploaded and linked automatically (<span className="font-mono">{evidenceReference}</span>).{" "}
+          Selected verification document (<span className="font-mono">{evidenceReference}</span>).{" "}
           <a className="underline font-semibold" href={`/api/private-media/${encodeURIComponent(evidenceReference)}`}>Download uploaded document</a>
         </div>
       ) : null}
@@ -142,7 +157,7 @@ export function StoreSellerIdentityForm({ currentReference }: { currentReference
       <label>Effective until (UTC, optional)<Input name="effectiveUntil" type="datetime-local" error={fieldErrors.effectiveUntil} /></label>
       <div className="sm:col-span-2">
         <label htmlFor="seller-evidence-reference">Supplied evidence reference</label>
-        <Input id="seller-evidence-reference" name="sourceEvidenceReference" value={evidenceReference} onChange={event => setEvidenceReference(event.target.value)} readOnly error={fieldErrors.sourceEvidenceReference} required minLength={8} maxLength={240} placeholder="Assigned automatically after document upload" helpText="Automatically populated after uploading your supporting verification document above. Do not type your shop name here." />
+        <Input id="seller-evidence-reference" name="sourceEvidenceReference" value={evidenceReference} onChange={event => setEvidenceReference(event.target.value)} readOnly error={fieldErrors.sourceEvidenceReference} required minLength={8} maxLength={240} placeholder="Assigned automatically after document upload" helpText="Automatically populated after uploading or selecting your supporting verification document above. Do not type your shop name here." />
       </div>
       <details open className="sm:col-span-2 rounded-lg border border-[var(--kt-border)] p-3 text-sm">
         <summary className="cursor-pointer font-semibold">Submission version reference (auto-generated unless specified)</summary>
@@ -153,6 +168,6 @@ export function StoreSellerIdentityForm({ currentReference }: { currentReference
     </div>
     <label className="flex items-start gap-2"><input name="confirmSuppliedDetails" type="checkbox" required />I confirm these are the supplied seller details and evidence for review.</label>
     {error ? <p role="alert">{error}</p> : null}<p role="status" aria-live="polite">{status}</p>
-    <Button type="submit" disabled={busy || uploading}>{busy ? "Submitting seller details…" : "Submit seller identity"}</Button>
+    <Button type="submit" disabled={busy || uploading || !evidenceReference}>{busy ? "Submitting seller details…" : "Submit seller identity"}</Button>
   </form>;
 }

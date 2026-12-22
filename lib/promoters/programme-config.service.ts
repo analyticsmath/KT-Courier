@@ -22,7 +22,7 @@ export class PromoterProgrammeConfigService {
 
   async createVersion(input: Input) {
     if (!await resolvePromotersGovernedReady({ db: this.db }).catch(() => false)) assertPromotersProductionReady(); command(input); const configuration = validateRankConfiguration(input);
-    const rewards = validateSupplementalRewards(input, configuration.rankDefinitions);
+    const rewards = validateSupplementalRewards(input, configuration.rankDefinitions, input.qualifyingEventType);
     assertProgrammeDates(new Date(input.startsAt), input.endsAt ? new Date(input.endsAt) : null);
     const requestHash = hash({ ...input, requestHash: undefined });
     return this.db.$transaction(async (tx: Db) => {

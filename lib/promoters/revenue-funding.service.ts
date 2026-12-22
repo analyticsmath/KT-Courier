@@ -12,6 +12,9 @@ import { assertPromotersGovernedReady } from "./production-readiness";
 import { allocatePromoterRevenue, hasReviewedPromoterCompliance, hasCurrentPromoterAgreement } from "./revenue-funding-policy";
 
 import { supplementalFundingValidity } from "./supplemental-funding-validity";
+import { discoverRecurringActivity, recurringCommissionValidity, recurringSource, resolveRecurringCandidates, type ActivityInput } from "./recurring-commission.service";
+import { recordRewardNotice } from "./reward-notification";
+import { recordAdminAlertIntentInTx } from "@/lib/notifications/admin-alert-dispatch.service";
 import { resolveSupplementalCandidates } from "./supplemental-reward-candidates";
 
 const zero = new Prisma.Decimal(0);
@@ -20,7 +23,10 @@ type Outcome = "accrued" | "released" | "reversed" | "deferred" | "reconciliatio
 
 async function flag(tx: Prisma.TransactionClient, q: { id: string; publicReference: string }, accountId: string, reason: "COMMISSION_ACCRUAL_MISSING" | "REVERSAL_MISSING", summary: string, earningId?: string) {
   const previous = await tx.promoterReconciliationCase.findFirst({ where: { qualificationId: q.id, earningId: earningId ?? null, reason, status: { in: ["OPEN", "MONITORING"] } } });
-  if (!previous) await tx.promoterReconciliationCase.create({ data: { publicReference: "PRC-" + randomUUID().replaceAll("-", "").toUpperCase(), qualificationId: q.id, promoterAccountId: accountId, earningId, reason, priority: "HIGH", safeSummary: summary } });
+  if (!previous) {
+    const created = await tx.promoterReconciliationCase.create({ data: { publicReference: "PRC-" + randomUUID().replaceAll("-", "").toUpperCase(), qualificationId: q.id, promoterAccountId: accountId, earningId, reason, priority: "HIGH", safeSummary: summary } });
+    await recordAdminAlertIntentInTx(tx, { eventType: "KT50_RECONCILIATION_REQUIRED", aggregateReference: created.publicReference, title: "KT50 finance reconciliation required", summary: "A KT50 source or reversal needs independent finance review." });
+  }
   return "reconciliation" as const;
 }
 
@@ -59,7 +65,7 @@ async function resolveRevenueSources(tx: Prisma.TransactionClient, q: { courierO
 
 /** All inputs are IDs of stored records. No request-controlled monetary amount or
  * arbitrary source account can enter this workflow. */
-export async function processPromoterRevenueQualification(qualificationId: string, operation?: "accrual" | "release" | "reversal", supplemental?: { earningId?: string; key?: string }): Promise<Outcome> {
+export async function processPromoterRevenueQualification(qualificationId: string, operation?: "accrual" | "release" | "reversal", supplemental?: { earningId?: string; key?: string; activity?: ActivityInput }): Promise<Outcome> {
   await assertPromotersGovernedReady();
   return withLedgerRetry(() => prisma.$transaction(async tx => {
     await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "PromoterQualification" WHERE "id" = ${qualificationId} FOR UPDATE`);
@@ -68,7 +74,7 @@ export async function processPromoterRevenueQualification(qualificationId: strin
       attribution: { include: { programVersion: { include: { program: true } }, promoterAccount: { include: { user: { select: { status: true, isQaAcceptance: true } } } } } },
     } });
     if (!q || !q.holdUntil || !q.qualifiedAt || !q.paymentId) return "deferred";
-    const candidate = supplemental?.key ? (await resolveSupplementalCandidates(tx, q)).find(row => row.key === supplemental.key) : undefined;
+    const candidate = supplemental?.key ? (await (supplemental.activity ? resolveRecurringCandidates(tx, q, supplemental.activity) : resolveSupplementalCandidates(tx, q))).find(row => row.key === supplemental.key) : undefined;
     const earning = supplemental ? (supplemental.earningId ? await tx.promoterEarning.findFirst({ where: { id: supplemental.earningId, supplementalQualificationId: q.id }, include: { revenueFunding: { include: { sourceAllocation: { include: { accrual: true } } } } } }) : null) : q.earning;
     if (supplemental && (!earning && (!candidate || !q.earning?.fundingLedgerJournalId || !["PAYABLE", "PARTIALLY_WITHDRAWN", "WITHDRAWN"].includes(q.earning.status)))) return "deferred";
     if (candidate && await tx.promoterEarning.findUnique({ where: { rewardKey: candidate.key }, select: { id: true } })) return "unchanged";
@@ -86,9 +92,10 @@ export async function processPromoterRevenueQualification(qualificationId: strin
     if (earning) {
       if (!earning.fundingLedgerJournalId || earning.status === "REVERSED") return "unchanged";
       const supplementalValidity = supplemental ? await supplementalFundingValidity(tx, earning.revenueFunding) : "VALID";
-      const sourceInvalid = supplementalValidity === "INVALID" || earning.revenueFunding.some(row => row.sourceAllocation.status === "REVERSED" || row.sourceAllocation.accrual.status === "REVERSED" || row.sourceAllocation.accrual.reversalLedgerJournalId);
-      const earningFraud = supplemental && await tx.promoterFraudCase.findFirst({ where: { earningId: earning.id, status: "CONFIRMED" } });
-      const confirmedLoss = Boolean(earningFraud) || payment.totalRefundedAmount.gt(0) || payment.disputes.some(row => row.status === "LOST") || q.attribution.status === "INVALIDATED" || ["INVALIDATED", "REVERSED"].includes(q.status) || sourceInvalid;
+      const activityValidity = earning.rewardKind === "DELIVERY_COMMISSION" || earning.rewardKind === "CUSTOMER_SPENDING_COMMISSION" ? await recurringCommissionValidity(tx, q, earning.rewardEvidence) : "VALID";
+      const sourceInvalid = supplementalValidity === "INVALID" || activityValidity === "INVALID" || earning.revenueFunding.some(row => row.sourceAllocation.status === "REVERSED" || row.sourceAllocation.accrual.status === "REVERSED" || row.sourceAllocation.accrual.reversalLedgerJournalId);
+      const earningFraud = supplemental && await tx.promoterFraudCase.findFirst({ where: { earningId: earning.id, status: { in: ["OPEN", "UNDER_REVIEW", "ACTION_REQUIRED", "CONFIRMED"] } } });
+      const confirmedLoss = Boolean(earningFraud && earningFraud.status === "CONFIRMED") || payment.totalRefundedAmount.gt(0) || payment.disputes.some(row => row.status === "LOST") || q.attribution.status === "INVALIDATED" || ["INVALIDATED", "REVERSED"].includes(q.status) || sourceInvalid;
       if (confirmedLoss) {
         if (operation && operation !== "reversal") return "deferred";
         // A paid or reserved withdrawal cannot be clawed back from unrelated
@@ -113,10 +120,11 @@ export async function processPromoterRevenueQualification(qualificationId: strin
         if (!supplemental) await tx.promoterQualification.update({ where: { id: q.id }, data: { status: "REVERSED", invalidatedAt: new Date() } });
         await tx.promoterReconciliationCase.updateMany({ where: { qualificationId: q.id, earningId: earning.id, reason: "REVERSAL_MISSING", status: { in: ["OPEN", "MONITORING"] } }, data: { status: "RESOLVED", resolvedAt: new Date(), resolutionCode: "LEDGER_REVERSED" } });
         await tx.promoterEventIntent.create({ data: { eventType: "PROMOTER_EARNING_REVERSED", aggregateReference: earning.publicReference, operationId: "kt50-event-reverse:" + key } });
+        await recordRewardNotice(tx, { phase: "reversed", reference: earning.publicReference, userId: account.userId });
         return "reversed";
       }
       if (operation && operation !== "release") return "deferred";
-      if ((supplemental && q.status !== "RELEASED") || supplementalValidity !== "VALID" || earning.revenueFunding.length === 0 || earning.revenueFunding.some(row => row.sourceAllocation.status !== "ACCRUED" || row.sourceAllocation.accrual.status !== "ACCRUED") || earning.status !== "ACCRUED_HELD" || !valid || !compliant || fraud || q.holdUntil > new Date() || earning.holdUntil > new Date()) return "deferred";
+      if ((supplemental && q.status !== "RELEASED") || supplementalValidity !== "VALID" || activityValidity !== "VALID" || earning.revenueFunding.length === 0 || earning.revenueFunding.some(row => row.sourceAllocation.status !== "ACCRUED" || row.sourceAllocation.accrual.status !== "ACCRUED") || earning.status !== "ACCRUED_HELD" || !valid || !compliant || fraud || earningFraud || q.holdUntil > new Date() || earning.holdUntil > new Date()) return "deferred";
       const open = await tx.promoterReconciliationCase.findFirst({ where: { status: { in: ["OPEN", "MONITORING"] }, OR: [{ qualificationId: q.id, earningId: null }, { earningId: earning.id }, { attributionId: q.attributionId }] } });
       if (open) return "deferred";
       const from = await walletAccount(tx, account.id, "COMMISSION_PAYABLE");
@@ -129,6 +137,7 @@ export async function processPromoterRevenueQualification(qualificationId: strin
       await tx.promoterEarning.update({ where: { id: earning.id }, data: { status: "PAYABLE", payableAmount: earning.grossAmount, releasedAt: new Date(), releaseLedgerJournalId: journal.id } });
       if (!supplemental) await tx.promoterQualification.update({ where: { id: q.id }, data: { status: "RELEASED", releasedAt: new Date() } });
       await tx.promoterEventIntent.create({ data: { eventType: "PROMOTER_EARNING_RELEASED", aggregateReference: earning.publicReference, operationId: "kt50-event-release:" + key } });
+      await recordRewardNotice(tx, { phase: "released", reference: earning.publicReference, userId: account.userId });
       return "released";
     }
     if (operation && operation !== "accrual") return "deferred";
@@ -137,7 +146,7 @@ export async function processPromoterRevenueQualification(qualificationId: strin
     if (!plan || plan.scopeKey !== "PROMOTER:" + q.attribution.programVersion.program.code.toUpperCase() || !["ACTIVE", "RETIRED"].includes(plan.status) || !plan.approvedByUserId || plan.createdByUserId === plan.approvedByUserId || plan.effectiveFrom > q.attribution.attributedAt || (plan.retiredAt && plan.retiredAt <= q.attribution.attributedAt) || (plan.effectiveUntil && plan.effectiveUntil <= q.attribution.attributedAt) || !plan.rules.length || plan.rules.some(rule => rule.beneficiaryType !== "PROMOTER" || rule.allocationType !== "BENEFICIARY_COMMISSION_PAYABLE")) {
       return candidate ? "deferred" : flag(tx, q, account.id, "COMMISSION_ACCRUAL_MISSING", "The acquisition programme must reference a dedicated, independently approved KT50 reward plan effective when attribution occurred.");
     }
-    const original = await resolveRevenueSources(tx, q);
+    const original = await resolveRevenueSources(tx, candidate?.activity ? recurringSource(candidate.activity) : q);
     if (!original) return "deferred";
     const { accruals } = original;
     const sources = [...original.sources];
@@ -182,9 +191,10 @@ export async function processPromoterRevenueQualification(qualificationId: strin
       { accountId: expense.id, direction: "DEBIT", amount: gross.toFixed(2), lineCode: "KT50_PROMOTION_EXPENSE" },
       { accountId: beneficiary.id, direction: "CREDIT", amount: gross.toFixed(2), lineCode: "KT50_COMMISSION_PAYABLE" },
     ] });
-    const created = await tx.promoterEarning.create({ data: { publicReference: reference, promoterAccountId: account.id, ...(candidate ? { supplementalQualificationId: q.id, rewardKind: candidate.kind, rewardKey: candidate.key, rewardEvidence: { rule: candidate.rule, periodKey: candidate.periodKey, evaluationId: candidate.evaluationId, edgeIds: candidate.edgeIds, platformRevenue: platformRevenue.toFixed(2) } } : { qualificationId: q.id }), commissionPlanVersionId: plan.id, fundingLedgerJournalId: journal.id, status: "ACCRUED_HELD", grossAmount: gross, holdUntil: q.holdUntil, operationId: "kt50-funding:" + key, requestHash: calculation?.calculationHash ?? hash(JSON.stringify({ candidate, gross: gross.toFixed(2), funding })), accruedAt: new Date(), revenueFunding: { create: candidate ? funding.map(row => ({ ...row, sourceQualificationId: sourcesByQualification.get(row.sourceAllocationId)! })) : funding } } });
+    const created = await tx.promoterEarning.create({ data: { publicReference: reference, promoterAccountId: account.id, ...(candidate ? { supplementalQualificationId: q.id, rewardKind: candidate.kind, rewardKey: candidate.key, rewardEvidence: { rule: candidate.rule, periodKey: candidate.periodKey, evaluationId: candidate.evaluationId, edgeIds: candidate.edgeIds, ...(candidate.activity ? { activity: candidate.activity } : {}), platformRevenue: platformRevenue.toFixed(2) } } : { qualificationId: q.id }), commissionPlanVersionId: plan.id, fundingLedgerJournalId: journal.id, status: "ACCRUED_HELD", grossAmount: gross, holdUntil: candidate?.activity ? new Date(new Date(candidate.activity.completedAt).getTime() + q.attribution.programVersion.qualificationHoldDays * 86400000) : q.holdUntil, operationId: "kt50-funding:" + key, requestHash: calculation?.calculationHash ?? hash(JSON.stringify({ candidate, gross: gross.toFixed(2), funding })), accruedAt: new Date(), revenueFunding: { create: candidate ? funding.map(row => ({ ...row, sourceQualificationId: sourcesByQualification.get(row.sourceAllocationId)! })) : funding } } });
     if (!candidate) await tx.promoterReconciliationCase.updateMany({ where: { qualificationId: q.id, earningId: null, reason: "COMMISSION_ACCRUAL_MISSING", status: { in: ["OPEN", "MONITORING"] } }, data: { status: "RESOLVED", earningId: created.id, resolvedAt: new Date(), resolutionCode: "REVENUE_FUNDED" } });
     await tx.promoterEventIntent.create({ data: { eventType: "PROMOTER_EARNING_ACCRUED", aggregateReference: reference, operationId: "kt50-event-accrue:" + key } });
+    await recordRewardNotice(tx, { phase: "accrued", reference, userId: account.userId });
     return "accrued";
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: supplemental ? 30_000 : 10_000 }));
 }
@@ -204,7 +214,7 @@ export async function runPromoterRevenueFundingBatch(limit: number) {
     orderBy: { id: "asc" }, take: limit, select: { id: true },
   });
   let examined = 0, completed = 0, reconciled = 0, failed = 0;
-  const run = async (qualificationId: string, operation?: "accrual" | "release" | "reversal", supplemental?: { earningId?: string; key?: string }) => {
+  const run = async (qualificationId: string, operation?: "accrual" | "release" | "reversal", supplemental?: { earningId?: string; key?: string; activity?: ActivityInput }) => {
     examined++;
     try {
       const result = await processPromoterRevenueQualification(qualificationId, operation, supplemental);
@@ -218,6 +228,12 @@ export async function runPromoterRevenueFundingBatch(limit: number) {
       const q = await prisma.promoterQualification.findUnique({ where: { id: row.id }, include: { attribution: true, supplementalEarnings: { where: { status: { not: "REVERSED" } }, select: { id: true } } } });
       if (!q) continue;
       for (const earning of q.supplementalEarnings) await run(q.id, undefined, { earningId: earning.id });
+      for (const input of await discoverRecurringActivity(prisma, q)) {
+        for (const candidate of await resolveRecurringCandidates(prisma, q, input)) {
+          if (await prisma.promoterEarning.findUnique({ where: { rewardKey: candidate.key }, select: { id: true } })) continue;
+          await run(q.id, "accrual", { key: candidate.key, activity: input });
+        }
+      }
       for (const candidate of await resolveSupplementalCandidates(prisma, q)) {
         if (await prisma.promoterEarning.findUnique({ where: { rewardKey: candidate.key }, select: { id: true } })) continue;
         await run(q.id, "accrual", { key: candidate.key });
