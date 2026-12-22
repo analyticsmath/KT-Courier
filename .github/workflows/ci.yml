@@ -9,13 +9,12 @@ on:
       - main
   workflow_dispatch:
 
-# GitHub's default concurrency group retains only one pending run, even
-# with cancel-in-progress disabled. A branch-wide group silently cancels
-# pending main pushes. Each non-PR run therefore gets an independent group;
-# only superseded revisions of the same pull request share a group.
+# Ordinary main pushes are latest-revision verification. Superseded pushes
+# must not consume all hosted runners while the current release waits.
+# Explicit dispatches, release tags and manual reruns keep independent groups.
 concurrency:
-  group: kt-ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: kt-ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && 'main-push') || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1) }}
 
 permissions:
   contents: read
@@ -58,7 +57,7 @@ jobs:
 
       - name: Verify exact-source CI and Vercel deployment controls
         run: |
-          node --test scripts/production-certification-workflow.test.mjs scripts/start-ci-postgres.test.mjs
+          node --test scripts/production-certification-workflow.test.mjs scripts/start-ci-postgres.test.mjs scripts/cleanup-superseded-main.test.mjs
           node --test scripts/critical-skip-closure.test.mjs scripts/phase2-engineering-verification.test.mjs scripts/ci-aggregate-gate.test.mjs
 
       - name: Prove isolated bounded capacity guardrails

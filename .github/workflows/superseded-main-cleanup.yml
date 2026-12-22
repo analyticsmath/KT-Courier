@@ -1,0 +1,30 @@
+name: Superseded main workflow cleanup
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# This small independent job also clears automatic runs created before
+# latest-main concurrency was enabled. Never mutate release authorization.
+concurrency:
+  group: superseded-main-cleanup
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  cleanup:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: '${{ github.sha }}'
+          persist-credentials: false
+      - name: Cancel only ancestor automatic main runs
+        env:
+          KT_ACTIONS_CLEANUP_TOKEN: '${{ github.token }}'
+        run: node scripts/cleanup-superseded-main.mjs

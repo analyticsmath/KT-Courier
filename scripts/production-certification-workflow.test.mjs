@@ -121,14 +121,13 @@ test("finance targets use a separate disposable invocation before the unchanged 
   assert.doesNotMatch(planSource, /withdrawal-finance-admin\.spec\.ts/);
 });
 
-test("CI and certification use independent groups per non-PR run, retaining only same-PR supersession", () => {
-  // A shared branch/ref or commit-only group can discard an older pending
-  // main push or dispatch even when cancel-in-progress is false.
-  const expression = "${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}";
+test("latest automatic main pushes supersede old ones without coalescing dispatches, tags, or reruns", () => {
+  const expression = "${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && 'main-push') || format('run-{0}', github.run_id) }}";
+  const cancel = "${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1) }}";
   assert.equal(ciWorkflow.concurrency.group, `kt-ci-${expression}`);
-  assert.equal(ciWorkflow.concurrency["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}");
+  assert.equal(ciWorkflow.concurrency["cancel-in-progress"], cancel);
   assert.equal(workflow.concurrency.group, `production-certification-${expression}`);
-  assert.equal(workflow.concurrency["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}");
+  assert.equal(workflow.concurrency["cancel-in-progress"], cancel);
 });
 
 test("CI tests the pull request head with read-only credentials and offline providers", () => {

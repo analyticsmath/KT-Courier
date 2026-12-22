@@ -890,12 +890,17 @@ describe("P1: Merchant pickup country-code parity & negative controls on real Po
     it(
       "excludes out-of-South-Africa, zero, and missing coordinates",
       async () => {
-        const badCoordsOutOfSa = await createEligibleStoreBase({
-          country: "South Africa",
-          latitude: "-10.0000000",
-          longitude: "28.0567000",
+        // Establish a real valid certificate, then simulate an address drift.
+        // A new certificate for the invalid marker must never be fabricated.
+        const badCoordsOutOfSa = await createEligibleStoreBase({ country: "South Africa" });
+        await persistEngineProofCertificationSnapshot(badCoordsOutOfSa);
+        await assertPublicStorefrontVisibility(badCoordsOutOfSa, true);
+        const outOfSaPickup = await prisma.address.update({
+          where: { id: badCoordsOutOfSa.pickupId },
+          data: { latitude: "-10.0000000", longitude: "28.0567000" },
         });
-        await persistEngineProofCertificationSnapshot(badCoordsOutOfSa, { forceStorefrontActive: true });
+        expect(() => pickupCertificationFingerprint(outOfSaPickup)).toThrow();
+        expect(isMerchantPickupEvidenceComplete(outOfSaPickup)).toBe(false);
         await assertPublicStorefrontVisibility(badCoordsOutOfSa, false);
 
         const zeroCoords = await createEligibleStoreBase({ country: "ZA" });
