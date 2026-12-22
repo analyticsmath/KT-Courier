@@ -10,7 +10,7 @@ export const recoveredPaymentReceiptInclude = {
     take: 2,
   },
   successLedgerJournal: {
-    include: { entries: { include: { account: { select: { code: true, purpose: true, category: true } } } } },
+    include: { reversalJournal: { select: { id: true } }, entries: { include: { account: { select: { code: true, purpose: true, category: true } } } } },
   },
 } satisfies Prisma.PaymentInclude;
 
@@ -121,7 +121,7 @@ function matchesRecoveredReceipt(p: Receipt, allowWebhookBackfill = false, allow
       (!allowContextBoundFunding && a.providerEnvironment !== "PRODUCTION") || a.status !== "SUCCEEDED" || a.providerStatusCode !== "success" ||
       !a.providerConfirmedAt || !a.completedAt || !a.merchantReference || !a.providerReference ||
       !a.amount.equals(p.amount) || a.currency !== p.currency ||
-      !j || j.id !== p.successLedgerJournalId || j.type !== "EXTERNAL_PAYMENT_RECEIPT" ||
+      !j || j.reversalOfJournalId || j.reversalJournal || j.id !== p.successLedgerJournalId || j.type !== "EXTERNAL_PAYMENT_RECEIPT" ||
       j.correlationId !== p.publicReference || j.currency !== p.currency ||
       j.sourceReference !== `paystack:payment:${p.publicReference}:complete`.toUpperCase() ||
       !j.totalCredits.equals(p.amount) || !j.totalDebits.equals(p.amount) ||

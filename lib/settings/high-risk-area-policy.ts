@@ -1,13 +1,14 @@
 import { z } from "zod";
+import { PROVINCES } from "@/lib/client-platform/contracts";
 import seed from "./default-high-risk-areas.json";
 
 const RiskAreaSchema = z.object({
-  id: z.string().regex(/^(?:jhb|pta)-[a-z0-9-]{2,100}$/),
-  municipality: z.enum(["JOHANNESBURG", "PRETORIA"]),
+  id: z.string().regex(/^(?:jhb|pta|area)-[a-z0-9-]{2,100}$/),
+  municipality: z.string().trim().min(2).max(130),
   name: z.string().trim().min(2).max(130),
   suburbs: z.array(z.string().trim().min(2).max(130)).min(1).max(12),
   cities: z.array(z.string().trim().min(2).max(130)).min(1).max(12),
-  province: z.literal("Gauteng"),
+  province: z.enum(PROVINCES),
   notes: z.string().trim().max(1000),
   active: z.boolean(),
 }).strict();
@@ -72,16 +73,17 @@ export function evaluateLocalityCashRisk(
     }
     const province = normalize(point.province);
     // Cash locality rules are only asserted for active service provinces.
-    if (province !== "gauteng") {
+    const provinceAreas = areas.filter(a => normalize(a.province) === province);
+    if (!provinceAreas.length) {
       reviewRequired = true;
       continue;
     }
     const city = normalize(point.city), suburb = normalize(point.suburb);
-    const found = areas.filter(a => a.active
+    const found = provinceAreas.filter(a => a.active
       && a.suburbs.some(value => normalize(value) === suburb)
       && a.cities.some(value => normalize(value) === city));
     for (const area of found) matched.add(area.id);
-    if (!found.length && AMBIGUOUS_PARENT_DISTRICTS.has(suburb)) reviewRequired = true;
+    if (!found.length && province === "gauteng" && AMBIGUOUS_PARENT_DISTRICTS.has(suburb)) reviewRequired = true;
   }
   return Object.freeze({
     matchedAreaIds: Object.freeze([...matched].sort()),

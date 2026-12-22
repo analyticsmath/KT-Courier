@@ -116,7 +116,7 @@ describe("marketplace fulfillment and settlement funding", () => {
     } finally { vi.unstubAllEnvs(); }
   });
   it("blocks reversed wallet or signed webhook funding independently of Verify recovery", () => {
-    const signed = { ...funding(), successWebhookEvent: { processingStatus: "APPLIED", signatureVerified: true, merchantVerified: true, amountVerified: true, providerDataVerified: true } };
+    const signed = { ...funding(), successWebhookEventId: "event", successWebhookEvent: { id: "event", paymentId: receipt.id, attemptId: "attempt", ledgerJournalId: "journal", provider: "PAYSTACK", environment: "PRODUCTION", merchantReference: "merchant", normalizedStatus: "COMPLETE", sourceAddressVerified: true, processingStatus: "APPLIED", signatureVerified: true, merchantVerified: true, amountVerified: true, providerDataVerified: true } };
     expect(() => assertMarketplaceDigitalReceipt(signed, "100.00")).not.toThrow();
     expect(() => assertMarketplaceDigitalReceipt({ ...signed, successLedgerJournal: { ...signed.successLedgerJournal, reversalJournal: { id: "rev" } } }, "100.00")).toThrow(/reversed/);
     const manual = { ...funding(), provider: "MANUAL", successLedgerJournal: { ...receipt.successLedgerJournal, type: "ACCOUNT_TRANSFER",

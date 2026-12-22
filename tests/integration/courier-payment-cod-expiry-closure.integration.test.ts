@@ -547,7 +547,7 @@ describe("KT Couriers Payment -> Ledger -> Auto Acceptance -> 24h Expiry -> 50/5
       include: {
         successfulAttempt: true,
         statusHistory: { where: { reasonCode: "PAYSTACK_VERIFY_API_CONFIRMED" } },
-        successLedgerJournal: { include: { entries: { include: { account: true } } } },
+        successLedgerJournal: { include: { reversalJournal: { select: { id: true } }, entries: { include: { account: true } } } },
       },
     });
     expect(receipt.statusHistory).toHaveLength(1);
@@ -561,6 +561,7 @@ describe("KT Couriers Payment -> Ledger -> Auto Acceptance -> 24h Expiry -> 50/5
     expect(matchesRecoveredParcelReceipt({ ...example, amount: example.amount.plus(1) })).toBe(false);
     expect(matchesRecoveredParcelReceipt({ ...example, reconciliationStatus: "REQUIRED" })).toBe(false);
     expect(matchesRecoveredParcelReceipt({ ...example, successLedgerJournal: null })).toBe(false);
+    expect(matchesRecoveredParcelReceipt({ ...example, successLedgerJournal: { ...example.successLedgerJournal!, reversalJournal: { id: "reversed-receipt" } } })).toBe(false);
 
     expect(
       await prisma.notificationEventIntent.findUnique({

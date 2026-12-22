@@ -82,3 +82,15 @@ describe("client-listed high-risk locality controls for cash", () => {
     });
   });
 });
+
+
+it("supports configured localities in additional provinces without equating same-named suburbs across provinces", () => {
+  const cape = { id: "area-cape-probe", municipality: "City of Cape Town", name: "Test locality", suburbs: ["Hillbrow"], cities: ["Cape Town"], province: "Western Cape", notes: "Test risk policy only", active: true };
+  const destination = { city: "Cape Town", suburb: "Hillbrow", province: "Western Cape" };
+  expect(evaluateLocalityCashRisk(loc("Rosebank"), destination, INITIAL_HIGH_RISK_AREAS)).toMatchObject({ reviewRequired: true, restrictCash: true });
+  const areas = parseHighRiskAreas([...INITIAL_HIGH_RISK_AREAS, cape]);
+  expect(areas).not.toBeNull();
+  expect(evaluateLocalityCashRisk(loc("Rosebank"), destination, areas!)).toMatchObject({ reviewRequired: false, restrictCash: true, matchedAreaIds: ["area-cape-probe"] });
+  expect(evaluateLocalityCashRisk(loc("Hillbrow"), destination, areas!)).toMatchObject({ matchedAreaIds: ["area-cape-probe", "jhb-hillbrow"] });
+  expect(evaluateLocalityCashRisk(loc("Rosebank"), { ...destination, suburb: "Other" }, areas!)).toMatchObject({ restrictCash: false, reviewRequired: false });
+});

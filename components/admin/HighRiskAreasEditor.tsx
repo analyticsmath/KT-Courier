@@ -3,11 +3,13 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { PROVINCES } from "@/lib/client-platform/contracts";
 import { INITIAL_HIGH_RISK_AREAS, parseHighRiskAreas, type HighRiskArea } from "@/lib/settings/high-risk-area-policy";
 
 type EditableLocality = {
   id: string;
-  municipality: "JOHANNESBURG" | "PRETORIA";
+  municipality: string;
+  province: HighRiskArea["province"];
   name: string;
   suburbsText: string;
   citiesText: string;
@@ -19,6 +21,7 @@ function toEditable(areas: readonly HighRiskArea[]): EditableLocality[] {
   return areas.map((area) => ({
     id: area.id,
     municipality: area.municipality,
+    province: area.province,
     name: area.name,
     suburbsText: area.suburbs.join(", "),
     citiesText: area.cities.join(", "),
@@ -28,11 +31,11 @@ function toEditable(areas: readonly HighRiskArea[]): EditableLocality[] {
 }
 
 function buildLocalityId(
-  municipality: "JOHANNESBURG" | "PRETORIA",
+  municipality: string,
   name: string,
   existingIds: readonly string[],
 ): string {
-  const prefix = municipality === "PRETORIA" ? "pta" : "jhb";
+  const prefix = municipality === "PRETORIA" ? "pta" : municipality === "JOHANNESBURG" ? "jhb" : "area";
   const slug = name
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
@@ -75,6 +78,7 @@ export function HighRiskAreasEditor({
         {
           id: buildLocalityId(municipality, defaultName, existingIds),
           municipality,
+          province: "Gauteng",
           name: defaultName,
           suburbsText: "Suburb Name",
           citiesText: "Johannesburg",
@@ -101,7 +105,7 @@ export function HighRiskAreasEditor({
       name: row.name.trim(),
       suburbs: row.suburbsText.split(",").map((s) => s.trim()).filter(Boolean),
       cities: row.citiesText.split(",").map((s) => s.trim()).filter(Boolean),
-      province: "Gauteng" as const,
+      province: row.province,
       notes: row.notes.trim(),
       active: row.active,
     }));
@@ -157,23 +161,21 @@ export function HighRiskAreasEditor({
 
               <div>
                 <label htmlFor={`hra-muni-${index}`} className="block text-xs font-semibold text-slate-700 mb-1">
-                  Municipality (Gauteng)
+                  Municipality
                 </label>
-                <select
-                  id={`hra-muni-${index}`}
-                  value={row.municipality}
-                  onChange={(e) => {
-                    const nextMuni = e.target.value === "PRETORIA" ? "PRETORIA" : "JOHANNESBURG";
-                    const existingIds = rows.filter((_, i) => i !== index).map((r) => r.id);
-                    updateRow(index, {
-                      municipality: nextMuni,
-                      id: buildLocalityId(nextMuni, row.name, existingIds),
-                    });
-                  }}
-                  className="h-10 w-full rounded-lg border border-[--kt-border] bg-white px-3 text-sm"
-                >
-                  <option value="JOHANNESBURG">JOHANNESBURG</option>
-                  <option value="PRETORIA">PRETORIA</option>
+                <Input id={`hra-muni-${index}`} value={row.municipality}
+                  onChange={e => updateRow(index, { municipality: e.target.value })} />
+              </div>
+              <div>
+                <label htmlFor={`hra-province-${index}`} className="block text-xs font-semibold text-slate-700 mb-1">
+                  Province
+                </label>
+                <select id={`hra-province-${index}`} value={row.province}
+                  onChange={e => {
+                    const province = PROVINCES.find(p => p === e.target.value);
+                    if (province) updateRow(index, { province });
+                  }} className="h-10 w-full rounded-lg border border-[--kt-border] bg-white px-3 text-sm">
+                  {PROVINCES.map(province => <option key={province} value={province}>{province}</option>)}
                 </select>
               </div>
 

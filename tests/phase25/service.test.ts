@@ -1,4 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- focused service fixtures model deferred Prisma delegates. */
+import { Prisma } from "@prisma/client";
+import { courierProviderReceipt } from "../utils/courier-provider-receipt";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/promoters/production-readiness", () => ({ resolvePromotersGovernedReady: async () => false, assertPromotersProductionReady: vi.fn() }));
@@ -163,10 +165,10 @@ describe("Phase 25 attribution and qualification services", () => {
   });
   it("requires a completed settled canonical event and makes hold state explicit", async () => {
     const attribution = { id: "a", status: "ATTRIBUTED", subjectType: "CUSTOMER", customerUserId: "customer", subjectKey: "customer", attributedAt: new Date("2020-01-01"), expiresAt: new Date("2099-01-01"), programVersionId: "v", programVersion: { qualifyingEventType: "CUSTOMER_FIRST_COMPLETED_SETTLED_COURIER_ORDER", qualificationHoldDays: 7 } };
-    const db = txDb({ order: { findMany: vi.fn().mockResolvedValue([]), findFirst: vi.fn().mockResolvedValue({ id: "order", payments: [{ id: "payment", amount: 100, successLedgerJournalId: "journal" }], statusHistory: [{ createdAt: new Date("2021-01-01") }] }) }, promoterAttribution: { findUnique: vi.fn().mockResolvedValue(attribution) }, promoterQualification: { findUnique: vi.fn().mockResolvedValue(null), create: vi.fn().mockResolvedValue({ id: "q", status: "EVIDENCE_OBSERVED" }) } });
+    const db = txDb({ order: { findMany: vi.fn().mockResolvedValue([]), findFirst: vi.fn().mockResolvedValue({ id: "order", priceEstimate: new Prisma.Decimal(100), payments: [courierProviderReceipt({ orderId: "order", paymentId: "payment", reference: "pay", journalId: "journal", amount: "100" })], statusHistory: [{ createdAt: new Date("2021-01-01") }] }) }, promoterAttribution: { findUnique: vi.fn().mockResolvedValue(attribution) }, promoterQualification: { findUnique: vi.fn().mockResolvedValue(null), create: vi.fn().mockResolvedValue({ id: "q", status: "EVIDENCE_OBSERVED" }) } });
     const result = await observePromoterQualificationEvidence(db, { attributionId: "a", courierOrderId: "order", paymentId: "payment", subjectType: "CUSTOMER", qualifyingEventType: attribution.programVersion.qualifyingEventType, paymentSucceeded: true, paymentSettled: true, fulfilmentCompleted: true, evidence: { settled: true }, evidenceFingerprint: "e", operationId });
     expect(result.status).toBe("EVIDENCE_OBSERVED");
-    expect(db.promoterQualification.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ paymentId: "payment", qualifyingAmount: 100 }) }));
+    expect(db.promoterQualification.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ paymentId: "payment", qualifyingAmount: new Prisma.Decimal(100) }) }));
     db.order.findFirst.mockResolvedValueOnce(null);
     await expect(observePromoterQualificationEvidence(db, { attributionId: "a", courierOrderId: "foreign", subjectType: "CUSTOMER", qualifyingEventType: attribution.programVersion.qualifyingEventType, paymentSucceeded: true, paymentSettled: true, fulfilmentCompleted: true, operationId })).rejects.toMatchObject({ code: "PROMOTER_NOT_ELIGIBLE" });
   });

@@ -454,7 +454,7 @@ describeReal("Phase 1: Real PostgreSQL Webhook Concurrency & Durability Integrat
     });
 
     // Create payment through paystack webhook execution so it has coherent triggers
-    const { user: customerUser, order } = await createPayableOrder(randomUUID());
+    const { user: customerUser, order } = await createPayableOrder(randomUUID(), amountStr);
     const paymentRef = `pay_${tag}_${randomBytes(8).toString("hex")}`;
     const attemptRef = `pat_${tag}_${randomBytes(8).toString("hex")}`;
     const secretKey = "sk_test_mock_for_concurrency_proof";
@@ -613,7 +613,7 @@ describeReal("Phase 1: Real PostgreSQL Webhook Concurrency & Durability Integrat
   it("5. Test Suite A: concurrent webhook workers race to apply charge.success, yielding exactly 1 APPLIED and 1 journal", async () => {
     await ensurePlatformAccounts();
     const tag = `${testNonce}_suite_a`;
-    const { user: customerUser, order } = await createPayableOrder(randomUUID());
+    const { user: customerUser, order } = await createPayableOrder(randomUUID(), "250.00");
     const paymentRef = `pay_${tag}_${randomBytes(8).toString("hex")}`;
     const attemptRef = `pat_${tag}_${randomBytes(8).toString("hex")}`;
     const secretKey = "sk_test_mock_for_concurrency_race";

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { courierProviderReceipt } from "../utils/courier-provider-receipt";
 import { Prisma } from "@prisma/client";
 import { MarketplaceCheckoutError } from "@/lib/marketplace-checkout/errors";
 import { verifiedCustomerCashInTx, verifiedMarketplaceCustomerCashInTx } from "@/lib/rewards/customer-cash-evidence";
@@ -11,7 +12,7 @@ import { createPromoterQualificationAuthorities } from "@/lib/promoters/qualific
 
 describe("canonical KT50 qualification authority", () => {
   it("requires customer ownership, completed delivery, non-QA and ledger payment evidence", async () => {
-    const findFirst = vi.fn().mockResolvedValue({ id: "order", payments: [{ id: "payment", amount: 100, successLedgerJournalId: "journal" }], statusHistory: [{ createdAt: new Date("2026-12-10") }] });
+    const findFirst = vi.fn().mockResolvedValue({ id: "order", priceEstimate: new Prisma.Decimal(100), payments: [courierProviderReceipt({ orderId: "order", paymentId: "payment", reference: "pay", journalId: "journal", amount: "100" })], statusHistory: [{ createdAt: new Date("2026-12-10") }] });
     const db = { order: { findFirst } } as unknown as Prisma.TransactionClient;
     const result = await createPromoterQualificationAuthorities(db).courierOrder("order", "customer");
     expect(result).toMatchObject({ id: "order", paymentId: "payment", ledgerJournalId: "journal" });
@@ -22,7 +23,7 @@ describe("canonical KT50 qualification authority", () => {
 
   it("rejects later courier completions even when the latest event arrives first", async () => {
     const findMany = vi.fn().mockResolvedValue([{ id: "earlier" }]);
-    const findFirst = vi.fn().mockResolvedValue({ id: "earlier", payments: [{ id: "p", amount: 100, successLedgerJournalId: "j" }], statusHistory: [{ createdAt: new Date("2026-12-10") }] });
+    const findFirst = vi.fn().mockResolvedValue({ id: "earlier", priceEstimate: new Prisma.Decimal(100), payments: [courierProviderReceipt({ orderId: "earlier", paymentId: "p", reference: "pay", journalId: "j", amount: "100" })], statusHistory: [{ createdAt: new Date("2026-12-10") }] });
     const db = { order: { findMany, findFirst } } as unknown as Prisma.TransactionClient;
     const authority = createPromoterQualificationAuthorities(db);
     const event = { eventType: "CUSTOMER_FIRST_COMPLETED_SETTLED_COURIER_ORDER", subjectId: "customer", id: "later", completedAt: new Date("2026-12-11") };
@@ -48,7 +49,7 @@ describe("canonical KT50 qualification authority", () => {
 it("links business activity to the verified customer profile and checks both channels", async () => {
   const completedAt = new Date("2026-12-11");
   const findProfile = vi.fn().mockResolvedValue({ userId: "customer", createdAt: new Date("2026-12-09") });
-  const findOrder = vi.fn().mockResolvedValue({ id: "parcel", payments: [{ id: "payment", amount: 100, successLedgerJournalId: "journal" }], statusHistory: [{ createdAt: completedAt }] });
+  const findOrder = vi.fn().mockResolvedValue({ id: "parcel", priceEstimate: new Prisma.Decimal(100), payments: [courierProviderReceipt({ orderId: "parcel", paymentId: "payment", reference: "pay", journalId: "journal", amount: "100" })], statusHistory: [{ createdAt: completedAt }] });
   const findMarket = vi.fn().mockResolvedValue([]);
   const db = { customerProfile: { findFirst: findProfile }, order: { findFirst: findOrder, findMany: vi.fn().mockResolvedValue([]) }, marketplaceOrder: { findMany: findMarket } } as unknown as Prisma.TransactionClient;
   const authority = createPromoterQualificationAuthorities(db);
@@ -65,9 +66,9 @@ it("links business activity to the verified customer profile and checks both cha
 describe("KT50 qualifying COD evidence", () => {
   const decimal = (n: number) => new Prisma.Decimal(n);
   const deliveredAt = new Date("2026-12-10"), reconciledAt = new Date("2026-12-12");
-  const payment = { id: "payment", amount: decimal(50), successLedgerJournalId: "journal" };
+  const payment = courierProviderReceipt({ orderId: "order", paymentId: "payment", reference: "pay", journalId: "journal", amount: "50" });
   const cash = { status: "COLLECTED", reconciledAt: null, digitalRequired: decimal(50), cashObligation: decimal(50) };
-  const parent = { id: "market", paymentId: payment.id, grandTotal: decimal(100), digitalRequired: decimal(50), cashRequired: decimal(50), payment, storeOrders: [{ id: "group" }] };
+  const parent = { id: "market", paymentId: payment.id, grandTotal: decimal(100), digitalRequired: decimal(50), cashRequired: decimal(50), payment: { ...payment, orderId: null, subjectType: "MARKETPLACE_CHECKOUT", marketplaceOrderId: "market", marketplaceCheckoutId: "checkout" }, checkout: { id: "checkout", publicReference: "checkout-ref", customerUserId: "customer", isQaAcceptance: false }, storeOrders: [{ id: "group" }] };
 
   it("waits for exact courier custody and bank receipts and records the later settlement date", async () => {
     const order = { id: "order", priceEstimate: decimal(100), payments: [payment], cashOnDelivery: cash, statusHistory: [{ createdAt: deliveredAt }] };
@@ -110,4 +111,18 @@ describe("KT50 qualifying COD evidence", () => {
     findFirst.mockResolvedValue({ ...snapshot, sourcePaymentId: "different-payment" });
     expect(await authority.storeSettlement("group", "store")).toBeNull();
   });
+});
+
+
+it("does not qualify unrelated or underfunded digital parcels for KT50", async () => {
+  const payment = courierProviderReceipt({ orderId: "order", paymentId: "payment", reference: "pay", journalId: "journal", amount: "100" });
+  const order = { id: "order", orderNumber: "KT-1", priceEstimate: new Prisma.Decimal(101), payments: [payment], statusHistory: [{ createdAt: new Date() }] };
+  const db = { order: { findFirst: vi.fn().mockResolvedValue(order) } } as unknown as Prisma.TransactionClient;
+  const authority = createPromoterQualificationAuthorities(db);
+  expect(await authority.courierOrder("order", "customer")).toBeNull();
+  order.priceEstimate = new Prisma.Decimal(100);
+  payment.successLedgerJournal.correlationId = "other-payment";
+  expect(await authority.courierOrder("order", "customer")).toBeNull();
+  payment.successLedgerJournal.correlationId = "pay";
+  expect(await authority.courierOrder("order", "customer")).toMatchObject({ paymentId: "payment" });
 });

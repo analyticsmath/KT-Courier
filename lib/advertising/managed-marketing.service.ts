@@ -782,14 +782,25 @@ export class ManagedMarketingService {
     const { revenue } = await AdvertisingFundingService.getPlatformAccounts();
     return runSerializableTransaction(async (tx: any) => {
       await tx.$queryRaw`SELECT "id" FROM "Payment" WHERE "id" = ${paymentId} FOR UPDATE`;
-      const payment = await tx.payment.findUnique({ where: { id: paymentId }, include: { managedMarketingRequest: true, successLedgerJournal: { include: { entries: { include: { account: true } } } }, successfulAttempt: true, successWebhookEvent: true } });
+      const payment = await tx.payment.findUnique({ where: { id: paymentId }, include: { managedMarketingRequest: true, successLedgerJournal: { include: { reversalJournal: { select: { id: true } }, entries: { include: { account: true } } } }, successfulAttempt: true, successWebhookEvent: true } });
       if (!payment?.managedMarketingRequest || !payment.userId || payment.managedMarketingRequest.requesterUserId !== payment.userId || payment.subjectType !== "MANAGED_MARKETING_REQUEST" || payment.purpose !== "AD_PURCHASE" || payment.status !== "SUCCEEDED" || payment.currency !== "ZAR" || !payment.successLedgerJournal || payment.successfulAttempt?.status !== "SUCCEEDED") throw new ManagedMarketingRequestError("MANAGED_MARKETING_BILLING_EVIDENCE_INVALID", "Verified managed marketing payment evidence is incomplete.");
       const attempt = payment.successfulAttempt;
       const event = payment.successWebhookEvent;
-      const webhookVerified = event?.processingStatus === "APPLIED" && event.signatureVerified && event.merchantVerified && event.amountVerified && event.providerDataVerified &&
+      const journal = payment.successLedgerJournal;
+      // Managed marketing previously accepted a balanced receipt even if it
+      // had been reversed or belonged to a different payment. Keep historical
+      // holding-account support, but enforce the original financial identity.
+      if (payment.isQaAcceptance || payment.qaAcceptanceRunId || !payment.succeededAt || !payment.providerConfirmedAt ||
+          !["CLEAR", "RESOLVED"].includes(payment.reconciliationStatus) ||
+          payment.provider !== "PAYSTACK" || attempt.provider !== payment.provider ||
+          attempt.id !== payment.successfulAttemptId || journal.id !== payment.successLedgerJournalId ||
+          journal.correlationId !== payment.publicReference || journal.reversalOfJournalId || journal.reversalJournal) {
+        throw new ManagedMarketingRequestError("MANAGED_MARKETING_BILLING_EVIDENCE_INVALID", "Campaign funding receipt is unrelated, reversed or requires reconciliation.");
+      }
+      const webhookVerified = event?.processingStatus === "APPLIED" && event.id === payment.successWebhookEventId && event.environment === attempt.providerEnvironment && event.sourceAddressVerified && event.signatureVerified && event.merchantVerified && event.amountVerified && event.providerDataVerified &&
         event.paymentId === payment.id && event.attemptId === attempt.id && event.ledgerJournalId === payment.successLedgerJournal.id &&
         event.merchantReference === attempt.merchantReference && event.provider === attempt.provider;
-      const recoveredVerified = !event && await hasRecoveredDownstreamReceipt(tx, payment.id, "MANAGED_MARKETING_REQUEST");
+      const recoveredVerified = !event && !payment.successWebhookEventId && await hasRecoveredDownstreamReceipt(tx, payment.id, "MANAGED_MARKETING_REQUEST");
       if (attempt.paymentId !== payment.id || !attempt.amount.equals(payment.amount) || attempt.currency !== payment.currency || (!webhookVerified && !recoveredVerified)) {
         throw new ManagedMarketingRequestError("MANAGED_MARKETING_BILLING_EVIDENCE_INVALID", "Verified attempt, webhook and receipt do not describe the same campaign payment.");
       }

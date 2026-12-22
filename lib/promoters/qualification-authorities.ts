@@ -1,6 +1,10 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { verifiedCustomerCashInTx, verifiedMarketplaceCustomerCashInTx } from "@/lib/rewards/customer-cash-evidence";
+import { courierExternalReceiptSelect, isBoundCourierExternalReceipt } from "@/lib/payments/canonical-external-receipt";
+import { verifiedFullWalletReceipt } from "@/lib/payments/verified-full-wallet-receipt";
+import { verifiedSplitWalletReceipt } from "@/lib/payments/verified-split-wallet-receipt";
+import { getCourierPaymentReadiness } from "@/lib/services/courier-payment-readiness.service";
 import { MarketplaceCheckoutError } from "@/lib/marketplace-checkout/errors";
 
 // An unavailable database must not look like a definitively ineligible
@@ -16,7 +20,31 @@ function cashEvidenceUnavailable(error: unknown): boolean {
 }
 
 const paymentBinding = { id: true, amount: true, successLedgerJournalId: true, publicReference: true,
-  subjectType: true, orderId: true, marketplaceCheckoutId: true, provider: true, metadata: true, isQaAcceptance: true } as const;
+  subjectType: true, orderId: true, marketplaceCheckoutId: true, marketplaceOrderId: true, provider: true, metadata: true, isQaAcceptance: true,
+  status: true, currency: true, creationIdempotencyKey: true,
+  successLedgerJournal: { select: courierExternalReceiptSelect } } as const;
+type QualificationPayment = Prisma.PaymentGetPayload<{ select: typeof paymentBinding }>;
+type QualificationSubject = { id: string; reference: string; ownerType: "CUSTOMER"; ownerId: string | null };
+
+/** KT50 cannot fund a commission from a status flag or a foreign journal.
+ * The original customer/store checkout total and wallet owner must bind the
+ * actual full or split consumption; unexpected DB errors remain retryable. */
+async function verifiedQualificationFunding(db: Prisma.TransactionClient, payment: QualificationPayment,
+    required: Prisma.Decimal | null, subject: QualificationSubject): Promise<boolean> {
+  if (!required?.gt(0) || payment.status !== "SUCCEEDED" || payment.isQaAcceptance) return false;
+  if (payment.provider === "MANUAL") {
+    return Boolean(subject.ownerId && required.eq(payment.amount) &&
+      await verifiedFullWalletReceipt(db, payment, { ...subject, ownerId: subject.ownerId }));
+  }
+  if (!isBoundCourierExternalReceipt(payment)) return false;
+  const meta = payment.metadata && typeof payment.metadata === "object" && !Array.isArray(payment.metadata) ? payment.metadata : {};
+  if (meta.walletSplit !== true) return required.eq(payment.amount);
+  if (!subject.ownerId || meta.walletOwnerType !== subject.ownerType || meta.walletOwnerId !== subject.ownerId) return false;
+  try {
+    const proof = await verifiedSplitWalletReceipt(db, payment);
+    return Boolean(proof && required.eq(payment.amount.plus(proof.amount)));
+  } catch (error) { if (cashEvidenceUnavailable(error)) return false; throw error; }
+}
 
 // The canonical ledger link is required, not just a successful UI status.
 // Conservatively exclude disputes and any refunds/reservations until reconciled.
@@ -48,13 +76,16 @@ export function createPromoterQualificationAuthorities(db: Prisma.TransactionCli
           payments: { some: { ...settledPayment, userId: customerUserId, subjectType: "COURIER_ORDER" } },
         },
         select: {
-          id: true, priceEstimate: true, cashOnDelivery: true,
+          id: true, orderNumber: true, priceEstimate: true, cashOnDelivery: true,
           payments: { where: { ...settledPayment, userId: customerUserId, subjectType: "COURIER_ORDER" }, select: paymentBinding },
           statusHistory: { where: { status: { in: ["DELIVERED", "COMPLETED"] } }, orderBy: { createdAt: "asc" }, take: 1, select: { createdAt: true } },
         },
       });
       if (!order || order.payments.length !== 1 || !order.statusHistory[0]) return null;
       const payment = order.payments[0]!;
+      if (payment.orderId !== order.id || payment.subjectType !== "COURIER_ORDER" ||
+          !await verifiedQualificationFunding(db, payment, order.cashOnDelivery?.digitalRequired ?? order.priceEstimate,
+            { id: order.id, reference: order.orderNumber, ownerType: "CUSTOMER", ownerId: customerUserId })) return null;
       let completedAt = order.statusHistory[0].createdAt;
       // Delivery completion alone does not settle an outstanding cash balance.
       // Confirm the original custody and bank receipts before observing the
@@ -83,9 +114,13 @@ export function createPromoterQualificationAuthorities(db: Prisma.TransactionCli
             every: { status: "SETTLED", derivedStatus: "DELIVERED", operationalScope: "LIVE" },
           },
         },
-        select: { id: true, paymentId: true, grandTotal: true, digitalRequired: true, cashRequired: true, payment: { select: paymentBinding }, storeOrders: { select: { id: true } } },
+        select: { id: true, paymentId: true, grandTotal: true, digitalRequired: true, cashRequired: true, payment: { select: paymentBinding }, checkout: { select: { id: true, publicReference: true, customerUserId: true, isQaAcceptance: true } }, storeOrders: { select: { id: true } } },
       });
-      if (!order) return null;
+      if (!order || !order.checkout || order.checkout.isQaAcceptance || order.checkout.customerUserId !== customerUserId ||
+          order.payment.subjectType !== "MARKETPLACE_CHECKOUT" || order.payment.marketplaceOrderId !== order.id ||
+          order.payment.marketplaceCheckoutId !== order.checkout.id ||
+          !await verifiedQualificationFunding(db, order.payment, order.digitalRequired,
+            { id: order.checkout.id, reference: order.checkout.publicReference, ownerType: "CUSTOMER", ownerId: customerUserId })) return null;
       if (order.cashRequired.gt(0)) {
         // COD marketplace checkout is restricted to one frozen store group.
         if (order.storeOrders.length !== 1) return null;
@@ -112,9 +147,25 @@ export function createPromoterQualificationAuthorities(db: Prisma.TransactionCli
           payment: { is: settledPayment },
         },
         orderBy: [{ serviceCompletedAt: "asc" }, { id: "asc" }],
-        select: { orderId: true, paymentId: true, amount: true, accrualLedgerJournalId: true, serviceCompletedAt: true },
+        select: { orderId: true, paymentId: true, amount: true, accrualLedgerJournalId: true, serviceCompletedAt: true, payment: { select: paymentBinding }, order: { select: { cashOnDelivery: true } } },
       });
-      return earning ? { id: earning.orderId, paymentId: earning.paymentId, amount: earning.amount, ledgerJournalId: earning.accrualLedgerJournalId, completedAt: earning.serviceCompletedAt } : null;
+      if (!earning) return null;
+      const funding = await getCourierPaymentReadiness(orderId, db);
+      // Actual bank reconciliation is required for the settled KT50 event.
+      if (!funding.dispatchEligible || funding.paymentReference !== earning.payment.publicReference ||
+          !["PAID", "CASH_RECONCILED"].includes(funding.status)) return null;
+      let completedAt = earning.serviceCompletedAt;
+      if (funding.status === "CASH_RECONCILED") {
+        const cash = earning.order.cashOnDelivery;
+        if (!cash || !cash.reconciledAt) return null;
+        try {
+          const proof = await verifiedCustomerCashInTx(db, { cash, payment: earning.payment, orderId,
+            authoritativeTotal: cash.authoritativePayable, digitalRequired: cash.digitalRequired, cashRequired: cash.cashObligation });
+          if (!proof.complete) return null;
+        } catch (error) { if (cashEvidenceUnavailable(error)) return null; throw error; }
+        if (cash.reconciledAt > completedAt) completedAt = cash.reconciledAt;
+      }
+      return { id: earning.orderId, paymentId: earning.paymentId, amount: earning.amount, ledgerJournalId: earning.accrualLedgerJournalId, completedAt };
     },
     async businessOrder(orderId: string, businessAccountId: string, kind: "COURIER" | "MARKETPLACE") {
       const profile = await businessProfile(businessAccountId);
@@ -132,12 +183,16 @@ export function createPromoterQualificationAuthorities(db: Prisma.TransactionCli
         },
         orderBy: { settledAt: "desc" },
         select: { id: true, marketplaceStoreOrderId: true, sourcePaymentId: true, storeEarningReference: true, settledAt: true,
-          marketplaceStoreOrder: { select: { marketplaceOrder: { select: { paymentId: true, payment: { select: paymentBinding }, grandTotal: true, digitalRequired: true, cashRequired: true, storeOrders: { select: { id: true } } } } } } },
+          marketplaceStoreOrder: { select: { marketplaceOrder: { select: { id: true, paymentId: true, payment: { select: paymentBinding }, grandTotal: true, digitalRequired: true, cashRequired: true, checkout: { select: { id: true, publicReference: true, customerUserId: true, isQaAcceptance: true } }, storeOrders: { select: { id: true } } } } } } },
       });
       if (!snapshot?.storeEarningReference) return null;
       const parent = snapshot.marketplaceStoreOrder?.marketplaceOrder;
-      if (parent && parent.paymentId !== snapshot.sourcePaymentId) return null;
-      if (parent?.cashRequired.gt(0)) {
+      if (!parent || !parent.checkout || parent.checkout.isQaAcceptance || parent.paymentId !== snapshot.sourcePaymentId ||
+          parent.payment.subjectType !== "MARKETPLACE_CHECKOUT" || parent.payment.marketplaceOrderId !== parent.id ||
+          parent.payment.marketplaceCheckoutId !== parent.checkout.id ||
+          !await verifiedQualificationFunding(db, parent.payment, parent.digitalRequired,
+            { id: parent.checkout.id, reference: parent.checkout.publicReference, ownerType: "CUSTOMER", ownerId: parent.checkout.customerUserId })) return null;
+      if (parent.cashRequired.gt(0)) {
         // Vendor qualification may arise from a guest checkout, but must
         // still bind its exact frozen single group and verified cash receipts.
         if (parent.storeOrders.length !== 1 || parent.storeOrders[0]!.id !== storeOrderId) return null;

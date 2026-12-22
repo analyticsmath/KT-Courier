@@ -120,6 +120,7 @@ export async function settleAndFinalizeLocalDemoPayment(input: {
         amount: payment.amount,
         currency: "ZAR",
         providerStatusCode: "success",
+        providerEnvironment: "SANDBOX",
         startedAt: now,
         completedAt: now,
         providerConfirmedAt: now,

@@ -10,6 +10,7 @@ import { Prisma } from "@prisma/client";
 import { postLedgerJournalWithinTransaction } from "@/lib/services/ledger-posting.service";
 import { subscriptionInvoiceSettlementPosting } from "@/lib/subscriptions/subscription-ledger-policy";
 import { matchesSubscriptionVerifyFundingReceipt, recoveredPaymentReceiptInclude } from "@/lib/payments/verified-parcel-receipt";
+import { isBoundCourierExternalReceipt } from "@/lib/payments/canonical-external-receipt";
 import { resolveSubscriptionProviderEvent } from "@/lib/subscriptions/subscription-provider-event-resolution.service";
 
 type VerifiedAuthority = Readonly<{ priorSealed: string; sealed: string; fingerprint: string; authorityId: string }>;
@@ -82,6 +83,32 @@ const subscriptionReceiptInclude = {
   successWebhookEvent: true,
   successLedgerJournal: { include: { entries: { include: { account: true } }, reversalJournal: { select: { id: true } } } },
 } satisfies Prisma.PaymentInclude;
+type SubscriptionFundingPayment = Prisma.PaymentGetPayload<{ include: typeof subscriptionReceiptInclude }>;
+
+/** Receipt admission is identical in the preflight and the locked settlement.
+ * A signed event must be the applied event for this attempt and this journal,
+ * not just a persisted event object with an authorization fingerprint. */
+function verifiedSubscriptionFunding(payment: SubscriptionFundingPayment, authorityMode: string | undefined): boolean {
+  if (payment.subjectType !== "SUBSCRIPTION_INVOICE" || payment.provider !== "PAYSTACK" ||
+      payment.status !== "SUCCEEDED" || payment.isQaAcceptance || payment.qaAcceptanceRunId ||
+      !payment.succeededAt || !payment.providerConfirmedAt ||
+      !["CLEAR", "RESOLVED"].includes(payment.reconciliationStatus) ||
+      !isBoundCourierExternalReceipt(payment)) return false;
+  const event = payment.successWebhookEvent;
+  const attempt = payment.successfulAttempt;
+  if (!attempt || attempt.id !== payment.successfulAttemptId || attempt.paymentId !== payment.id ||
+      attempt.status !== "SUCCEEDED" || attempt.provider !== "PAYSTACK" ||
+      attempt.currency !== payment.currency || !attempt.amount.eq(payment.amount) ||
+      !attempt.providerReference) return false;
+  if (!event) return authorityMode === "PLATFORM_SCHEDULED_TOKEN" &&
+    !payment.successWebhookEventId && matchesSubscriptionVerifyFundingReceipt(payment);
+  return event.id === payment.successWebhookEventId && event.paymentId === payment.id &&
+    event.attemptId === attempt.id && event.provider === attempt.provider &&
+    event.environment === attempt.providerEnvironment && event.merchantReference === attempt.merchantReference &&
+    event.ledgerJournalId === payment.successLedgerJournalId && event.processingStatus === "APPLIED" &&
+    event.sourceAddressVerified && event.signatureVerified && event.merchantVerified &&
+    event.amountVerified && event.providerDataVerified;
+}
 const safeReference = (prefix: string, value: string) => `${prefix}_${value.replace(/[^A-Za-z0-9_-]/g, "").slice(-36)}`;
 
 export function createPrismaSubscriptionPaymentSuccessHookRepository(database: any = db): SubscriptionPaymentSuccessHookRepository {
@@ -92,8 +119,8 @@ export function createPrismaSubscriptionPaymentSuccessHookRepository(database: a
       const invoice = payment.subscriptionInvoice;
       // A reversed or mismatched receipt cannot activate benefits. A signed
       // event takes precedence; an invalid pointer may not fall back to Verify.
-      const receiptReversed = Boolean(payment.successLedgerJournal?.reversalJournal || payment.successLedgerJournal?.reversalOfJournalId);
-      const event = receiptReversed ? null : payment.successWebhookEvent;
+      const fundingVerified = verifiedSubscriptionFunding(payment, invoice?.contract.paymentAuthority?.mode);
+      const event = fundingVerified ? payment.successWebhookEvent : null;
       const tokenFingerprint = typeof event?.safePayloadSnapshot === "object" && event.safePayloadSnapshot && !Array.isArray(event.safePayloadSnapshot)
         ? (event.safePayloadSnapshot as Record<string, unknown>).recurringTokenFingerprint
         : null;
@@ -106,7 +133,7 @@ export function createPrismaSubscriptionPaymentSuccessHookRepository(database: a
       );
       let verifiedAuthority: VerifiedAuthority | undefined;
       const authority = invoice?.contract.paymentAuthority;
-      const verifyRecovery = authority?.mode === "PLATFORM_SCHEDULED_TOKEN" && !receiptReversed && !payment.successWebhookEvent && matchesSubscriptionVerifyFundingReceipt(payment);
+      const verifyRecovery = fundingVerified && !payment.successWebhookEvent;
       if (invoice && (event || verifyRecovery) && invoiceBoundReference && authority?.mode === "PLATFORM_SCHEDULED_TOKEN" && invoice.status !== "PAID" && payment.status === "SUCCEEDED") {
         try {
           const priorSealed = authority.providerTokenReferenceEncrypted;
@@ -154,8 +181,7 @@ export function createPrismaSubscriptionPaymentSuccessHookRepository(database: a
           ? (payment.successWebhookEvent.safePayloadSnapshot as Record<string, unknown>).recurringTokenFingerprint
           : null;
         const authority = invoice.contract.paymentAuthority;
-        if (payment.successLedgerJournal?.reversalJournal || payment.successLedgerJournal?.reversalOfJournalId ||
-            (!payment.successWebhookEvent && (authority?.mode !== "PLATFORM_SCHEDULED_TOKEN" || !matchesSubscriptionVerifyFundingReceipt(payment)))) {
+        if (!verifiedSubscriptionFunding(payment, authority?.mode)) {
           return { outcome: "RECONCILIATION_REQUIRED" as const };
         }
         if (authority?.mode !== "PLATFORM_SCHEDULED_TOKEN" && authority?.providerTokenFingerprint && authority.providerTokenFingerprint !== tokenFingerprint) return { outcome: "RECONCILIATION_REQUIRED" as const };

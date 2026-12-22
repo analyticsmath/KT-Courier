@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { PROCESSOR_REGISTRY, type ProcessorName } from "@/lib/processors/processor-registry";
 import { PROCESSOR_HANDLERS } from "@/lib/processors/processor-service";
@@ -25,6 +26,26 @@ function readCached(filePath: string): string {
   const text = readFileSync(filePath, "utf8");
   fileTextCache.set(filePath, text);
   return text;
+}
+
+const declarationCache = new Map<string, ReadonlySet<string>>();
+function declaredSymbols(filePath: string): ReadonlySet<string> {
+  const cached = declarationCache.get(filePath);
+  if (cached) return cached;
+  const source = ts.createSourceFile(filePath, readCached(filePath), ts.ScriptTarget.Latest, true);
+  const names = new Set<string>();
+  function visit(node: ts.Node) {
+    if (ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node) || ts.isVariableDeclaration(node) ||
+        ts.isMethodDeclaration(node) || ts.isPropertyAssignment(node) || ts.isEnumDeclaration(node) ||
+        ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node) || ts.isExportSpecifier(node) ||
+        ts.isBindingElement(node) || ts.isPropertyDeclaration(node)) {
+      if (node.name && ts.isIdentifier(node.name)) names.add(node.name.text);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  declarationCache.set(filePath, names);
+  return names;
 }
 
 function getPrismaModels(): Set<string> {
@@ -165,6 +186,8 @@ describe("F07 / P2-02 & §7.6 Directive Proof Index and Processor Execution Matr
 
       const symbolPath = resolveRepoFile(item.canonicalSymbol);
       expect(existsSync(symbolPath), `Missing symbol file for ${item.id}: ${item.canonicalSymbol}`).toBe(true);
+      const symbol = item.canonicalSymbol.split("#")[1];
+      expect(symbol && declaredSymbols(symbolPath).has(symbol), `Missing actual declaration for ${item.id}: ${item.canonicalSymbol}`).toBe(true);
 
       const routePath = resolveRepoFile(item.uiOrApiRoute);
       expect(existsSync(routePath), `Missing UI/API route file for ${item.id}: ${item.uiOrApiRoute}`).toBe(true);

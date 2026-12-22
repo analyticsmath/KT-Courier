@@ -123,7 +123,7 @@ export function StoreCheckoutCertificationPanel({
         ? "Manual evidence recorded for reference only. Run the real-source checkout capability proof before requesting approval."
         : action === "prepare_preflight"
           ? "Capability proof recorded. A different authorized administrator must independently inspect and approve it."
-          : "Independent certification approved. Store activation remains a separate authorized action.");
+          : "");
       router.refresh();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to update certification.");
@@ -252,7 +252,13 @@ export function StoreCheckoutCertificationPanel({
         </div>
       ) : null}
       {error && <p role="alert" className="text-sm font-semibold text-[var(--kt-red)]">{error}</p>}
-      {notice && <p role="status" className="text-sm">{notice}</p>}
+      {status === "APPROVED" && (
+        <p role="status" className="text-sm">Independent certification approved. Store activation remains a separate authorized action.</p>
+      )}
+      {status === "PENDING_REVIEW" && evidenceType === "REAL_STORE_CATALOG_CHECKOUT_CAPABILITY_PROOF" && (
+        <p role="status" className="text-sm">Capability proof recorded. A different authorized administrator must independently inspect and approve it.</p>
+      )}
+      {notice && status !== "APPROVED" && !(status === "PENDING_REVIEW" && evidenceType === "REAL_STORE_CATALOG_CHECKOUT_CAPABILITY_PROOF") && <p role="status" className="text-sm">{notice}</p>}
     </div>
   );
 }

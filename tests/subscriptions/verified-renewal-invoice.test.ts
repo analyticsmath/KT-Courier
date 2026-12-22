@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { courierProviderReceipt } from "../utils/courier-provider-receipt";
 import { expect, it, vi } from "vitest";
 import { createPrismaSubscriptionPaymentSuccessHookRepository } from "@/lib/subscriptions/subscription-payment-success-hook.service";
 
@@ -9,7 +10,12 @@ function fixture() {
     contract: { status: "ACTIVE", paymentAuthority: authority, contractedPrice: decimal("10"), planVersionId: "plan" },
     billingCycle: { id: "cycle", cycleNumber: 1, status: "PAYMENT_PENDING", periodStart: new Date("2030-01-01"), periodEnd: new Date("2030-02-01") },
   };
-  const payment = { id: "payment", publicReference: "payment-ref", subscriptionInvoiceId: "invoice", userId: "payer", subjectType: "SUBSCRIPTION_INVOICE", status: "SUCCEEDED", successLedgerJournalId: "journal", amount: decimal("10"), successWebhookEvent: { safePayloadSnapshot: { recurringTokenFingerprint: "fingerprint" } } };
+  const payment = { ...courierProviderReceipt({ orderId: "unused", paymentId: "payment", reference: "payment-ref", journalId: "journal", amount: "10" }),
+    orderId: null, subscriptionInvoiceId: "invoice", userId: "payer", subjectType: "SUBSCRIPTION_INVOICE",
+    succeededAt: new Date(), providerConfirmedAt: new Date(),
+    successfulAttemptId: "attempt", successfulAttempt: { id: "attempt", paymentId: "payment", provider: "PAYSTACK", status: "SUCCEEDED", currency: "ZAR", amount: decimal("10"), providerReference: "provider-ref", providerEnvironment: "PRODUCTION", merchantReference: "invoice-ref" },
+    successWebhookEventId: "event", successWebhookEvent: { id: "event", paymentId: "payment", attemptId: "attempt", provider: "PAYSTACK", environment: "PRODUCTION", merchantReference: "invoice-ref", ledgerJournalId: "journal", processingStatus: "APPLIED",
+      sourceAddressVerified: true, signatureVerified: true, merchantVerified: true, amountVerified: true, providerDataVerified: true, safePayloadSnapshot: { recurringTokenFingerprint: "fingerprint" } } };
   const settlement = { status: "SETTLED", paymentId: "payment", billingCycleId: "cycle" };
   const nextCycle = { id: "next", status: "SCHEDULED", periodStart: new Date("2030-02-01"), periodEnd: new Date("2030-03-01"), billingDate: new Date("2030-02-01"), amountDue: decimal("10") };
   const invoiceUpsert = vi.fn(async ({ create }: { create: unknown }) => create);
@@ -89,4 +95,16 @@ it("accepts the canonical verified renewal receipt and rejects its later reversa
   journal.reversalJournal = { id: "reversal" };
   expect(await repository.settleAndActivatePaidInvoice(command)).toEqual({ outcome: "RECONCILIATION_REQUIRED" });
   expect(tx.subscriptionRenewalApplication.upsert).toHaveBeenCalledOnce();
+});
+
+
+it("rejects a signed but unrelated subscription receipt before applying any entitlement", async () => {
+  const { repository, tx, input, payment } = fixture();
+  payment.successWebhookEvent.ledgerJournalId = "other-journal";
+  expect(await repository.settleAndActivatePaidInvoice(input)).toEqual({ outcome: "RECONCILIATION_REQUIRED" });
+  expect(tx.subscriptionRenewalApplication.upsert).not.toHaveBeenCalled();
+  payment.successWebhookEvent.ledgerJournalId = "journal";
+  payment.successLedgerJournal.correlationId = "some-other-payment";
+  expect(await repository.settleAndActivatePaidInvoice(input)).toEqual({ outcome: "RECONCILIATION_REQUIRED" });
+  expect(tx.subscriptionRenewalApplication.upsert).not.toHaveBeenCalled();
 });

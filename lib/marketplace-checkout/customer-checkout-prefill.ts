@@ -109,7 +109,7 @@ export function customerCheckoutAddressPrefill(
     line2: address.line2 ?? "",
     suburb,
     city: address.city ?? "",
-    province: address.province ?? "Gauteng",
+    province: address.province?.trim() ?? "",
     postalCode: address.postalCode ?? "",
     instructions: address.accessNotes ?? "",
     needsSuburbConfirmation: suburb.length === 0,

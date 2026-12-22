@@ -56,3 +56,17 @@ it("provides the real-source preparation flow without legacy hashes and prevents
     expect(host.textContent).toContain("Dual-control requires a different administrator");
   } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
 });
+
+it("shows the approved outcome from persisted state after a route refresh, not only local mutation feedback", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
+  try {
+    await act(async () => root.render(React.createElement(StoreCheckoutCertificationPanel, { storeId: "store", initial: {
+      status: "APPROVED", revision: 2, preparedAt: "2026-01-01T00:00:00Z", approvedAt: "2026-01-02T00:00:00Z", expiresAt: "2027-01-01T00:00:00Z",
+      preparedByUserId: "one", approvedByUserId: "two", routeEvidenceReference: "route-reference", routeEvidenceDigest: "a".repeat(64), checkoutEvidenceReference: "checkout-reference", checkoutEvidenceDigest: "b".repeat(64),
+      evidenceType: "REAL_STORE_CATALOG_CHECKOUT_CAPABILITY_PROOF",
+    } })));
+    expect(host.textContent).toContain("Independent certification approved. Store activation remains a separate authorized action.");
+    expect(host.textContent).not.toContain("Approve independently reviewed checkout proof");
+  } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
+});

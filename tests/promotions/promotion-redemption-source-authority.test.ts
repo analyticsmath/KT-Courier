@@ -25,8 +25,10 @@ const payment = () => ({
   createdAt: new Date("2026-11-08T11:00:00Z"),
   subjectType: "MARKETPLACE_CHECKOUT", status: "SUCCEEDED", currency: "ZAR",
   amount: money("50.00"),
-  successfulAttempt: { status: "SUCCEEDED", amount: money("50.00") },
+  successfulAttemptId: "attempt", successWebhookEventId: "event",
+  successfulAttempt: { id: "attempt", paymentId: "pay-1", status: "SUCCEEDED", amount: money("50.00"), currency: "ZAR", provider: "PAYSTACK", providerEnvironment: "SANDBOX", merchantReference: "merchant" },
   successWebhookEvent: {
+    id: "event", paymentId: "pay-1", attemptId: "attempt", ledgerJournalId: "provider-receipt", provider: "PAYSTACK", environment: "SANDBOX", merchantReference: "merchant", normalizedStatus: "COMPLETE", sourceAddressVerified: true,
     processingStatus: "APPLIED", signatureVerified: true, merchantVerified: true,
     amountVerified: true, providerDataVerified: true,
   },
@@ -198,7 +200,7 @@ describe("promotion commitment provider and marketplace source authority", () =>
     const p = payment();
     p.successLedgerJournal.entries[0].account.code = "PLATFORM-SANDBOX-ACCEPTANCE-CASH-CLEARING-ZAR";
     p.successLedgerJournal.entries[1].account.code = "PLATFORM-SANDBOX-ACCEPTANCE-FUNDS-HELD-ZAR";
-    tx.payment.findUnique.mockResolvedValue({ ...p, isQaAcceptance: true } as never);
+    tx.payment.findUnique.mockResolvedValue({ ...p, isQaAcceptance: true, qaAcceptanceRunId: "qa-run" } as never);
 
     const request = input();
     request.reservationIds = ["res-qa-1"];

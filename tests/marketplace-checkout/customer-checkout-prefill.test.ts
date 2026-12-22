@@ -111,3 +111,10 @@ it("drops saved coordinates and place IDs when only the suburb or postal code ch
     }
   }
 });
+
+
+it("never invents Gauteng for a saved address with a missing province", () => {
+  const saved = { ...address, province: null, suburb: "Rosebank" };
+  expect(customerCheckoutAddressPrefill(saved)).toMatchObject({ province: "", mapped: { province: null } });
+  expect(customerCheckoutAddressPrefill({ ...saved, province: "Western Cape" }).province).toBe("Western Cape");
+});

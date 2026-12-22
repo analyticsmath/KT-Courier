@@ -7,12 +7,12 @@ import { verifiedSplitWalletAmount } from "@/lib/payments/verified-split-wallet-
 const d = (value: string) => new Prisma.Decimal(value);
 function fixture() {
   const payment = {
-    publicReference: "PAY-SPLIT", subjectType: "MARKETPLACE_CHECKOUT", marketplaceCheckoutId: "checkout-1",
+    id: "payment-1", successfulAttemptId: "attempt", successWebhookEventId: "event", publicReference: "PAY-SPLIT", subjectType: "MARKETPLACE_CHECKOUT", marketplaceCheckoutId: "checkout-1",
     isQaAcceptance: false, successLedgerJournalId: "provider-journal",
     status: "SUCCEEDED", provider: "PAYSTACK", amount: d("60.00"), currency: "ZAR",
     metadata: { walletSplit: true, walletAmount: "40.00", walletOwnerType: "CUSTOMER", walletOwnerId: "customer-1" },
-    successfulAttempt: { status: "SUCCEEDED" },
-    successWebhookEvent: { processingStatus: "APPLIED", signatureVerified: true, merchantVerified: true, amountVerified: true, providerDataVerified: true },
+    successfulAttempt: { id: "attempt", paymentId: "payment-1", status: "SUCCEEDED", provider: "PAYSTACK", providerEnvironment: "SANDBOX", merchantReference: "merchant", currency: "ZAR", amount: d("60.00") },
+    successWebhookEvent: { id: "event", paymentId: "payment-1", attemptId: "attempt", ledgerJournalId: "provider-journal", provider: "PAYSTACK", environment: "SANDBOX", merchantReference: "merchant", normalizedStatus: "COMPLETE", sourceAddressVerified: true, processingStatus: "APPLIED", signatureVerified: true, merchantVerified: true, amountVerified: true, providerDataVerified: true },
     successLedgerJournal: {
       id: "provider-journal", correlationId: "PAY-SPLIT", reversalOfJournalId: null, reversalJournal: null,
       type: "EXTERNAL_PAYMENT_RECEIPT", currency: "ZAR", totalDebits: d("60.00"), totalCredits: d("60.00"),

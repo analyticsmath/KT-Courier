@@ -10,11 +10,12 @@ import { isBoundCourierExternalReceipt, isCanonicalExternalPaymentReceipt } from
  * the platform's held funds for precisely the digital allocation. */
 export function assertMarketplaceDigitalReceipt(payment: unknown, required: string): void {
   const p = payment as {
-    status?: string; amount?: Prisma.Decimal; currency?: string; subjectType?: string; provider?: string | null; metadata?: unknown; isQaAcceptance?: boolean;
-    successfulAttempt?: { id?: string; status?: string; amount?: Prisma.Decimal; providerReference?: string | null } | null;
+    id?: string; publicReference?: string; status?: string; amount?: Prisma.Decimal; currency?: string; subjectType?: string; provider?: string | null; metadata?: unknown; isQaAcceptance?: boolean; qaAcceptanceRunId?: string | null;
+    successfulAttemptId?: string | null; successLedgerJournalId?: string | null;
+    successfulAttempt?: { id?: string; paymentId?: string; status?: string; amount?: Prisma.Decimal; currency?: string; provider?: string; providerEnvironment?: string | null; merchantReference?: string; providerReference?: string | null } | null;
     successWebhookEventId?: string | null;
-    successWebhookEvent?: { processingStatus?: string; signatureVerified?: boolean; merchantVerified?: boolean; amountVerified?: boolean; providerDataVerified?: boolean } | null;
-    successLedgerJournal?: { reversalOfJournalId?: string | null; reversalJournal?: { id: string } | null; type?: string; currency?: string; totalDebits?: Prisma.Decimal; totalCredits?: Prisma.Decimal; entries?: { direction: string; amount: Prisma.Decimal; account: { code: string; purpose: string; category: string } }[] } | null;
+    successWebhookEvent?: { id?: string; paymentId?: string | null; attemptId?: string | null; ledgerJournalId?: string | null; provider?: string; environment?: string; merchantReference?: string; normalizedStatus?: string; processingStatus?: string; sourceAddressVerified?: boolean; signatureVerified?: boolean; merchantVerified?: boolean; amountVerified?: boolean; providerDataVerified?: boolean } | null;
+    successLedgerJournal?: { id?: string; correlationId?: string | null; reversalOfJournalId?: string | null; reversalJournal?: { id: string } | null; type?: string; currency?: string; totalDebits?: Prisma.Decimal; totalCredits?: Prisma.Decimal; entries?: { direction: string; amount: Prisma.Decimal; account: { code: string; purpose: string; category: string } }[] } | null;
   } | null;
   const r = p?.successLedgerJournal, w = p?.successWebhookEvent;
   const expected = new Prisma.Decimal(required);
@@ -46,7 +47,20 @@ export function assertMarketplaceDigitalReceipt(payment: unknown, required: stri
     throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "A source-bound verified digital receipt is required for this marketplace payment plan.");
   }
   const funded = r?.entries && isCanonicalExternalPaymentReceipt({ amount: p.amount!, isQaIsolated: isQa, entries: r.entries });
-  const webhookVerified = Boolean(w && w.processingStatus === "APPLIED" && w.signatureVerified && w.merchantVerified && w.amountVerified && w.providerDataVerified);
+  const attempt = p.successfulAttempt;
+  // A signed event is evidence only for its own captured payment/attempt and
+  // immutable receipt. Even a fully verified event from another checkout
+  // must not release inventory or create a vendor settlement.
+  const webhookVerified = Boolean(w && p.id && p.successfulAttemptId && p.successWebhookEventId && p.successLedgerJournalId &&
+    p.publicReference && r?.id === p.successLedgerJournalId && r.correlationId === p.publicReference &&
+    attempt?.id === p.successfulAttemptId && attempt.paymentId === p.id && attempt.provider === p.provider &&
+    attempt.currency === p.currency && attempt.amount?.eq(p.amount!) && attempt.merchantReference &&
+    w.id === p.successWebhookEventId && w.paymentId === p.id && w.attemptId === attempt.id &&
+    w.ledgerJournalId === r.id && w.provider === attempt.provider && w.merchantReference === attempt.merchantReference &&
+    w.environment && w.environment === attempt.providerEnvironment &&
+    (process.env.KT_DATABASE_CLASSIFICATION !== "production" || (isQa ? w.environment === "SANDBOX" : w.environment === "PRODUCTION")) &&
+    isQa === Boolean(p.qaAcceptanceRunId) && w.normalizedStatus === "COMPLETE" && w.processingStatus === "APPLIED" &&
+    w.sourceAddressVerified && w.signatureVerified && w.merchantVerified && w.amountVerified && w.providerDataVerified);
   const verifyApiVerified = !w && !p.successWebhookEventId && matchesMarketplaceVerifyFundingReceipt(payment);
   if (p.successfulAttempt?.status !== "SUCCEEDED" || (!webhookVerified && !verifyApiVerified) || r?.type !== "EXTERNAL_PAYMENT_RECEIPT" || r.currency !== "ZAR" || !r.totalDebits?.equals(p.amount!) || !r.totalCredits?.equals(p.amount!) || !funded) {
     throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "A source-bound verified digital receipt is required for this marketplace payment plan.");

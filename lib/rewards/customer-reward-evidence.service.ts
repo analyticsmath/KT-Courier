@@ -5,7 +5,7 @@ import { verifiedCustomerCashInTx, verifiedMarketplaceCustomerCashInTx } from ".
 import { verifiedFullWalletReceipt } from "@/lib/payments/verified-full-wallet-receipt";
 import { verifiedSplitWalletReceipt } from "@/lib/payments/verified-split-wallet-receipt";
 import { allocateExternalRewardVat } from "@/lib/rewards/customer-reward-policy";
-import { isCanonicalCustomerPaymentReceipt } from "@/lib/rewards/customer-financial-evidence";
+import { isBoundCourierExternalReceipt } from "@/lib/payments/canonical-external-receipt";
 
 /** Shared trusted, locked completion and receipt evidence. Never accepts an
  * amount, completion state or customer identity from a browser. */
@@ -28,7 +28,7 @@ export async function readCustomerRewardEvidenceInTx(tx: Prisma.TransactionClien
       marketplaceCheckout: true,
       successWebhookEvent: true,
       successLedgerJournal: {
-        include: { entries: { include: { account: { select: { code: true, purpose: true, category: true } } } } },
+        include: { reversalJournal: { select: { id: true } }, entries: { include: { account: { select: { code: true, purpose: true, category: true } } } } },
       },
       successfulAttempt: true,
     },
@@ -158,17 +158,12 @@ export async function readCustomerRewardEvidenceInTx(tx: Prisma.TransactionClien
   const externalRefundedAmount = walletOnly ? new Prisma.Decimal(0) : payment.totalRefundedAmount;
   const externalReservedRefundAmount = walletOnly ? new Prisma.Decimal(0) : payment.totalRefundReservedAmount;
 
+  if (!expectedDigital?.eq(payment.amount.plus(walletOnly ? 0 : walletPaidAmount))) {
+    throw new Error("Verified payment funding differs from the original customer order.");
+  }
   if (!walletOnly) {
     const journal = payment.successLedgerJournal;
     const webhook = payment.successWebhookEvent;
-    const totalEntryAmount = (direction: "DEBIT" | "CREDIT") => journal?.entries
-      .filter(entry => entry.direction === direction)
-      .reduce((total, entry) => total.plus(entry.amount), new Prisma.Decimal(0)) ?? new Prisma.Decimal(0);
-    // Only full-value clearing-to-held receipts can produce loyalty. A
-    // partial or rerouted held credit is not provider-funding evidence.
-    const hasCanonicalFunding = journal
-      ? isCanonicalCustomerPaymentReceipt({ amount: payment.amount, entries: journal.entries })
-      : false;
     const attempt = payment.successfulAttempt;
     const verifiedReceipt = webhook
       ? webhook.paymentId === paymentId && webhook.attemptId === attempt?.id && webhook.ledgerJournalId === journal?.id && webhook.processingStatus === "APPLIED" &&
@@ -180,11 +175,7 @@ export async function readCustomerRewardEvidenceInTx(tx: Prisma.TransactionClien
         payment.subjectType === "MARKETPLACE_CHECKOUT" && await hasRecoveredMarketplaceReceipt(tx, paymentId)
       );
     if (payment.status !== "SUCCEEDED" || !payment.providerConfirmedAt || !payment.succeededAt
-      || !journal || journal.type !== "EXTERNAL_PAYMENT_RECEIPT"
-      || journal.currency !== payment.currency || journal.correlationId !== payment.publicReference
-      || !journal.totalDebits.equals(payment.amount) || !journal.totalCredits.equals(payment.amount)
-      || !totalEntryAmount("DEBIT").equals(payment.amount) || !totalEntryAmount("CREDIT").equals(payment.amount)
-      || !hasCanonicalFunding
+      || !isBoundCourierExternalReceipt(payment)
       || !verifiedReceipt || payment.reconciliationStatus === "REQUIRED"
       || !attempt || attempt.paymentId !== paymentId || attempt.status !== "SUCCEEDED"
       || attempt.provider !== payment.provider || !attempt.amount.equals(payment.amount)
