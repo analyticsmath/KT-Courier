@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
 import { johannesburgDateKey, johannesburgDayStart } from "@/lib/dashboard-insights/dashboard-period";
 import { OperationalPanel } from "@/components/protected-v2/surfaces/OperationalPanel";
 
@@ -268,8 +269,7 @@ export function StoreAdvertisingWorkbench({
   };
 
   const handleAttachCreative = async (requestReference: string) => {
-    const defaultMediaRef = entitledMedia[0]?.publicReference || "";
-    const mediaRef = selectedMediaForDraft[requestReference] || defaultMediaRef;
+    const mediaRef = selectedMediaForDraft[requestReference] || "";
     if (!mediaRef.trim()) {
       setFeedback({ type: "error", text: "Please select an entitled media asset to attach." });
       return;
@@ -817,7 +817,7 @@ export function StoreAdvertisingWorkbench({
                               {entitledMedia.length > 0 ? (
                                 <>
                                   <select
-                                    value={selectedMediaForDraft[req.publicReference] || entitledMedia[0]?.publicReference || ""}
+                                    value={selectedMediaForDraft[req.publicReference] || ""}
                                     onChange={(e) =>
                                       setSelectedMediaForDraft((prev) => ({
                                         ...prev,
@@ -832,15 +832,16 @@ export function StoreAdvertisingWorkbench({
                                       maxWidth: "160px",
                                     }}
                                   >
+                                    <option value="" disabled>Choose artwork or video</option>
                                     {entitledMedia.map((m) => (
                                       <option key={m.id} value={m.publicReference}>
-                                        {m.fileName} ({m.publicReference.slice(0, 10)})
+                                        {m.fileName} {m.mimeType === "video/mp4" ? "· Manual external video" : "· Image"} ({m.publicReference.slice(0, 10)})
                                       </option>
                                     ))}
                                   </select>
                                   <button
                                     type="button"
-                                    disabled={attachingMedia[req.publicReference]}
+                                    disabled={attachingMedia[req.publicReference] || !selectedMediaForDraft[req.publicReference]}
                                     onClick={() => handleAttachCreative(req.publicReference)}
                                     style={{
                                       padding: "2px 6px",
@@ -858,7 +859,7 @@ export function StoreAdvertisingWorkbench({
                                 </>
                               ) : (
                                 <span style={{ fontSize: "0.7rem", color: "#c5221f", fontStyle: "italic" }}>
-                                  No entitled media assets available. Upload media in store profile first.
+                                  No entitled media assets available. Ask your authorized artwork team to <Link href="/store/marketing-media" className="underline">upload campaign artwork</Link> first.
                                 </span>
                               )}
                             </div>

@@ -1,0 +1,50 @@
+import { Prisma } from "@prisma/client";
+
+/** A recognized billing record is not, by itself, permission to publish after
+ * a refund, reversal or reconciliation hold. This check runs inside the same
+ * transaction as the schedule/run/resume transition. */
+export async function hasManagedMarketingExecutionFunding(tx: Prisma.TransactionClient, requestId: string): Promise<boolean> {
+  // The payment verification and recognition services lock this same row.
+  const locked = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Payment" WHERE "managedMarketingRequestId" = ${requestId} FOR UPDATE`;
+  if (locked.length !== 1) return false;
+  const evidence = await tx.managedMarketingBillingEvidence.findUnique({
+    where: { managedMarketingRequestId: requestId },
+    include: {
+      request: true,
+      payment: { include: {
+        successfulAttempt: true,
+        refunds: { select: { status: true } },
+      } },
+      receiptLedgerJournal: { include: { reversalJournal: { select: { id: true } } } },
+      revenueLedgerJournal: { include: { reversalJournal: { select: { id: true } } } },
+    },
+  });
+  if (!evidence) return false;
+  const { request, payment, receiptLedgerJournal: receipt, revenueLedgerJournal: revenue } = evidence;
+  const tax = request.priceSnapshot.mul(request.taxSnapshot).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+  const gross = request.priceSnapshot.add(tax);
+  return request.id === requestId && payment.id === locked[0].id &&
+    payment.managedMarketingRequestId === requestId && Boolean(payment.userId) && payment.userId === request.requesterUserId &&
+    payment.subjectType === "MANAGED_MARKETING_REQUEST" && payment.purpose === "AD_PURCHASE" &&
+    payment.status === "SUCCEEDED" && payment.provider === "PAYSTACK" &&
+    !payment.isQaAcceptance && !payment.qaAcceptanceRunId &&
+    Boolean(payment.succeededAt && payment.providerConfirmedAt) &&
+    ["CLEAR", "RESOLVED"].includes(payment.reconciliationStatus) &&
+    payment.successfulAttempt?.status === "SUCCEEDED" && payment.successfulAttempt.paymentId === payment.id &&
+    payment.successfulAttempt.provider === payment.provider && payment.successfulAttempt.amount.equals(gross) &&
+    payment.successfulAttempt.currency === "ZAR" &&
+    !payment.refunds.some(refund => !["REJECTED", "CANCELLED"].includes(refund.status)) &&
+    payment.currency === "ZAR" && request.currency === "ZAR" && evidence.currency === "ZAR" &&
+    payment.amount.equals(gross) && evidence.grossAmount.equals(gross) &&
+    evidence.revenueAmount.equals(request.priceSnapshot) && evidence.taxAmount.equals(tax) &&
+    payment.successLedgerJournalId === receipt.id && request.paymentReference === payment.publicReference &&
+    request.ledgerJournalId === revenue.id && receipt.id !== revenue.id &&
+    receipt.currency === "ZAR" && revenue.currency === "ZAR" &&
+    receipt.correlationId === payment.publicReference && revenue.correlationId === payment.publicReference &&
+    revenue.sourceReference === `mm_revenue:${request.publicReference}` &&
+    receipt.type === "EXTERNAL_PAYMENT_RECEIPT" && revenue.type === "ACCOUNT_TRANSFER" &&
+    receipt.totalDebits.equals(gross) && receipt.totalCredits.equals(gross) &&
+    revenue.totalDebits.equals(gross) && revenue.totalCredits.equals(gross) &&
+    !receipt.reversalOfJournalId && !receipt.reversalJournal &&
+    !revenue.reversalOfJournalId && !revenue.reversalJournal;
+}

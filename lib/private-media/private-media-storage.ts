@@ -7,7 +7,7 @@ import { CloudinaryImageStorage, CloudinaryImageStorageError, cloudinaryImageCon
 
 export class PrivateMediaStorageError extends Error {
   constructor(
-    public readonly code: "PRIVATE_MEDIA_STORAGE_NOT_CONFIGURED" | "PRIVATE_MEDIA_STORAGE_FAILURE" | "PRIVATE_MEDIA_STORAGE_MISSING",
+    public readonly code: "PRIVATE_MEDIA_STORAGE_NOT_CONFIGURED" | "PRIVATE_MEDIA_STORAGE_FAILURE" | "PRIVATE_MEDIA_STORAGE_MISSING" | "PRIVATE_MEDIA_VIDEO_INVALID",
     message: string,
   ) {
     super(message);

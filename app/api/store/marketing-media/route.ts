@@ -1,4 +1,4 @@
-import { createCloudinaryPrivateImageStorageAdapter } from "@/lib/private-media/cloudinary-private-image-storage";
+import { MARKETING_CREATIVE_MIME_TYPES, MARKETING_VIDEO_MIME, MAX_MARKETING_VIDEO_BYTES } from "@/lib/private-media/marketing-video-policy";
 import type { NextRequest } from "next/server";
 import { getCurrentUser } from "@/lib/auth/current-user";
 import { storeAccess } from "@/lib/client-platform/store-access";
@@ -26,22 +26,24 @@ export async function POST(req: NextRequest) {
     if (!rate.ok)
       return json({ error: "Too many uploads. Retry shortly." }, 429);
     const upload = await parseBoundedMultipartRequest(req, {
-      maxSizeBytes: 5 * 1024 * 1024,
-      allowedMimeTypes: ["image/jpeg", "image/png", "image/webp"],
+      maxSizeBytes: MAX_MARKETING_VIDEO_BYTES + 64 * 1024,
+      allowedMimeTypes: MARKETING_CREATIVE_MIME_TYPES,
       maxFiles: 1,
     });
     if (upload.errorResponse) return upload.errorResponse;
     const file = upload.result.files.file;
-    if (!file) return json({ error: "Select an image." }, 422);
-    const bytes = await normalizeProfileImage(file.bytes, false);
+    if (!file) return json({ error: "Select an image or MP4 video." }, 422);
+    if (file.size > MAX_MARKETING_VIDEO_BYTES) return json({ error: "Campaign artwork must not exceed 4 MB." }, 413);
+    const video = file.type === MARKETING_VIDEO_MIME;
+    const bytes = video ? file.bytes : await normalizeProfileImage(file.bytes, false);
     return json(
-      await new PrivateMediaService(createCloudinaryPrivateImageStorageAdapter()).upload({
+      await new PrivateMediaService().upload({
         actor: { userId: u.id, role: u.role },
         ownerType: "STORE",
         ownerId: store.id,
         purpose: "OTHER",
-        fileName: "marketing.webp",
-        mimeType: "image/webp",
+        fileName: video ? "marketing.mp4" : "marketing.webp",
+        mimeType: video ? MARKETING_VIDEO_MIME : "image/webp",
         bytes,
       }),
       201,

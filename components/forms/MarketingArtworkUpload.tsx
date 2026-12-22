@@ -15,8 +15,8 @@ export function MarketingArtworkUpload() {
     setNotice("");
     const f = new FormData(form),
       file = f.get("file");
-    if (!(file instanceof File) || !file.size || file.size > 5 * 1024 * 1024) {
-      setError("Select a JPG, PNG or WebP image up to 5 MB.");
+    if (!(file instanceof File) || !file.size || file.size > 4 * 1024 * 1024) {
+      setError("Select a JPG, PNG, WebP or MP4 file up to 4 MB.");
       setBusy(false);
       return;
     }
@@ -26,14 +26,14 @@ export function MarketingArtworkUpload() {
         body: f,
       });
       const b = await r.json();
-      if (!r.ok) throw Error(b.error ?? "Image upload failed.");
+      if (!r.ok) throw Error(b.error ?? "Artwork upload failed.");
       form.reset();
       setNotice(
         "Artwork uploaded. Select it when attaching campaign creative.",
       );
       router.refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Image upload failed.");
+      setError(e instanceof Error ? e.message : "Artwork upload failed.");
     } finally {
       setBusy(false);
     }
@@ -50,14 +50,13 @@ export function MarketingArtworkUpload() {
       <FileInput
         id="marketing-artwork"
         name="file"
-        accept="image/jpeg,image/png,image/webp"
+        accept="image/jpeg,image/png,image/webp,video/mp4"
         required
         disabled={busy}
         className="block w-full text-sm"
       />
       <p className="text-sm">
-        JPG, PNG or WebP, up to 5 MB. Uploaded artwork is available to your
-        authorized marketing team.
+        JPG, PNG, WebP or MP4 up to 4 MB. MP4 must use H.264, be at most 60 seconds and no larger than 1920 pixels on either side. Uploaded artwork is private until reviewed and approved for a campaign.
       </p>
       <Button type="submit" loading={busy}>
         Upload artwork

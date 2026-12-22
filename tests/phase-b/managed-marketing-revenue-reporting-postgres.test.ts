@@ -1,5 +1,6 @@
+import { fundSyntheticManagedCampaign } from "./managed-marketing-funded-fixture";
 import { randomUUID } from "node:crypto";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/db/prisma";
 import { ManagedMarketingService } from "@/lib/advertising/managed-marketing.service";
 import { buildPaystackReceiptPosting } from "@/lib/payments/providers/paystack/paystack-ledger-posting-policy";
@@ -39,6 +40,8 @@ async function approvedCampaign(operationId: string) {
   return request;
 }
 
+afterEach(() => { vi.useRealTimers(); });
+
 describe("Phase B managed-marketing revenue/reporting PostgreSQL production-service proof", () => {
   it("uses committed package economics, recognizes verified payment exactly once, balances revenue evidence, and reports operator performance", async () => {
     const request = await approvedCampaign(`${marker}-CAMPAIGN`);
@@ -61,6 +64,8 @@ describe("Phase B managed-marketing revenue/reporting PostgreSQL production-serv
     expect(evidence.revenueAmount.toFixed(2)).toBe("100.00"); expect(evidence.taxAmount.toFixed(2)).toBe("15.00"); expect(evidence.revenueLedgerJournal.totalDebits.equals(evidence.revenueLedgerJournal.totalCredits)).toBe(true);
     expect(evidence.revenueLedgerJournal.entries.find(entry => entry.direction === "DEBIT")?.accountId).toBe(held.id);
     await service.scheduleRequest(admin(), request.publicReference, `${marker}-SCHEDULE`);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2032-02-11T00:00:00.000Z"));
     await service.runManually(admin(), request.publicReference, { operationId: `${marker}-RUN`, externalReference: "manual-revenue-proof", actualStartedAt: new Date("2032-02-02T00:00:00.000Z") });
     await service.recordPerformance(admin(), request.publicReference, { operationId: `${marker}-PERFORMANCE`, periodStartsAt: new Date("2032-02-02T00:00:00.000Z"), periodEndsAt: new Date("2032-02-03T00:00:00.000Z"), impressions: 1000, clicks: 50, conversions: 4, externalReference: "manual-revenue-proof" });
     const report = await service.getOwnReport(storeActor(), request.publicReference);
@@ -97,7 +102,10 @@ describe("Phase B managed-marketing revenue/reporting PostgreSQL production-serv
 
   it("orders performance records by recordedAt DESC in request queries", async () => {
     const request = await approvedCampaign(`${marker}-ORDERING`);
+    await fundSyntheticManagedCampaign(service, storeActor(), request.publicReference, `${marker}-ORDERING-FUND`);
     await service.scheduleRequest(admin(), request.publicReference, `${marker}-ORDERING-SCHEDULE`);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2032-02-11T00:00:00.000Z"));
     await service.runManually(admin(), request.publicReference, { operationId: `${marker}-ORDERING-RUN`, externalReference: "manual-ordering-proof", actualStartedAt: new Date("2032-02-02T00:00:00.000Z") });
     await service.recordPerformance(admin(), request.publicReference, { operationId: `${marker}-PERF-A`, periodStartsAt: new Date("2032-02-02T00:00:00.000Z"), periodEndsAt: new Date("2032-02-05T00:00:00.000Z"), impressions: 400, clicks: 20, conversions: 2, externalReference: "perf-a" });
     await service.recordPerformance(admin(), request.publicReference, { operationId: `${marker}-PERF-B`, periodStartsAt: new Date("2032-02-06T00:00:00.000Z"), periodEndsAt: new Date("2032-02-10T00:00:00.000Z"), impressions: 900, clicks: 45, conversions: 5, externalReference: "perf-b" });

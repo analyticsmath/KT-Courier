@@ -21,7 +21,7 @@ export default async function MarketingMediaPage() {
       <ProtectedPageHeader
         eyebrow="Merchant growth"
         title="Marketing artwork"
-        description="Manage store cover artwork and upload images for your authorized campaign team. Store branding is not paid advertising."
+        description="Manage store cover artwork and upload images or short videos for your authorized campaign team. Store branding is not paid advertising."
       />
       <OperationalPanel title="Store logo and cover artwork"><StoreBrandingUploader /></OperationalPanel>
       <OperationalPanel title="Storefront promotional banners"><SellerBannerManager initial={banners} products={products} /></OperationalPanel>

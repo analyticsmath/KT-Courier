@@ -1,3 +1,6 @@
+import { hasManagedMarketingExecutionFunding } from "./managed-marketing-execution-funding";
+import { isMarketingVideoSelectionSupported } from "@/lib/private-media/marketing-video-policy";
+import { CLOUDINARY_PRIVATE_VIDEO_CODE } from "@/lib/private-media/cloudinary-private-video-storage";
 import { moduleForPermission } from "@/lib/client-platform/store-permissions";
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createHash, randomUUID, randomBytes } from "node:crypto";
@@ -359,7 +362,7 @@ export class ManagedMarketingService {
         creatives: {
           include: {
             privateMediaObject: {
-              select: { publicReference: true, originalFileName: true, ownerType: true, purpose: true, status: true, detectedMimeType: true, byteSize: true, createdAt: true },
+              select: { publicReference: true, originalFileName: true, ownerType: true, purpose: true, status: true, detectedMimeType: true, storageProvider: true, deletedAt: true, byteSize: true, createdAt: true },
             },
             catalogMediaAsset: {
               select: { publicReference: true, purpose: true, status: true, mimeType: true, byteSize: true, createdAt: true },
@@ -403,7 +406,7 @@ export class ManagedMarketingService {
   private async validateCreativeEntitlement(storeId: string, input: { source: "PRIVATE_MEDIA" | "CATALOG_MEDIA"; mediaReference: string }) {
     if (input.source === "PRIVATE_MEDIA") {
       const asset = await (prisma as any).privateMediaObject.findUnique({ where: { publicReference: input.mediaReference } });
-      if (!asset || asset.ownerType !== "STORE" || asset.ownerId !== storeId || asset.purpose !== "OTHER" || !["image/jpeg","image/png","image/webp"].includes(asset.detectedMimeType) || !["READY", "RETAINED"].includes(asset.status) || asset.deletedAt) throw new ManagedMarketingRequestError("MANAGED_MARKETING_CREATIVE_FORBIDDEN", "Private creative is not an entitled available store asset.");
+      if (!asset || asset.ownerType !== "STORE" || asset.ownerId !== storeId || asset.purpose !== "OTHER" || !["image/jpeg","image/png","image/webp","video/mp4"].includes(asset.detectedMimeType) || !["READY", "RETAINED"].includes(asset.status) || asset.deletedAt || (asset.detectedMimeType === "video/mp4" && asset.storageProvider !== CLOUDINARY_PRIVATE_VIDEO_CODE)) throw new ManagedMarketingRequestError("MANAGED_MARKETING_CREATIVE_FORBIDDEN", "Private creative is not an entitled available store asset.");
 
       return { privateMediaObjectId: asset.id, catalogMediaAssetId: null };
     }
@@ -464,7 +467,7 @@ export class ManagedMarketingService {
         creatives: {
           include: {
             privateMediaObject: {
-              select: { publicReference: true, originalFileName: true, ownerType: true, purpose: true, status: true, detectedMimeType: true, byteSize: true, createdAt: true },
+              select: { publicReference: true, originalFileName: true, ownerType: true, purpose: true, status: true, detectedMimeType: true, storageProvider: true, deletedAt: true, byteSize: true, createdAt: true },
             },
             catalogMediaAsset: {
               select: { publicReference: true, purpose: true, status: true, mimeType: true, byteSize: true, createdAt: true },
@@ -524,6 +527,7 @@ export class ManagedMarketingService {
     this.assertEditable(request);
     if (!request.creatives.length) throw new ManagedMarketingRequestError("MANAGED_MARKETING_CREATIVE_REQUIRED", "At least one entitled creative is required before submission.");
     this.assertTextAndDates(request);
+    this.assertVideoCreativeSupport(request);
     const selections = request.channels.map((channel: any) => ({ channelReference: channel.channelDefinition.publicReference, placementReferences: channel.placements.map((item: any) => item.placement.publicReference) }));
     const configuration = await this.validateConfiguration({ packageReference: request.packageVersion.publicReference, selections, executionMode: request.executionMode, at: request.startsAt });
     const submitted = await prisma.$transaction(async (tx: any) => {
@@ -552,7 +556,7 @@ export class ManagedMarketingService {
         },
         creatives: {
           include: {
-            privateMediaObject: { select: { id: true, publicReference: true, ownerType: true, ownerId: true, purpose: true, detectedMimeType: true, status: true, deletedAt: true } },
+            privateMediaObject: { select: { id: true, publicReference: true, ownerType: true, ownerId: true, purpose: true, detectedMimeType: true, storageProvider: true, status: true, deletedAt: true } },
             catalogMediaAsset: { select: { id: true, publicReference: true, ownerStoreId: true, purpose: true, status: true } },
           },
           orderBy: { createdAt: "asc" },
@@ -564,6 +568,15 @@ export class ManagedMarketingService {
     return request;
   }
 
+  private assertVideoCreativeSupport(request: any) {
+    const videos = (request.creatives ?? []).map((creative: any) => creative.privateMediaObject).filter((asset: any) => asset?.detectedMimeType === "video/mp4");
+    if (!videos.length) return;
+    if (!isMarketingVideoSelectionSupported(request.executionMode, (request.channels ?? []).map((channel: any) => (channel.placements ?? []).map((item: any) => item.placement?.kind))) ||
+        videos.some((asset: any) => asset.storageProvider !== CLOUDINARY_PRIVATE_VIDEO_CODE || !["READY", "RETAINED"].includes(asset.status) || asset.deletedAt)) {
+      throw new ManagedMarketingRequestError("MANAGED_MARKETING_REVIEW_PREREQUISITE_INVALID", "Video creative must be available from verified private storage and used only in reviewed manual external publication. Select compatible placements and artwork.");
+    }
+  }
+
   private async validateCommittedRequest(request: any) {
     this.assertTextAndDates(request);
     if (!request.packageVersion || !request.channels.length || !request.creatives.length) throw new ManagedMarketingRequestError("MANAGED_MARKETING_REVIEW_PREREQUISITE_INVALID", "Committed request configuration is incomplete.");
@@ -572,11 +585,13 @@ export class ManagedMarketingService {
       if (!packageChannels.has(channel.channelDefinitionId) || !channel.placements.length || channel.placements.some((item: any) => item.placement.channelDefinitionId !== channel.channelDefinitionId)) throw new ManagedMarketingRequestError("MANAGED_MARKETING_REVIEW_PREREQUISITE_INVALID", "Committed channel or placement selection is invalid.");
     }
     this.assertExecutionCapability(request.executionMode, request.channels.map((channel: any) => channel.channelDefinition), await this.getProviderConfiguration(request.channel));
+    this.assertVideoCreativeSupport(request);
     for (const creative of request.creatives) {
       const privateAsset = creative.privateMediaObject;
       const publicAsset = creative.catalogMediaAsset;
-      const privateValid = privateAsset && privateAsset.ownerType === "STORE" && privateAsset.ownerId === request.storeId && privateAsset.purpose === "OTHER" && ["image/jpeg","image/png","image/webp"].includes(privateAsset.detectedMimeType) && ["READY", "RETAINED"].includes(privateAsset.status) && !privateAsset.deletedAt;
+      const privateValid = privateAsset && privateAsset.ownerType === "STORE" && privateAsset.ownerId === request.storeId && privateAsset.purpose === "OTHER" && ["image/jpeg","image/png","image/webp","video/mp4"].includes(privateAsset.detectedMimeType) && ["READY", "RETAINED"].includes(privateAsset.status) && !privateAsset.deletedAt;
       const publicValid = publicAsset && publicAsset.ownerStoreId === request.storeId && publicAsset.status === "READY" && ["PRODUCT_IMAGE", "VARIANT_IMAGE", "BRAND_LOGO"].includes(publicAsset.purpose);
+
       if (!privateValid && !publicValid) throw new ManagedMarketingRequestError("MANAGED_MARKETING_REVIEW_PREREQUISITE_INVALID", "Committed creative evidence is unavailable or no longer entitled to the requesting store.");
     }
   }
@@ -603,7 +618,7 @@ export class ManagedMarketingService {
 
   async listRequestsForReview(actor: ConfigurationActor, input: { status?: string } = {}) {
     await this.requireReviewPermission(actor, PERMISSIONS.MANAGED_MARKETING_REQUESTS_REVIEW);
-    return (await (prisma as any).managedMarketingRequest.findMany({ where: input.status ? { status: input.status } : {}, include: { packageVersion: true, channels: { include: { channelDefinition: true, placements: { include: { placement: true } } } }, creatives: { orderBy: { createdAt: "asc" } } }, orderBy: { submittedAt: "asc" } })).map((request: any) => this.safeRequest(request));
+    return (await (prisma as any).managedMarketingRequest.findMany({ where: input.status ? { status: input.status } : {}, include: { packageVersion: true, channels: { include: { channelDefinition: true, placements: { include: { placement: true } } } }, creatives: { include: { privateMediaObject: { select: { publicReference: true, originalFileName: true, detectedMimeType: true } }, catalogMediaAsset: { select: { publicReference: true, mimeType: true } } }, orderBy: { createdAt: "asc" } } }, orderBy: { submittedAt: "asc" } })).map((request: any) => this.safeRequest(request));
   }
 
   async getRequestForReview(actor: ConfigurationActor, reference: string) { await this.requireReviewPermission(actor, PERMISSIONS.MANAGED_MARKETING_REQUESTS_REVIEW); return this.safeRequest(await this.getReviewRequest(reference)); }
@@ -629,6 +644,10 @@ export class ManagedMarketingService {
       if (event) {
         if (event.managedMarketingRequestId !== current.id || event.eventType !== input.eventType) throw new ManagedMarketingRequestError("MANAGED_MARKETING_IDEMPOTENCY_CONFLICT", "Lifecycle operation identifier was already used for a different transition.");
         return { request: await tx.managedMarketingRequest.findUnique({ where: { id: current.id } }), applied: false };
+      }
+      if (["SCHEDULED", "MANUAL_RUN_RECORDED", "RESUMED"].includes(input.eventType) &&
+          !await hasManagedMarketingExecutionFunding(tx, current.id)) {
+        throw new ManagedMarketingRequestError("MANAGED_MARKETING_FUNDING_NOT_CONFIRMED", "Campaign execution requires verified payment, recognized ledger funding and no unresolved refund or reversal.");
       }
       const transition = await tx.managedMarketingRequest.updateMany({ where: { id: current.id, status: { in: input.expectedStatuses } }, data: { status: input.nextStatus, ...(input.updates ?? {}) } });
       if (transition.count !== 1) throw new ManagedMarketingRequestError("MANAGED_MARKETING_TRANSITION_FORBIDDEN", "Marketing request is not in a state that permits this lifecycle transition.");
@@ -658,7 +677,7 @@ export class ManagedMarketingService {
     await this.validateCommittedRequest(current);
     this.assertLifecycleWindow(current, new Date());
     const actualStartedAt = input.actualStartedAt ? new Date(input.actualStartedAt) : new Date();
-    if (!String(input.externalReference ?? "").trim() || !Number.isFinite(actualStartedAt.getTime()) || actualStartedAt < new Date(current.startsAt) || actualStartedAt >= new Date(current.endsAt)) throw new ManagedMarketingRequestError("MANAGED_MARKETING_EXECUTION_EVIDENCE_INVALID", "Manual execution evidence must include a reference and a start time inside the campaign window.");
+    if (!String(input.externalReference ?? "").trim() || !Number.isFinite(actualStartedAt.getTime()) || actualStartedAt < new Date(current.startsAt) || actualStartedAt >= new Date(current.endsAt) || actualStartedAt > new Date()) throw new ManagedMarketingRequestError("MANAGED_MARKETING_EXECUTION_EVIDENCE_INVALID", "Manual execution evidence must include a reference and an actual, non-future start time inside the campaign window.");
     return (await this.applyLifecycleTransition({ reference, actor, permission: PERMISSIONS.MANAGED_MARKETING_REQUESTS_EXECUTE, operationId: input.operationId, eventType: "MANUAL_RUN_RECORDED", expectedStatuses: ["SCHEDULED"], nextStatus: "RUNNING", updates: { runningAt: actualStartedAt }, safeEvidence: { executionMode: "MANUAL", externalReference: input.externalReference.trim(), actualStartedAt: actualStartedAt.toISOString(), note: input.note?.trim() || null }, validateCommitted: true })).request;
   }
 
@@ -709,6 +728,7 @@ export class ManagedMarketingService {
   async preparePayment(actor: ManagedMarketingRequestActor, reference: string, operationId: string) {
     const { request } = await this.getOwnedRequest(actor, reference, PERMISSIONS.MANAGED_MARKETING_REQUESTS_PAY_OWN);
     if (!['APPROVED', 'SCHEDULED', 'RUNNING', 'PAUSED', 'ENDED', 'COMPLETED'].includes(request.status)) throw new ManagedMarketingRequestError("MANAGED_MARKETING_PAYMENT_NOT_ELIGIBLE", "Only an approved managed marketing request may be prepared for payment.");
+    this.assertVideoCreativeSupport(request);
     const amounts = this.committedCommercialAmounts(request);
     assertPaymentSubjectIntegrity({ subjectType: "MANAGED_MARKETING_REQUEST", userId: actor.actorUserId, orderId: null, marketplaceCheckoutId: null, managedMarketingRequestId: request.id, managedMarketingRequesterUserId: request.requesterUserId });
     const requestHash = digest({ requestId: request.id, packageVersionId: request.packageVersionId, gross: amounts.gross.toFixed(2), currency: request.currency });

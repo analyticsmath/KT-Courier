@@ -23,6 +23,8 @@ export interface ManagedMarketingAdminRequest {
   priceSnapshot: string | null;
   taxSnapshot: string | null;
   currency?: string;
+  paymentReference?: string | null;
+  ledgerJournalId?: string | null;
   commercial?: {
     baseAmount: string;
     taxRate: string;
@@ -57,6 +59,8 @@ export interface ManagedMarketingAdminRequest {
     source: string;
     role: string;
     mediaReference: string;
+    privateMediaObject?: { publicReference: string; originalFileName: string; detectedMimeType: string } | null;
+    catalogMediaAsset?: { publicReference: string; mimeType: string } | null;
   }>;
   performanceRecords?: Array<{
     id: string;
@@ -374,6 +378,22 @@ export function AdminAdvertisingWorkbench({
                       </p>
                     )}
 
+                    {req.creatives && req.creatives.length > 0 && (
+                      <div className="rounded border p-3 space-y-2 text-sm">
+                        <p className="font-semibold">Creative assets for review</p>
+                        {req.creatives.map(creative => (
+                          <div key={creative.publicReference} className="break-words">
+                            {creative.privateMediaObject ? (
+                              <a className="underline" href={`/api/private-media/${encodeURIComponent(creative.privateMediaObject.publicReference)}`} target="_blank" rel="noopener noreferrer">
+                                Download {creative.privateMediaObject.originalFileName} ({creative.privateMediaObject.detectedMimeType})
+                              </a>
+                            ) : <span>{creative.role} · catalog asset {creative.mediaReference}</span>}
+                          </div>
+                        ))}
+                        <p className="text-xs">Review the actual creative before approval. Videos are for reviewed manual external placements only.</p>
+                      </div>
+                    )}
+
                     {req.performanceRecords && req.performanceRecords.length > 0 && (
                       <div className="bg-gray-50 rounded p-2 text-xs grid grid-cols-3 gap-2">
                         <div>
@@ -422,20 +442,13 @@ export function AdminAdvertisingWorkbench({
 
                       {req.status === "APPROVED" && (
                         <>
+                          {!req.paymentReference || !req.ledgerJournalId ? <p className="text-sm">Awaiting confirmed campaign payment. Scheduling becomes available after ledger recognition.</p> : null}
                           <Button
-                            disabled={busy}
+                            disabled={busy || !req.paymentReference || !req.ledgerJournalId}
                             onClick={() => void callAction(req.publicReference, "schedule")}
                             size="sm"
                           >
                             Schedule Campaign
-                          </Button>
-                          <Button
-                            disabled={busy}
-                            onClick={() => setRunningRef(req.publicReference)}
-                            size="sm"
-                            className="bg-indigo-700 "
-                          >
-                            Run Manually
                           </Button>
                         </>
                       )}

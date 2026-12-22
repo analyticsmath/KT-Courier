@@ -114,7 +114,7 @@ export default async function StoreAdvertisingPage() {
           ownerType: "STORE",
           ownerId: store.id,
           purpose:"OTHER",
-          detectedMimeType:{in:["image/jpeg","image/png","image/webp"]},
+          detectedMimeType:{in:["image/jpeg","image/png","image/webp","video/mp4"]},
           status: { in: ["READY", "RETAINED"] },
           deletedAt: null,
         },

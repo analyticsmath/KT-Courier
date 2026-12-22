@@ -1,4 +1,6 @@
 import { CLOUDINARY_PRIVATE_IMAGE_CODE, createCloudinaryPrivateImageStorageAdapter } from "./cloudinary-private-image-storage";
+import { CLOUDINARY_PRIVATE_VIDEO_CODE, createCloudinaryPrivateVideoStorageAdapter } from "./cloudinary-private-video-storage";
+import { hasBoundedMp4Container, MARKETING_VIDEO_MIME, MAX_MARKETING_VIDEO_BYTES } from "./marketing-video-policy";
 import { storeAccess } from "@/lib/client-platform/store-access";
 import { createHash, randomUUID } from "node:crypto";
 import { prisma } from "@/lib/db/prisma";
@@ -45,6 +47,12 @@ function detectedMime(bytes: Uint8Array): string | null {
 function assertUpload(input: PrivateMediaUploadInput): string {
   const fileName = input.fileName.trim();
   if (!fileName || fileName.length > 180 || /[\\/\0]/.test(fileName)) throw new PrivateMediaPolicyError("PRIVATE_MEDIA_FILENAME_INVALID", 422, "File name is invalid.");
+  if (input.mimeType === MARKETING_VIDEO_MIME) {
+    if (input.ownerType !== "STORE" || input.purpose !== "OTHER") throw new PrivateMediaPolicyError("PRIVATE_MEDIA_MIME_NOT_ALLOWED", 422, "Video is allowed only for private store campaign artwork.");
+    if (input.bytes.byteLength > MAX_MARKETING_VIDEO_BYTES) throw new PrivateMediaPolicyError("PRIVATE_MEDIA_SIZE_INVALID", 413, "Campaign video exceeds 4 MB.");
+    if (!hasBoundedMp4Container(input.bytes)) throw new PrivateMediaPolicyError("PRIVATE_MEDIA_CONTENT_MISMATCH", 422, "Select a valid MP4 campaign video.");
+    return fileName;
+  }
   if (!ALLOWED_MIME_TYPES.has(input.mimeType)) throw new PrivateMediaPolicyError("PRIVATE_MEDIA_MIME_NOT_ALLOWED", 422, "The file type is not allowed for private evidence.");
   if (input.bytes.byteLength < 1 || input.bytes.byteLength > MAX_PRIVATE_MEDIA_BYTES) throw new PrivateMediaPolicyError("PRIVATE_MEDIA_SIZE_INVALID", 413, "Private evidence must be between 1 byte and 10 MB.");
   const detected = detectedMime(input.bytes);
@@ -66,7 +74,10 @@ function assertPurposeOwner(ownerType: PrivateMediaOwnerType, purpose: PrivateMe
 }
 
 function storageError(error: unknown): never {
-  if (error instanceof PrivateMediaStorageError) throw new PrivateMediaPolicyError(error.code, 503, "Private media storage is unavailable.");
+  if (error instanceof PrivateMediaStorageError) {
+    if (error.code === "PRIVATE_MEDIA_VIDEO_INVALID") throw new PrivateMediaPolicyError(error.code, 422, error.message);
+    throw new PrivateMediaPolicyError(error.code, 503, "Private media storage is unavailable.");
+  }
   throw error;
 }
 
@@ -88,7 +99,11 @@ export class PrivateMediaService {
     // Normalize only new raster evidence; existing objects are untouched. PDFs
     // and explicitly injected storage adapters retain their existing routing.
     let storage: PrivateMediaStorageAdapter;
-    try { storage = !this.storageOverride && input.mimeType.startsWith("image/") ? createCloudinaryPrivateImageStorageAdapter() : this.storage; }
+    try {
+      storage = input.mimeType === MARKETING_VIDEO_MIME
+        ? createCloudinaryPrivateVideoStorageAdapter()
+        : !this.storageOverride && input.mimeType.startsWith("image/") ? createCloudinaryPrivateImageStorageAdapter() : this.storage;
+    }
     catch (error) { storageError(error); }
     const checksum = createHash("sha256").update(bytes).digest("hex");
     const duplicate = await prisma.privateMediaObject.findFirst({
@@ -143,15 +158,31 @@ export class PrivateMediaService {
     return this.upload({ actor: input.actor, ownerType: PrivateMediaOwnerType.DRIVER, ownerId: driver.id, purpose: input.purpose, fileName: input.fileName, mimeType: input.mimeType, bytes: input.bytes, retentionUntil: input.retentionUntil });
   }
 
+  private storageForProvider(code: string): PrivateMediaStorageAdapter {
+    if (code === CLOUDINARY_PRIVATE_IMAGE_CODE) return createCloudinaryPrivateImageStorageAdapter();
+    if (code === CLOUDINARY_PRIVATE_VIDEO_CODE) return createCloudinaryPrivateVideoStorageAdapter();
+    return this.storage;
+  }
+
   async read(input: Readonly<{ actor: PrivateMediaActor; reference: string; requestReference?: string }>) {
     const record = await prisma.privateMediaObject.findUnique({ where: { publicReference: input.reference } });
     if (!record) throw new PrivateMediaPolicyError("PRIVATE_MEDIA_NOT_FOUND", 404, "Private media was not found.");
-    const allowed = await this.canAccess(input.actor, record.ownerType, record.ownerId, record.purpose);
+    let allowed = await this.canAccess(input.actor, record.ownerType, record.ownerId, record.purpose);
+    // A campaign reviewer may inspect the exact submitted creative, not the
+    // merchant's wider private-media library or verification documents.
+    if (!allowed && record.ownerType === "STORE" && record.purpose === "OTHER" &&
+      input.actor.role === UserRole.ADMIN &&
+      await hasPermission({ userId: input.actor.userId, role: input.actor.role, permissionKey: PERMISSIONS.MANAGED_MARKETING_REQUESTS_REVIEW })) {
+      allowed = Boolean(await prisma.managedMarketingRequestCreative.findFirst({
+        where: { privateMediaObjectId: record.id, request: { storeId: record.ownerId, status: { not: "DRAFT" } } },
+        select: { id: true },
+      }));
+    }
     await prisma.privateMediaAccessLog.create({ data: { privateMediaObjectId: record.id, actorUserId: input.actor.userId, action: "READ", outcome: allowed ? "ALLOWED" : "DENIED", requestReference: input.requestReference } });
     if (!allowed) throw new PrivateMediaPolicyError("PRIVATE_MEDIA_FORBIDDEN", 403, "You cannot access this private media.");
     if (record.status !== PrivateMediaStatus.READY && record.status !== PrivateMediaStatus.RETAINED) throw new PrivateMediaPolicyError("PRIVATE_MEDIA_UNAVAILABLE", 409, "Private media is not available.");
     try {
-      return { bytes: await (record.storageProvider === CLOUDINARY_PRIVATE_IMAGE_CODE ? createCloudinaryPrivateImageStorageAdapter() : this.storage).read(record.storageKey), mimeType: record.detectedMimeType ?? record.declaredMimeType, fileName: record.originalFileName };
+      return { bytes: await this.storageForProvider(record.storageProvider).read(record.storageKey), mimeType: record.detectedMimeType ?? record.declaredMimeType, fileName: record.originalFileName };
     } catch (error) {
       storageError(error);
     }
@@ -172,7 +203,7 @@ export class PrivateMediaService {
     }
     await prisma.privateMediaObject.update({ where: { id: record.id }, data: { status: PrivateMediaStatus.DELETE_REQUESTED, deleteRequestedAt: new Date(), version: { increment: 1 } } });
     try {
-      await (record.storageProvider === CLOUDINARY_PRIVATE_IMAGE_CODE ? createCloudinaryPrivateImageStorageAdapter() : this.storage).delete(record.storageKey);
+      await this.storageForProvider(record.storageProvider).delete(record.storageKey);
       return this.safeMetadata(await prisma.privateMediaObject.update({ where: { id: record.id }, data: { status: PrivateMediaStatus.DELETED, deletedAt: new Date(), version: { increment: 1 } } }));
     } catch (error) {
       storageError(error);

@@ -1,5 +1,6 @@
+import { fundSyntheticManagedCampaign } from "./managed-marketing-funded-fixture";
 import { randomUUID } from "node:crypto";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/db/prisma";
 import { ManagedMarketingService } from "@/lib/advertising/managed-marketing.service";
 import { expectManagedMarketingError } from "./managed-marketing-test-helpers";
@@ -52,12 +53,19 @@ async function approvedCampaign(operationId: string) {
   return request;
 }
 
+afterEach(() => { vi.useRealTimers(); });
+
 describe("Phase B managed-marketing lifecycle PostgreSQL production-service proof", () => {
   it("keeps lifecycle authority approval-gated, records manual evidence, and completes ended campaigns with processor evidence", async () => {
     const request = await approvedCampaign(`${marker}-LIFECYCLE`);
     await expectManagedMarketingError(service.scheduleRequest(deniedOperator(), request.publicReference, `${marker}-DENIED-SCHEDULE`), "MANAGED_MARKETING_LIFECYCLE_FORBIDDEN");
+    await expectManagedMarketingError(service.scheduleRequest(operator(), request.publicReference, `${marker}-UNFUNDED`), "MANAGED_MARKETING_FUNDING_NOT_CONFIRMED");
+    await fundSyntheticManagedCampaign(service, storeActor(), request.publicReference, `${marker}-FUND`);
     expect((await service.scheduleRequest(operator(), request.publicReference, `${marker}-SCHEDULE`)).status).toBe("SCHEDULED");
     expect((await service.scheduleRequest(operator(), request.publicReference, `${marker}-SCHEDULE`)).status).toBe("SCHEDULED");
+    await expectManagedMarketingError(service.runManually(operator(), request.publicReference, { operationId: `${marker}-FUTURE-RUN`, externalReference: "future-publication", actualStartedAt: new Date("2032-02-02T00:00:00.000Z") }), "MANAGED_MARKETING_EXECUTION_EVIDENCE_INVALID");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2032-02-10T00:00:00.000Z"));
     expect((await service.runManually(operator(), request.publicReference, { operationId: `${marker}-RUN`, externalReference: "manual-proof-001", actualStartedAt: new Date("2032-02-02T00:00:00.000Z") })).status).toBe("RUNNING");
     expect((await service.pauseRequest(operator(), request.publicReference, `${marker}-PAUSE`)).status).toBe("PAUSED");
     expect((await service.resumeRequest(operator(), request.publicReference, `${marker}-RESUME`)).status).toBe("RUNNING");
