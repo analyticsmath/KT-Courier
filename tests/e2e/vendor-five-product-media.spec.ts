@@ -1,3 +1,4 @@
+import { DEFAULT_STORE_OPERATING_HOURS } from "@/lib/qa-acceptance/operating-hours";
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { expect, test } from "@playwright/test";
@@ -72,6 +73,8 @@ test("new vendor verifies, creates five products with ten images, publishes, sel
   // approval follows activation; neither replaces checkout certification.
   await login(page, email);
   await page.goto("/store/profile");
+  const hoursResult = await page.request.patch("/api/store/profile", { headers, data: { operatingHours: DEFAULT_STORE_OPERATING_HOURS } });
+  expect(hoursResult.status(), await hoursResult.text()).toBe(200);
   const seller = page.getByRole("form", { name: "Seller legal identity submission", exact: true });
   const verificationPng = await sharp({
     create: { width: 256, height: 256, channels: 3, background: { r: 24, g: 64, b: 120 } },

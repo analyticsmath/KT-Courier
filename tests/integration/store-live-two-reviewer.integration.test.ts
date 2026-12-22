@@ -1,3 +1,4 @@
+import { DEFAULT_STORE_OPERATING_HOURS } from "@/lib/qa-acceptance/operating-hours";
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -362,6 +363,7 @@ describe("locked two-person store certification and activation (isolated Postgre
     }
     const store = await prisma.store.create({ data: {
       name: "Disposable certified merchant", slug: "cert-" + label, ownerUserId: owner.id, status: "PENDING",
+      operatingHours: DEFAULT_STORE_OPERATING_HOURS,
       contactEmail: owner.email, contactPhone: "+27820001111",
     } });
     ids.store = store.id;
@@ -568,6 +570,7 @@ describe("locked two-person store certification and activation (isolated Postgre
         slug: `preflight-${label}`,
         ownerUserId: owner.id,
         status: "ACTIVE",
+        operatingHours: DEFAULT_STORE_OPERATING_HOURS,
         contactEmail: owner.email,
         contactPhone: "+27820002222",
       },

@@ -86,6 +86,8 @@ export function isStorePubliclyCheckoutReady(input: Readonly<{
   documentsCount: number;
   pickup: StorePickupAddressCandidate | null;
   certification: PublicStoreCheckoutCertificate | null;
+  operatingHoursConfigured: boolean;
+  businessContactReady: boolean;
   hasApprovedSellerIdentity: boolean;
   hasActiveOperationalPolicy: boolean;
   hasActiveCommissionPlan: boolean;
@@ -96,6 +98,7 @@ export function isStorePubliclyCheckoutReady(input: Readonly<{
 }>): boolean {
   const { pickup, certification } = input;
   if (
+    input.operatingHoursConfigured !== true || input.businessContactReady !== true ||
     input.hasApprovedSellerIdentity !== true ||
     input.hasActiveOperationalPolicy !== true ||
     input.hasActiveCommissionPlan !== true

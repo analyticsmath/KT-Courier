@@ -135,6 +135,7 @@ describe("assertAcceptedCheckoutEvidence", () => {
     };
 
     const mockDb: any = {
+      storeSellingTerritory: { findUnique: vi.fn().mockResolvedValue(null) },
       marketplaceCheckout: { findUniqueOrThrow: vi.fn().mockResolvedValue(checkout) },
       marketplaceGuestContactVerification: { findFirst: vi.fn() },
       pricingQuote: { findUnique: vi.fn().mockResolvedValue(baseQuote) },
@@ -144,6 +145,16 @@ describe("assertAcceptedCheckoutEvidence", () => {
     };
 
     await expect(assertAcceptedCheckoutEvidence("chk-1", new Date(), mockDb)).resolves.toBeUndefined();
+    // Review was already accepted; the seller now restricts delivery to a
+    // different zone. A previously reviewed quote must not bypass that policy.
+    mockDb.storeSellingTerritory.findUnique.mockResolvedValue({ scope: "ZONES", provinces: [], zoneIds: ["another-region"], updatedAt: new Date() });
+    await expect(assertAcceptedCheckoutEvidence("chk-1", new Date(), mockDb)).rejects.toMatchObject({ reason: "STORE_TERRITORY_RESTRICTED" });
+    mockDb.storeSellingTerritory.findUnique.mockResolvedValue(null);
+    // Explicit full-online payment retains its frozen preference with discounts.
+    checkout.storeGroups[0].paymentPlan.policyEvidence = { buyerPaymentPreference: "DIGITAL_ONLY" } as never;
+    await expect(assertAcceptedCheckoutEvidence("chk-1", new Date(), mockDb)).resolves.toBeUndefined();
+    checkout.storeGroups[0].paymentPlan.policyEvidence = null;
+
   });
 
   it("passes for a valid two-store fractional-cent allocation without cross-store leakage", async () => {
@@ -243,6 +254,7 @@ describe("assertAcceptedCheckoutEvidence", () => {
     });
 
     const mockDb: any = {
+      storeSellingTerritory: { findUnique: vi.fn().mockResolvedValue(null) },
       marketplaceCheckout: { findUniqueOrThrow: vi.fn().mockResolvedValue(checkout) },
       marketplaceGuestContactVerification: { findFirst: vi.fn() },
       pricingQuote: {
@@ -321,6 +333,7 @@ describe("assertAcceptedCheckoutEvidence", () => {
     mockResolvePaymentPlan.mockResolvedValue(codPlan);
 
     const mockDb: any = {
+      storeSellingTerritory: { findUnique: vi.fn().mockResolvedValue(null) },
       marketplaceCheckout: { findUniqueOrThrow: vi.fn().mockResolvedValue(checkout) },
       marketplaceGuestContactVerification: { findFirst: vi.fn() },
       pricingQuote: { findUnique: vi.fn().mockResolvedValue(baseQuote) },
@@ -330,6 +343,13 @@ describe("assertAcceptedCheckoutEvidence", () => {
     };
 
     await expect(assertAcceptedCheckoutEvidence("chk-cod", new Date(), mockDb)).resolves.toBeUndefined();
+    const before = mockResolvePaymentPlan.mock.calls.length;
+    checkout.digitalRequired = new Prisma.Decimal("150.00");
+    checkout.cashRequired = new Prisma.Decimal("0.00");
+    checkout.storeGroups[0].paymentPlan = { version: "marketplace-payment-v1", mode: "DIGITAL_ONLY", authoritativeTotal: "150.00", digitalRequired: "150.00", cashRequired: "0.00", policyId: null, policyVersion: null, policyEvidence: { buyerPaymentPreference: "DIGITAL_ONLY" } } as never;
+    await expect(assertAcceptedCheckoutEvidence("chk-cod", new Date(), mockDb)).resolves.toBeUndefined();
+    expect(mockResolvePaymentPlan.mock.calls.length).toBe(before);
+
   });
 
   it("rechecks the selected service and frozen localities before collecting a COD deposit", async () => {
@@ -393,6 +413,7 @@ describe("assertAcceptedCheckoutEvidence", () => {
     const snapshot = marketplaceCourierInputSnapshot({ deliveryType: "PARCEL_DOCUMENT", pickupAddress: pickup, dropoffAddress: dropoff });
     const selectedQuote = { ...baseQuote, currency: "ZAR", originRegionId: "origin-region", calculationVersion: "marketplace-courier-tariff-v1", inputSnapshot: snapshot, inputHash: hashPricingInput(snapshot), deliveryType: "PARCEL_DOCUMENT", ruleSnapshot: { policyAuthority: "existing_courier_tariffs", checkoutReference: "checkout-cod", serviceKey: "CLIENT_EXPRESS", serviceDefinitionId: "express-v2", serviceVersion: 2 } };
     const mockDb: any = {
+      storeSellingTerritory: { findUnique: vi.fn().mockResolvedValue(null) },
       marketplaceCheckout: { findUniqueOrThrow: vi.fn().mockResolvedValue(checkout) },
       marketplaceGuestContactVerification: { findFirst: vi.fn() },
       pricingQuote: { findUnique: vi.fn().mockResolvedValue(selectedQuote) },
@@ -459,6 +480,7 @@ describe("assertAcceptedCheckoutEvidence", () => {
     };
 
     const mockDb: any = {
+      storeSellingTerritory: { findUnique: vi.fn().mockResolvedValue(null) },
       marketplaceCheckout: { findUniqueOrThrow: vi.fn().mockResolvedValue(checkout) },
     };
 
@@ -519,6 +541,7 @@ describe("assertAcceptedCheckoutEvidence", () => {
     };
 
     const mockDb: any = {
+      storeSellingTerritory: { findUnique: vi.fn().mockResolvedValue(null) },
       marketplaceCheckout: { findUniqueOrThrow: vi.fn().mockResolvedValue(checkout) },
       marketplaceGuestContactVerification: { findFirst: vi.fn() },
     };
@@ -585,6 +608,7 @@ describe("assertAcceptedCheckoutEvidence", () => {
     };
 
     const mockDb: any = {
+      storeSellingTerritory: { findUnique: vi.fn().mockResolvedValue(null) },
       marketplaceCheckout: { findUniqueOrThrow: vi.fn().mockResolvedValue(checkout) },
       marketplaceGuestContactVerification: { findFirst: vi.fn() },
       pricingQuote: { findUnique: vi.fn().mockResolvedValue(quoteWithMismatchedOwner) },
@@ -651,6 +675,7 @@ describe("assertAcceptedCheckoutEvidence", () => {
     };
 
     const mockDb: any = {
+      storeSellingTerritory: { findUnique: vi.fn().mockResolvedValue(null) },
       marketplaceCheckout: { findUniqueOrThrow: vi.fn().mockResolvedValue(checkout) },
     };
 

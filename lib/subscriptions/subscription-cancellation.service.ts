@@ -1,6 +1,6 @@
 import { SubscriptionError } from "@/lib/subscriptions/errors";
 import { assertSubscriptionsProductionReady, resolveSubscriptionsGovernedReady } from "@/lib/subscriptions/production-lock";
-import type { PayfastRecurringProtocol, RecurringProviderAuthority, SubscriptionProviderStatus } from "@/lib/subscriptions/providers/recurring-payment-provider";
+import type { LegacyRecurringAuthorityProtocol, RecurringProviderAuthority, SubscriptionProviderStatus } from "@/lib/subscriptions/providers/recurring-payment-provider";
 
 export type SubscriptionCancellationRepository = Readonly<{
   requestRollingCancellation(input: Readonly<{ contractReference: string; payerUserId: string; storePayerAuthorised: boolean; operationId: string; legalPolicyVersion: string }>): Promise<Readonly<{
@@ -36,7 +36,7 @@ export async function requestSubscriptionCancellation(
 /** Provider work occurs outside the request transaction; UNKNOWN is durable evidence, never assumed cancelled. */
 export async function synchronizeProviderCancellation(
   repository: SubscriptionCancellationRepository,
-  provider: PayfastRecurringProtocol,
+  provider: LegacyRecurringAuthorityProtocol,
   input: Readonly<{ contractReference: string; operationId: string; testApproval?: { approved: true } }>,
 ) {
   const prepared = await repository.loadProviderCancellation(input);

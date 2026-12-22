@@ -26,7 +26,7 @@ export type RecurringPaymentProvider = Readonly<{
  * substituted accidentally.  The public service interface above remains a
  * small stable seam for customer and renewal workflows.
  */
-export type PayfastRecurringProtocol = Readonly<{
+export type LegacyRecurringAuthorityProtocol = Readonly<{
   createRecurringAuthorization(input: Readonly<{ invoiceReference: string; contractReference: string; amount: string; currency: "ZAR"; billingDate: string; returnUrl: string; cancelUrl: string; notificationUrl: string; operationId: string }>): Promise<Readonly<{ action: ProviderCustomerAction; safeEvidence: Record<string, string> }>>;
   fetchRecurringAuthority(input: RecurringProviderAuthority): Promise<Readonly<{ status: SubscriptionProviderStatus; safeEvidence: Record<string, string> }>>;
   cancelRecurringAuthority(input: RecurringProviderAuthority & Readonly<{ operationId: string }>): Promise<Readonly<{ status: SubscriptionProviderStatus; safeEvidence: Record<string, string> }>>;

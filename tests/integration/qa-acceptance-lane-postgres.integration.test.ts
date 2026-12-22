@@ -599,6 +599,7 @@ describe("GitHub Issue #40 — Isolated QA Acceptance Lane End-to-End (PostgreSQ
         slug: `live-control-${tag}`,
         status: "ACTIVE",
         contactEmail: liveStoreOwner.email,
+        operatingHours: DEFAULT_STORE_OPERATING_HOURS,
       },
     });
 

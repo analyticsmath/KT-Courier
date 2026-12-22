@@ -1,3 +1,4 @@
+import { DEFAULT_STORE_OPERATING_HOURS } from "@/lib/qa-acceptance/operating-hours";
 import { randomUUID } from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/db/prisma";
@@ -25,7 +26,7 @@ describe("live merchant pickup changes revoke stale checkout readiness", () => {
     const suffix = randomUUID();
     const user = await prisma.user.create({ data: { email: "pickup-change-" + suffix + "@example.test", role: "STORE", status: "ACTIVE" } });
     ids.user = user.id;
-    const store = await prisma.store.create({ data: { ownerUserId: user.id, name: "Disposable pickup policy store", slug: "pickup-change-" + suffix, status: "ACTIVE", featured: true } });
+    const store = await prisma.store.create({ data: { ownerUserId: user.id, name: "Disposable pickup policy store", contactEmail: user.email, operatingHours: DEFAULT_STORE_OPERATING_HOURS, slug: "pickup-change-" + suffix, status: "ACTIVE", featured: true } });
     ids.store = store.id;
     const input = StorePickupAddressSchema.parse({
       line1: "10 Main Road", line2: "Central", city: "Johannesburg", province: "Gauteng",

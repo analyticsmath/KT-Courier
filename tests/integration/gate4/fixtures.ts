@@ -1,3 +1,4 @@
+import { DEFAULT_STORE_OPERATING_HOURS } from "@/lib/qa-acceptance/operating-hours";
 import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { PrismaClient, Prisma } from "@prisma/client";
@@ -159,6 +160,8 @@ export async function createGate4Store(suite: string, test: string, ownerUserId?
     data: {
       ownerUserId: ownerId,
       name: `Gate4 Store ${tag}`,
+      contactEmail: `${tag}@example.test`,
+      operatingHours: DEFAULT_STORE_OPERATING_HOURS,
       slug: tag,
       status: "ACTIVE",
     },

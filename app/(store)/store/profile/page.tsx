@@ -1,3 +1,5 @@
+import { StoreSellingTerritoryEditor } from "@/components/store/StoreSellingTerritoryEditor";
+import { readStoreTerritory } from "@/lib/services/store-selling-territory.service";
 import { StoreBrandingUploader } from "@/components/store/StoreBrandingUploader";
 import { prisma } from "@/lib/db/prisma";
 import { ProfileAvatar } from "@/components/forms/ProfileAvatar";
@@ -33,6 +35,7 @@ export default async function StoreProfilePage() {
       select: { publicReference: true, createdAt: true }, orderBy: [{ createdAt: "desc" }, { id: "asc" }], take: 100,
     }) : Promise.resolve([]),
   ]);
+  const territory = access.owner ? await readStoreTerritory(user.id) : null;
   const avatar = await prisma.user.findUnique({
     where: { id: user.id },
     select: { avatarMediaReference: true },
@@ -78,6 +81,7 @@ export default async function StoreProfilePage() {
         />
       </OperationalPanel>
       </div>
+      {territory && <OperationalPanel title="Selling territory"><StoreSellingTerritoryEditor initial={territory}/></OperationalPanel>}
       <div id="pickup-address">
         <OperationalPanel
           title="Pickup address"

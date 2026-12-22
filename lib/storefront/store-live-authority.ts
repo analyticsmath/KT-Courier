@@ -1,3 +1,4 @@
+import { parseStoreOperatingHours } from "@/lib/qa-acceptance/operating-hours";
 import { getStoreCommissionReadiness } from "@/lib/admin/store-commission-readiness";
 import type { Prisma } from "@prisma/client";
 import { getGlobalCommercePolicyRevision } from "@/lib/admin/commerce-readiness-revision";
@@ -83,7 +84,7 @@ export async function assertStoreCurrentlySellingLive(
         select: {
           id: true,
           status: true,
-          name: true,
+          name: true, operatingHours: true, contactEmail: true, contactPhone: true,
           isQaAcceptance: true,
           commerceReadinessRevision: true,
           defaultPickupAddress: true,
@@ -123,6 +124,8 @@ export async function assertStoreCurrentlySellingLive(
     isStorePubliclyCheckoutReady({
       status: store!.status,
       name: store!.name,
+      operatingHoursConfigured: Boolean(parseStoreOperatingHours(store!.operatingHours)),
+      businessContactReady: Boolean(store!.contactEmail?.trim() || store!.contactPhone?.trim()),
       documentsCount: sellableOfferCount,
       pickup,
       certification: store!.checkoutCertification,

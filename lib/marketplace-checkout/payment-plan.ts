@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { MarketplaceCheckoutError } from "./errors";
 import { PaymentPolicyError, resolvePaymentBreakdown, type PaymentPolicyContext } from "@/lib/payments/payment-policy.service";
 
+export type MarketplaceBuyerPaymentPreference = "DIGITAL_ONLY" | "DEPOSIT_PLUS_COD";
 export type MarketplacePaymentPlan = Readonly<{
   version: "marketplace-payment-v1";
   mode: "DIGITAL_ONLY" | "DEPOSIT_PLUS_COD";
@@ -31,8 +32,8 @@ export function marketplacePaymentPlansEqual(left: unknown, right: unknown): boo
   const a = parseMarketplacePaymentPlan(left), b = parseMarketplacePaymentPlan(right);
   return JSON.stringify(canonicalJson(a)) === JSON.stringify(canonicalJson(b));
 }
-export function digitalMarketplacePaymentPlan(total: string): MarketplacePaymentPlan {
-  return parseMarketplacePaymentPlan({ version: "marketplace-payment-v1", mode: "DIGITAL_ONLY", authoritativeTotal: total, digitalRequired: total, cashRequired: "0.00", policyId: null, policyVersion: null, policyEvidence: null });
+export function digitalMarketplacePaymentPlan(total: string, buyerSelected = false): MarketplacePaymentPlan {
+  return parseMarketplacePaymentPlan({ version: "marketplace-payment-v1", mode: "DIGITAL_ONLY", authoritativeTotal: total, digitalRequired: total, cashRequired: "0.00", policyId: null, policyVersion: null, policyEvidence: buyerSelected ? { buyerPaymentPreference: "DIGITAL_ONLY" } : null });
 }
 /** Resolve only server-owned prices and quote scope. Cash restrictions must
  * never require a buyer to abandon an otherwise payable marketplace cart.

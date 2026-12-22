@@ -54,7 +54,7 @@ export const BankInstructionsSchema = z
     accountNumber: z.string().regex(/^\d{6,30}$/),
     branchCode: z.string().regex(/^\d{4,12}$/),
     referenceHint: z.string().trim().min(3).max(150),
-    // In-person cash handover is disabled until a finance administrator opts in.
+    // Historic configuration is readable; the approved current workflow is bank-only.
     handoverEnabled: z.boolean().optional().default(false),
     expectedVersion: z.number().int().nonnegative(),
   })
@@ -105,7 +105,7 @@ export async function readBankInstructions() {
     select: { value: true },
   });
   const p = BankInstructionsSchema.safeParse(r?.value);
-  return p.success ? p.data : null;
+  return p.success ? { ...p.data, handoverEnabled: false } : null;
 }
 export async function saveBankInstructions(
   user: AuthenticatedUser,
@@ -113,6 +113,7 @@ export async function saveBankInstructions(
 ) {
   await financeActor(user);
   input = BankInstructionsSchema.parse(input);
+  if (input.handoverEnabled) throw new PlatformError("CASH_HANDOVER_NOT_ENABLED", "New cash settlement uses verified bank deposits only. A separate reviewed policy is required for physical handover.", 422);
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${BANK_KEY}))`;
     const prior = await tx.systemSetting.findUnique({
@@ -127,7 +128,7 @@ export async function saveBankInstructions(
         "Reload the bank instructions before saving.",
         409,
       );
-    const value = { ...input, handoverEnabled: input.handoverEnabled === true, expectedVersion: version + 1 };
+    const value = { ...input, handoverEnabled: false, expectedVersion: version + 1 };
     await tx.systemSetting.upsert({
       where: { key: BANK_KEY },
       create: {

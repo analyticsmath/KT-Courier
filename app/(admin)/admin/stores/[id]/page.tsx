@@ -106,6 +106,8 @@ export default async function AdminStoreDossier({ params }: { params: Promise<{ 
     publishedOfferCount,
     pickup: pickupCandidate,
     certification,
+    operatingHoursConfigured: Boolean(store.operatingHours),
+    businessContactReady: Boolean(store.contactEmail?.trim() || store.contactPhone?.trim()),
     hasApprovedSellerIdentity,
     hasActiveOperationalPolicy,
     hasActiveCommissionPlan,

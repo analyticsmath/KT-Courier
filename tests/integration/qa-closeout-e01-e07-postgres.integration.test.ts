@@ -559,6 +559,7 @@ describe("Bounded Engineering Closeout E01-E07 (Disposable PostgreSQL)", { timeo
         slug: `comm-store-${tag}`,
         status: "ACTIVE",
         contactEmail: liveStoreOwner.email,
+        operatingHours: DEFAULT_STORE_OPERATING_HOURS,
         contactPhone: "+27820004445",
       },
     });

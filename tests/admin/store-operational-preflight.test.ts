@@ -38,6 +38,8 @@ describe("admin store collection and pickup-area preflight", () => {
 });
 
 const readyCapability: CheckoutCapabilityPreflightFacts = {
+  operatingHoursConfigured: true,
+  businessContactReady: true,
   streetValid: true,
   suburbValid: true,
   postalCodeValid: true,
@@ -67,6 +69,8 @@ describe("§4.1 CheckoutCapabilityPreflight blocker taxonomy and independent rev
 
   it("exposes every required blocker code with actionable merchant repair messages", () => {
     const res = evaluateCheckoutCapabilityPreflight({
+      operatingHoursConfigured: false,
+      businessContactReady: false,
       streetValid: false,
       suburbValid: false,
       postalCodeValid: false,

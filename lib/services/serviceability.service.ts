@@ -1,3 +1,5 @@
+import type { Prisma } from "@prisma/client";
+import { MarketplaceCheckoutError } from "@/lib/marketplace-checkout/errors";
 import { prisma } from "@/lib/db/prisma";
 import { checkDeliveryZone } from "@/lib/maps/delivery-zone.service";
 
@@ -13,7 +15,7 @@ function jsonStringList(value: unknown): StringList {
   return Array.isArray(value) && value.every((entry) => typeof entry === "string") ? value : [];
 }
 
-function isStoreAvailable(args: { scope: string; provinces: unknown; zoneIds: unknown; province: string | null | undefined; regionId: string | null }) {
+export function isStoreAvailable(args: { scope: string; provinces: unknown; zoneIds: unknown; province: string | null | undefined; regionId: string | null }) {
   if (args.scope === "NATIONWIDE") return true;
   if (args.scope === "PROVINCES") {
     const allowed = jsonStringList(args.provinces).map((province) => province.toLocaleLowerCase());
@@ -21,6 +23,23 @@ function isStoreAvailable(args: { scope: string; provinces: unknown; zoneIds: un
   }
   if (args.scope === "ZONES") return !!args.regionId && jsonStringList(args.zoneIds).includes(args.regionId);
   return false;
+}
+
+/** Reuse an already verified destination region; never accept a browser-provided
+ * region in place of canonical route evidence. No policy means nationwide. */
+export async function assertStoreTerritoryAllows(
+  db: Pick<Prisma.TransactionClient, "storeSellingTerritory">,
+  storeId: string,
+  province: string | null | undefined,
+  regionId: string | null,
+) {
+  const territory = await db.storeSellingTerritory.findUnique({ where: { storeId } });
+  if (territory && !isStoreAvailable({ ...territory, province, regionId })) {
+    throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED",
+      "This seller does not serve the selected area. Choose another address or store; no payment was taken.",
+      "STORE_TERRITORY_RESTRICTED");
+  }
+  return territory?.updatedAt.toISOString() ?? null;
 }
 
 /**

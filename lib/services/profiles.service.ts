@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { storeAccess } from "@/lib/client-platform/store-access";
-import type { StoreOperatingHours } from "@/lib/qa-acceptance/operating-hours";
+import { parseStoreOperatingHours, type StoreOperatingHours } from "@/lib/qa-acceptance/operating-hours";
 import { prisma } from "@/lib/db/prisma";
 import { rebuildStorefrontStoreDocument } from "@/lib/services/storefront-store.service";
 import {
@@ -131,6 +131,12 @@ export async function updateStoreProfile(
     (input.postalCode !== undefined && normalized(input.postalCode) !== normalized(store.postalCode)) ||
     (input.country !== undefined && normalized(input.country) !== normalized(store.country));
 
+  const operatingHoursChanged = input.operatingHours !== undefined &&
+    JSON.stringify(input.operatingHours) !== JSON.stringify(parseStoreOperatingHours(store.operatingHours));
+  const businessContactChanged = (input.businessPhone !== undefined && normalized(input.businessPhone) !== normalized(store.contactPhone)) ||
+    (input.businessEmail !== undefined && normalized(input.businessEmail) !== normalized(store.contactEmail));
+  const readinessChanged = nameChanged || addressChanged || operatingHoursChanged || businessContactChanged;
+
   // Update Store address/contact fields (slug stays stable after creation)
   const storeData = {
     ...(input.storeName !== undefined && { name: input.storeName }),
@@ -159,7 +165,7 @@ export async function updateStoreProfile(
       operatingHours: input.operatingHours as Prisma.InputJsonValue,
     }),
     ...(addressChanged ? { featured: false } : {}),
-    ...(nameChanged || addressChanged ? { commerceReadinessRevision: { increment: 1 } } : {}),
+    ...(readinessChanged ? { commerceReadinessRevision: { increment: 1 } } : {}),
   };
 
   await prisma.$transaction(async (tx) => {
@@ -183,7 +189,7 @@ export async function updateStoreProfile(
       });
     }
     await tx.store.update({ where: { id: store.id }, data: storeData });
-    if ((nameChanged || addressChanged) && client.storefrontStoreDocument) {
+    if (readinessChanged && client.storefrontStoreDocument) {
       await rebuildStorefrontStoreDocument(store.id, tx);
     }
     if (access.owner && input.contactPerson !== undefined)
@@ -203,6 +209,8 @@ export async function updateStoreProfile(
           relationship: access.owner ? "OWNER" : "EMPLOYEE",
           nameChanged,
           addressChanged,
+          operatingHoursChanged,
+          businessContactChanged,
         },
       },
     });

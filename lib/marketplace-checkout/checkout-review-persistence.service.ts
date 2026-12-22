@@ -1,3 +1,4 @@
+import type { MarketplaceBuyerPaymentPreference } from "./payment-plan";
 import { MarketplaceCheckoutError } from "@/lib/marketplace-checkout/errors";
 import {
   acknowledgeMarketplaceCheckoutReview,
@@ -35,7 +36,7 @@ export type MarketplaceCheckoutReviewRepository = Readonly<{
   transaction<T>(work: () => Promise<T>): Promise<T>;
   lockCheckout(reference: string, owner: Readonly<{ type: "CUSTOMER"; userId: string } | { type: "GUEST"; guestTokenHash: string }>): Promise<ReviewableCheckout | null>;
   findOperation(checkoutId: string, operationId: string): Promise<{ requestHash: string; response: MarketplaceCheckoutReviewResult } | null>;
-  freezeSettlementEvidence(input: Readonly<{ checkout: ReviewableCheckout; result: MarketplaceCheckoutReviewResult }>): Promise<Readonly<{ commercialFingerprint: string; evidence: readonly FrozenMarketplaceStoreSettlementEvidence[]; paymentPlans?: MarketplaceCheckoutReviewResult["paymentPlans"]; digitalRequired?: string; cashRequired?: string }>>;
+  freezeSettlementEvidence(input: Readonly<{ checkout: ReviewableCheckout; result: MarketplaceCheckoutReviewResult; paymentPreference?: MarketplaceBuyerPaymentPreference }>): Promise<Readonly<{ commercialFingerprint: string; evidence: readonly FrozenMarketplaceStoreSettlementEvidence[]; paymentPlans?: MarketplaceCheckoutReviewResult["paymentPlans"]; digitalRequired?: string; cashRequired?: string }>>;
   persistReview(input: Readonly<{
     checkout: ReviewableCheckout;
     result: MarketplaceCheckoutReviewResult;
@@ -55,6 +56,7 @@ export async function reviewMarketplaceCheckout(
     operationId: string;
     requestHash: string;
     expectedVersion: number;
+    paymentPreference?: MarketplaceBuyerPaymentPreference;
     commissionPolicyVersion: string;
     quoteAdapter: MarketplaceDeliveryQuoteAdapter;
     promotionAdapter?: PromotionEvaluationAdapter;
@@ -94,7 +96,7 @@ export async function reviewMarketplaceCheckout(
       welcomeEligibilityAdapter,
       commissionPolicyVersion: input.commissionPolicyVersion,
     });
-    const frozen = await repository.freezeSettlementEvidence({ checkout, result: reviewed });
+    const frozen = await repository.freezeSettlementEvidence({ checkout, result: reviewed, ...(input.paymentPreference ? { paymentPreference: input.paymentPreference } : {}) });
     const result = Object.freeze({ ...reviewed, commercialFingerprint: frozen.commercialFingerprint, ...(frozen.paymentPlans ? { paymentPlans: frozen.paymentPlans, digitalRequired: frozen.digitalRequired, cashRequired: frozen.cashRequired } : {}) });
     await repository.persistReview({ checkout, result, settlementEvidence: frozen.evidence, operationId: input.operationId, requestHash: input.requestHash, commissionPolicyVersion: input.commissionPolicyVersion });
     return result;

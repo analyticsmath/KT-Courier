@@ -129,6 +129,8 @@ export function evaluateStorePickupPreflight(facts: StorePickupPreflightFacts): 
 }
 
 export const CHECKOUT_CAPABILITY_BLOCKER_CODES = [
+  "TRADING_HOURS_REQUIRED",
+  "BUSINESS_CONTACT_REQUIRED",
   "MISSING_STREET",
   "MISSING_SUBURB",
   "MISSING_POSTCODE",
@@ -148,6 +150,8 @@ export type CheckoutCapabilityBlockerCode = (typeof CHECKOUT_CAPABILITY_BLOCKER_
 export const CHECKOUT_CAPABILITY_BLOCKER_MESSAGES: Readonly<
   Record<CheckoutCapabilityBlockerCode, string>
 > = Object.freeze({
+  TRADING_HOURS_REQUIRED: "Confirm valid trading and collection hours in store settings before requesting certification.",
+  BUSINESS_CONTACT_REQUIRED: "Save a business email or phone number in store settings.",
   MISSING_STREET:
     "Save a complete South African street address, city, and province in the store's collection settings.",
   MISSING_SUBURB:
@@ -183,6 +187,8 @@ export type IndependentReviewerStatus =
   | "REVOKED";
 
 export type CheckoutCapabilityPreflightFacts = Readonly<{
+  operatingHoursConfigured: boolean;
+  businessContactReady: boolean;
   streetValid: boolean;
   suburbValid: boolean;
   postalCodeValid: boolean;
@@ -211,6 +217,8 @@ export function evaluateCheckoutCapabilityPreflight(
   facts: CheckoutCapabilityPreflightFacts,
 ): CheckoutCapabilityEvaluation {
   const capabilityBlockers: CheckoutCapabilityBlockerCode[] = [];
+  if (!facts.operatingHoursConfigured) capabilityBlockers.push("TRADING_HOURS_REQUIRED");
+  if (!facts.businessContactReady) capabilityBlockers.push("BUSINESS_CONTACT_REQUIRED");
   if (!facts.streetValid) capabilityBlockers.push("MISSING_STREET");
   if (!facts.suburbValid) capabilityBlockers.push("MISSING_SUBURB");
   if (!facts.postalCodeValid) capabilityBlockers.push("MISSING_POSTCODE");

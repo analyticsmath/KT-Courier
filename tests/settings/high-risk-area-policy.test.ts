@@ -25,6 +25,9 @@ describe("client-listed high-risk locality controls for cash", () => {
   });
 
   it("exactly matches named Johannesburg and Tshwane neighbourhoods, not whole Gauteng", () => {
+    expect(evaluateLocalityCashRisk(loc("Hillbrow", "City of Johannesburg"), loc("Rosebank"), INITIAL_HIGH_RISK_AREAS)).toMatchObject({ restrictCash: true, matchedAreaIds: ["jhb-hillbrow"] });
+    expect(evaluateLocalityCashRisk(loc("Thembisa", "Tembisa"), loc("Rosebank"), INITIAL_HIGH_RISK_AREAS)).toMatchObject({ restrictCash: true, matchedAreaIds: ["jhb-tembisa"] });
+    expect(evaluateLocalityCashRisk(loc("Rosebank", "City of Johannesburg"), loc("Bryanston"), INITIAL_HIGH_RISK_AREAS).restrictCash).toBe(false);
     expect(evaluateLocalityCashRisk(loc("Hillbrow"), loc("Rosebank"), INITIAL_HIGH_RISK_AREAS)).toMatchObject({ restrictCash: true, matchedAreaIds: ["jhb-hillbrow"], reviewRequired: false });
     expect(evaluateLocalityCashRisk(loc("Rosebank"), loc("Sunnyside", "Pretoria"), INITIAL_HIGH_RISK_AREAS)).toMatchObject({ restrictCash: true, matchedAreaIds: ["pta-sunnyside"], reviewRequired: false });
     expect(evaluateLocalityCashRisk(loc("Rosebank"), loc("Bryanston"), INITIAL_HIGH_RISK_AREAS)).toMatchObject({ restrictCash: false, matchedAreaIds: [], reviewRequired: false });

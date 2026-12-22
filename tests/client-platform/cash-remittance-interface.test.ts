@@ -52,7 +52,8 @@ describe("cash remittance interfaces", () => {
       note:null, createdAt:"2026-10-25T00:00:00Z" }] as Awaited<ReturnType<typeof listCashDeposits>>;
     const html = renderToStaticMarkup(createElement(CashDepositReview, { bank, deposits }));
     expect(html).toContain("Save and share instructions");
-    expect(html).toContain("Allow physical cash handover");
+    expect(html).toContain("Daily bank deposit with verified proof");
+    expect(html).not.toContain("Allow physical cash handover");
     expect(html).toContain("received and counted");
     expect(html).toContain("In-person cash handover");
   });

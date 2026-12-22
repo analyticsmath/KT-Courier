@@ -1,3 +1,4 @@
+import { DEFAULT_STORE_OPERATING_HOURS } from "@/lib/qa-acceptance/operating-hours";
 import { createHmac, randomInt, randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { Prisma } from "@prisma/client";
@@ -607,6 +608,7 @@ describe("Phase A P0 closure contracts (F01-F04 / CR-064..075, CR-082..095)", { 
           name: `F03 Merchant ${label}`,
           slug: `f03-${label}`,
           status: "PENDING",
+          operatingHours: DEFAULT_STORE_OPERATING_HOURS,
           contactEmail: owner.email,
           contactPhone: "+27820001234",
         },
@@ -1024,6 +1026,8 @@ describe("Phase A P0 closure contracts (F01-F04 / CR-064..075, CR-082..095)", { 
             certification: staleStore.checkoutCertification,
             hasApprovedSellerIdentity: true,
             hasActiveOperationalPolicy: true,
+            operatingHoursConfigured: true,
+            businessContactReady: true,
             hasActiveCommissionPlan: true,
             storeCommerceReadinessRevision: staleStore.commerceReadinessRevision,
             currentGlobalPolicyRevision: globalRevision,

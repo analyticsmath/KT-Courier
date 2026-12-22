@@ -13,7 +13,7 @@ import { issueShipmentDocumentBestEffortInTx } from "@/lib/shipment-documents/se
 /**
  * Called only after the provider's signed payment and exact amount have been
  * independently verified and the success journal has been committed within
- * the caller's transaction. Both Paystack and PayFast use this authority.
+ * the caller's transaction. Verified Paystack receipts use this authority; historical provider records remain readable.
  */
 export async function confirmVerifiedCourierOrderWithinTransaction(
   tx: Prisma.TransactionClient,

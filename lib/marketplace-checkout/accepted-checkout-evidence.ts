@@ -1,3 +1,4 @@
+import { assertStoreTerritoryAllows } from "@/lib/services/serviceability.service";
 /* eslint-disable @typescript-eslint/no-explicit-any -- dynamic transaction client parameter and json payload navigation */
 import { frozenCourierServiceScope, isFrozenCourierQuote } from "./frozen-courier-quote";
 import { currentPickupMatchesFrozenAddress, hasFrozenMarketplaceAddresses, resolveMarketplaceCourierAddresses } from "./frozen-courier-addresses";
@@ -106,6 +107,9 @@ export async function assertAcceptedCheckoutEvidence(checkoutId: string, at = ne
         || quote.ruleSnapshot?.checkoutReference !== checkout.publicReference)) fail();
     const riskPickup = frozen?.pickup ?? resolvedPickup;
     const riskDestination = frozen?.dropoff ?? destination;
+    await assertStoreTerritoryAllows(db, group.storeId,
+      group.fulfilmentMode === "STORE_PICKUP" ? riskPickup?.province : riskDestination?.province,
+      (group.fulfilmentMode === "STORE_PICKUP" ? quote.originRegionId : quote.destinationRegionId) ?? null);
     if (group.paymentPlan) {
       const plan = parseMarketplacePaymentPlan(group.paymentPlan);
       const groupNetLiability = new Prisma.Decimal(plan.authoritativeTotal);
@@ -116,7 +120,11 @@ export async function assertAcceptedCheckoutEvidence(checkoutId: string, at = ne
       sumGroupNetLiabilities = sumGroupNetLiabilities.add(groupNetLiability);
 
       let current;
-      if (totalPromoDiscount.gt(0)) {
+      const buyerSelectedDigital = plan.mode === "DIGITAL_ONLY" &&
+        (plan.policyEvidence as { buyerPaymentPreference?: unknown } | null)?.buyerPaymentPreference === "DIGITAL_ONLY";
+      if (buyerSelectedDigital) {
+        current = digitalMarketplacePaymentPlan(groupNetLiability.toFixed(2), true);
+      } else if (totalPromoDiscount.gt(0)) {
         if (plan.mode !== "DIGITAL_ONLY" || !new Prisma.Decimal(plan.cashRequired).isZero()) fail();
         current = digitalMarketplacePaymentPlan(groupNetLiability.toFixed(2));
       } else {

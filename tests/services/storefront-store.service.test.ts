@@ -1,3 +1,4 @@
+import { DEFAULT_STORE_OPERATING_HOURS } from "@/lib/qa-acceptance/operating-hours";
 import { beforeEach, expect, test, vi } from "vitest";
 const dependencies = vi.hoisted(() => ({
   storeFindUnique: vi.fn(),
@@ -91,7 +92,7 @@ beforeEach(() => {
 
 test("store service publishes a privacy-minimised projection only with a complete saved pickup AND reviewed checkout", async () => {
   dependencies.certificationFindUnique.mockResolvedValue(validCert());
-  dependencies.storeFindUnique.mockResolvedValue({ id: "store", slug: "tea-store", name: "Tea Store", status: "ACTIVE", commerceReadinessRevision: 1, updatedAt: new Date(), defaultPickupAddress: pickup, savedAddresses: [pickup] });
+  dependencies.storeFindUnique.mockResolvedValue({ id: "store", slug: "tea-store", name: "Tea Store", operatingHours: DEFAULT_STORE_OPERATING_HOURS, contactEmail: "fixture@example.test", status: "ACTIVE", commerceReadinessRevision: 1, updatedAt: new Date(), defaultPickupAddress: pickup, savedAddresses: [pickup] });
   dependencies.queryRaw.mockResolvedValue([{ categoryPublicReference: "CC-1", fulfilmentMode: "COURIER_DELIVERY" }]);
   await rebuildStorefrontStoreDocument("store");
   const create = dependencies.storeUpsert.mock.calls[0][0].create;
@@ -100,7 +101,7 @@ test("store service publishes a privacy-minimised projection only with a complet
 });
 
 test("store service keeps a store with no saved pickup out of the public storefront", async () => {
-  dependencies.storeFindUnique.mockResolvedValue({ id: "store", slug: "tea-store", name: "Tea Store", status: "ACTIVE", commerceReadinessRevision: 1, updatedAt: new Date(), defaultPickupAddress: null, savedAddresses: [] });
+  dependencies.storeFindUnique.mockResolvedValue({ id: "store", slug: "tea-store", name: "Tea Store", operatingHours: DEFAULT_STORE_OPERATING_HOURS, contactEmail: "fixture@example.test", status: "ACTIVE", commerceReadinessRevision: 1, updatedAt: new Date(), defaultPickupAddress: null, savedAddresses: [] });
   dependencies.queryRaw.mockResolvedValue([{ categoryPublicReference: "CC-1", fulfilmentMode: "COURIER_DELIVERY" }]);
   dependencies.storeUpsert.mockClear();
   await rebuildStorefrontStoreDocument("store");
@@ -108,14 +109,14 @@ test("store service keeps a store with no saved pickup out of the public storefr
 });
 
 test("legacy ACTIVE with a complete pickup still cannot be publicly Live without independent checkout approval", async () => {
-  dependencies.storeFindUnique.mockResolvedValue({ id: "store", slug: "tea-store", name: "Tea Store", status: "ACTIVE", commerceReadinessRevision: 1, updatedAt: new Date(), defaultPickupAddress: pickup, savedAddresses: [pickup] });
+  dependencies.storeFindUnique.mockResolvedValue({ id: "store", slug: "tea-store", name: "Tea Store", operatingHours: DEFAULT_STORE_OPERATING_HOURS, contactEmail: "fixture@example.test", status: "ACTIVE", commerceReadinessRevision: 1, updatedAt: new Date(), defaultPickupAddress: pickup, savedAddresses: [pickup] });
   dependencies.queryRaw.mockResolvedValue([{ categoryPublicReference: "CC-1", fulfilmentMode: "COURIER_DELIVERY" }]);
   await rebuildStorefrontStoreDocument("store");
   expect(dependencies.storeUpsert.mock.calls[0][0].create).toMatchObject({ publicStatus: "INELIGIBLE" });
 });
 
 test("expired independent checkout certification cannot republish merchant as Live", async () => {
-  dependencies.storeFindUnique.mockResolvedValue({ id: "store", slug: "tea-store", name: "Tea Store", status: "ACTIVE", commerceReadinessRevision: 1, updatedAt: new Date(), defaultPickupAddress: pickup, savedAddresses: [pickup] });
+  dependencies.storeFindUnique.mockResolvedValue({ id: "store", slug: "tea-store", name: "Tea Store", operatingHours: DEFAULT_STORE_OPERATING_HOURS, contactEmail: "fixture@example.test", status: "ACTIVE", commerceReadinessRevision: 1, updatedAt: new Date(), defaultPickupAddress: pickup, savedAddresses: [pickup] });
   dependencies.queryRaw.mockResolvedValue([{ categoryPublicReference: "CC-1", fulfilmentMode: "COURIER_DELIVERY" }]);
   dependencies.certificationFindUnique.mockResolvedValue({
     ...validCert(),
@@ -127,7 +128,7 @@ test("expired independent checkout certification cannot republish merchant as Li
 });
 
 test("store service keeps a store ineligible when approved seller identity or active operational policy is missing", async () => {
-  dependencies.storeFindUnique.mockResolvedValue({ id: "store", slug: "tea-store", name: "Tea Store", status: "ACTIVE", commerceReadinessRevision: 1, updatedAt: new Date(), defaultPickupAddress: pickup, savedAddresses: [pickup] });
+  dependencies.storeFindUnique.mockResolvedValue({ id: "store", slug: "tea-store", name: "Tea Store", operatingHours: DEFAULT_STORE_OPERATING_HOURS, contactEmail: "fixture@example.test", status: "ACTIVE", commerceReadinessRevision: 1, updatedAt: new Date(), defaultPickupAddress: pickup, savedAddresses: [pickup] });
   dependencies.queryRaw.mockResolvedValue([{ categoryPublicReference: "CC-1", fulfilmentMode: "COURIER_DELIVERY" }]);
   dependencies.certificationFindUnique.mockResolvedValue(validCert());
 
@@ -142,14 +143,14 @@ test("store service keeps a store ineligible when approved seller identity or ac
 });
 
 test("store service marks store ineligible on revision drift, missing commission plan, or zero sellable offers", async () => {
-  dependencies.storeFindUnique.mockResolvedValue({ id: "store", slug: "tea-store", name: "Tea Store", status: "ACTIVE", commerceReadinessRevision: 2, updatedAt: new Date(), defaultPickupAddress: pickup, savedAddresses: [pickup] });
+  dependencies.storeFindUnique.mockResolvedValue({ id: "store", slug: "tea-store", name: "Tea Store", operatingHours: DEFAULT_STORE_OPERATING_HOURS, contactEmail: "fixture@example.test", status: "ACTIVE", commerceReadinessRevision: 2, updatedAt: new Date(), defaultPickupAddress: pickup, savedAddresses: [pickup] });
   dependencies.queryRaw.mockResolvedValue([{ categoryPublicReference: "CC-1", fulfilmentMode: "COURIER_DELIVERY" }]);
   dependencies.certificationFindUnique.mockResolvedValue(validCert());
   await rebuildStorefrontStoreDocument("store");
   expect(dependencies.storeUpsert.mock.calls[0][0].create).toMatchObject({ publicStatus: "INELIGIBLE" });
 
   dependencies.storeUpsert.mockClear();
-  dependencies.storeFindUnique.mockResolvedValue({ id: "store", slug: "tea-store", name: "Tea Store", status: "ACTIVE", commerceReadinessRevision: 1, updatedAt: new Date(), defaultPickupAddress: pickup, savedAddresses: [pickup] });
+  dependencies.storeFindUnique.mockResolvedValue({ id: "store", slug: "tea-store", name: "Tea Store", operatingHours: DEFAULT_STORE_OPERATING_HOURS, contactEmail: "fixture@example.test", status: "ACTIVE", commerceReadinessRevision: 1, updatedAt: new Date(), defaultPickupAddress: pickup, savedAddresses: [pickup] });
   dependencies.commissionPlanFindMany.mockResolvedValueOnce([]);
   await rebuildStorefrontStoreDocument("store");
   expect(dependencies.storeUpsert.mock.calls[0][0].create).toMatchObject({ publicStatus: "INELIGIBLE" });
@@ -162,7 +163,7 @@ test("store service marks store ineligible on revision drift, missing commission
 
 
 test("atomically records one actionable notice when an actual live store loses checkout readiness", async () => {
-  dependencies.storeFindUnique.mockResolvedValue({ id: "store", slug: "tea-store", name: "Tea Store", ownerUserId: "owner", status: "ACTIVE", isQaAcceptance: false, commerceReadinessRevision: 2, updatedAt: new Date(), defaultPickupAddress: pickup, savedAddresses: [pickup] });
+  dependencies.storeFindUnique.mockResolvedValue({ id: "store", slug: "tea-store", name: "Tea Store", operatingHours: DEFAULT_STORE_OPERATING_HOURS, contactEmail: "fixture@example.test", ownerUserId: "owner", status: "ACTIVE", isQaAcceptance: false, commerceReadinessRevision: 2, updatedAt: new Date(), defaultPickupAddress: pickup, savedAddresses: [pickup] });
   dependencies.certificationFindUnique.mockResolvedValue(validCert());
   dependencies.projectionFindUnique.mockResolvedValueOnce({ publicStatus: "ACTIVE", projectionVersion: 5 });
   await rebuildStorefrontStoreDocument("store");
@@ -177,7 +178,7 @@ test("atomically records one actionable notice when an actual live store loses c
 });
 
 test("initial approved but incomplete store receives a first setup notice; QA remains isolated", async () => {
-  const row = { id: "store", slug: "tea-store", name: "Tea Store", ownerUserId: "owner", status: "ACTIVE", commerceReadinessRevision: 2, updatedAt: new Date(), defaultPickupAddress: null, savedAddresses: [] };
+  const row = { id: "store", slug: "tea-store", name: "Tea Store", operatingHours: DEFAULT_STORE_OPERATING_HOURS, contactEmail: "fixture@example.test", ownerUserId: "owner", status: "ACTIVE", commerceReadinessRevision: 2, updatedAt: new Date(), defaultPickupAddress: null, savedAddresses: [] };
   dependencies.storeFindUnique.mockResolvedValueOnce(row).mockResolvedValueOnce({ ...row, isQaAcceptance: true });
   await rebuildStorefrontStoreDocument("store");
   dependencies.projectionFindUnique.mockResolvedValueOnce({ publicStatus: "ACTIVE", projectionVersion: 5 });

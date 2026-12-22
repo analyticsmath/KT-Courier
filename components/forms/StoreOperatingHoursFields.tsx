@@ -27,7 +27,7 @@ export function StoreOperatingHoursFields({ value, onChange, idPrefix, errors = 
   return (
       <div>
         <h2 className="text-sm font-bold text-[--kt-text] mb-2">Trading &amp; collection hours ({value.timezone})</h2>
-        <p className="text-xs text-[--kt-text-soft] mb-4">Set open days, trading windows, and courier collection notes for storefront display.</p>
+        <p className="text-xs text-[--kt-text-soft] mb-4">Confirm actual trading days and courier collection notes. An earlier closing time means the next day; all times are SAST.</p>
         {errors.map(([field, message]) => <p key={field} role="alert" className="text-sm text-[--kt-red]">{field.replace(/^operatingHours\.?/, "")}: {message}</p>)}
         <div className="space-y-3 rounded-xl border border-[--kt-border] p-4">
           {STORE_WEEKDAYS.map((day) => {

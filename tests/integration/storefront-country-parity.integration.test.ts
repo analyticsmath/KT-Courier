@@ -1,3 +1,4 @@
+import { DEFAULT_STORE_OPERATING_HOURS } from "@/lib/qa-acceptance/operating-hours";
 import { createHash, randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { Prisma } from "@prisma/client";
@@ -189,6 +190,7 @@ async function createEligibleStoreBase(options: {
       name: `Country Parity Store ${shortTag}`,
       slug: `cp-store-${shortTag}`,
       status: "PENDING",
+      operatingHours: DEFAULT_STORE_OPERATING_HOURS,
       contactEmail: owner.email,
       contactPhone: "+27820001234",
       ...(options.legacyStoreAddressOnly

@@ -103,10 +103,13 @@ describe("Store operating hours schema and projection", () => {
       ...DEFAULT_STORE_OPERATING_HOURS,
       days: {
         ...DEFAULT_STORE_OPERATING_HOURS.days,
-        monday: { closed: false, open: "18:00", close: "08:00" },
+        monday: { closed: false, open: "18:00", close: "18:00" },
       },
     });
     expect(bad.success).toBe(false);
+    const overnight = { ...DEFAULT_STORE_OPERATING_HOURS, days: { ...DEFAULT_STORE_OPERATING_HOURS.days, monday: { closed: false, open: "18:00", close: "08:00" } } };
+    expect(formatStoreOperatingHoursSummary(overnight).summary).toContain("18:00-08:00 (next day)");
+    expect(StoreOperatingHoursSchema.safeParse({ ...overnight, timezone: "UTC" }).success).toBe(false);
     expect(parseStoreOperatingHours("not-an-object")).toBeNull();
   });
 

@@ -134,6 +134,8 @@ export async function listStores(
         publishedOfferCount: publishedProductCounts === null ? (store.storefrontDocument?.publishedOfferCount ?? 0) : (productsByStore.get(store.id) ?? 0),
         pickup,
         certification: store.checkoutCertification,
+        operatingHoursConfigured: Boolean(parseStoreOperatingHours(store.operatingHours)),
+        businessContactReady: Boolean(store.contactEmail?.trim() || store.contactPhone?.trim()),
         hasApprovedSellerIdentity: approvedIdentityStoreIds.has(store.id),
         hasActiveOperationalPolicy,
         hasActiveCommissionPlan: activeCommissionPlanScopes.has(`STORE:${store.id}`),
@@ -283,6 +285,10 @@ export async function adminUpdateStore(
       ...(input.province !== undefined && { province: input.province || null }),
       ...(input.postalCode !== undefined && { postalCode: input.postalCode || null }),
       ...(input.operatingHours !== undefined && { operatingHours: input.operatingHours as Prisma.InputJsonValue }),
+      ...(input.operatingHours !== undefined || input.contactEmail !== undefined || input.contactPhone !== undefined ||
+        input.name !== undefined || input.addressLine1 !== undefined || input.addressLine2 !== undefined ||
+        input.city !== undefined || input.province !== undefined || input.postalCode !== undefined
+          ? { commerceReadinessRevision: { increment: 1 } } : {}),
      },
   });
 }

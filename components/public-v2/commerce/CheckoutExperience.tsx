@@ -91,13 +91,14 @@ function retainCheckoutPresentation(next: PublicCheckoutData, previous: PublicCh
   };
 }
 
-export function CheckoutExperience({ eftAvailable = false }: { eftAvailable?: boolean } = {}) {
+export function CheckoutExperience({ eftAvailable = false, cashChoiceAvailable = false }: { eftAvailable?: boolean; cashChoiceAvailable?: boolean } = {}) {
   const searchParams = useSearchParams();
   const checkoutRef = searchParams.get("ref");
-  return <CheckoutSession key={checkoutRef ?? "no-checkout"} checkoutRef={checkoutRef} eftAvailable={eftAvailable} />;
+  return <CheckoutSession key={checkoutRef ?? "no-checkout"} checkoutRef={checkoutRef} eftAvailable={eftAvailable} cashChoiceAvailable={cashChoiceAvailable} />;
 }
 
-function CheckoutSession({ checkoutRef, eftAvailable }: { checkoutRef: string | null; eftAvailable: boolean }) {
+function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { checkoutRef: string | null; eftAvailable: boolean; cashChoiceAvailable: boolean }) {
+  const [paymentPreference, setPaymentPreference] = useState<"DIGITAL_ONLY" | "DEPOSIT_PLUS_COD">("DIGITAL_ONLY");
 
   const [checkout, setCheckout] = useState<PublicCheckoutData | null>(null);
   const [eftAvailableState, setEftAvailableState] = useState(eftAvailable);
@@ -372,7 +373,7 @@ function CheckoutSession({ checkoutRef, eftAvailable }: { checkoutRef: string | 
         if (err.code === "CHECKOUT_REVIEW_REQUIRED") {
           const pickupBlocked = ["STORE_PICKUP_INCOMPLETE", "STORE_PICKUP_UNVERIFIED"].includes(err.reason);
           setStorePickupReviewRequired(pickupBlocked);
-          setDeliveryReviewRequired(!pickupBlocked && err.reason !== "PACKAGING_REVIEW_REQUIRED");
+          setDeliveryReviewRequired(!pickupBlocked && !["PACKAGING_REVIEW_REQUIRED", "STORE_TERRITORY_RESTRICTED"].includes(err.reason));
         }
         throw new Error(err.error || err.message || "Failed to save delivery address.");
       }
@@ -428,7 +429,7 @@ function CheckoutSession({ checkoutRef, eftAvailable }: { checkoutRef: string | 
         if (err.code === "CHECKOUT_REVIEW_REQUIRED") {
           const pickupBlocked = ["STORE_PICKUP_INCOMPLETE", "STORE_PICKUP_UNVERIFIED"].includes(err.reason);
           setStorePickupReviewRequired(pickupBlocked);
-          setDeliveryReviewRequired(!pickupBlocked && err.reason !== "PACKAGING_REVIEW_REQUIRED");
+          setDeliveryReviewRequired(!pickupBlocked && !["PACKAGING_REVIEW_REQUIRED", "STORE_TERRITORY_RESTRICTED"].includes(err.reason));
         }
         throw new Error(err.error || err.message || "Failed to calculate delivery quotes.");
       }
@@ -482,11 +483,12 @@ function CheckoutSession({ checkoutRef, eftAvailable }: { checkoutRef: string | 
       const optData = await optRes.json();
       if (!Number.isSafeInteger(optData.checkout?.version) || optData.checkout.version < 1) throw new Error("The saved delivery selection could not be verified. Refresh before continuing.");
       const currentVersionBeforeReview = optData.checkout.version;
+      setCheckout(retainCheckoutPresentation(optData.checkout, checkout));
       invalidateReview();
 
       // 2. Perform authoritative Review
       const revOpId = `rev-${crypto.randomUUID()}`;
-      const revHash = await computeHash(`review:${activeRef}:${currentVersionBeforeReview}:${revOpId}`);
+      const revHash = await computeHash(`review:${activeRef}:${currentVersionBeforeReview}:${revOpId}:${paymentPreference}`);
       const revRes = await fetch(`/api/checkout/${activeRef}/review`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -494,6 +496,7 @@ function CheckoutSession({ checkoutRef, eftAvailable }: { checkoutRef: string | 
           operationId: revOpId,
           requestHash: revHash,
           checkoutVersion: currentVersionBeforeReview,
+          paymentPreference: cashChoiceAvailable && checkout.storeGroups.length === 1 && checkout.storeGroups[0].fulfilmentMode === "COURIER_DELIVERY" ? paymentPreference : "DIGITAL_ONLY",
         }),
       });
 
@@ -1164,6 +1167,12 @@ function CheckoutSession({ checkoutRef, eftAvailable }: { checkoutRef: string | 
                 ))}
               </div>
 
+              {currentStep === 3 && cashChoiceAvailable && checkout.storeGroups.length === 1 && checkout.storeGroups[0].fulfilmentMode === "COURIER_DELIVERY" && <fieldset className="my-4 space-y-3 rounded border p-4">
+                <legend className="font-semibold px-1">Payment preference</legend>
+                <label className="flex gap-2"><input type="radio" checked={paymentPreference === "DIGITAL_ONLY"} name="marketplace-payment-preference" onChange={() => setPaymentPreference("DIGITAL_ONLY")} disabled={submitting}/> Pay in full online</label>
+                <label className="flex gap-2"><input type="radio" checked={paymentPreference === "DEPOSIT_PLUS_COD"} name="marketplace-payment-preference" onChange={() => setPaymentPreference("DEPOSIT_PLUS_COD")} disabled={submitting}/> Deposit online and cash on delivery (check eligibility)</label>
+                <p className="text-sm">The exact payable amounts and eligibility will be verified during review before you agree to payment.</p>
+              </fieldset>}
               {currentStep === 3 && (
                 <button
                   type="button"

@@ -1,3 +1,4 @@
+import { assertStoreTerritoryAllows } from "@/lib/services/serviceability.service";
 import { Prisma, type PricingQuoteOwnerType } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { checkDeliveryZone } from "@/lib/maps/delivery-zone.service";
@@ -26,6 +27,7 @@ export async function createMarketplaceMatrixQuote(owner: { ownerType: PricingQu
   const regions = await prisma.deliveryRegion.findMany({ where: { id: { in: zones.map((z) => z.regionId!) }, active: true, pricingEnabled: true } });
   const byId = new Map(regions.map((r) => [r.id, r]));
   if (zones.some((z, i) => !byId.get(z.regionId!) || byId.get(z.regionId!)?.province !== points[i].province)) fail("Mapped region provinces must match the verified addresses.");
+  await assertStoreTerritoryAllows(prisma, owner.storeId, byId.get(zones[1].regionId!)?.province, zones[1].regionId);
   const services = await deliveryCatalog();
   if (!services.some((s) => zones.every((z, i) => s.provinces.some((p) => p === points[i].province) && (!s.regionIds.length || s.regionIds.includes(z.regionId!))))) fail("No enabled courier service supports both addresses.");
   const route = await calculateRoute(points[0].latitude!, points[0].longitude!, points[1].latitude!, points[1].longitude!);

@@ -32,6 +32,8 @@ const base = {
   certification: cert,
   hasApprovedSellerIdentity: true,
   hasActiveOperationalPolicy: true,
+  operatingHoursConfigured: true,
+  businessContactReady: true,
   hasActiveCommissionPlan: true,
   storeCommerceReadinessRevision: 1,
   currentGlobalPolicyRevision: 1,

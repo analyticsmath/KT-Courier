@@ -14,6 +14,8 @@ export type AdminStoreCheckoutFacts = Readonly<{
   publishedOfferCount: number;
   pickup: StorePickupAddressCandidate | null;
   certification: PublicStoreCheckoutCertificate | null;
+  operatingHoursConfigured: boolean;
+  businessContactReady: boolean;
   hasApprovedSellerIdentity: boolean;
   hasActiveOperationalPolicy: boolean;
   hasActiveCommissionPlan: boolean;
@@ -31,6 +33,8 @@ export function describeStoreCheckoutBlockers(input: AdminStoreCheckoutFacts): s
   const blockers: string[] = [];
   if (input.status !== "ACTIVE") blockers.push("Store account needs activation");
   if (!input.name.trim()) blockers.push("Store name missing");
+  if (!input.operatingHoursConfigured) blockers.push("Valid trading and collection hours required");
+  if (!input.businessContactReady) blockers.push("Business email or phone is required");
   if (!Number.isSafeInteger(input.publishedOfferCount) || input.publishedOfferCount < 1) {
     blockers.push("No published products available");
   }
@@ -96,6 +100,8 @@ export function describeStoreCheckoutBlockers(input: AdminStoreCheckoutFacts): s
     documentsCount: input.publishedOfferCount,
     pickup: input.pickup,
     certification: input.certification,
+    operatingHoursConfigured: input.operatingHoursConfigured,
+    businessContactReady: input.businessContactReady,
     hasApprovedSellerIdentity: input.hasApprovedSellerIdentity,
     hasActiveOperationalPolicy: input.hasActiveOperationalPolicy,
     hasActiveCommissionPlan: input.hasActiveCommissionPlan,

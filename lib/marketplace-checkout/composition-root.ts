@@ -86,6 +86,7 @@ function revalidatedLine(line: ReviewLine, allowQaInternal = false): Promise<Rev
 export async function executeMarketplaceCheckoutReview(input: Readonly<{
   reference: string; owner: CartOwner; operationId: string; requestHash: string; expectedVersion: number;
   welcomeEligibilityAdapter?: WelcomeEligibilityAdapter;
+  paymentPreference?: import("./payment-plan").MarketplaceBuyerPaymentPreference;
 }>) {
   const effectiveApproval = await resolveMarketplaceOperationApproval({
     reference: input.reference,

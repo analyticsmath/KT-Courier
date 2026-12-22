@@ -69,7 +69,7 @@ export function CashDepositReview({
               accountNumber: f.get("accountNumber"),
               branchCode: f.get("branchCode"),
               referenceHint: f.get("referenceHint"),
-              handoverEnabled: f.get("handoverEnabled") === "yes",
+              handoverEnabled: false,
               expectedVersion: bank?.expectedVersion ?? 0,
             });
           }}
@@ -112,7 +112,7 @@ export function CashDepositReview({
             </div>
           ))}
           <div className="sm:col-span-2 space-y-5 border-t border-[var(--kt-border)] pt-5">
-            <label className="flex cursor-pointer items-start gap-3 rounded-lg bg-[var(--kt-surface-muted)] p-4 text-sm"><input type="checkbox" name="handoverEnabled" value="yes" defaultChecked={bank?.handoverEnabled ?? false} className="mt-1 h-4 w-4 accent-[var(--kt-brand-blue)]"/><span><strong className="block text-[var(--kt-brand-navy)]">Allow physical cash handover to KT Couriers</strong><span className="mt-1 block leading-6 text-[var(--kt-text-soft)]">Let drivers request direct cash handover to an authorised administrator. Only actual counted and verified cash clears their custody; scheduling or requesting a handover does not.</span></span></label>
+            <p className="rounded-lg bg-[var(--kt-surface-muted)] p-4 text-sm">Daily bank deposit with verified proof is the approved settlement workflow. Historical physical handovers remain reviewable but new requests are not enabled.</p>
             <Button
               type="submit"
               disabled={busy !== null}

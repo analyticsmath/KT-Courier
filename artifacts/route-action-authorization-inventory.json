@@ -1,13 +1,13 @@
 {
   "summary": {
-    "totalRoutes": 823,
+    "totalRoutes": 824,
     "totalServerActions": 0,
     "publicRoutes": 76,
-    "authenticatedRoutes": 742,
-    "permissionGatedRoutes": 589,
+    "authenticatedRoutes": 743,
+    "permissionGatedRoutes": 590,
     "webhookSignatureRoutes": 5,
-    "rateLimitedRoutes": 316,
-    "generatedAt": "2026-12-22T05:18:24.824Z"
+    "rateLimitedRoutes": 317,
+    "generatedAt": "2026-12-22T09:09:53.535Z"
   },
   "serverActions": [],
   "routes": [
@@ -14628,6 +14628,24 @@
       "idempotencyEnforced": false,
       "bolaOwnershipValidated": true,
       "originProtection": "ENFORCED_IN_ROUTE",
+      "remediationStatus": "COMPLIANT",
+      "authorizationEvidence": "Static route inventory; service authority and runtime behavior require separate verification."
+    },
+    {
+      "routePath": "app/api/store/profile/selling-territory/route.ts",
+      "httpMethods": [
+        "PATCH"
+      ],
+      "authorizationMechanism": "BUSINESS_SESSION_EXACT_MODULE",
+      "requiredRoles": [
+        "CUSTOMER",
+        "STORE"
+      ],
+      "requiredPermissions": [],
+      "rateLimitingApplied": true,
+      "idempotencyEnforced": false,
+      "bolaOwnershipValidated": true,
+      "originProtection": "DELEGATED_TO_GUARD_HELPER",
       "remediationStatus": "COMPLIANT",
       "authorizationEvidence": "Static route inventory; service authority and runtime behavior require separate verification."
     },

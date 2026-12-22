@@ -117,15 +117,13 @@ describe("driver cash deposit verification", () => {
     await expect(submitDriverDeposit("driver-user", input)).rejects.toMatchObject({ code: "DEPOSIT_PROOF_NOT_VERIFIED" });
     expect(db.driverCashDeposit.create).not.toHaveBeenCalled();
   });
-  it("accepts a governed in-person remittance request but does not reconcile before review", async () => {
+  it("rejects new physical handover even when a historical bank setting enabled it", async () => {
     db.systemSetting.findUnique.mockResolvedValue({ value: { ...bank, handoverEnabled: true } });
-    await submitDriverDeposit("driver-user", { ...input, remittanceMethod: "IN_PERSON", bankReference: "MEETING-2026-OCT-25" });
-    expect(db.driverCashDeposit.create.mock.calls[0][0].data).toMatchObject({
-      remittanceMethod: "IN_PERSON", bankReference: "MEETING-2026-OCT-25", amount: new Prisma.Decimal("100.00"),
-    });
+    await expect(submitDriverDeposit("driver-user", { ...input, remittanceMethod: "IN_PERSON", bankReference: "MEETING-2026-OCT-25" })).rejects.toMatchObject({ code: "CASH_HANDOVER_NOT_ENABLED" });
+    expect(db.driverCashDeposit.create).not.toHaveBeenCalled();
     expect(reconcile).not.toHaveBeenCalled();
   });
-  it("blocks in-person handover submissions until an admin opts in", async () => {
+  it("blocks new in-person handover submissions", async () => {
     await expect(submitDriverDeposit("driver-user", { ...input, remittanceMethod: "IN_PERSON" }))
       .rejects.toMatchObject({ code: "CASH_HANDOVER_NOT_ENABLED" });
     expect(db.driverCashDeposit.create).not.toHaveBeenCalled();
@@ -335,11 +333,12 @@ describe("driver cash deposit verification", () => {
     ).rejects.toMatchObject({ status: 409 });
     expect(db.systemSetting.upsert).not.toHaveBeenCalled();
   });
-  it("saves finance-controlled bank details and an explicit physical handover setting without exposing numbers in audit metadata", async () => {
-    await expect(saveBankInstructions(actor, { ...bank, handoverEnabled: true }))
+  it("saves finance-controlled bank details, rejects unapproved handover and protects audit metadata", async () => {
+    await expect(saveBankInstructions(actor, { ...bank, handoverEnabled: true })).rejects.toMatchObject({ code: "CASH_HANDOVER_NOT_ENABLED" });
+    await expect(saveBankInstructions(actor, { ...bank, handoverEnabled: false }))
       .resolves.toMatchObject({ saved: true, version: 2 });
     expect(db.systemSetting.upsert.mock.calls[0][0].update.value).toMatchObject({
-      bankName: "Bank test", accountNumber: "123456789", handoverEnabled: true, expectedVersion: 2,
+      bankName: "Bank test", accountNumber: "123456789", handoverEnabled: false, expectedVersion: 2,
     });
     const log = db.adminActivityLog.create.mock.calls[0][0].data;
     expect(log.metadata).toEqual({ version: 2 });

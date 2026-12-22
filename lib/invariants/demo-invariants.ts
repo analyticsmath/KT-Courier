@@ -578,7 +578,7 @@ export interface PaymentSuccessValidationInput {
 }
 
 /**
- * Validates Phase 12 PayFast payment confirmation evidence, attempt completeness, webhook auditability, and ledger journal receipt.
+ * Validates Phase 12 payment confirmation evidence, attempt completeness, webhook auditability, and ledger journal receipt.
  */
 export function validatePaymentSuccessEvidence(input: PaymentSuccessValidationInput): InvariantResult {
   const errors: string[] = [];

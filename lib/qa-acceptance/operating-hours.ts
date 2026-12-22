@@ -29,17 +29,17 @@ export const StoreDayScheduleSchema = z
         });
         return;
       }
-      if (val.open >= val.close) {
+      if (val.open === val.close) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          message: "Closing time must be later than opening time.",
+          message: "Opening and closing times must differ. An earlier closing time means the next day.",
         });
       }
     }
   });
 
 export const StoreOperatingHoursSchema = z.object({
-  timezone: z.string().trim().min(1).max(64).default("Africa/Johannesburg"),
+  timezone: z.literal("Africa/Johannesburg").default("Africa/Johannesburg"),
   collectionWindowNote: z.string().trim().max(240).optional(),
   days: z.object({
     monday: StoreDayScheduleSchema,
@@ -50,7 +50,7 @@ export const StoreOperatingHoursSchema = z.object({
     saturday: StoreDayScheduleSchema,
     sunday: StoreDayScheduleSchema,
   }),
-});
+}).refine(value => STORE_WEEKDAYS.some(day => !value.days[day].closed), { path: ["days"], message: "Confirm at least one trading day." });
 
 export type StoreDaySchedule = z.infer<typeof StoreDayScheduleSchema>;
 export type StoreOperatingHours = z.infer<typeof StoreOperatingHoursSchema>;
@@ -106,7 +106,7 @@ export function formatStoreOperatingHoursSummary(raw: unknown): StoreScheduleDis
   const parts = STORE_WEEKDAYS.map((day) => {
     const slot = hours.days[day];
     if (slot.closed) return `${DAY_LABELS[day]}: Closed`;
-    return `${DAY_LABELS[day]}: ${slot.open ?? "08:00"}-${slot.close ?? "17:00"}`;
+    return `${DAY_LABELS[day]}: ${slot.open}-${slot.close}${slot.close! < slot.open! ? " (next day)" : ""}`;
   });
 
   const collectionNote = hours.collectionWindowNote ? ` | ${hours.collectionWindowNote}` : "";

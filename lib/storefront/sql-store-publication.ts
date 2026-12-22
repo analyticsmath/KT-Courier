@@ -7,6 +7,23 @@ import { Prisma } from "@prisma/client";
  */
 const approvedCheckoutEvidence = Prisma.sql`
   BTRIM(store."name") <> ''
+  AND (BTRIM(COALESCE(store."contactEmail", '')) <> '' OR BTRIM(COALESCE(store."contactPhone", '')) <> '')
+  AND COALESCE(store."operatingHours"->>'timezone', 'Africa/Johannesburg') = 'Africa/Johannesburg'
+  AND jsonb_typeof(store."operatingHours"->'days') = 'object'
+  AND NOT EXISTS (
+    SELECT 1 FROM (VALUES ('monday'), ('tuesday'), ('wednesday'), ('thursday'), ('friday'), ('saturday'), ('sunday')) expected(day)
+    CROSS JOIN LATERAL (SELECT store."operatingHours"->'days'->expected.day AS slot) hours
+    WHERE jsonb_typeof(hours.slot->'closed') IS DISTINCT FROM 'boolean'
+      OR (hours.slot->>'closed' = 'false' AND (
+        COALESCE(hours.slot->>'open', '') !~ '^(0[0-9]|1[0-9]|2[0-3]):[0-5][0-9]$'
+        OR COALESCE(hours.slot->>'close', '') !~ '^(0[0-9]|1[0-9]|2[0-3]):[0-5][0-9]$'
+        OR hours.slot->>'open' = hours.slot->>'close'
+      ))
+  )
+  AND EXISTS (
+    SELECT 1 FROM (VALUES ('monday'), ('tuesday'), ('wednesday'), ('thursday'), ('friday'), ('saturday'), ('sunday')) expected(day)
+    WHERE store."operatingHours"->'days'->expected.day->>'closed' = 'false'
+  )
   AND cert."status" = 'APPROVED'
   AND cert."expiresAt" > CURRENT_TIMESTAMP
   AND cert."approvedAt" IS NOT NULL

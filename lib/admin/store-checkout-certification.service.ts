@@ -1,3 +1,4 @@
+import { parseStoreOperatingHours } from "@/lib/qa-acceptance/operating-hours";
 import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
@@ -507,6 +508,7 @@ export async function evaluateStoreCheckoutCapabilityPreflight(
       commerceReadinessRevision: true,
       contactEmail: true,
       contactPhone: true,
+      operatingHours: true,
       defaultPickupAddress: true,
       savedAddresses: { where: { type: "PICKUP" } },
       checkoutCertification: true,
@@ -812,6 +814,8 @@ export async function evaluateStoreCheckoutCapabilityPreflight(
   }
 
   const evaluation = evaluateCheckoutCapabilityPreflight({
+    operatingHoursConfigured: Boolean(parseStoreOperatingHours(store.operatingHours)),
+    businessContactReady: Boolean(store.contactEmail?.trim() || store.contactPhone?.trim()),
     streetValid,
     suburbValid,
     postalCodeValid,

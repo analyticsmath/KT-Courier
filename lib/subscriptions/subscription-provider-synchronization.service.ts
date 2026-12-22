@@ -1,6 +1,6 @@
 import { SubscriptionError } from "@/lib/subscriptions/errors";
 import { assertSubscriptionsProductionReady, resolveSubscriptionsGovernedReady } from "@/lib/subscriptions/production-lock";
-import type { PayfastRecurringProtocol, RecurringProviderAuthority, SubscriptionProviderStatus } from "@/lib/subscriptions/providers/recurring-payment-provider";
+import type { LegacyRecurringAuthorityProtocol, RecurringProviderAuthority, SubscriptionProviderStatus } from "@/lib/subscriptions/providers/recurring-payment-provider";
 
 export type SubscriptionProviderSynchronizationRepository = Readonly<{
   /** Locks authority and contract before any network work and returns no token. */
@@ -23,7 +23,7 @@ export type SubscriptionProviderSynchronizationRepository = Readonly<{
  */
 export async function synchronizeSubscriptionProviderAuthority(
   repository: SubscriptionProviderSynchronizationRepository,
-  provider: PayfastRecurringProtocol,
+  provider: LegacyRecurringAuthorityProtocol,
   input: Readonly<{ authorityReference: string; operationId: string; testApproval?: { approved: true } }>,
 ) {
   if (!input.operationId.trim()) throw new SubscriptionError("SUBSCRIPTION_INVALID_INPUT", "A provider synchronization operation ID is required.");

@@ -1,3 +1,4 @@
+import { assertStoreTerritoryAllows } from "@/lib/services/serviceability.service";
 /* eslint-disable @typescript-eslint/no-explicit-any -- generated client update is intentionally deferred. */
 import { frozenCourierServiceScope } from "./frozen-courier-quote";
 import { currentPickupMatchesFrozenAddress, hasFrozenMarketplaceAddresses, resolveMarketplaceCourierAddresses } from "./frozen-courier-addresses";
@@ -98,7 +99,7 @@ export function createPrismaMarketplaceReviewRepository(database: any = prisma):
     checkWelcomeEligibility: async (customerUserId: string, merchandiseSubtotalZar: string, now: Date, checkoutId?: string) => {
       return checkFirstStoreWelcomeEligibility(customerUserId, merchandiseSubtotalZar, now, db, checkoutId);
     },
-    freezeSettlementEvidence: async ({ checkout, result }) => {
+    freezeSettlementEvidence: async ({ checkout, result, paymentPreference }) => {
       if (result.revalidatedGroups.length !== checkout.sourceGroups.length) throw new MarketplaceCheckoutError("SELLER_SETTLEMENT_EVIDENCE_INCOMPLETE", "Every checkout store must produce complete reviewed settlement evidence.");
       const authoritativeAt = new Date();
       const authority = await Promise.all(result.revalidatedGroups.map(async (group) => {
@@ -233,14 +234,20 @@ export function createPrismaMarketplaceReviewRepository(database: any = prisma):
         }
         const riskPickup = frozen?.pickup ?? resolvedPickup;
         const riskDestination = frozen?.dropoff ?? scope?.addressSnapshot;
+        // Read the current seller restriction inside the serializable review.
+        // Pickup orders use the store collection locality, courier orders the
+        // canonical destination confirmed by the pricing authority.
+        await assertStoreTerritoryAllows(db, stored.storeId,
+          group.fulfilmentMode === "STORE_PICKUP" ? riskPickup?.province : riskDestination?.province,
+          (group.fulfilmentMode === "STORE_PICKUP" ? quote?.originRegionId : quote?.destinationRegionId) ?? null);
         const pickupSuburb = resolveStorePickupSuburb(riskPickup);
         const grossTotal = group.lines.reduce((sum, line) => sum.add(line.lineTotal), new Prisma.Decimal(reviewedQuote?.deliveryFee ?? 0));
         const groupDiscount = groupDiscounts.get(group.storeReference) ?? new Prisma.Decimal(0);
         const netCustomerLiability = Prisma.Decimal.max(0, grossTotal.minus(groupDiscount)).toFixed(2);
 
         let plan;
-        if (totalPromoDiscount.gt(0)) {
-          plan = digitalMarketplacePaymentPlan(netCustomerLiability);
+        if (paymentPreference === "DIGITAL_ONLY" || totalPromoDiscount.gt(0)) {
+          plan = digitalMarketplacePaymentPlan(netCustomerLiability, paymentPreference === "DIGITAL_ONLY");
         } else {
           plan = await resolveMarketplacePaymentPlan({
             storeId: stored.storeId,
@@ -258,6 +265,9 @@ export function createPrismaMarketplaceReviewRepository(database: any = prisma):
             promotionDiscount: result.promotionDiscount,
             isQaAcceptance: Boolean(scope?.isQaAcceptance),
           }, db);
+        }
+        if (paymentPreference === "DEPOSIT_PLUS_COD" && plan.mode !== "DEPOSIT_PLUS_COD") {
+          throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "Deposit and cash are unavailable for this basket, store, address or promotion. Choose pay in full online and review again.");
         }
         return { storeId: stored.storeId, plan };
       }));

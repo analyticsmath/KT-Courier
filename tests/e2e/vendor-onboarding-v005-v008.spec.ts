@@ -1,3 +1,4 @@
+import { DEFAULT_STORE_OPERATING_HOURS } from "@/lib/qa-acceptance/operating-hours";
 import { randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import sharp from "sharp";
@@ -458,6 +459,7 @@ test.describe("Vendor onboarding cockpit, VAT display, validation UX & increment
         version: o1Pub.offer.version,
       },
     ]);
+    await prisma.store.update({ where: { id: store.id }, data: { operatingHours: DEFAULT_STORE_OPERATING_HOURS } });
     const certPrep = await prepareStoreCheckoutCertificationFromPreflight(
       store.id,
       admin1.id,

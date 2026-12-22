@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { johannesburgDateKey, johannesburgDayStart } from "@/lib/dashboard-insights/dashboard-period";
 import { OperationalPanel } from "@/components/protected-v2/surfaces/OperationalPanel";
 
 export interface MarketingPackagePlacement {
@@ -136,9 +137,11 @@ export function StoreAdvertisingWorkbench({
   const [objective, setObjective] = useState("");
   const [message, setMessage] = useState("");
   const [instructions, setInstructions] = useState("");
-  const [destinationLink, setDestinationLink] = useState("https://ktcouriers.com");
+  const [destinationLink, setDestinationLink] = useState("");
+  const [selectedPlacements, setSelectedPlacements] = useState<Record<string, string[]>>({});
+  const [targetLocation, setTargetLocation] = useState("");
   const [startsAt, setStartsAt] = useState("");
-  const [endsAt, setEndsAt] = useState("");
+
   const [submitting, setSubmitting] = useState(false);
   const [payingReference, setPayingReference] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
@@ -164,23 +167,29 @@ export function StoreAdvertisingWorkbench({
       return;
     }
 
-    const startDate = startsAt ? new Date(startsAt) : new Date(Date.now() + 86400000);
-    const durationDays = selectedPackage.durationDays || 14;
-    const endDate = endsAt ? new Date(endsAt) : new Date(startDate.getTime() + durationDays * 86400000);
-
-    if (startDate >= endDate) {
-      setFeedback({ type: "error", text: "Campaign start date must be before end date." });
+    if (!startsAt || !selectedPackage.durationDays || selectedPackage.durationDays < 1) {
+      setFeedback({ type: "error", text: "Choose a start date and a package with a configured campaign duration." });
       return;
     }
-
-    const channel = selectedPackage.channels?.find((c) => c.placements && c.placements.length > 0) || selectedPackage.channels?.[0];
-    const placement = channel?.placements?.[0];
-
-    if (!channel || !placement) {
-      setFeedback({
-        type: "error",
-        text: "The selected marketing package does not have active channel placements configured. Please select a package with active placements.",
-      });
+    const startDate = johannesburgDayStart(startsAt);
+    const endDate = new Date(startDate.getTime() + selectedPackage.durationDays * 86400000);
+    if (startDate <= new Date()) {
+      setFeedback({ type: "error", text: "Choose a future start date (South African time)." });
+      return;
+    }
+    try {
+      const url = new URL(destinationLink.trim());
+      if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new Error("invalid");
+    } catch {
+      setFeedback({ type: "error", text: "Enter the actual campaign destination URL (HTTP or HTTPS)." });
+      return;
+    }
+    const selections = (selectedPackage.channels ?? []).flatMap(channel => {
+      const placementReferences = (channel.placements ?? []).filter(p => selectedPlacements[channel.publicReference]?.includes(p.publicReference)).map(p => p.publicReference);
+      return placementReferences.length ? [{ channelReference: channel.publicReference, placementReferences }] : [];
+    });
+    if (!selections.length) {
+      setFeedback({ type: "error", text: "Select at least one offered channel placement for this campaign." });
       return;
     }
 
@@ -190,16 +199,12 @@ export function StoreAdvertisingWorkbench({
     try {
       const payload = {
         packageReference: selectedPackage.publicReference,
-        selections: [
-          {
-            channelReference: channel.publicReference,
-            placementReferences: [placement.publicReference],
-          },
-        ],
+        selections,
         executionMode: "MANUAL",
         objective: objective.trim(),
         message: message.trim(),
-        destinationLink: destinationLink.trim() || "https://ktcouriers.com",
+        destinationLink: destinationLink.trim(),
+        audience: targetLocation.trim() ? { location: targetLocation.trim() } : {},
         instructions: instructions.trim() || null,
         startsAt: startDate.toISOString(),
         endsAt: endDate.toISOString(),
@@ -246,10 +251,12 @@ export function StoreAdvertisingWorkbench({
       setRequests((prev) => [newRequestItem, ...prev]);
       setIsCreating(false);
       setObjective("");
+      setDestinationLink("");
+      setTargetLocation("");
+      setSelectedPlacements({});
       setMessage("");
       setInstructions("");
       setStartsAt("");
-      setEndsAt("");
       setFeedback({ type: "success", text: `Campaign draft ${created.publicReference} created. Next, attach a creative asset to enable submission.` });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Failed to create advertising request.";
@@ -513,7 +520,9 @@ export function StoreAdvertisingWorkbench({
                 return (
                   <div
                     key={pkg.id}
-                    onClick={() => setSelectedPackage(pkg)}
+                    onClick={() => { if (selectedPackage?.id !== pkg.id) { setSelectedPackage(pkg); setSelectedPlacements({}); } }}
+                    role="button" tabIndex={0} aria-pressed={isSelected}
+                    onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); if (selectedPackage?.id !== pkg.id) { setSelectedPackage(pkg); setSelectedPlacements({}); } } }}
                     style={{
                       border: isSelected ? "2px solid #1a73e8" : "1px solid var(--eo-line-soft, #e0e0e0)",
                       borderRadius: "8px",
@@ -573,6 +582,20 @@ export function StoreAdvertisingWorkbench({
           padding="compact"
         >
           <form onSubmit={handleCreateDraft} style={{ display: "grid", gap: "16px", marginTop: "12px" }}>
+            <fieldset className="grid gap-3 rounded-md border p-3" disabled={submitting}>
+              <legend className="font-semibold px-1">Campaign channels and placements</legend>
+              {(selectedPackage.channels ?? []).map(channel => <div key={channel.publicReference} className="grid gap-2">
+                <strong>{channel.displayName}</strong>
+                {(channel.placements ?? []).map(placement => <label key={placement.publicReference} className="flex items-center gap-2">
+                  <input type="checkbox" checked={selectedPlacements[channel.publicReference]?.includes(placement.publicReference) ?? false} onChange={event => setSelectedPlacements(state => ({ ...state, [channel.publicReference]: event.target.checked ? [...(state[channel.publicReference] ?? []), placement.publicReference] : (state[channel.publicReference] ?? []).filter(ref => ref !== placement.publicReference) }))}/>
+                  {placement.displayName} · {placement.kind.replaceAll("_", " ").toLowerCase()}
+                </label>)}
+                {!channel.placements?.length && <p>No active placements for this channel.</p>}
+              </div>)}
+              {!selectedPackage.channels?.length && <p>This package has no active channels. Select another package or contact KT Couriers.</p>}
+            </fieldset>
+            <label className="grid gap-1 font-semibold">Target location (optional)<input maxLength={240} className="rounded border px-3 py-2 font-normal" value={targetLocation} onChange={event => setTargetLocation(event.target.value)} placeholder="e.g. Pretoria, Gauteng"/></label>
+
             <div>
               <label style={{ display: "block", fontSize: "0.8125rem", fontWeight: 700, marginBottom: "6px" }}>
                 Campaign Objective *
@@ -633,10 +656,11 @@ export function StoreAdvertisingWorkbench({
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "16px" }}>
               <div>
                 <label style={{ display: "block", fontSize: "0.8125rem", fontWeight: 700, marginBottom: "6px" }}>
-                  Target Start Date
+                  Target start date (SAST) *
                 </label>
                 <input
                   type="date"
+                  required min={johannesburgDateKey(new Date(Date.now() + 86400000))}
                   value={startsAt}
                   onChange={(e) => setStartsAt(e.target.value)}
                   style={{

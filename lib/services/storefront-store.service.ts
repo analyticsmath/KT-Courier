@@ -1,3 +1,4 @@
+import { parseStoreOperatingHours } from "@/lib/qa-acceptance/operating-hours";
 import { sellableStoreOfferWhere } from "@/lib/storefront/store-live-authority";
 import { recordStoreInitialReadinessNoticeInTx, recordStoreReadinessLossInTx } from "@/lib/notifications/store-readiness-notice";
 import { describeStoreCheckoutBlockers } from "@/lib/admin/store-checkout-blockers";
@@ -18,7 +19,7 @@ export async function rebuildStorefrontStoreDocument(storeId: string, transactio
     await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "Store" WHERE "id" = ${storeId} FOR UPDATE`);
     const store = await tx.store.findUnique({
       where: { id: storeId },
-      select: { id: true, slug: true, name: true, status: true, ownerUserId: true, isQaAcceptance: true, commerceReadinessRevision: true, updatedAt: true, defaultPickupAddress: true, savedAddresses: { where: { type: "PICKUP" } } },
+      select: { id: true, slug: true, name: true, status: true, operatingHours: true, contactEmail: true, contactPhone: true, ownerUserId: true, isQaAcceptance: true, commerceReadinessRevision: true, updatedAt: true, defaultPickupAddress: true, savedAddresses: { where: { type: "PICKUP" } } },
     });
     if (!store) return;
 
@@ -97,6 +98,8 @@ export async function rebuildStorefrontStoreDocument(storeId: string, transactio
     const readiness = {
       status: store.status,
       name: store.name,
+      operatingHoursConfigured: Boolean(parseStoreOperatingHours(store.operatingHours)),
+      businessContactReady: Boolean(store.contactEmail?.trim() || store.contactPhone?.trim()),
       documentsCount: effectiveDocumentsCount,
       pickup,
       certification: checkoutCertification,

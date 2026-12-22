@@ -43,6 +43,20 @@ const normalize = (value: string | null | undefined) => (value ?? "")
   .normalize("NFKC").toLocaleLowerCase("en-ZA")
   .replace(/[’']/g, "").replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
 
+// Normalize only explicitly known provider naming variants, never arbitrary
+// substring matches or whole municipalities. The configured locality still
+// has to match with its exact province and city.
+const normalizeLocality = (value: string | null | undefined) => {
+  const key = normalize(value);
+  const aliases: Record<string, string> = {
+    "city of johannesburg": "johannesburg",
+    "city of johannesburg metropolitan municipality": "johannesburg",
+    "johannesburg metropolitan municipality": "johannesburg",
+    "thembisa": "tembisa",
+  };
+  return aliases[key] ?? key;
+};
+
 // A provider may only know the broad district and not which named extension.
 // In that case exclude physical cash until collection/dropoff is verified.
 const AMBIGUOUS_PARENT_DISTRICTS = new Set([
@@ -78,10 +92,10 @@ export function evaluateLocalityCashRisk(
       reviewRequired = true;
       continue;
     }
-    const city = normalize(point.city), suburb = normalize(point.suburb);
+    const city = normalizeLocality(point.city), suburb = normalizeLocality(point.suburb);
     const found = provinceAreas.filter(a => a.active
-      && a.suburbs.some(value => normalize(value) === suburb)
-      && a.cities.some(value => normalize(value) === city));
+      && a.suburbs.some(value => normalizeLocality(value) === suburb)
+      && a.cities.some(value => normalizeLocality(value) === city));
     for (const area of found) matched.add(area.id);
     if (!found.length && province === "gauteng" && AMBIGUOUS_PARENT_DISTRICTS.has(suburb)) reviewRequired = true;
   }

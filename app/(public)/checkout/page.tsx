@@ -1,3 +1,5 @@
+import { isPaystackEftChannelApproved } from "@/lib/payments/providers/paystack/paystack-config";
+import { isCommercialOperationIncluded } from "@/lib/runtime/commercial-launch-profile";
 import type { Metadata } from "next";
 import { connection } from "next/server";
 import Link from "next/link";
@@ -49,7 +51,10 @@ export default async function MarketplaceCheckoutPage() {
         </div>
       ) : null}
       <Suspense fallback={<div style={{ padding: "4rem 0", textAlign: "center" }}>Loading checkout...</div>}>
-        <CheckoutExperience />
+        <CheckoutExperience
+          eftAvailable={isPaystackEftChannelApproved() && isCommercialOperationIncluded("PARCEL_EFT_CHECKOUT") && !releaseAuthorization?.excludedCapabilities?.includes("PAYSTACK_EFT") && (gate.enabled || Boolean(qaCtx))}
+          cashChoiceAvailable={Boolean(qaCtx) || (gate.enabled && isCommercialOperationIncluded("COD") && !releaseAuthorization?.excludedCapabilities?.includes("COD_DEPOSIT_AND_CASH"))}
+        />
       </Suspense>
     </>
   );
