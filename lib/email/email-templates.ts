@@ -27,6 +27,7 @@ export interface PasswordChangedContext {
 export interface ContactReceivedContext {
   name: string;
   enquiryType: string;
+  reference?: string;
 }
 
 export interface OrderConfirmationContext {
@@ -241,6 +242,8 @@ function renderContactReceived(ctx: ContactReceivedContext): RenderedEmail {
     <p>Hi ${ctx.name},</p>
     <p>Thank you for getting in touch. We have received your message regarding
     <strong>${enquiryLabel}</strong>.</p>
+    ${ctx.reference ? `<p>Enquiry reference: <strong>${ctx.reference}</strong></p>` : ""}
+    ${ctx.enquiryType === "specialist_delivery" ? "<p>Your request needs individual capacity and quotation review. No booking or payment has been arranged.</p>" : ""}
     <p>A member of our team will review your enquiry and respond as soon as possible
     during operating hours.</p>
     <p style="color:#6b7280;font-size:13px;">Please do not reply to this email.
@@ -249,7 +252,7 @@ function renderContactReceived(ctx: ContactReceivedContext): RenderedEmail {
   return {
     subject,
     html: renderEmailHtml({ title, body }),
-    text: renderEmailText(title, `Hi ${ctx.name},\n\nThank you for getting in touch. We have received your message regarding ${enquiryLabel}.\n\nA member of our team will review your enquiry and respond as soon as possible during operating hours.`),
+    text: renderEmailText(title, `Hi ${ctx.name},\n\nThank you for getting in touch. We have received your message regarding ${enquiryLabel}.${ctx.reference ? `\n\nEnquiry reference: ${ctx.reference}` : ""}${ctx.enquiryType === "specialist_delivery" ? "\n\nYour request needs individual capacity and quotation review. No booking or payment has been arranged." : ""}\n\nA member of our team will review your enquiry and respond as soon as possible during operating hours.`),
   };
 }
 

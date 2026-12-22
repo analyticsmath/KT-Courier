@@ -1,3 +1,4 @@
+import { createContactMessage, reviewSpecialistDelivery } from "@/lib/services/admin-contact.service";
 import { createHash, createHmac, randomInt, randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { Prisma } from "@prisma/client";
@@ -173,6 +174,33 @@ describe("KT Couriers Targeted Audit Remediation Closure (PostgreSQL + Providers
   let prevBankSetting: { value: Prisma.InputJsonValue | typeof Prisma.JsonNull } | null = null;
   let prevLoyaltyConvSetting: { value: Prisma.InputJsonValue | typeof Prisma.JsonNull } | null = null;
   let prevReferralIssuingSetting: { value: Prisma.InputJsonValue | typeof Prisma.JsonNull } | null = null;
+
+  it("persists specialist shipment requests, delivers an admin inbox alert and fences concurrent review", async () => {
+    const request = await createContactMessage({
+      name: "Synthetic specialist requester",
+      email: `${prefix}-specialist@example.test`,
+      enquiryType: "specialist_delivery",
+      message: "Four pallets of boxed, non-restricted stock for transfer.",
+      specialistDelivery: {
+        kind: "STOCK_TRANSFER", collectionLocality: "Johannesburg, South Africa",
+        destinationLocality: "Pretoria, South Africa", pieceCount: 4, totalWeightKg: 120,
+        dimensions: "Four pallets, 120 x 100 x 100 cm", manualReviewAcknowledged: true,
+        permittedContentsAcknowledged: true,
+      },
+    });
+    expect(request.specialistDecision).toBeNull();
+    expect(await prisma.notificationEventIntent.findFirst({ where: { aggregateReference: `contact:${request.id}`, eventType: "NEW_SUPPORT_MESSAGE" } })).not.toBeNull();
+    expect(await reviewSpecialistDelivery(adminUser.id, request.id, { version: 0, decision: "QUOTE_PREPARED", note: "Premature quote test." })).toHaveProperty("error");
+    const reviews = await Promise.all([
+      reviewSpecialistDelivery(adminUser.id, request.id, { version: 0, decision: "CAPACITY_CONFIRMED", note: "Vehicle, handling and route reviewed." }),
+      reviewSpecialistDelivery(superAdminUser.id, request.id, { version: 0, decision: "CAPACITY_CONFIRMED", note: "Separate concurrent reviewer." }),
+    ]);
+    expect(reviews.filter(result => "message" in result)).toHaveLength(1);
+    expect(await prisma.adminActivityLog.count({ where: { entityId: request.id, entityType: "ContactMessage" } })).toBe(1);
+    const quoted = await reviewSpecialistDelivery(adminUser.id, request.id, { version: 1, decision: "QUOTE_PREPARED", note: "Individual quotation prepared for manual follow-up." });
+    expect(quoted).toHaveProperty("message.specialistDecision", "QUOTE_PREPARED");
+    expect(await reviewSpecialistDelivery(adminUser.id, request.id, { version: 2, decision: "DECLINED", note: "Terminal review cannot be overwritten." })).toHaveProperty("error");
+  });
 
   beforeEach(() => {
     vi.stubEnv("PAYMENT_APP_ORIGIN", "http://127.0.0.1:3000");

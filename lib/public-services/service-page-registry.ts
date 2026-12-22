@@ -87,6 +87,7 @@ export const serviceFaqs: Record<ServiceFaqId, { question: string; answer: strin
 
 const quoteAction: ServiceAction = { label: "Get a quote", href: "/quote" };
 const accountOrdersAction: ServiceAction = { label: "View order updates", href: "/account/orders" };
+const specialistAction: ServiceAction = { label: "Request individual review", href: "/contact?enquiry=specialist_delivery#contact-form" };
 const contactAction: ServiceAction = { label: "Contact support", href: "/contact" };
 
 const requestPreparation = [
@@ -277,10 +278,10 @@ export const publicServicePages = [
     coverageMode: "CONTACT_CONFIRMATION",
     relatedServiceIds: ["freight", "shuttle", "pricing"],
     faqIds: ["request", "scheduled", "coverage"],
-    primaryAction: quoteAction,
+    primaryAction: specialistAction,
     secondaryAction: contactAction,
     indexable: true,
-    primaryActionIsQuote: true,
+    primaryActionIsQuote: false,
   },
   {
     id: "freight",
@@ -306,10 +307,10 @@ export const publicServicePages = [
     coverageMode: "CONTACT_CONFIRMATION",
     relatedServiceIds: ["moving", "shuttle", "pricing"],
     faqIds: ["request", "coverage", "pricing"],
-    primaryAction: quoteAction,
+    primaryAction: specialistAction,
     secondaryAction: contactAction,
     indexable: true,
-    primaryActionIsQuote: true,
+    primaryActionIsQuote: false,
   },
   {
     id: "shuttle",
@@ -335,10 +336,10 @@ export const publicServicePages = [
     coverageMode: "CONTACT_CONFIRMATION",
     relatedServiceIds: ["moving", "freight", "pricing"],
     faqIds: ["scheduled", "coverage", "pricing"],
-    primaryAction: quoteAction,
+    primaryAction: contactAction,
     secondaryAction: contactAction,
     indexable: true,
-    primaryActionIsQuote: true,
+    primaryActionIsQuote: false,
   },
   {
     id: "business",
@@ -364,10 +365,10 @@ export const publicServicePages = [
     coverageMode: "ACTIVE_REGIONS",
     relatedServiceIds: ["ecommerce", "parcel", "driver-network"],
     faqIds: ["business", "request", "orders", "coverage"],
-    primaryAction: quoteAction,
+    primaryAction: specialistAction,
     secondaryAction: accountOrdersAction,
     indexable: true,
-    primaryActionIsQuote: true,
+    primaryActionIsQuote: false,
   },
   {
     id: "driver-network",

@@ -1,9 +1,11 @@
 "use client";
 
 import { useState } from "react";
+import { SPECIALIST_DELIVERY_TYPES } from "@/lib/validation/contact";
 import styles from "./ContactForm.module.css";
 
 const enquiryTypes = [
+  { value: "specialist_delivery", label: "Bulk, recurring or specialist delivery" },
   { value: "delivery_question", label: "Delivery question" },
   { value: "business_account", label: "Business account" },
   { value: "existing_order", label: "Existing order" },
@@ -13,7 +15,7 @@ const enquiryTypes = [
 
 type FieldName = "name" | "email" | "phone" | "enquiryType" | "message";
 
-type FieldErrors = Partial<Record<FieldName, string>>;
+type FieldErrors = Partial<Record<string, string>>;
 
 const fieldIds: Record<FieldName, string> = {
   name: "contact-name",
@@ -27,7 +29,9 @@ function errorId(field: FieldName): string {
   return `${fieldIds[field]}-error`;
 }
 
-export function ContactForm() {
+export function ContactForm({ initialSpecialist = false }: { initialSpecialist?: boolean } = {}) {
+  const [enquiryType, setEnquiryType] = useState(initialSpecialist ? "specialist_delivery" : "");
+  const [submissionReference, setSubmissionReference] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
   const [loading, setLoading] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -46,6 +50,18 @@ export function ContactForm() {
       phone: (formData.get("phone") as string) || undefined,
       enquiryType: formData.get("enquiry_type") as string,
       message: formData.get("message") as string,
+      specialistDelivery: enquiryType === "specialist_delivery" ? {
+        kind: formData.get("specialist_kind"),
+        collectionLocality: formData.get("collection_locality"),
+        destinationLocality: formData.get("destination_locality"),
+        collectionDate: formData.get("collection_date") || undefined,
+        pieceCount: Number(formData.get("piece_count")),
+        totalWeightKg: Number(formData.get("total_weight_kg")),
+        dimensions: formData.get("dimensions"),
+        frequency: formData.get("frequency") || undefined,
+        manualReviewAcknowledged: formData.has("manual_review"),
+        permittedContentsAcknowledged: formData.has("permitted_contents"),
+      } : undefined,
     };
 
     try {
@@ -54,7 +70,7 @@ export function ContactForm() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      const data = (await response.json()) as { error?: string; fields?: FieldErrors };
+      const data = (await response.json()) as { error?: string; fields?: FieldErrors; reference?: string };
 
       if (!response.ok || data.error) {
         if (data.fields) {
@@ -66,6 +82,7 @@ export function ContactForm() {
         return;
       }
 
+      setSubmissionReference(data.reference ?? null);
       setSubmitted(true);
     } catch {
       setFormError("We could not send your enquiry. Please try again.");
@@ -83,6 +100,8 @@ export function ContactForm() {
         <div>
           <h3 id="contact-success-heading">Message received</h3>
           <p>KT Couriers will respond as soon as possible during operating hours.</p>
+          {submissionReference && <p>Enquiry reference: <strong>{submissionReference}</strong></p>}
+          {enquiryType === "specialist_delivery" && <p>Your request is pending individual capacity and quotation review. No booking, collection or payment has been arranged.</p>}
         </div>
       </section>
     );
@@ -146,7 +165,8 @@ export function ContactForm() {
         <select
           aria-describedby={fieldErrors.enquiryType ? errorId("enquiryType") : undefined}
           aria-invalid={Boolean(fieldErrors.enquiryType)}
-          defaultValue=""
+          value={enquiryType}
+          onChange={event => setEnquiryType(event.target.value)}
           id={fieldIds.enquiryType}
           name="enquiry_type"
           required
@@ -157,8 +177,37 @@ export function ContactForm() {
         {fieldErrors.enquiryType ? <p className={styles.fieldError} id={errorId("enquiryType")}>{fieldErrors.enquiryType}</p> : null}
       </div>
 
+      {enquiryType === "specialist_delivery" && (
+        <fieldset className={styles.form}>
+          <legend>Specialist delivery requirements</legend>
+          <p className={styles.helpText}>Provide approximate shipment details and the city, suburb and country at each end. Do not provide identity documents, medical records or payment details here. The operations team will assess capacity, suitability and an individual quotation before arranging a booking.</p>
+          <div className={styles.field}>
+            <label htmlFor="specialist-kind">Service type</label>
+            <select id="specialist-kind" name="specialist_kind" required>
+              {Object.entries(SPECIALIST_DELIVERY_TYPES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </select>
+          </div>
+          <div className={styles.twoColumns}>
+            <div className={styles.field}><label htmlFor="collection-locality">Collection locality</label><input id="collection-locality" name="collection_locality" type="text" maxLength={160} required /></div>
+            <div className={styles.field}><label htmlFor="destination-locality">Delivery locality</label><input id="destination-locality" name="destination_locality" type="text" maxLength={160} required /></div>
+          </div>
+          <div className={styles.twoColumns}>
+            <div className={styles.field}><label htmlFor="specialist-pieces">Number of parcels, pallets or load units</label><input id="specialist-pieces" name="piece_count" type="number" min={1} max={100000} required /></div>
+            <div className={styles.field}><label htmlFor="specialist-weight">Estimated total weight (kg)</label><input id="specialist-weight" name="total_weight_kg" type="number" min={0.001} step="any" max={1000000} required /></div>
+          </div>
+          <div className={styles.field}><label htmlFor="specialist-dimensions">Estimated dimensions / load volume</label><input id="specialist-dimensions" name="dimensions" type="text" maxLength={200} required placeholder="e.g. 4 pallets, each 120 × 100 × 140 cm" /></div>
+          <div className={styles.twoColumns}>
+            <div className={styles.field}><label htmlFor="collection-date">Preferred collection date (SAST, optional)</label><input id="collection-date" name="collection_date" type="date" /></div>
+            <div className={styles.field}><label htmlFor="specialist-frequency">Frequency (required for recurring collections)</label><input id="specialist-frequency" name="frequency" type="text" maxLength={200} placeholder="e.g. Every weekday" /></div>
+          </div>
+          <label><input name="permitted_contents" type="checkbox" required /> I will declare the contents and applicable handling or permit requirements. No prohibited goods will be submitted.</label>
+          <label><input name="manual_review" type="checkbox" required /> I understand that this is a request for individual review; no price, transport availability or collection is confirmed and no payment is taken.</label>
+          {Object.entries(fieldErrors).filter(([key]) => key.startsWith("specialistDelivery")).map(([key, error]) => <p key={key} className={styles.fieldError} role="alert">{key.split(".").at(-1)}: {error}</p>)}
+        </fieldset>
+      )}
+
       <div className={styles.field}>
-        <label htmlFor={fieldIds.message}>Message <span aria-hidden="true">*</span></label>
+        <label htmlFor={fieldIds.message}>{enquiryType === "specialist_delivery" ? "Contents, packaging, access, handling and other requirements" : "Message"} <span aria-hidden="true">*</span></label>
         <textarea
           aria-describedby={fieldErrors.message ? errorId("message") : undefined}
           aria-invalid={Boolean(fieldErrors.message)}

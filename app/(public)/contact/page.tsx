@@ -7,6 +7,7 @@ export const metadata = publicPageMetadata({
   route: "/contact",
 });
 
-export default function ContactRoutePage() {
-  return <ContactPage />;
+export default async function ContactRoutePage({ searchParams }: { searchParams: Promise<{ enquiry?: string }> }) {
+  const { enquiry } = await searchParams;
+  return <ContactPage initialSpecialist={enquiry === "specialist_delivery"} />;
 }

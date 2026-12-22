@@ -8,6 +8,7 @@ import { requireAdminPagePermission } from "@/lib/auth/guards";
 import { PERMISSIONS } from "@/lib/auth/permission-keys";
 import { listContactMessages } from "@/lib/services/admin-contact.service";
 import { formatRelativeDate } from "@/lib/utils/formatters";
+import { SPECIALIST_DECISIONS } from "@/lib/validation/contact";
 import { ContactMessageStatus } from "@/types/db";
 
 export const metadata: Metadata = { title: "Contact Messages" };
@@ -30,13 +31,15 @@ const STATUS_VARIANT: Record<ContactMessageStatus, "blue" | "green" | "amber" | 
 export default async function AdminContactMessagesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ status?: string }>;
+  searchParams: Promise<{ status?: string; enquiryType?: string }>;
 }) {
   await requireAdminPagePermission(PERMISSIONS.CONTACTS_READ);
 
-  const { status } = await searchParams;
+  const { status, enquiryType } = await searchParams;
+  const specialistOnly = enquiryType === "specialist_delivery";
   const { data: messages, total } = await listContactMessages({
-    status: status as ContactMessageStatus | undefined,
+    status: Object.values(ContactMessageStatus).includes(status as ContactMessageStatus) ? status as ContactMessageStatus : undefined,
+    enquiryType: specialistOnly ? "specialist_delivery" : undefined,
     page: 1,
     pageSize: 100,
   });
@@ -49,12 +52,16 @@ export default async function AdminContactMessagesPage({
         description={`${total} message${total !== 1 ? "s" : ""} from the contact form.`}
       />
 
+      <nav aria-label="Enquiry type" className="flex gap-3 text-sm">
+        <Link className={!specialistOnly ? "font-bold underline" : "underline"} href="/admin/contact-messages">All enquiries</Link>
+        <Link className={specialistOnly ? "font-bold underline" : "underline"} href="/admin/contact-messages?enquiryType=specialist_delivery">Specialist delivery requests</Link>
+      </nav>
       {/* Status filter tabs */}
       <div className="flex gap-2 flex-wrap">
         {STATUS_FILTERS.map((f) => (
           <Link
             key={f.value}
-            href={f.value ? `/admin/contact-messages?status=${f.value}` : "/admin/contact-messages"}
+            href={`/admin/contact-messages?${new URLSearchParams({ ...(f.value ? {status: f.value} : {}), ...(specialistOnly ? {enquiryType: "specialist_delivery"} : {}) })}`}
             className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
               (status ?? "") === f.value
                 ? "bg-[var(--kt-signal-cobalt)] text-white shadow-sm"
@@ -95,6 +102,7 @@ export default async function AdminContactMessagesPage({
                     </td>
                     <td className="px-4 py-3 text-[var(--kt-text-muted)] hidden sm:table-cell">
                       {msg.enquiryType.replace(/_/g, " ")}
+                      {msg.enquiryType === "specialist_delivery" && <p className="text-xs">{msg.specialistDecision ? SPECIALIST_DECISIONS[msg.specialistDecision] : "Pending review"}</p>}
                     </td>
                     <td className="px-4 py-3 text-[var(--kt-text-muted)] hidden md:table-cell truncate max-w-[240px]">
                       {msg.messageSummary}

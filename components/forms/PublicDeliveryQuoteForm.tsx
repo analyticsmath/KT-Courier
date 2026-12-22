@@ -390,6 +390,7 @@ export function PublicDeliveryQuoteForm({
           ) : null}
         </div>
       )}
+      {!bookingOnly && <p className="text-sm">Bulk, recurring, freight, moving, specialist or international shipment? <Link className="underline" href="/contact?enquiry=specialist_delivery#contact-form">Request an individual capacity and quotation review</Link>.</p>}
       {catalogLoading && <p id="quote-configuration-status" role="status">Loading delivery services and parcel limits…</p>}
       {!bookingOnly && <form onSubmit={estimate} className="space-y-6" aria-busy={busy || catalogLoading}>
         <div className="grid gap-8 md:grid-cols-2">

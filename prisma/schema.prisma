@@ -1289,6 +1289,12 @@ model ContactMessage {
   enquiryType   String
   message       String
   status        ContactMessageStatus @default(NEW)
+  specialistDelivery Json?
+  specialistDecision String?
+  specialistReviewNote String?
+  specialistReviewedAt DateTime?
+  specialistReviewedByUserId String?
+  specialistReviewVersion Int @default(0)
   relatedUserId String?
   createdAt     DateTime             @default(now())
   updatedAt     DateTime             @updatedAt
@@ -1296,6 +1302,7 @@ model ContactMessage {
 
   @@index([email])
   @@index([status])
+  @@index([enquiryType, specialistDecision])
   @@index([createdAt])
 }
 

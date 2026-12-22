@@ -1,7 +1,7 @@
 import { type NextRequest } from "next/server";
 import { requireAdminApiPermission } from "@/lib/auth/admin-api";
 import { PERMISSIONS } from "@/lib/auth/permission-keys";
-import { updateContactMessageStatus } from "@/lib/services/admin-contact.service";
+import { reviewSpecialistDelivery, updateContactMessageStatus } from "@/lib/services/admin-contact.service";
 import { ContactMessageStatus } from "@/types/db";
 import { z } from "zod";
 import { formatZodErrors } from "@/lib/validation/auth";
@@ -14,7 +14,9 @@ import {
 } from "@/lib/api/response";
 import { enforceSameOriginRequest } from "@/lib/security/request-origin";
 
-const StatusUpdateSchema = z.object({
+import { SpecialistReviewSchema } from "@/lib/validation/contact";
+
+const StatusUpdateSchema = z.strictObject({
   status: z.nativeEnum(ContactMessageStatus, { error: "Invalid status value." }),
 });
 
@@ -40,13 +42,15 @@ export async function PATCH(
     return unprocessable("Invalid request body.");
   }
 
-  const parsed = StatusUpdateSchema.safeParse(body);
+  const parsed = z.union([StatusUpdateSchema, z.strictObject({ review: SpecialistReviewSchema })]).safeParse(body);
   if (!parsed.success) {
     return unprocessable("Validation failed.", formatZodErrors(parsed.error.issues));
   }
 
   try {
-    const result = await updateContactMessageStatus(user.id, id, parsed.data.status);
+    const result = "review" in parsed.data
+      ? await reviewSpecialistDelivery(user.id, id, parsed.data.review)
+      : await updateContactMessageStatus(user.id, id, parsed.data.status);
 
     if ("error" in result) {
       if (result.error.includes("not found")) return notFound(result.error);

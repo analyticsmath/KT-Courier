@@ -6,21 +6,8 @@ import { ok, unprocessable, serverError, tooManyRequests } from "@/lib/api/respo
 import { queueLegacyEmailIntent } from "@/lib/notifications/security-delivery";
 import { EmailTemplateType } from "@/types/db";
 import { checkIpRateLimit, RATE_LIMITS } from "@/lib/security/rate-limit";
+import { readCatalogJsonBody } from "@/lib/catalog/catalog-api-policy";
 import { enforceSameOriginRequest } from "@/lib/security/request-origin";
-
-function getAdminContactRecipient(): string | null {
-  // Order of preference: EMAIL_REPLY_TO, then EMAIL_FROM, then null (skip)
-  const replyTo = process.env.EMAIL_REPLY_TO;
-  if (replyTo) return replyTo;
-  const from = process.env.EMAIL_FROM;
-  if (from) {
-    // EMAIL_FROM may be "Name <addr>" format — extract address
-    const match = from.match(/<([^>]+)>/);
-    if (match) return match[1];
-    return from;
-  }
-  return null;
-}
 
 export async function POST(req: NextRequest) {
   const originFailure = await enforceSameOriginRequest(req);
@@ -29,12 +16,9 @@ export async function POST(req: NextRequest) {
   const rl = await checkIpRateLimit(req, "contact", RATE_LIMITS.CONTACT);
   if (!rl.ok) return tooManyRequests(rl.retryAfterSeconds);
 
-  let body: unknown;
-  try {
-    body = await req.json();
-  } catch {
-    return unprocessable("Invalid request body.");
-  }
+  const requestBody = await readCatalogJsonBody(req, 32768);
+  if ("response" in requestBody) return requestBody.response;
+  const body = requestBody.body;
 
   const parsed = ContactFormSchema.safeParse(body);
   if (!parsed.success) {
@@ -44,27 +28,12 @@ export async function POST(req: NextRequest) {
   try {
     const msg = await createContactMessage(parsed.data);
 
-    // 1. Confirmation email to the submitter (non-blocking)
-    queueLegacyEmailIntent({ to: parsed.data.email, templateType: EmailTemplateType.CONTACT_RECEIVED, context: { name: parsed.data.name, enquiryType: parsed.data.enquiryType } }).catch(() => {});
-
-    // 2. Notification to admin/support if a recipient is configured (non-blocking)
-    const adminRecipient = getAdminContactRecipient();
-    if (adminRecipient) {
-      queueLegacyEmailIntent({
-        to: adminRecipient, templateType: EmailTemplateType.ADMIN_CONTACT_MESSAGE,
-        context: {
-          senderName: parsed.data.name,
-          senderEmail: parsed.data.email,
-          enquiryType: parsed.data.enquiryType,
-          messageSummary: parsed.data.message,
-          adminUrl: process.env.NEXT_PUBLIC_APP_URL
-            ? `${process.env.NEXT_PUBLIC_APP_URL}/admin/contact-messages/${msg.id}`
-            : undefined,
-        },
-      }).catch(() => {});
-    }
+    // The admin alert is persisted transactionally with the contact request.
+    // Send a separate customer acknowledgement through the notification queue.
+    queueLegacyEmailIntent({ to: parsed.data.email, templateType: EmailTemplateType.CONTACT_RECEIVED, context: { name: parsed.data.name, enquiryType: parsed.data.enquiryType, reference: msg.id } }).catch(() => {});
 
     return ok({
+      reference: msg.id,
       message:
         "Thanks — your message has been received. KT Couriers will respond as soon as possible during operating hours.",
     });

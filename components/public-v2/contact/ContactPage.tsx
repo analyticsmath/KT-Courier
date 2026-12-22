@@ -5,7 +5,7 @@ import { ContactTopics } from "@/components/public-v3/editorial/ContactTopics";
 import { ContactForm } from "@/components/forms/ContactForm";
 import { publicBreadcrumbJsonLd } from "@/lib/public-services/public-breadcrumb-json-ld";
 import styles from "@/components/public-v3/editorial/editorial-pages.module.css";
-export function ContactPage() {
+export function ContactPage({ initialSpecialist = false }: { initialSpecialist?: boolean } = {}) {
   return (
     <EditorialMotion>
       <article className={styles.page}>
@@ -60,7 +60,7 @@ export function ContactPage() {
           </div>
           <div className={styles.formLayout}>
             <div className={styles.formBody}>
-              <ContactForm />
+              {initialSpecialist ? <ContactForm initialSpecialist /> : <ContactForm />}
               <p className={styles.privacy}>
                 Share only the information needed to help with your request.
                 Read our <Link href="/privacy-policy">Privacy Policy</Link>.
