@@ -38,10 +38,10 @@ export default async function SearchPage({
 
   const [stores, categories] = suggestions
     ? await Promise.all([
-        Promise.all(suggestions.stores.map((store) => getStorefrontStore(store.slug))).then((records) =>
+        Promise.all(suggestions.stores.map((store) => getStorefrontStore(store.slug, { includeProducts: false }))).then((records) =>
           records.filter((record): record is NonNullable<typeof record> => Boolean(record))
         ),
-        Promise.all(suggestions.categories.map((category) => getStorefrontCategory(category.path))).then((records) =>
+        Promise.all(suggestions.categories.map((category) => getStorefrontCategory(category.path, { includeProducts: false }))).then((records) =>
           records.filter((record): record is NonNullable<typeof record> => Boolean(record))
         ),
       ])

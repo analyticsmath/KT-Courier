@@ -21,7 +21,7 @@ export async function generateMetadata({
   if (!publicStorefrontPageExposureAllowed()) return { robots: { index: false, follow: true } };
   const storeSlug = marketplaceSlug((await params).storeSlug);
   if (!storeSlug) return {};
-  const store = await getStorefrontStore(storeSlug);
+  const store = await getStorefrontStore(storeSlug, { includeProducts: false });
   const filters = parseMarketplaceSearchParams(await searchParams);
   const canonical = store ? marketplaceStoreHref(store.slug) : null;
   return store
@@ -46,7 +46,7 @@ export default async function StorePage({
 }) {
   const storeSlug = marketplaceSlug((await params).storeSlug);
   if (!storeSlug) notFound();
-  const store = await getStorefrontStore(storeSlug);
+  const store = await getStorefrontStore(storeSlug, { includeProducts: false });
   if (!store) notFound();
   const banner = await publicSellerBanner(store.slug);
   const requested = parseMarketplaceSearchParams(await searchParams);

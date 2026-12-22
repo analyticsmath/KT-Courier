@@ -63,7 +63,7 @@ export default async function VariantPage({
       category: productData.product.categoryPath,
       pageSize: 8,
     }),
-    getStorefrontStore(productData.product.storeSlug),
+    getStorefrontStore(productData.product.storeSlug, { includeProducts: false }),
     getCommerceCategoryHierarchy(productData.product.categoryPath),
   ]);
 

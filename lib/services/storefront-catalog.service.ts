@@ -1,5 +1,5 @@
 import { selectFeaturedMarketplaceCategories } from "@/lib/public-marketplace/featured-categories";
-import { matchesStorefrontCategory } from "@/lib/storefront/storefront-category-discovery";
+import { matchesStorefrontCategory, storefrontCategoryPredicate } from "@/lib/storefront/storefront-category-discovery";
 import { Prisma } from "@prisma/client";
 import {
   activePublicStoreDocumentSql,
@@ -28,13 +28,16 @@ export async function listStorefrontCategories() {
   return rows.map((row) => ({ reference: row.categoryPublicReference, path: row.canonicalPath, name: row.name, ...(row.description ? { description: row.description } : {}), ...(row.publicImageReference ? { imageReference: row.publicImageReference } : {}), ...(row.parentPublicReference ? { parentReference: row.parentPublicReference } : {}), children: publicChildren(row.childNavigation), productCount: new Set(products.filter(product => matchesStorefrontCategory(product, row.canonicalPath)).map(product => product.productPublicReference)).size, ...(row.seoTitle ? { seoTitle: row.seoTitle } : {}), ...(row.seoDescription ? { seoDescription: row.seoDescription } : {}), updatedAt: row.sourceUpdatedAt.toISOString() }));
 }
 
-export async function getStorefrontCategory(path: string) {
+export async function getStorefrontCategory(path: string, options: { includeProducts?: boolean } = {}) {
   const normPath = path.startsWith("/") ? path : `/${path}`;
   const rows = await prisma.$queryRaw<CategoryRow[]>(Prisma.sql`SELECT "categoryPublicReference", "canonicalPath", "name", "description", "publicImageReference", "parentPublicReference", "childNavigation", "productCount", "seoTitle", "seoDescription", "sourceUpdatedAt" FROM "StorefrontCategoryDocument" WHERE ("canonicalPath" = ${path} OR "canonicalPath" = ${normPath}) LIMIT 1`);
   const row = rows[0];
   if (!row) return null;
-  const products = await loadStorefrontDocuments({ categoryPath: row.canonicalPath, limit: 100000 });
-  return { reference: row.categoryPublicReference, path: row.canonicalPath, name: row.name, ...(row.description ? { description: row.description } : {}), ...(row.publicImageReference ? { imageReference: row.publicImageReference } : {}), children: publicChildren(row.childNavigation), productCount: new Set(products.map(product => product.productReference)).size, products };
+  const products = options.includeProducts === false ? [] : await loadStorefrontDocuments({ categoryPath: row.canonicalPath, limit: 100000 });
+  const productCount = options.includeProducts === false
+    ? Number((await prisma.$queryRaw<{ count: bigint }[]>(Prisma.sql`SELECT COUNT(DISTINCT "productPublicReference") AS count FROM "StorefrontProductDocument" WHERE "status" = 'ACTIVE' AND ${activePublicProductDocumentSql} AND ${storefrontCategoryPredicate(row.canonicalPath)}`))[0]?.count ?? 0)
+    : new Set(products.map(product => product.productReference)).size;
+  return { reference: row.categoryPublicReference, path: row.canonicalPath, name: row.name, ...(row.description ? { description: row.description } : {}), ...(row.publicImageReference ? { imageReference: row.publicImageReference } : {}), children: publicChildren(row.childNavigation), productCount, products };
 }
 
 export async function listStorefrontStores(input: { query?: string; category?: string; fulfilment?: string; limit?: number; offset?: number }) {
@@ -89,12 +92,12 @@ export async function getStorefrontStoreCategories(storeSlug: string) {
   });
 }
 
-export async function getStorefrontStore(slug: string) {
+export async function getStorefrontStore(slug: string, options: { includeProducts?: boolean } = {}) {
   const rows = await prisma.$queryRaw<StoreRow[]>(Prisma.sql`SELECT "storePublicReference", "slug", "name", "shortDescription", "logoMediaReference", "heroMediaReference", "publicCategoryCodes", "fulfilmentModes", "serviceAreaReferences", "publishedOfferCount", "sourceUpdatedAt", (SELECT store."operatingHours" FROM "Store" store WHERE store."id" = "StorefrontStoreDocument"."storeId" LIMIT 1) AS "operatingHours" FROM "StorefrontStoreDocument" WHERE "publicStatus" = 'ACTIVE' AND ${activePublicStoreDocumentSql} AND "slug" = ${slug} LIMIT 1`);
   const row = rows[0];
   if (!row) return null;
   const [products, storeCategories, reviews] = await Promise.all([
-    loadStorefrontDocuments({ storeSlug: row.slug, limit: 10000 }),
+    options.includeProducts === false ? Promise.resolve([]) : loadStorefrontDocuments({ storeSlug: row.slug, limit: 10000 }),
     getStorefrontStoreCategories(row.slug),
     prisma.marketplaceStoreReview.aggregate({
       where: { marketplaceStoreOrder: { ...liveStoreReviewOrder, store: { slug: row.slug, status: "ACTIVE", isQaAcceptance: false } } },

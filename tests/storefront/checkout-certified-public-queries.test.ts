@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mock = vi.hoisted(() => ({ queryRaw: vi.fn() }));
 vi.mock("@/lib/db/prisma", () => ({ prisma: { $queryRaw: mock.queryRaw } }));
 
-import { listStorefrontCategories, listStorefrontStores, getStorefrontStore } from "@/lib/services/storefront-catalog.service";
+import { listStorefrontCategories, listStorefrontStores, getStorefrontStore, getStorefrontCategory } from "@/lib/services/storefront-catalog.service";
 import { PostgresStorefrontSearchAdapter, loadStorefrontDocuments } from "@/lib/storefront/search/storefront-search-adapter";
 
 beforeEach(() => {
@@ -37,6 +37,14 @@ describe("all public core catalogue routes revalidate store checkout certificati
   });
   it("cannot load an unapproved merchant offer by guessing its product reference", async () => {
     await loadStorefrontDocuments({ productReference: "pro-1" });
+    expectLiveCertificatePredicate(lastSql());
+  });
+  it("loads category metadata and exact eligible product counts without materialising the whole catalogue", async () => {
+    mock.queryRaw.mockResolvedValueOnce([{ categoryPublicReference: "CAT-1", canonicalPath: "/groceries", name: "Groceries", childNavigation: [] }]).mockResolvedValueOnce([{ count: 127n }]);
+    const result = await getStorefrontCategory("groceries", { includeProducts: false });
+    expect(result).toMatchObject({ productCount: 127, products: [] });
+    expect(mock.queryRaw).toHaveBeenCalledTimes(2);
+    expect(lastSql()).toContain('COUNT(DISTINCT "productPublicReference")');
     expectLiveCertificatePredicate(lastSql());
   });
   it("does not count hidden checkout-blocked products in public category listings", async () => {

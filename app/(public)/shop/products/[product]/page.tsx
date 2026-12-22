@@ -71,7 +71,7 @@ export default async function ProductPage({
       category: product.categoryPath,
       pageSize: 8,
     }),
-    getStorefrontStore(product.storeSlug),
+    getStorefrontStore(product.storeSlug, { includeProducts: false }),
     getCommerceCategoryHierarchy(product.categoryPath),
   ]);
 

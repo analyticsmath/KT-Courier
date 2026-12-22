@@ -30,11 +30,11 @@ export default async function StoreCategoryPage({
   const { storeSlug, categoryPath } = await params;
   const safeStoreSlug = marketplaceSlug(storeSlug);
   if (!safeStoreSlug) notFound();
-  const store = await getStorefrontStore(safeStoreSlug);
+  const store = await getStorefrontStore(safeStoreSlug, { includeProducts: false });
   if (!store) notFound();
   const category = marketplaceCategoryPath(categoryPath);
   if (!category) notFound();
-  const categoryRecord = await getStorefrontCategory(category);
+  const categoryRecord = await getStorefrontCategory(category, { includeProducts: false });
   if (!categoryRecord || !store.categories.includes(categoryRecord.reference)) notFound();
   const requested = parseMarketplaceSearchParams(await searchParams);
   const filters = { ...requested, store: store.slug, category: categoryRecord.path };

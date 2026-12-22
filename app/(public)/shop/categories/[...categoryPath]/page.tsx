@@ -31,7 +31,7 @@ export async function generateMetadata({
   if (!publicStorefrontPageExposureAllowed()) return { robots: { index: false, follow: true } };
   const categoryPath = marketplaceCategoryPath((await params).categoryPath);
   if (!categoryPath) return {};
-  const category = await getStorefrontCategory(categoryPath);
+  const category = await getStorefrontCategory(categoryPath, { includeProducts: false });
   const filters = parseMarketplaceSearchParams(await searchParams);
   const canonical = category ? marketplaceCategoryHref(category.path) : null;
   const categoryMedia = category
@@ -59,7 +59,7 @@ export default async function CategoryPage({
 }) {
   const categoryPath = marketplaceCategoryPath((await params).categoryPath);
   if (!categoryPath) notFound();
-  const category = await getStorefrontCategory(categoryPath);
+  const category = await getStorefrontCategory(categoryPath, { includeProducts: false });
   if (!category) notFound();
   const requested = parseMarketplaceSearchParams(await searchParams);
   const filters = { ...requested, category: category.path, cursor: requested.cursor };
