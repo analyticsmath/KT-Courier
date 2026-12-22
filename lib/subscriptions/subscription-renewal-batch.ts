@@ -66,7 +66,7 @@ export async function runSubscriptionRenewalBatch({ limit = 50, now = new Date()
       }
       else if (outcome.outcome === "RECONCILIATION_REQUIRED") {
         const changed = await prisma.$transaction(async (tx) => {
-          const fenced = await tx.subscriptionBillingCycle.updateMany({ where: { id: row.id, status: "SCHEDULED" }, data: { status: "RECONCILIATION_REQUIRED" } });
+          const fenced = await tx.subscriptionBillingCycle.updateMany({ where: { id: row.id, status: "SCHEDULED", contract: { status: { in: ["ACTIVE", "GRACE", "PAST_DUE"] } } }, data: { status: "RECONCILIATION_REQUIRED" } });
           if (!fenced.count) return false;
           await tx.subscriptionReconciliationCase.upsert({ where: { caseKey: `subscription-renewal:${row.id}` }, create: { publicReference: `subrec_${randomUUID()}`, caseKey: `subscription-renewal:${row.id}`, contractId: row.contractId, billingCycleId: row.id, reason: "APPLICATION_FAILURE", priority: "HIGH", safeSummary: "Renewal preparation requires provider authority or cycle review.", safeEvidence: { source: "renewal_processor" } }, update: { status: "OPEN", resolvedAt: null, resolutionCode: null, lastObservedAt: now } });
           return true;

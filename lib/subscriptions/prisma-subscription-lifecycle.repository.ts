@@ -53,7 +53,7 @@ export function createPrismaSubscriptionCancellationRepository(database: any = d
           return { outcome: "REPLAY" as const, contractReference: contract.publicReference, effectiveAt };
         }
         if (contract.status === "CANCELLATION_SCHEDULED") return { outcome: "REPLAY" as const, contractReference: contract.publicReference, effectiveAt: contract.cancellationEffectiveAt ?? contract.currentPeriodEnd };
-        if (!["ACTIVE", "PAST_DUE", "GRACE", "SUSPENDED"].includes(contract.status) || contract.contractTermType !== "ROLLING_MONTH_TO_MONTH") throw new SubscriptionError("SUBSCRIPTION_CONTRACT_TRANSITION_INVALID", "Subscription is not in a cancellable rolling state.");
+        if (!["ACTIVE", "PAUSED", "PAST_DUE", "GRACE", "SUSPENDED"].includes(contract.status) || contract.contractTermType !== "ROLLING_MONTH_TO_MONTH") throw new SubscriptionError("SUBSCRIPTION_CONTRACT_TRANSITION_INVALID", "Subscription is not in a cancellable rolling state.");
         const effectiveAt = contract.currentPeriodEnd;
         await tx.subscriptionContract.update({ where: { id: contract.id }, data: { status: "CANCELLATION_SCHEDULED", cancellationScheduledAt: new Date(), cancellationEffectiveAt: effectiveAt, version: { increment: 1 } } });
         await tx.subscriptionCancellationNotice.create({ data: { publicReference: cancellationRef("subcancel", contract.id, input.operationId), contractId: contract.id, requestType: "ROLLING_END_OF_PERIOD", proposedEffectiveAt: effectiveAt, legalPolicyVersion: input.legalPolicyVersion, safeEvidence: { operationId: input.operationId } } });

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { SubscriptionRenewalControl } from "@/components/public-v2/membership/SubscriptionRenewalControl";
 import { SubscriptionCancelButton } from "@/components/public-v2/membership/SubscriptionCancelButton";
 import { SubscriptionCheckoutForm } from "@/components/public-v2/membership/SubscriptionCheckoutForm";
 import { requireBusinessPage } from "@/lib/client-platform/business-auth";
@@ -80,7 +81,8 @@ export async function BusinessMembershipView({
                   </p>
                 )}
                 <p className="text-sm">{c.publicReference}</p>
-                {["ACTIVE", "GRACE", "PAST_DUE", "SUSPENDED"].includes(c.status) && <SubscriptionCancelButton reference={c.publicReference} storeId={data.storeId}/>}
+                {c.isPayer && (c.status === "ACTIVE" || c.status === "PAUSED") && c.paymentAuthority?.mode === "PLATFORM_SCHEDULED_TOKEN" && c.paidThroughAt && <SubscriptionRenewalControl key={c.version} reference={c.publicReference} storeId={data.storeId} version={c.version} status={c.status} paidThrough={c.paidThroughAt} price={c.contractedPrice} canResume={data.canStartMembership && new Date(c.paidThroughAt) > new Date()} />}
+                {c.isPayer && ["ACTIVE", "PAUSED", "GRACE", "PAST_DUE", "SUSPENDED"].includes(c.status) && <SubscriptionCancelButton reference={c.publicReference} storeId={data.storeId}/>}
               </article>
             ))
           )}

@@ -28,7 +28,7 @@ export async function lockAndCheckStoreQuota(tx: Prisma.TransactionClient, store
     where: {
       storeId, subjectType: "STORE", status: { in: ["ACTIVE", "EXHAUSTED"] }, valueType: "QUANTITY",
       effectiveFrom: { lte: at }, effectiveUntil: { gt: at },
-      billingCycle: { status: "PAID" }, contract: { status: { in: ["ACTIVE", "CANCELLATION_SCHEDULED"] } },
+      billingCycle: { status: "PAID" }, contract: { status: { in: ["ACTIVE", "PAUSED", "CANCELLATION_SCHEDULED"] } },
       benefitDefinition: { benefitType: kind, permittedConsumingPhase: kind === "STORE_CATALOG_QUOTA" ? "STORE_OPERATIONS" : "CHECKOUT_REVIEW" },
     },
     select: { publicReference: true, originalQuantity: true, effectiveFrom: true, effectiveUntil: true },

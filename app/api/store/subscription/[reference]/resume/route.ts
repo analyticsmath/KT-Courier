@@ -4,7 +4,7 @@ import {
   enforceSubscriptionMutation,
   requireSubscriptionStoreReference,
 } from "@/lib/subscriptions/api-policy";
-import { subscriptionMutationSourceLocked } from "@/lib/subscriptions/locked-mutation-route";
+import { renewalControlResponse } from "@/lib/subscriptions/renewal-control-route";
 export async function POST(
   request: NextRequest,
   context: { params: Promise<{ reference: string }> },
@@ -21,5 +21,6 @@ export async function POST(
     reference,
     "store_subscriptions.manage",
   );
-  return auth.response ?? subscriptionMutationSourceLocked();
+  if (auth.response) return auth.response;
+  return renewalControlResponse(request, reference, auth.user.id, "STORE", "RESUME");
 }

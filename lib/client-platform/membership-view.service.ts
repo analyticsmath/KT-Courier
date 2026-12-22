@@ -11,6 +11,9 @@ export async function businessMembershipView(userId: string) {
       where: { storeId, subjectType: "STORE" },
       select: {
         publicReference: true,
+        version: true,
+        payerUserId: true,
+        paymentAuthority: { select: { mode: true, status: true } },
         status: true,
         currency: true,
         contractedPrice: true,
@@ -97,8 +100,9 @@ export async function businessMembershipView(userId: string) {
   return {
     storeId,
     canStartMembership: await canStartSubscriptionCheckout(),
-    contracts: contracts.map((c) => ({
+    contracts: contracts.map(({ payerUserId, ...c }) => ({
       ...c,
+      isPayer: payerUserId === userId,
       contractedPrice: c.contractedPrice.toFixed(2),
       currentPeriodStart: c.currentPeriodStart?.toISOString() ?? null,
       currentPeriodEnd: c.currentPeriodEnd?.toISOString() ?? null,

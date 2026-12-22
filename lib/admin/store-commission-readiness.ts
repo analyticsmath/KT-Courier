@@ -85,7 +85,7 @@ export async function getStoreCommissionReadiness(
       where: {
         storeId, status: "ACTIVE", effectiveFrom: { lte: at }, effectiveUntil: { gt: at },
         billingCycle: { status: "PAID" },
-        contract: { status: { in: ["ACTIVE", "CANCELLATION_SCHEDULED"] } },
+        contract: { status: { in: ["ACTIVE", "PAUSED", "CANCELLATION_SCHEDULED"] } },
         benefitDefinition: { benefitType: "APPROVED_COMMISSION_PLAN_ELIGIBILITY", permittedConsumingPhase: "CHECKOUT_REVIEW" },
       },
       select: { benefitDefinition: { select: { eligibilityConditions: true } } },
