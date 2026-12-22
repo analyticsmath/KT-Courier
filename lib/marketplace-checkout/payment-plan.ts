@@ -48,7 +48,7 @@ export async function resolveMarketplacePaymentPlan(input: PaymentPolicyContext 
   try { split = await resolvePaymentBreakdown({ ...input, authoritativeTotal: input.total }, db); }
   catch (error) {
     if (error instanceof PaymentPolicyError && (
-      (error.code === "PAYMENT_POLICY_NOT_CONFIGURED" && error.message === "No active payment policy matches this order.") ||
+      error.code === "PAYMENT_POLICY_NOT_CONFIGURED" ||
       ["HIGH_RISK_CASH_RESTRICTED", "HIGH_RISK_POLICY_UNAVAILABLE", "COD_LIMIT_EXCEEDED",
         "COD_PRODUCTION_APPROVAL_REQUIRED", "COD_REMITTANCE_NOT_CONFIGURED", "COD_BUSINESS_NOT_APPROVED"].includes(error.code) ||
       (error.code === "PAYMENT_METHOD_NOT_ALLOWED" && (error.message.startsWith("100% cash on delivery is retired.") || error.message === "This total is not eligible for the deposit split."))

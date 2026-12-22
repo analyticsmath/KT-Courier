@@ -263,6 +263,9 @@ describe("scoped cash payment policies", () => {
   it("allows marketplace checkout scope without allowing personal or per-order marketplace cash policies", () => {
     const marketplace = { ...input, orderType: "STORE_MARKETPLACE" };
     expect(PaymentConfigurationSchema.safeParse(marketplace).success).toBe(true);
+    expect(PaymentConfigurationSchema.safeParse({ ...marketplace, depositPercent: "0.500" }).success).toBe(true);
+    expect(PaymentConfigurationSchema.safeParse({ ...marketplace, depositPercent: "0.3" }).success).toBe(false);
+    expect(PaymentConfigurationSchema.safeParse({ ...marketplace, depositPercent: "invalid" }).success).toBe(false);
     expect(PaymentConfigurationSchema.safeParse({ ...marketplace, storeId: null }).success).toBe(false);
     expect(PaymentConfigurationSchema.safeParse({ ...marketplace, orderId: "corder22345678901234567890" }).success).toBe(false);
     expect(PaymentConfigurationSchema.safeParse({ ...marketplace, storeId: null, mode: "DIGITAL", depositPercent: null }).success).toBe(true);

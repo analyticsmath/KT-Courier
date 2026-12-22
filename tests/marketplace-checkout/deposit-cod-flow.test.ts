@@ -38,6 +38,16 @@ describe("marketplace deposit COD commercial and funding flow", () => {
     const db = policyDb();
     await expect(resolveMarketplacePaymentPlan({ ...context, total: "2100.00" }, db as never)).resolves.toEqual(digitalMarketplacePaymentPlan("2100.00"));
   });
+  it.each([
+    { depositPercent: null },
+    { maximumCodAmount: null },
+    { depositAmount: d("50.00") },
+  ])("does not block online payment for incomplete cash configuration: %j", async patch => {
+    const db = policyDb();
+    const [policy] = await db.paymentMethodPolicy.findMany();
+    db.paymentMethodPolicy.findMany.mockResolvedValue([{ ...policy, ...patch }] as typeof policy[]);
+    await expect(resolveMarketplacePaymentPlan(context, db as never)).resolves.toEqual(digitalMarketplacePaymentPlan("101.01"));
+  });
   it("does not conceal a genuinely conflicting policy or an invalid amount", async () => {
     const db = policyDb();
     const [policy] = await db.paymentMethodPolicy.findMany();

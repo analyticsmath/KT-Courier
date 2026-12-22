@@ -40,8 +40,7 @@ export const PaymentConfigurationSchema = z
     mode: z.enum(["DIGITAL", "DEPOSIT_PLUS_COD"]),
     depositPercent: z
       .string()
-      .regex(/^0\.\d{1,4}$/)
-      .refine((v) => new Prisma.Decimal(v).gt(0) && new Prisma.Decimal(v).lt(1))
+      .regex(/^0\.50{0,3}$/, "The approved online deposit is 50%.")
       .nullable(),
     maximumCodAmount: amount.nullable(),
     active: z.boolean(),
@@ -59,7 +58,7 @@ export const PaymentConfigurationSchema = z
     const isScopedStorelessDeposit =
       v.mode === "DEPOSIT_PLUS_COD" &&
       v.orderType === "PARCEL_DOCUMENT" &&
-      (v.depositPercent === "0.5" || v.depositPercent === "0.5000");
+      Boolean(v.depositPercent && /^0\.50{0,3}$/.test(v.depositPercent));
     if (v.mode !== "DIGITAL" && !v.storeId && !isScopedStorelessDeposit)
       c.addIssue({ code: "custom", message: "Only 50% online deposit + 50% driver cash on delivery is supported without a store." });
     if (v.mode === "DEPOSIT_PLUS_COD" && !v.depositPercent)
@@ -315,7 +314,7 @@ async function saveReviewedPaymentConfiguration(
       if (review) {
         const validCash =
           input.mode === "DEPOSIT_PLUS_COD" &&
-          (input.depositPercent === "0.5" || input.depositPercent === "0.5000") &&
+          Boolean(input.depositPercent && /^0\.50{0,3}$/.test(input.depositPercent)) &&
           (!input.storeId ? scope.orderType === "PARCEL_DOCUMENT" : true);
         if (review.authorId === u.id || !validCash || !input.deliveryServiceId || (!input.regionId && !input.provinces?.length)) throw new PlatformError("COD_APPROVAL_INVALID", "Independent approval requires the approved 50% online deposit + 50% cash policy, an explicit service, area and remittance controls.", 422);
         const source = existing.find((p) => p.id === review.policyId && p.versionNumber === input.expectedVersion && p.status === "INACTIVE");

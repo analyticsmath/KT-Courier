@@ -202,15 +202,9 @@ export function PaymentPolicyConfiguration({ data }: { data: Data }) {
               id="policy-percent"
               name="percent"
               type="number"
-              min="0.01"
-              max="99.99"
-              step="0.01"
+              value={50}
+              readOnly
               required
-              defaultValue={
-                editing?.depositPercent
-                  ? Number(editing.depositPercent) * 100
-                  : 50
-              }
             />
           </div>
         )}
