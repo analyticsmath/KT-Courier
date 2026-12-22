@@ -324,6 +324,82 @@ describe("courier receipt and split-wallet custody safeguards", () => {
   });
 });
 
+describe("full-wallet courier funding authority", () => {
+  const amount = new Prisma.Decimal("115.00");
+  const paid = {
+    ...payment, provider: "MANUAL", amount, currency: "ZAR",
+    creationIdempotencyKey: "wallet-op",
+    metadata: { walletSettled: true, walletAmount: "115.00", walletJournalId: "journal_1", walletOwnerType: "CUSTOMER", walletOwnerId: "customer-1" },
+  };
+  const direct = {
+    ...base, orderNumber: "KT-TEST-1", customerId: "customer-1",
+    storeId: null, priceEstimate: amount, isQaAcceptance: false, payments: [paid],
+  };
+  function receipt(ownerType = "CUSTOMER", ownerId = "customer-1", subjectType = "COURIER_ORDER", subjectId = "order-1", subjectReference = "KT-TEST-1") {
+    return {
+      id: "journal_1", type: "ACCOUNT_TRANSFER", currency: "ZAR", sourceReference: `WALLET_CONSUME:${subjectReference}`,
+      idempotencyKey: "wallet-consume:wallet-op", correlationId: paid.publicReference,
+      totalDebits: amount, totalCredits: amount, reversalOfJournalId: null, reversalJournal: null as null | { id: string },
+      metadata: { category: "WALLET_SPEND_CONSUMPTION", fromReserved: false, operationId: "wallet-op",
+        subjectType, subjectId, subjectReference, amount: "115.00", ownerType, ownerId },
+      entries: [
+        { direction: "DEBIT", amount, account: { code: "WALLET-AVAILABLE-ZAR", purpose: ownerType === "CUSTOMER" ? "CUSTOMER_WALLET_AVAILABLE" : "STORE_REFERRAL_WALLET_AVAILABLE", category: "LIABILITY", currency: "ZAR", wallet: { ownerType, ownerId, isQaIsolated: false } } },
+        { direction: "CREDIT", amount, account: { code: "PLATFORM-CUSTOMER-FUNDS-HELD-ZAR", purpose: "HELD", category: "LIABILITY", currency: "ZAR", wallet: { ownerType: "PLATFORM", ownerId: "platform", isQaIsolated: false } } },
+      ],
+    };
+  }
+  const walletQuery = (order: Record<string, unknown>, journal: ReturnType<typeof receipt> | null = receipt()) => ({
+    order: { findMany: vi.fn().mockResolvedValue([order]) }, ledgerJournal: { findUnique: vi.fn().mockResolvedValue(journal) },
+  });
+
+  it("accepts a customer parcel funded by the exact original wallet consumption", async () => {
+    const db = walletQuery(direct);
+    expect(await getCourierPaymentReadiness("order-1", db as never)).toMatchObject({ status: "PAID", dispatchEligible: true, amount: "115.00" });
+    expect(db.ledgerJournal.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "journal_1" } }));
+  });
+
+  it("accepts an independently verified store wallet for the store's own parcel", async () => {
+    const storePayment = { ...paid, metadata: { ...paid.metadata, walletOwnerType: "STORE", walletOwnerId: "store-1" } };
+    const db = walletQuery({ ...direct, storeId: "store-1", payments: [storePayment] }, receipt("STORE", "store-1"));
+    expect(await getCourierPaymentReadiness("order-1", db as never)).toMatchObject({ status: "PAID", dispatchEligible: true });
+  });
+
+  it("checks the original marketplace checkout buyer instead of the delivery store wallet", async () => {
+    const marketplacePayment = { ...paid, subjectType: "MARKETPLACE_CHECKOUT", orderId: null, marketplaceCheckoutId: "checkout-1", marketplaceOrderId: "marketplace-1" };
+    const db = walletQuery({ ...direct, storeId: "store-1", payments: [], priceEstimate: new Prisma.Decimal("90.00"),
+      marketplaceStoreOrderBridge: { storeOrder: { marketplaceOrder: {
+        id: "marketplace-1", digitalRequired: amount,
+        checkout: { id: "checkout-1", publicReference: "CHECKOUT-1", customerUserId: "customer-1" },
+        payment: marketplacePayment,
+      } } },
+    }, receipt("CUSTOMER", "customer-1", "MARKETPLACE_CHECKOUT", "checkout-1", "CHECKOUT-1"));
+    expect(await getCourierPaymentReadiness("order-1", db as never)).toMatchObject({ status: "PAID", dispatchEligible: true, paymentScope: "MARKETPLACE_CHECKOUT", amount: "115.00" });
+  });
+
+  it.each(["missing", "reversed", "foreign subject", "foreign wallet", "wrong amount", "wrong posting", "missing wallet metadata", "underfunded parcel", "QA mismatch"] as const)(
+    "blocks pickup and delivery for %s evidence despite a succeeded MANUAL payment", async defect => {
+      const journal = receipt();
+      const order = { ...direct, payments: [{ ...paid }] };
+      if (defect === "reversed") journal.reversalJournal = { id: "reversal" };
+      if (defect === "foreign subject") journal.metadata.subjectId = "other-parcel";
+      if (defect === "foreign wallet") {
+        journal.metadata.ownerId = "other-customer";
+        journal.entries[0].account.wallet.ownerId = "other-customer";
+        order.payments[0].metadata = { ...paid.metadata, walletOwnerId: "other-customer" };
+      }
+      if (defect === "wrong amount") journal.totalDebits = new Prisma.Decimal("114.99");
+      if (defect === "wrong posting") journal.correlationId = "different-payment";
+      if (defect === "missing wallet metadata") order.payments[0].metadata = { ...paid.metadata, walletSettled: false };
+      if (defect === "underfunded parcel") order.priceEstimate = new Prisma.Decimal("116.00");
+      if (defect === "QA mismatch") order.isQaAcceptance = true;
+      const readiness = await getCourierPaymentReadiness("order-1", walletQuery(order, defect === "missing" ? null : journal) as never);
+      expect(readiness).toMatchObject({ status: "RECONCILIATION_REQUIRED", dispatchEligible: false });
+      expect(() => requirePaymentBeforeCourierProgress("PICKED_UP", readiness)).toThrow();
+      expect(() => requirePaymentBeforeCourierProgress("DELIVERED", readiness)).toThrow();
+    },
+  );
+});
+
 describe("courier payment notification amounts", () => {
   const captured = {
     ...payment, amount: new Prisma.Decimal("60.00"),
