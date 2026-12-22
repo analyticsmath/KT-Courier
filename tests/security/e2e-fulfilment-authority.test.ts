@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 const f = vi.hoisted(() => ({ create: vi.fn(), submit: vi.fn(), approve: vi.fn(), activate: vi.fn(), certify: vi.fn() }));
 vi.mock("@/lib/db/prisma", () => ({ prisma: {
@@ -12,6 +13,10 @@ vi.mock("@/lib/db/prisma", () => ({ prisma: {
     line2: "Central", city: "Johannesburg", province: "Gauteng", postalCode: "2001",
     country: "South Africa", latitude: -26.2041, longitude: 28.0473, placeId: "disposable-map-evidence",
   }) },
+  legalDocumentVersion: { findFirst: async ({ where }: { where: { documentType: string } }) => {
+    const content = `Disposable ${where.documentType} content. This fixture is not production legal approval.`;
+    return { id: where.documentType, publicReference: where.documentType, version: "disposable-browser-v1", content, contentHash: createHash("sha256").update(content).digest("hex"), publishedAt: new Date("2026-01-01"), publishedByUserId: "checker" };
+  } },
   storeCheckoutCertification: { create: f.certify },
   storeSellerLegalIdentity: { create: vi.fn() },
 } }));
