@@ -83,6 +83,7 @@ describe("Section 4 functional gaps verified against isolated PostgreSQL", () =>
       dataClass: "PRIVATE_MEDIA",
       action: "DELETE",
       retentionDays: 0,
+      draftRationale: "Disposable fixture for the independently reviewed retention lifecycle.",
       actorUserId: admin.id,
     });
     await reviewRetentionPolicyVersion({ publicReference: String(policyDraft.publicReference), actorUserId: reviewer.id, decision: "APPROVE", reason: "Verified the configured deletion action against the disposable test policy.", sourceReference: `TEST-${tag}`, attested: true });
@@ -195,6 +196,7 @@ describe("Section 4 functional gaps verified against isolated PostgreSQL", () =>
       dataClass: "ACCOUNT_PROFILE",
       action: "ANONYMIZE",
       retentionDays: 0,
+      draftRationale: "Disposable fixture for the independently reviewed retention lifecycle.",
       actorUserId: admin.id,
     });
     await reviewRetentionPolicyVersion({ publicReference: String(accountPolicyDraft.publicReference), actorUserId: reviewer.id, decision: "APPROVE", reason: "Verified the account anonymisation action against the disposable test policy.", sourceReference: `TEST-ACCOUNT-${tag}`, attested: true });

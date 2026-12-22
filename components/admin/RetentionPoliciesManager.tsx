@@ -11,6 +11,7 @@ export interface RetentionPolicyItem {
   retentionDays: number | null;
   effectiveAt: string | null;
   status: string;
+  draftRationale: string | null;
   legalReviewStatus: string;
   legalReviewReference: string | null;
   legalReviewReason: string | null;
@@ -32,12 +33,26 @@ const supportedOptions = [
 ] as const;
 
 export function RetentionPoliciesManager({ initialPolicies, canManage, canReview, actorUserId, evaluatedAt: initialEvaluationTime, initialLoadFailed }: Props) {
+  const [preview, setPreview] = useState<{ dataClass: string; status: string; examined: number; eligible: number; held: number; unknown: number; limit: number; note?: string; policyReference?: string | null } | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  async function fetchPreview(dataClass: string) {
+    setPreviewBusy(true); setPreview(null);
+    try {
+      const response = await fetch(`/api/admin/retention-policies?preview=${encodeURIComponent(dataClass)}`, { cache: "no-store" });
+      const body = await response.json();
+      if (!response.ok || !body.preview) throw new Error(body.error ?? "Could not load retention preview.");
+      setPreview({ dataClass, ...body.preview });
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Could not load retention preview.");
+    } finally { setPreviewBusy(false); }
+  }
   const [policies, setPolicies] = useState(initialPolicies);
   const [evaluatedAt, setEvaluatedAt] = useState(initialEvaluationTime);
   const [loadFailed, setLoadFailed] = useState(initialLoadFailed);
   const [dataClass, setDataClass] = useState<(typeof supportedOptions)[number]["dataClass"]>("PRIVATE_MEDIA");
   const [retentionDays, setRetentionDays] = useState("");
   const [effectiveAt, setEffectiveAt] = useState("");
+  const [draftRationale, setDraftRationale] = useState("");
   const [reviewTarget, setReviewTarget] = useState<string | null>(null);
   const [decision, setDecision] = useState<Decision>("APPROVE");
   const [reviewReason, setReviewReason] = useState("");
@@ -69,12 +84,13 @@ export function RetentionPoliciesManager({ initialPolicies, canManage, canReview
     try {
       const response = await fetch("/api/admin/retention-policies", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ dataClass, action: selected.action, retentionDays: Number(retentionDays), ...(effectiveAt ? { effectiveAt: new Date(effectiveAt).toISOString() } : {}) }),
+        body: JSON.stringify({ dataClass, action: selected.action, retentionDays: Number(retentionDays), draftRationale: draftRationale.trim(), ...(effectiveAt ? { effectiveAt: new Date(effectiveAt).toISOString() } : {}) }),
       });
       const json = await response.json();
       if (!response.ok || json.error) throw new Error(json.error ?? "Could not create the retention-policy draft.");
       setNotice("Draft recorded. An authorized independent reviewer must cite the approved policy source before it can be activated.");
       setEffectiveAt("");
+      setDraftRationale("");
       await refresh();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not create the retention-policy draft.");
@@ -135,8 +151,12 @@ export function RetentionPoliciesManager({ initialPolicies, canManage, canReview
           <span>Future effective date (optional)</span>
           <input className={inputClass} type="datetime-local" value={effectiveAt} onChange={(event) => setEffectiveAt(event.target.value)} />
         </label>
+        <label className="space-y-1 text-sm text-[--kt-text-muted] md:col-span-3">
+          <span>Reason and policy basis for this duration</span>
+          <textarea className={inputClass} minLength={20} maxLength={512} rows={2} required value={draftRationale} onChange={event => setDraftRationale(event.target.value)} placeholder="Explain the retention purpose and why this period is necessary. Do not include personal data." />
+        </label>
         <div className="flex items-end">
-          <button className="w-full rounded-lg bg-[--kt-brand-navy] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60" disabled={busy} type="submit">
+          <button className="w-full rounded-lg bg-[--kt-brand-navy] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60" disabled={busy || draftRationale.trim().length < 20} type="submit">
             {busy ? "Saving…" : "Create draft"}
           </button>
         </div>
@@ -145,6 +165,21 @@ export function RetentionPoliciesManager({ initialPolicies, canManage, canReview
       {(error || loadFailed) && <p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">{error ?? "Retention-policy records could not be loaded. Refresh to retry; the empty state is not verified."}</p>}
       {notice && <p role="status" className="rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-900">{notice}</p>}
 
+      <section className="rounded-xl border border-[--kt-border] bg-[--kt-surface] p-5 space-y-3">
+        <h3 className="font-semibold">Preview effective retention policies</h3>
+        <p className="text-sm text-[--kt-text-muted]">Read-only sample of up to 50 records. Counts are not population totals. Account-profile actions require a specific privacy case.</p>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" disabled={previewBusy} onClick={() => fetchPreview("PRIVATE_MEDIA")} className="rounded-lg border border-[--kt-border] px-3 py-2 text-sm">Preview unattached account media</button>
+          <button type="button" disabled={previewBusy} onClick={() => fetchPreview("LOCATION_DATA")} className="rounded-lg border border-[--kt-border] px-3 py-2 text-sm">Preview eligible GPS evidence</button>
+        </div>
+        {previewBusy && <p role="status" className="text-xs">Checking current policy and holds…</p>}
+        {preview && <div className="rounded-lg bg-[--kt-surface-muted] p-3 text-sm">
+          <p className="font-semibold">{preview.dataClass.replaceAll("_", " ")} — {preview.status.replaceAll("_"," ")}</p>
+          {preview.policyReference && <p className="text-xs">Policy {preview.policyReference}</p>}
+          <p>Examined: {preview.examined} · Eligible: {preview.eligible} · Held: {preview.held} · Unverified: {preview.unknown}</p>
+          {preview.note && <p className="text-xs">{preview.note}</p>}
+        </div>}
+      </section>
       <div className="flex justify-end">
         <button type="button" onClick={() => { setBusy(true); refresh().catch(() => setError("Could not refresh retention policies.")).finally(() => setBusy(false)); }} className="rounded-lg border border-[--kt-border] px-3 py-2 text-sm text-[--kt-text] disabled:opacity-60" disabled={busy}>Refresh</button>
       </div>
@@ -171,6 +206,7 @@ export function RetentionPoliciesManager({ initialPolicies, canManage, canReview
               <div><dt className="font-semibold">Legal source</dt><dd>{policy.legalReviewReference ?? "Not reviewed"}</dd></div>
               <div><dt className="font-semibold">Independent reviewer</dt><dd>{policy.legalReviewedByUserId ?? "Not reviewed"}</dd></div>
             </dl>
+            <p className="rounded-lg bg-[--kt-surface-muted] p-3 text-sm text-[--kt-text-muted]">Draft rationale: {policy.draftRationale ?? "Historical version — not recorded in this field."}</p>
             {policy.legalReviewReason && <p className="rounded-lg bg-[--kt-surface-muted] p-3 text-sm text-[--kt-text-muted]">Review note: {policy.legalReviewReason}</p>}
 
             {canStartReview && <div className="border-t border-[--kt-border] pt-4">

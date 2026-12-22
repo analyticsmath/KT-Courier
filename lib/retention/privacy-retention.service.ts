@@ -50,6 +50,7 @@ export async function listRetentionPolicyVersions() {
       retentionDays: true,
       effectiveAt: true,
       status: true,
+      draftRationale: true,
       legalReviewStatus: true,
       legalReviewReference: true,
       legalReviewReason: true,
@@ -63,7 +64,10 @@ export async function listRetentionPolicyVersions() {
   });
 }
 
-export async function createRetentionPolicyVersion(input: { dataClass: string; action: RetentionAction; retentionDays?: number; effectiveAt?: Date; actorUserId: string }) {
+export async function createRetentionPolicyVersion(input: { dataClass: string; action: RetentionAction; retentionDays?: number; effectiveAt?: Date; actorUserId: string; draftRationale: string }) {
+  const draftRationale = safeOperationalText(input.draftRationale, 512);
+  if (draftRationale.length < 20) throw new RetentionError("RETENTION_POLICY_DRAFT_RATIONALE_REQUIRED");
+  if (/(?:\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b|(?:\+?\d[\d ()-]{7,}\d))/i.test(draftRationale)) throw new RetentionError("RETENTION_POLICY_DRAFT_PERSONAL_DATA_FORBIDDEN");
   assertSupportedRetentionPolicy(input.dataClass, input.action);
   if (input.retentionDays !== undefined && (!Number.isInteger(input.retentionDays) || input.retentionDays < 0 || input.retentionDays > 36500)) {
     throw new RetentionError("RETENTION_POLICY_DURATION_INVALID");
@@ -84,6 +88,7 @@ export async function createRetentionPolicyVersion(input: { dataClass: string; a
         version: (current._max.version ?? 0) + 1,
         action: input.action,
         retentionDays: input.retentionDays,
+        draftRationale,
         effectiveAt: input.effectiveAt ?? null,
         createdByUserId: input.actorUserId,
       },
@@ -95,7 +100,7 @@ export async function createRetentionPolicyVersion(input: { dataClass: string; a
         entityType: "RetentionPolicyVersion",
         entityId: policy.id,
         message: "Created a versioned retention-policy draft.",
-        metadata: { publicReference: policy.publicReference, dataClass: policy.dataClass, version: policy.version, action: policy.action, retentionDays: policy.retentionDays, effectiveAt: policy.effectiveAt?.toISOString() ?? null },
+        metadata: { publicReference: policy.publicReference, dataClass: policy.dataClass, version: policy.version, action: policy.action, retentionDays: policy.retentionDays, draftRationale, effectiveAt: policy.effectiveAt?.toISOString() ?? null },
       },
     });
     return policy;

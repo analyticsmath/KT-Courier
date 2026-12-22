@@ -21,6 +21,7 @@ export default async function RetentionPoliciesPage() {
     retentionDays: policy.retentionDays,
     effectiveAt: policy.effectiveAt?.toISOString() ?? null,
     status: policy.status,
+    draftRationale: policy.draftRationale,
     legalReviewStatus: policy.legalReviewStatus,
     legalReviewReference: policy.legalReviewReference,
     legalReviewReason: policy.legalReviewReason,

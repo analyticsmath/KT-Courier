@@ -13952,6 +13952,7 @@ model RetentionPolicyVersion {
   retentionDays          Int?
   effectiveAt            DateTime?
   status                 String    @default("DRAFT")
+  draftRationale         String?
   legalReviewStatus      String    @default("LEGAL_REVIEW_REQUIRED")
   legalReviewReference   String?
   legalReviewReason      String?

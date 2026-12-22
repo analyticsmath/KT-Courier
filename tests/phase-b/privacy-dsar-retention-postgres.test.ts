@@ -82,12 +82,12 @@ describe("Phase B DSAR/retention PostgreSQL production-service proof", () => {
     expect(withdrawalEvents.map((event: any) => event.eventType)).toEqual(expect.arrayContaining(["UNDER_REVIEW", "APPROVED", "PROCESSING", "COMPLETED"]));
 
     await expect(executeAccountAnonymisation({ userId: userB, operationId: `${marker}-ANON-NO-POLICY`, actorReference: "POSTGRES_PROOF" })).rejects.toMatchObject({ code: "RETENTION_POLICY_REQUIRED" });
-    const delayedPolicy = await createRetentionPolicyVersion({ dataClass: "ACCOUNT_PROFILE", action: "ANONYMIZE", retentionDays: 36500, actorUserId: admin });
+    const delayedPolicy = await createRetentionPolicyVersion({ dataClass: "ACCOUNT_PROFILE", action: "ANONYMIZE", retentionDays: 36500, draftRationale: "Disposable fixture demonstrating a long account retention period.", actorUserId: admin });
     await reviewRetentionPolicyVersion({ publicReference: String(delayedPolicy.publicReference), actorUserId: legalReviewer, decision: "APPROVE", reason: "Verified the disposable delayed policy and its non-production source reference.", sourceReference: "TEST-POLICY-DELAYED", attested: true });
     const delayedActive = await activateRetentionPolicy({ publicReference: String(delayedPolicy.publicReference), actorUserId: admin });
     await expect(executeAccountAnonymisation({ userId: userB, policyVersionId: String(delayedActive.id), operationId: `${marker}-ANON-EARLY`, actorReference: "POSTGRES_PROOF" })).rejects.toMatchObject({ code: "RETENTION_NOT_ELIGIBLE" });
 
-    const policy = await createRetentionPolicyVersion({ dataClass: "ACCOUNT_PROFILE", action: "ANONYMIZE", retentionDays: 0, actorUserId: admin });
+    const policy = await createRetentionPolicyVersion({ dataClass: "ACCOUNT_PROFILE", action: "ANONYMIZE", retentionDays: 0, draftRationale: "Disposable fixture for independently reviewed account anonymisation.", actorUserId: admin });
     await expect(activateRetentionPolicy({ publicReference: String(policy.publicReference), actorUserId: admin })).rejects.toMatchObject({ code: "RETENTION_POLICY_INDEPENDENT_LEGAL_REVIEW_REQUIRED" });
     await expect(reviewRetentionPolicyVersion({ publicReference: String(policy.publicReference), actorUserId: admin, decision: "APPROVE", reason: "Test policy cannot be approved by its creator.", sourceReference: "TEST-POLICY", attested: true })).rejects.toMatchObject({ code: "RETENTION_POLICY_REVIEWER_MUST_BE_INDEPENDENT" });
     await expect(reviewRetentionPolicyVersion({ publicReference: String(policy.publicReference), actorUserId: legalReviewer, decision: "APPROVE", reason: "Test policy approval requires an explicit reviewer attestation.", sourceReference: "TEST-POLICY", attested: false })).rejects.toMatchObject({ code: "RETENTION_POLICY_REVIEW_ATTESTATION_REQUIRED" });
