@@ -1,16 +1,27 @@
 import type { Metadata } from "next";
-import { notFound, redirect } from "next/navigation";
-import { CustomerUnavailablePage } from "@/components/protected-v2/customer/CustomerPresentation";
-import { getCurrentUser } from "@/lib/auth/current-user";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { requireRole } from "@/lib/auth/guards";
 import { getOrder } from "@/lib/services/orders.service";
+import { listDeliverySupportConversations } from "@/lib/client-platform/conversations.service";
+import { UserRole } from "@/types/db";
+import { ProtectedPageFrame } from "@/components/protected-v2/surfaces/ProtectedPageFrame";
+import { ProtectedPageHeader } from "@/components/protected-v2/surfaces/ProtectedPageHeader";
+import { OperationalPanel } from "@/components/protected-v2/surfaces/OperationalPanel";
+import { Conversations } from "@/components/forms/Conversations";
 
-export const metadata: Metadata = { title: "Delivery exception" };
+export const metadata: Metadata = { title: "Delivery support" };
 
 export default async function OrderExceptionPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const user = await getCurrentUser();
-  if (!user) redirect("/login");
+  const user = await requireRole(UserRole.CUSTOMER);
   const order = await getOrder(user, id);
   if (!order) notFound();
-  return <CustomerUnavailablePage eyebrow="Delivery support" title="Delivery exception" description={`Support options for ${order.orderNumber}.`} stateTitle="Self-service exception handling is unavailable" stateDescription="This route has no connected customer rescheduling or exception-resolution authority. Contact support for help with this delivery." backHref={`/account/orders/${order.id}`} backLabel="Back to delivery" />;
+  const conversations = await listDeliverySupportConversations(user, order.id);
+  return <ProtectedPageFrame>
+    <ProtectedPageHeader eyebrow="Delivery support" title={`Help with ${order.orderNumber}`} description="Private conversation with KT Couriers about this delivery. Request help with collection, rescheduling, tracking, missing or damaged parcels, or payment." actions={<Link className="underline" href={`/account/orders/${order.id}`}>Back to delivery</Link>}/>
+    <OperationalPanel title="Private support" description="Your request does not automatically change the delivery, create a refund or reschedule a driver. KT support will review the recorded order and respond here. The driver does not receive messages in this thread.">
+      <Conversations scope="personal" supportOrderId={order.id} initialConversations={conversations.map(row => ({ ...row, closedAt: row.closedAt?.toISOString() ?? null }))}/>
+    </OperationalPanel>
+  </ProtectedPageFrame>;
 }

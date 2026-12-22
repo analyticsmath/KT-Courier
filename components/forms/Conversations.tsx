@@ -21,15 +21,17 @@ type ConversationProps = {
   scope?: "personal" | "STORE" | "admin";
   initialConversations?: Conversation[];
   deliveryOrderId?: string;
+  supportOrderId?: string;
   storeContextId?: string;
 };
 export function Conversations(props: ConversationProps) {
-  return <ConversationPanel key={`${props.scope ?? "personal"}:${props.deliveryOrderId ?? "support"}:${props.storeContextId ?? ""}`} {...props} />;
+  return <ConversationPanel key={`${props.scope ?? "personal"}:${props.deliveryOrderId ?? props.supportOrderId ?? "support"}:${props.storeContextId ?? ""}`} {...props} />;
 }
 function ConversationPanel({
   scope = "personal",
   initialConversations = [],
   deliveryOrderId,
+  supportOrderId,
   storeContextId,
 }: ConversationProps) {
   const [conversations, setConversations] = useState(initialConversations),
@@ -145,10 +147,10 @@ function ConversationPanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           kind: deliveryOrderId ? "DELIVERY" : "SUPPORT",
-          subject: deliveryOrderId ? "Delivery conversation" : subject,
+          subject: deliveryOrderId ? "Delivery conversation" : supportOrderId ? "Delivery support" : subject,
           business: scope === "STORE",
           ...(scope === "STORE" && storeContextId ? { storeId: storeContextId } : {}),
-          ...(deliveryOrderId ? { orderId: deliveryOrderId } : {}),
+          ...(deliveryOrderId || supportOrderId ? { orderId: deliveryOrderId ?? supportOrderId } : {}),
         }),
       });
       const c = await r.json();
@@ -216,7 +218,7 @@ function ConversationPanel({
           }}
           className="flex flex-wrap gap-3 items-end"
         >
-          {!deliveryOrderId && (
+          {!deliveryOrderId && !supportOrderId && (
             <div className="flex-1 min-w-48">
               <Label htmlFor="conversation-subject">Support subject</Label>
               <Input
@@ -233,7 +235,7 @@ function ConversationPanel({
           <Button type="submit" loading={busy} disabled={loading}>
             {deliveryOrderId
               ? "Open delivery chat"
-              : "Start support conversation"}
+              : supportOrderId ? "Open private delivery support" : "Start support conversation"}
           </Button>
         </form>
       )}

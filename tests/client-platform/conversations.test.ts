@@ -20,6 +20,8 @@ const db = vi.hoisted(() => ({
   $transaction: vi.fn(),
   $executeRaw: vi.fn(),
 }));
+const adminAlerts = vi.hoisted(() => ({ record: vi.fn() }));
+vi.mock("@/lib/notifications/admin-alert-dispatch.service", () => ({ recordAdminAlertIntentInTx: adminAlerts.record }));
 const auth = vi.hoisted(() => ({ storeAccess: vi.fn(), permission: vi.fn() }));
 vi.mock("@/lib/db/prisma", () => ({ prisma: db }));
 vi.mock("@/lib/client-platform/store-access", () => ({
@@ -28,6 +30,7 @@ vi.mock("@/lib/client-platform/store-access", () => ({
 vi.mock("@/lib/auth/permissions", () => ({ hasPermission: auth.permission }));
 import {
   listConversations,
+  listDeliverySupportConversations,
   openConversation,
   conversationMessages,
   sendConversationMessage,
@@ -250,5 +253,57 @@ describe("selected business conversation", () => {
   });
   it("rejects a store selection on personal support", () => {
     expect(ConversationSchema.safeParse({ kind: "SUPPORT", subject: "Support request", business: false, storeId: "business" }).success).toBe(false);
+  });
+});
+
+describe("private order support", () => {
+  const input = { kind: "SUPPORT" as const, subject: "Delivery support", orderId, business: false };
+  it("opens an owned order-specific support thread before driver assignment and reuses it", async () => {
+    db.order.findFirst.mockResolvedValue({ id: orderId, orderNumber: "KT-ORDER" });
+    db.platformConversation.upsert.mockResolvedValue({ id: convId });
+    await openConversation(user, input);
+    expect(db.order.findFirst).toHaveBeenCalledWith({ where: { id: orderId, customerId: user.id }, select: { id: true, orderNumber: true } });
+    expect(db.platformConversation.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { orderId_kind: { orderId, kind: "SUPPORT" } },
+      create: expect.objectContaining({ subject: "Delivery support · KT-ORDER", createdByUserId: user.id, orderId, kind: "SUPPORT" }),
+      update: {},
+    }));
+    expect(db.platformConversation.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { AND: [{ id: convId }, { OR: expect.arrayContaining([{ kind: "SUPPORT", createdByUserId: user.id, storeId: null }]) }] } }));
+  });
+  it("rejects foreign orders, driver access and store scope", async () => {
+    db.order.findFirst.mockResolvedValue(null);
+    await expect(openConversation(user, input)).rejects.toMatchObject({ code: "ORDER_NOT_FOUND" });
+    await expect(openConversation({ ...user, role: "DRIVER" }, input)).rejects.toMatchObject({ code: "CHAT_FORBIDDEN" });
+    expect(ConversationSchema.safeParse({ ...input, business: true }).success).toBe(false);
+    expect(db.platformConversation.upsert).not.toHaveBeenCalled();
+  });
+  it("scopes delivery-specific support records to the owning customer only", async () => {
+    await listDeliverySupportConversations(user, orderId);
+    expect(db.platformConversation.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { kind: "SUPPORT", orderId, createdByUserId: user.id, storeId: null, order: { customerId: user.id } } }));
+  });
+  it("lets a promoter ask private support without allowing unrelated delivery or business chat", async () => {
+    const promoter = { ...user, role: "PROMOTER" as const };
+    db.platformConversation.create.mockResolvedValue({ id: convId });
+    await openConversation(promoter, { kind: "SUPPORT", subject: "Programme question", business: false });
+    expect(db.platformConversation.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ kind: "SUPPORT", createdByUserId: user.id, storeId: null }) }));
+    await expect(openConversation(promoter, input)).rejects.toMatchObject({ code: "CHAT_FORBIDDEN" });
+    await expect(openConversation(promoter, { kind: "DELIVERY", subject: "Delivery chat", orderId, business: false })).rejects.toMatchObject({ code: "CHAT_FORBIDDEN" });
+  });
+  it("alerts administrators about a new private support message even before any staff member joins", async () => {
+    db.platformConversation.findFirst.mockResolvedValue({ id: convId, kind: "SUPPORT", closedAt: null });
+    db.user.findUnique.mockResolvedValue({ isQaAcceptance: false });
+    await sendConversationMessage(user, convId, "personal", { body: "Private customer information", operationId: "private-support-message" });
+    expect(adminAlerts.record).toHaveBeenCalledWith(db, { eventType: "NEW_SUPPORT_MESSAGE", aggregateReference: "message-1", title: "New support message", summary: "A new private support message is available. Sign in to the support inbox to review it." });
+    expect(JSON.stringify(adminAlerts.record.mock.calls[0][1])).not.toContain("Private customer information");
+    db.platformConversationMessage.findUnique.mockResolvedValue({ id: "message-1", body: "Private customer information" });
+    await sendConversationMessage(user, convId, "personal", { body: "Private customer information", operationId: "private-support-message" });
+    expect(adminAlerts.record).toHaveBeenCalledTimes(1);
+    expect(db.platformConversationMember.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ user: { status: "ACTIVE", role: { notIn: ["ADMIN", "SUPER_ADMIN"] } } }) }));
+  });
+  it("does not raise real operational support alerts for isolated QA actors", async () => {
+    db.platformConversation.findFirst.mockResolvedValue({ id: convId, kind: "SUPPORT", closedAt: null });
+    db.user.findUnique.mockResolvedValue({ isQaAcceptance: true });
+    await sendConversationMessage(user, convId, "personal", { body: "QA support", operationId: "private-support-qa-message" });
+    expect(adminAlerts.record).not.toHaveBeenCalled();
   });
 });

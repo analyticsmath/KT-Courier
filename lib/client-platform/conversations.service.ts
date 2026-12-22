@@ -4,6 +4,7 @@ import type { AuthenticatedUser } from "@/types/domain";
 import { hasPermission } from "@/lib/auth/permissions";
 import { storeAccess } from "./store-access";
 import { PlatformError } from "./contracts";
+import { recordAdminAlertIntentInTx } from "@/lib/notifications/admin-alert-dispatch.service";
 import type { Prisma } from "@prisma/client";
 export const ConversationSchema = z
   .object({
@@ -22,12 +23,8 @@ export const ConversationSchema = z
         path: ["orderId"],
         message: "Select a delivery.",
       });
-    if (v.kind === "SUPPORT" && v.orderId)
-      c.addIssue({
-        code: "custom",
-        path: ["orderId"],
-        message: "Use delivery chat for a delivery conversation.",
-      });
+    if (v.kind === "SUPPORT" && v.orderId && v.business)
+      c.addIssue({ code: "custom", path: ["orderId"], message: "Delivery-specific customer support must use personal scope." });
   });
 export const MessageSchema = z
   .object({
@@ -108,6 +105,17 @@ export async function listConversations(
     take: 100,
   });
 }
+/** Private order-specific support is not a conversation with the driver.
+ * Customer ownership is checked again on creation and delivery details never
+ * become readable by other parties through this thread. */
+export async function listDeliverySupportConversations(user: AuthenticatedUser, orderId: string) {
+  if (user.role !== "CUSTOMER") throw new PlatformError("CHAT_FORBIDDEN", "Customer support access is required.", 403);
+  return prisma.platformConversation.findMany({
+    where: { kind: "SUPPORT", orderId, createdByUserId: user.id, storeId: null, order: { customerId: user.id } },
+    select: projection, orderBy: [{ updatedAt: "desc" }, { id: "desc" }], take: 100,
+  });
+}
+
 async function allowedConversation(
   user: AuthenticatedUser,
   id: string,
@@ -147,12 +155,23 @@ export async function openConversation(
   input: z.infer<typeof ConversationSchema>,
 ) {
   input = ConversationSchema.parse(input);
-  if (!["CUSTOMER", "STORE", "DRIVER"].includes(user.role))
+  if (!["CUSTOMER", "STORE", "DRIVER"].includes(user.role) && !(user.role === "PROMOTER" && input.kind === "SUPPORT" && !input.business && !input.orderId))
     throw new PlatformError(
       "CHAT_FORBIDDEN",
       "Use the support inbox to reply to a conversation.",
       403,
     );
+  if (input.kind === "SUPPORT" && input.orderId) {
+    if (user.role !== "CUSTOMER" || input.business) throw new PlatformError("CHAT_FORBIDDEN", "Customer support access is required.", 403);
+    const order = await prisma.order.findFirst({ where: { id: input.orderId, customerId: user.id }, select: { id: true, orderNumber: true } });
+    if (!order) throw new PlatformError("ORDER_NOT_FOUND", "Delivery not found.", 404);
+    const row = await prisma.platformConversation.upsert({
+      where: { orderId_kind: { orderId: order.id, kind: "SUPPORT" } },
+      create: { kind: "SUPPORT", subject: `Delivery support · ${order.orderNumber}`, orderId: order.id, createdByUserId: user.id, members: { create: { userId: user.id } } },
+      update: {}, select: projection,
+    });
+    return allowedConversation(user, row.id, "personal");
+  }
   const scope: ConversationScope = input.business ? "STORE" : "personal";
   const a = input.business ? await (input.storeId ? storeAccess(user.id, "chat", input.storeId) : storeAccess(user.id, "chat")) : null;
   if (input.kind === "SUPPORT")
@@ -283,7 +302,7 @@ export async function conversationMessages(
           ? "Delivery driver"
           : ["ADMIN", "SUPER_ADMIN"].includes(r.sender.role)
             ? "KT support"
-            : "Customer"),
+            : r.sender.role === "PROMOTER" ? "Promoter" : "Customer"),
     })),
     hasMore,
   };
@@ -341,13 +360,22 @@ export async function sendConversationMessage(
       create: { conversationId: id, userId: user.id, lastReadAt: new Date() },
       update: { lastReadAt: new Date() },
     });
-    const recipients = await tx.platformConversationMember.findMany({ where: { conversationId: id, userId: { not: user.id }, user: { status: "ACTIVE" } }, select: { userId: true }, take: 201 });
+    const supportInbound = conv.kind === "SUPPORT" && !["ADMIN", "SUPER_ADMIN"].includes(user.role);
+    const author = supportInbound ? await tx.user.findUnique({ where: { id: user.id }, select: { isQaAcceptance: true } }) : null;
+    const operationalSupport = supportInbound && author?.isQaAcceptance === false;
+    const recipients = await tx.platformConversationMember.findMany({ where: { conversationId: id, userId: { not: user.id }, user: { status: "ACTIVE", ...(operationalSupport ? { role: { notIn: ["ADMIN", "SUPER_ADMIN"] } } : {}) } }, select: { userId: true }, take: 201 });
     if (recipients.length > 200) throw new PlatformError("CONVERSATION_RECIPIENT_LIMIT", "Conversation recipients require operational review.", 409);
     await tx.notificationEventIntent.createMany({ skipDuplicates: true, data: recipients.map(recipient => ({
       sourceAuthority: "CONVERSATION", eventType: "CONVERSATION_MESSAGE_RECEIVED", aggregateReference: id,
       operationId: `conversation-message-notification:${message.id}:${recipient.userId}`,
       safePayload: { sourceEventId: message.id, recipientUserId: recipient.userId }, createdAt: message.createdAt,
     })) });
+    // The first request precedes any administrator joining the conversation.
+    // Record a private-content-free dashboard/recipient-configured alert in
+    // the same transaction, rather than relying on existing chat membership.
+    if (operationalSupport) {
+      await recordAdminAlertIntentInTx(tx, { eventType: "NEW_SUPPORT_MESSAGE", aggregateReference: message.id, title: "New support message", summary: "A new private support message is available. Sign in to the support inbox to review it." });
+    }
     return { id: message.id, replayed: false };
   });
 }

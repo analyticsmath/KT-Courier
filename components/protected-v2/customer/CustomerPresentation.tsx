@@ -211,7 +211,7 @@ export function CustomerOrderDetail({
       {proof ? <OperationalPanel title="Delivery confirmation" description={`${proof.methodLabel} · ${formatCustomerDateTime(proof.deliveredAt) ?? "—"}`}><dl className={styles.details}><div><dt>Received by</dt><dd>{proof.recipientName}</dd></div>{proof.publicNote ? <div><dt>Note</dt><dd>{proof.publicNote}</dd></div> : null}</dl></OperationalPanel> : null}
       {documentsSection}
       {timeline.length ? <OperationalPanel title="Status history" description="Customer-safe updates for this delivery."><ActivityTimeline ariaLabel="Delivery status history" items={timeline} /></OperationalPanel> : null}
-      <OperationalPanel title="Need help?"><p className={styles.notice}>For questions about this delivery, contact KT Couriers and include the delivery reference.</p><div className={styles.actions}><CustomerAction href="/account/support">Get support</CustomerAction></div></OperationalPanel>
+      <OperationalPanel title="Need help?"><p className={styles.notice}>For questions about this delivery, contact KT Couriers and include the delivery reference.</p><div className={styles.actions}><CustomerAction href={`/account/orders/${order.id}/exception`}>Get support</CustomerAction></div></OperationalPanel>
     </CustomerPage>
   );
 }
