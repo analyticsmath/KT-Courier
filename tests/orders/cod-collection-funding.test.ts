@@ -28,6 +28,7 @@ vi.mock("@/lib/qa-acceptance/ledger", () => ({
   ensureOwnerWalletIsolatedForQaInTx: vi.fn(),
   ensureQaPlatformSandboxAccountsInTx: vi.fn(),
   platformFundsHeldCodeForIsolation: vi.fn(() => "PLATFORM-CUSTOMER-FUNDS-HELD-ZAR"),
+  platformWalletOwnerIdForIsolation: vi.fn(() => "platform"),
 }));
 vi.mock("@/lib/notifications/courier-cash-publication", () => ({
   recordCourierCashEventInTx: mocks.publish,
@@ -47,16 +48,16 @@ function fixture(mode: "PROVIDER" | "SPLIT_WALLET" | "FULL_WALLET" = "SPLIT_WALL
     provider: walletOnly ? "MANUAL" : "PAYSTACK",
     amount: new Prisma.Decimal(split ? "64.50" : "89.50"),
     successLedgerJournalId: (walletOnly ? "wallet-consume-1" : "provider-receipt-1") as string | null,
-    reconciliationStatus: "NOT_REQUIRED",
+    reconciliationStatus: "NOT_REQUIRED", currency: "ZAR", creationIdempotencyKey: "deposit-operation-1", isQaAcceptance: false,
     metadata: (split
       ? { walletSplit: true, walletAmount: "25.00", walletOwnerType: "CUSTOMER", walletOwnerId: "customer-1", totalPayableAmount: "89.50" }
       : walletOnly
-        ? { walletSettled: true, walletAmount: "89.50", walletJournalId: "wallet-consume-1" }
+        ? { walletSettled: true, walletAmount: "89.50", walletJournalId: "wallet-consume-1", walletOwnerType: "CUSTOMER", walletOwnerId: "customer-1" }
         : {}) as Record<string, unknown>,
   };
   const order = {
     id: request.orderId, orderNumber: "KT-DEPOSIT-1", status: "IN_TRANSIT",
-    currentDriverProfileId: request.collectorDriverId, isQaAcceptance: false,
+    currentDriverProfileId: request.collectorDriverId, isQaAcceptance: false, customerId: "customer-1", storeId: null,
     pricingSnapshot: {},
   };
   const cod = {
@@ -71,22 +72,23 @@ function fixture(mode: "PROVIDER" | "SPLIT_WALLET" | "FULL_WALLET" = "SPLIT_WALL
         : { providerAmount: "89.50", walletAmount: "0.00", walletJournalId: null }) as Record<string, unknown>,
     }],
   };
-  const walletAmount = new Prisma.Decimal("25.00");
+  const walletAmount = new Prisma.Decimal(walletOnly ? "89.50" : "25.00");
   const walletReceipt = {
     id: "wallet-consume-1", type: "ACCOUNT_TRANSFER", currency: "ZAR",
-    sourceReference: `WALLET_CONSUME:${payment.publicReference}`.toUpperCase(),
+    sourceReference: `WALLET_CONSUME:${walletOnly ? order.orderNumber : payment.publicReference}`.toUpperCase(),
+    idempotencyKey: `wallet-consume:${payment.creationIdempotencyKey}`, correlationId: payment.publicReference,
     totalDebits: walletAmount, totalCredits: walletAmount, reversalOfJournalId: null,
     reversalJournal: null as null | { id: string },
-    metadata: { category: "WALLET_SPEND_CONSUMPTION", fromReserved: true,
-      subjectType: "COURIER_ORDER", subjectId: request.orderId, subjectReference: payment.publicReference,
-      ownerType: "CUSTOMER", ownerId: "customer-1", amount: "25.00" },
+    metadata: { category: "WALLET_SPEND_CONSUMPTION", fromReserved: !walletOnly, operationId: payment.creationIdempotencyKey,
+      subjectType: "COURIER_ORDER", subjectId: request.orderId, subjectReference: walletOnly ? order.orderNumber : payment.publicReference,
+      ownerType: "CUSTOMER", ownerId: "customer-1", amount: walletAmount.toFixed(2) },
     entries: [
-      { direction: "DEBIT", amount: walletAmount, account: { code: "CUSTOMER-RESERVED-ZAR", category: "LIABILITY", purpose: "HELD", currency: "ZAR", wallet: { ownerType: "CUSTOMER", ownerId: "customer-1", isQaIsolated: false } } },
+      { direction: "DEBIT", amount: walletAmount, account: { code: walletOnly ? "CUSTOMER-AVAILABLE-ZAR" : "CUSTOMER-RESERVED-ZAR", category: "LIABILITY", purpose: walletOnly ? "CUSTOMER_WALLET_AVAILABLE" : "HELD", currency: "ZAR", wallet: { ownerType: "CUSTOMER", ownerId: "customer-1", isQaIsolated: false } } },
       { direction: "CREDIT", amount: walletAmount, account: { code: "PLATFORM-CUSTOMER-FUNDS-HELD-ZAR", category: "LIABILITY", purpose: "HELD", currency: "ZAR", wallet: { ownerType: "PLATFORM", ownerId: "platform", isQaIsolated: false } } },
     ],
   };
   const tx = {
-    ledgerJournal: { findUnique: vi.fn().mockResolvedValue(split ? walletReceipt : null) },
+    ledgerJournal: { findUnique: vi.fn().mockResolvedValue(split || walletOnly ? walletReceipt : null) },
     $queryRaw: vi.fn().mockResolvedValue([{ id: cod.id }]),
     payment: { findUnique: vi.fn().mockResolvedValue(payment) },
     order: { findMany: vi.fn(async () => [{
@@ -135,6 +137,14 @@ describe("COD collection uses the same verified deposit funding as fulfilment", 
       expect(tx.cashOnDelivery.update).toHaveBeenCalledTimes(1);
     },
   );
+
+  it("refuses cash collection when a full-wallet deposit has no original ledger receipt", async () => {
+    const { tx } = fixture("FULL_WALLET");
+    tx.ledgerJournal.findUnique.mockResolvedValue(null);
+    await expect(recordCashCollection(request)).rejects.toMatchObject({ code: "COD_DEPOSIT_NOT_SATISFIED" });
+    expect(mocks.capacity).not.toHaveBeenCalled();
+    expect(mocks.journal).not.toHaveBeenCalled();
+  });
 
   it("rejects high-risk cash collection even with a fully verified deposit", async () => {
     const { cod } = fixture("PROVIDER");
