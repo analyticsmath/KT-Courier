@@ -18,7 +18,8 @@ import { resolveMarketplaceCartLine } from "@/lib/marketplace-checkout/cart.serv
 import { claimGuestCartIfPresentOnCustomerAuth } from "@/lib/marketplace-checkout/claim-guest-cart-on-login";
 import { createPrismaMarketplaceCartRepository } from "@/lib/marketplace-checkout/prisma-cart-repository";
 import { hashMarketplaceGuestSecret, MARKETPLACE_CART_COOKIE } from "@/lib/marketplace-checkout/tokens";
-import { resolveMarketplacePaymentPlan } from "@/lib/marketplace-checkout/payment-plan";
+import { digitalMarketplacePaymentPlan, resolveMarketplacePaymentPlan } from "@/lib/marketplace-checkout/payment-plan";
+import { resolvePaymentBreakdown } from "@/lib/payments/payment-policy.service";
 import { submitStoreSellerIdentity, reviewStoreSellerIdentity } from "@/lib/services/store-seller-identity.service";
 import { setDriverEngagement, DriverEngagementConflict } from "@/lib/services/driver-engagement.service";
 import { assertDriverCashCapacityForAssignment, DriverCashLimitError, updateDriverCashLimit } from "@/lib/services/driver-cash-capacity.service";
@@ -546,51 +547,23 @@ describe("Phase B PG Commerce Closure — F05, CR-062, CR-096..128", () => {
       expect(validCodPlan.digitalRequired).toBe("100.00");
       expect(validCodPlan.cashRequired).toBe("100.00");
 
-      await expect(
-        resolveMarketplacePaymentPlan(
-          {
-            storeId: store.id,
-            orderType: "STORE_MARKETPLACE",
-            originLocality: safeLocalities.originLocality,
-            destinationLocality: { suburb: "Hillbrow", city: "Johannesburg", province: "Gauteng" },
-            total: "200.00",
-            fulfilmentMode: "COURIER_DELIVERY",
-            groupCount: 1,
-            promotionDiscount: "0.00",
-          },
-          prisma,
-        ),
-      ).rejects.toMatchObject({ code: "HIGH_RISK_CASH_RESTRICTED" });
-
-      await expect(
-        resolveMarketplacePaymentPlan(
-          {
-            storeId: store.id,
-            orderType: "STORE_MARKETPLACE",
-            ...safeLocalities,
-            total: "200.00",
-            fulfilmentMode: "COURIER_DELIVERY",
-            groupCount: 1,
-            promotionDiscount: "10.00",
-          },
-          prisma,
-        ),
-      ).rejects.toMatchObject({ code: "CHECKOUT_REVIEW_REQUIRED" });
-
-      await expect(
-        resolveMarketplacePaymentPlan(
-          {
-            storeId: store.id,
-            orderType: "STORE_MARKETPLACE",
-            ...safeLocalities,
-            total: "200.00",
-            fulfilmentMode: "COURIER_DELIVERY",
-            groupCount: 2,
-            promotionDiscount: "0.00",
-          },
-          prisma,
-        ),
-      ).rejects.toMatchObject({ code: "CHECKOUT_REVIEW_REQUIRED" });
+      const risky = { suburb: "Hillbrow", city: "Johannesburg", province: "Gauteng" };
+      const eligible = { storeId: store.id, orderType: "STORE_MARKETPLACE", ...safeLocalities,
+        total: "200.00", fulfilmentMode: "COURIER_DELIVERY", groupCount: 1, promotionDiscount: "0.00" };
+      for (const risk of [{ originLocality: risky }, { destinationLocality: risky }]) {
+        // Prove the underlying cash authorization actually rejects the route;
+        // then prove the checkout policy still accepts full digital funding.
+        await expect(resolvePaymentBreakdown({ ...eligible, ...risk, authoritativeTotal: "200.00" }, prisma))
+          .rejects.toMatchObject({ code: "HIGH_RISK_CASH_RESTRICTED" });
+        await expect(resolveMarketplacePaymentPlan({ ...eligible, ...risk }, prisma))
+          .resolves.toEqual(digitalMarketplacePaymentPlan("200.00"));
+      }
+      for (const shape of [{ promotionDiscount: "10.00" }, { groupCount: 2 }, { fulfilmentMode: "CUSTOMER_PICKUP" }]) {
+        await expect(resolveMarketplacePaymentPlan({ ...eligible, ...shape }, prisma))
+          .resolves.toEqual(digitalMarketplacePaymentPlan("200.00"));
+      }
+      await expect(resolveMarketplacePaymentPlan({ ...eligible, total: "4200.00" }, prisma))
+        .resolves.toEqual(digitalMarketplacePaymentPlan("4200.00"));
 
       // Driver engagement + optimistic revision lock + cash limit enforcement
       const driver = await createDriver(`${tag}-drv`, region.id, 3);

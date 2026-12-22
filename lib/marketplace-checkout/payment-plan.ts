@@ -32,27 +32,34 @@ export function marketplacePaymentPlansEqual(left: unknown, right: unknown): boo
   return JSON.stringify(canonicalJson(a)) === JSON.stringify(canonicalJson(b));
 }
 export function digitalMarketplacePaymentPlan(total: string): MarketplacePaymentPlan {
-  return { version: "marketplace-payment-v1", mode: "DIGITAL_ONLY", authoritativeTotal: total, digitalRequired: total, cashRequired: "0.00", policyId: null, policyVersion: null, policyEvidence: null };
+  return parseMarketplacePaymentPlan({ version: "marketplace-payment-v1", mode: "DIGITAL_ONLY", authoritativeTotal: total, digitalRequired: total, cashRequired: "0.00", policyId: null, policyVersion: null, policyEvidence: null });
 }
-/** Resolve only server-owned prices and quote scope. Missing historical policy
- * preserves digital checkout; a conflicting, invalid or ineligible rule blocks. */
+/** Resolve only server-owned prices and quote scope. Cash restrictions must
+ * never require a buyer to abandon an otherwise payable marketplace cart.
+ * Binding/financial errors and genuinely conflicting policies still fail closed. */
 export async function resolveMarketplacePaymentPlan(input: PaymentPolicyContext & { total: string; fulfilmentMode: string; groupCount: number; promotionDiscount?: string; isQaAcceptance?: boolean }, db: Parameters<typeof resolvePaymentBreakdown>[1]): Promise<MarketplacePaymentPlan> {
-  if (!input.isQaAcceptance && !isCommercialOperationIncluded("COD")) return digitalMarketplacePaymentPlan(input.total);
+  const digital = digitalMarketplacePaymentPlan(input.total);
+  // These shapes cannot carry a cash obligation, regardless of an approved
+  // store's COD policy. Review and payment preparation use the very same rule.
+  if ((!input.isQaAcceptance && !isCommercialOperationIncluded("COD")) ||
+      input.groupCount !== 1 || input.fulfilmentMode !== "COURIER_DELIVERY" ||
+      new Prisma.Decimal(input.promotionDiscount ?? 0).gt(0) || new Prisma.Decimal(input.total).isZero()) return digital;
   let split;
   try { split = await resolvePaymentBreakdown({ ...input, authoritativeTotal: input.total }, db); }
   catch (error) {
     if (error instanceof PaymentPolicyError && (
       (error.code === "PAYMENT_POLICY_NOT_CONFIGURED" && error.message === "No active payment policy matches this order.") ||
-      error.code === "HIGH_RISK_CASH_RESTRICTED" || error.code === "HIGH_RISK_POLICY_UNAVAILABLE"
+      ["HIGH_RISK_CASH_RESTRICTED", "HIGH_RISK_POLICY_UNAVAILABLE", "COD_LIMIT_EXCEEDED",
+        "COD_PRODUCTION_APPROVAL_REQUIRED", "COD_REMITTANCE_NOT_CONFIGURED", "COD_BUSINESS_NOT_APPROVED"].includes(error.code) ||
+      (error.code === "PAYMENT_METHOD_NOT_ALLOWED" && (error.message.startsWith("100% cash on delivery is retired.") || error.message === "This total is not eligible for the deposit split."))
     )) {
-      // High-risk locations prohibit cash, not digital commerce. The same
-      // policy evaluation runs again before capture, so a newly restricted
-      // deposit plan cannot be paid without a fresh full-digital review.
-      return digitalMarketplacePaymentPlan(input.total);
+      // A newly restricted deposit plan differs from the accepted fingerprint,
+      // so downstream payment preparation requires a fresh digital-only review.
+      return digital;
     }
     throw error;
   }
-  if (split.mode !== "DIGITAL_ONLY" && (split.mode !== "DEPOSIT_PLUS_COD" || input.groupCount !== 1 || input.fulfilmentMode !== "COURIER_DELIVERY" || new Prisma.Decimal(input.promotionDiscount ?? 0).gt(0))) throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "Cash checkout currently requires one approved store with courier delivery and no promotional discount. Choose a digital-only store/service for other checkouts.");
+  if (split.mode !== "DIGITAL_ONLY" && split.mode !== "DEPOSIT_PLUS_COD") throw invalid();
   return parseMarketplacePaymentPlan({ version: "marketplace-payment-v1", mode: split.mode, authoritativeTotal: split.authoritativeTotal, digitalRequired: split.digitalRequired, cashRequired: split.cashRequired, policyId: split.policyId, policyVersion: split.policyVersion, policyEvidence: split.policyEvidence });
 }
 export function assertMarketplacePaymentPlanTotals(input: { grandTotal: string; digitalRequired?: string | null; cashRequired?: string; groups: readonly { paymentPlan?: unknown; groupTotal: string; fulfilmentMode?: string }[] }): void {

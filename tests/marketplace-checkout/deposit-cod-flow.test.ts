@@ -20,8 +20,10 @@ describe("marketplace deposit COD commercial and funding flow", () => {
     expect(plan).toMatchObject({ digitalRequired: "50.51", cashRequired: "50.50", policyId: "policy-1", policyVersion: 1 });
     expect(() => assertMarketplacePaymentPlanTotals({ grandTotal: "101.01", digitalRequired: "50.51", cashRequired: "50.50", groups: [{ groupTotal: "101.01", fulfilmentMode: "COURIER_DELIVERY", paymentPlan: plan }] })).not.toThrow();
   });
-  it.each([{ groupCount: 2 }, { fulfilmentMode: "CUSTOMER_PICKUP" }, { promotionDiscount: "0.01" }])("rejects unsupported cash shape before preparing a provider amount: %j", async patch => {
-    await expect(resolveMarketplacePaymentPlan({ ...context, ...patch }, policyDb() as never)).rejects.toMatchObject({ code: "CHECKOUT_REVIEW_REQUIRED" });
+  it.each([{ groupCount: 2 }, { fulfilmentMode: "CUSTOMER_PICKUP" }, { promotionDiscount: "0.01" }])("removes cash but preserves full online checkout for unsupported cash shape: %j", async patch => {
+    const db = policyDb();
+    await expect(resolveMarketplacePaymentPlan({ ...context, ...patch }, db as never)).resolves.toEqual(digitalMarketplacePaymentPlan("101.01"));
+    expect(db.paymentMethodPolicy.findMany).not.toHaveBeenCalled();
   });
   it.each([
     { originRegionId: "high-risk-region", destinationRegionId: "safe-region" },
@@ -31,6 +33,17 @@ describe("marketplace deposit COD commercial and funding flow", () => {
   ])("keeps digital checkout available but removes cash for restricted or unverified route %j", async risk => {
     const db = { ...policyDb(), systemSetting: { findUnique: vi.fn(async ({ where }: { where: { key: string } }) => where.key === HIGH_RISK_REGION_IDS_SETTING_KEY ? { type: "JSON", value: ["high-risk-region"] } : where.key === "delivery.high_risk_areas" ? { type: "JSON", value: INITIAL_HIGH_RISK_AREAS } : null) } };
     await expect(resolveMarketplacePaymentPlan({ ...context, ...risk }, db as never)).resolves.toEqual(digitalMarketplacePaymentPlan("101.01"));
+  });
+  it("offers full online payment if the deposit would exceed the approved cash limit", async () => {
+    const db = policyDb();
+    await expect(resolveMarketplacePaymentPlan({ ...context, total: "2100.00" }, db as never)).resolves.toEqual(digitalMarketplacePaymentPlan("2100.00"));
+  });
+  it("does not conceal a genuinely conflicting policy or an invalid amount", async () => {
+    const db = policyDb();
+    const [policy] = await db.paymentMethodPolicy.findMany();
+    db.paymentMethodPolicy.findMany.mockResolvedValue([policy, { ...policy, id: "conflict" }]);
+    await expect(resolveMarketplacePaymentPlan(context, db as never)).rejects.toMatchObject({ code: "PAYMENT_POLICY_CONFLICT" });
+    await expect(resolveMarketplacePaymentPlan({ ...context, total: "-0.01", groupCount: 2 }, db as never)).rejects.toMatchObject({ code: "CHECKOUT_REVIEW_REQUIRED" });
   });
   it("preserves normal fully digital multi-store checkout", async () => {
     expect(await resolveMarketplacePaymentPlan({ ...context, groupCount: 2 }, policyDb("DIGITAL") as never)).toMatchObject({ digitalRequired: "101.01", cashRequired: "0.00" });
