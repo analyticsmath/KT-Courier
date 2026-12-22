@@ -1,3 +1,4 @@
+import { signupAgreementDisplay } from "@/lib/auth/signup-agreement.server";
 import { resolvePromotersGovernedReady } from "@/lib/promoters/production-readiness";
 import type { Metadata } from "next";
 import { Suspense } from "react";
@@ -11,14 +12,14 @@ export const metadata: Metadata = {
 };
 
 export default async function SignupPage() {
-  const promotersOpen = await resolvePromotersGovernedReady().catch(() => false);
+  const [promotersOpen, agreement] = await Promise.all([resolvePromotersGovernedReady().catch(() => false), signupAgreementDisplay().catch(() => null)]);
   return (
     <>
       <AuthRouteIntro title="Create your KT account">
         Choose how you use KT, then complete your account details.
       </AuthRouteIntro>
       <Suspense fallback={<p>Loading account options…</p>}>
-        <SignupForm promotersOpen={promotersOpen} />
+        <SignupForm promotersOpen={promotersOpen} agreement={agreement} />
       </Suspense>
     </>
   );

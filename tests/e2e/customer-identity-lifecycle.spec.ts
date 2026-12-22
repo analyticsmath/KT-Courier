@@ -23,7 +23,10 @@ for (const width of [1440, 390]) test(`native customer verification, owned addre
   await authField("Email address").fill(email);
   await authField("Password").fill(password); await authField("Confirm password").fill(password);
   const signup = page.waitForResponse(r => r.url().endsWith("/api/auth/signup") && r.request().method() === "POST");
-  await page.getByRole("button", { name: "Create account", exact: true }).click();
+  await page.getByLabel("I am at least 18 years old and have legal capacity to contract.").check();
+    await page.getByLabel(/I have read and accept the Terms/).check();
+    await page.getByLabel(/I acknowledge the Privacy Notice/).check();
+    await page.getByRole("button", { name: "Create account", exact: true }).click();
   const created = await signup; expect([201, 202], await created.text()).toContain(created.status());
   if (created.status() === 202) expect((await created.json()).deliveryPending).toBe(true);
   // Read the genuine encrypted synthetic outbox through a named-runtime CLI;

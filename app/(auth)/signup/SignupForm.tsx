@@ -1,4 +1,5 @@
 "use client";
+import type { SignupAgreementDisplay } from "@/lib/auth/signup-agreement";
 import {
   safeAuthReturnUrl,
   signupVerificationReturnUrl,
@@ -31,7 +32,7 @@ interface FieldErrors {
   _root?: string;
 }
 
-export function SignupForm({ promotersOpen = false }: { promotersOpen?: boolean }) {
+export function SignupForm({ promotersOpen = false, agreement = null }: { promotersOpen?: boolean; agreement?: SignupAgreementDisplay | null }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const returnUrl = safeAuthReturnUrl(searchParams.get("returnUrl"));
@@ -67,6 +68,11 @@ export function SignupForm({ promotersOpen = false }: { promotersOpen?: boolean 
     setLoading(true);
 
     const form = new FormData(event.currentTarget);
+    if (!agreement || form.get("legal_capacity") !== "on" || form.get("accept_terms") !== "on" || form.get("acknowledge_privacy") !== "on") {
+      setRootError("Confirm adult eligibility and review the Terms and Privacy Notice before creating your account.");
+      setLoading(false);
+      return;
+    }
     const payload =
       accountType === "customer"
         ? {
@@ -106,7 +112,7 @@ export function SignupForm({ promotersOpen = false }: { promotersOpen?: boolean 
       const res = await fetch("/api/auth/signup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...payload, ...(accountType !== "promoter" && promoterToken && !skipPromoter ? { promoterToken } : {}) }),
+        body: JSON.stringify({ ...payload, agreement: { adult: true, capacityToContract: true, termsAccepted: true, privacyAcknowledged: true, termsReference: agreement.terms.reference, privacyReference: agreement.privacy.reference }, ...(accountType !== "promoter" && promoterToken && !skipPromoter ? { promoterToken } : {}) }),
       });
       const data = await res.json();
 
@@ -306,9 +312,17 @@ export function SignupForm({ promotersOpen = false }: { promotersOpen?: boolean 
           placeholder="Repeat your password"
           required
         />
+        <fieldset className={styles.legalCopy}>
+          <legend>Account eligibility and agreements</legend>
+          {agreement ? <>
+            <label className="flex gap-2 items-start"><input type="checkbox" name="legal_capacity" required /> I am at least 18 years old and have legal capacity to contract.</label>
+            <label className="flex gap-2 items-start"><input type="checkbox" name="accept_terms" required /> <span>I have read and accept the <Link className={styles.textLink} href="/terms" target="_blank" rel="noopener noreferrer">Terms</Link> (version {agreement.terms.version}).</span></label>
+            <label className="flex gap-2 items-start"><input type="checkbox" name="acknowledge_privacy" required /> <span>I acknowledge the <Link className={styles.textLink} href="/privacy-policy" target="_blank" rel="noopener noreferrer">Privacy Notice</Link> (version {agreement.privacy.version}).</span></label>
+          </> : <p role="status">Registration is temporarily unavailable until the current Terms and Privacy Notice are published. Contact support for assistance.</p>}
+        </fieldset>
         <button
           className={styles.primaryAction}
-          disabled={loading}
+          disabled={loading || !agreement}
           type="submit"
         >
           {loading ? "Creating account…" : "Create account"}
@@ -316,17 +330,6 @@ export function SignupForm({ promotersOpen = false }: { promotersOpen?: boolean 
         <AuthSecurityNote />
       </form>
 
-      <p className={styles.legalCopy}>
-        By creating an account, you agree to the{" "}
-        <Link className={styles.textLink} href="/terms">
-          Terms
-        </Link>{" "}
-        and{" "}
-        <Link className={styles.textLink} href="/privacy-policy">
-          Privacy Policy
-        </Link>
-        .
-      </p>
       <p className={styles.legalCopy}>
         Already have an account?{" "}
         <Link className={styles.textLink} href="/login">

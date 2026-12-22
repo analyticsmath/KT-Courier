@@ -1,15 +1,18 @@
 import { test, expect, vi } from 'vitest';
+import { createHash } from 'node:crypto';
 import { NextRequest } from 'next/server';
 import { POST } from '@/app/api/auth/signup/route';
 const mock = vi.hoisted(() => ({ user:vi.fn(), send:vi.fn(), issue:vi.fn(), limit:vi.fn() }));
-vi.mock('@/lib/db/prisma',()=>({prisma:{user:{findUnique:mock.user}}}));
+const content = 'Disposable signup policy';
+const policyHash = createHash('sha256').update(content).digest('hex');
+vi.mock('@/lib/db/prisma',()=>({prisma:{user:{findUnique:mock.user},legalDocumentVersion:{findFirst:async({where}:{where:{documentType:string}})=>({id:where.documentType,publicReference:where.documentType,version:'test-v1',content,contentHash:policyHash,publishedAt:new Date('2026-01-01'),publishedByUserId:'publisher'})}}}));
 vi.mock('@/lib/auth/password',()=>({hashPassword:async()=> 'hash'}));
 vi.mock('@/lib/notifications/pending-verification-otp',()=>({issuePendingVerificationOtp:mock.issue}));
 vi.mock('@/lib/notifications/security-email-delivery',()=>({deliverSecurityEmail:mock.send}));
 vi.mock('@/lib/security/request-origin',()=>({enforceSameOriginRequest:async()=>null}));
 vi.mock('@/lib/security/rate-limit',()=>({checkIpRateLimit:async()=>({ok:true}),checkAuthRateLimit:mock.limit,RATE_LIMITS:{SIGNUP:{},RESEND_OTP:{}}}));
 vi.mock('@/lib/auth/security-email-readiness',async original=>({...await original(),securityEmailUnavailableResponse:()=>null}));
-const req=()=>new NextRequest('http://localhost:3000/api/auth/signup',{method:'POST',headers:{'content-type':'application/json',origin:'http://localhost:3000'},body:JSON.stringify({accountType:'DRIVER',fullName:'Synthetic Driver',email:'synthetic@example.test',phone:'0123456789',password:'OnlyForTesting123!',confirmPassword:'OnlyForTesting123!'})});
+const req=()=>new NextRequest('http://localhost:3000/api/auth/signup',{method:'POST',headers:{'content-type':'application/json',origin:'http://localhost:3000'},body:JSON.stringify({accountType:'DRIVER',fullName:'Synthetic Driver',email:'synthetic@example.test',phone:'0123456789',password:'OnlyForTesting123!',confirmPassword:'OnlyForTesting123!',agreement:{adult:true,capacityToContract:true,termsAccepted:true,privacyAcknowledged:true,termsReference:'TERMS_OF_SERVICE:'+policyHash,privacyReference:'PRIVACY_NOTICE:'+policyHash}})});
 
 test('repeated pending signup queues replacement verification without account enumeration',async()=>{
  vi.stubEnv('NODE_ENV','production');

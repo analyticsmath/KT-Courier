@@ -8,6 +8,7 @@ import { POST as resetPassword } from "@/app/api/auth/reset-password/route";
 import { hashOtp } from "@/lib/auth/otp";
 import { queueSecurityNotification, type SecurityNotificationInput } from "@/lib/notifications/security-delivery";
 import { openSecurityPayload } from "@/lib/notifications/security-payload-vault";
+import { prepareDisposableSignupAgreement } from "./signup-agreement-fixture";
 import { POST as signup } from "@/app/api/auth/signup/route";
 import { POST as resendOtp } from "@/app/api/auth/resend-otp/route";
 import { POST as forgotPassword } from "@/app/api/auth/forgot-password/route";
@@ -19,8 +20,9 @@ const key = Buffer.alloc(32, 7).toString("base64");
 const expiry = new Date(Date.now() + 60 * 60_000);
 const emailPrefix = `outbox-${nonce}`;
 let databaseValidated = false;
+let legal: Awaited<ReturnType<typeof prepareDisposableSignupAgreement>>;
 const input = (suffix: string): SecurityNotificationInput => ({ eventType: "EMAIL_VERIFICATION_OTP", subjectUserId: userId, operationId: operationPrefix + suffix, aggregateReference: userId, expiresAt: expiry, allowUnverifiedBootstrapEmail: true, values: { otp: "123456", name: "Test recipient", expiresMinutes: 15 } });
-const request = (path: string, data: Record<string, unknown>) => new NextRequest(`http://localhost:3000/api/auth/${path}`, { method: "POST", headers: { "content-type": "application/json", origin: "http://localhost:3000" }, body: JSON.stringify(data) });
+const request = (path: string, data: Record<string, unknown>) => new NextRequest(`http://localhost:3000/api/auth/${path}`, { method: "POST", headers: { "content-type": "application/json", origin: "http://localhost:3000" }, body: JSON.stringify(path === "signup" ? { ...data, agreement: legal.agreement } : data) });
 const rejectSecureInserts = async () => {
   await prisma.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION test_security_outbox_reject() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'Synthetic outbox persistence failure'; RETURN NEW; END; $$`);
   await prisma.$executeRawUnsafe(`CREATE TRIGGER test_security_outbox_reject BEFORE INSERT ON "NotificationSecurePayload" FOR EACH ROW EXECUTE FUNCTION test_security_outbox_reject()`);
@@ -36,6 +38,7 @@ describe("real PostgreSQL security notification outbox", () => {
     const approvedLaunchDatabase = url.pathname === "/kt_launch_test" && process.env.KT_ALLOW_ISOLATED_POSTGRES_TESTS === "1";
     if (process.env.NODE_ENV === "production" || !["localhost", "127.0.0.1"].includes(url.hostname) || (!/kt_courier_(?:test|ci)/.test(url.pathname) && !approvedLaunchDatabase)) throw new Error("This suite requires a disposable local test database.");
     databaseValidated = true;
+    legal = await prepareDisposableSignupAgreement();
     await removeRejectTrigger();
     vi.stubEnv("NOTIFICATION_SECURITY_PAYLOAD_ENCRYPTION_KEY", key);
     await prisma.user.create({ data: { id: userId, email: `${emailPrefix}@example.test`, passwordHash: "test-only-not-a-login", name: "Test recipient", role: "CUSTOMER", status: "PENDING_VERIFICATION" } });
@@ -49,6 +52,7 @@ describe("real PostgreSQL security notification outbox", () => {
   afterEach(async () => { if (databaseValidated) await removeRejectTrigger(); });
   afterAll(async () => {
     if (!databaseValidated) return;
+    await legal?.retire();
     const users = await prisma.user.findMany({ where: { email: { startsWith: emailPrefix } }, select: { id: true } });
     const userIds = users.map((user) => user.id);
     const intents = await prisma.notificationEventIntent.findMany({ where: { OR: [{ operationId: { startsWith: operationPrefix } }, ...userIds.map((id) => ({ safePayload: { path: ["subjectUserId"], equals: id } }))] }, select: { id: true } });

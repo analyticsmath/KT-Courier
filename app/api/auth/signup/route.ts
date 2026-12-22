@@ -1,4 +1,6 @@
 import { randomUUID, createHash } from "node:crypto";
+import { SignupAgreementSchema } from "@/lib/auth/signup-agreement";
+import { assertCurrentSignupAgreement, recordSignupAgreement, SignupAgreementError } from "@/lib/auth/signup-agreement.server";
 import { resolvePromotersGovernedReady } from "@/lib/promoters/production-readiness";
 import { NextRequest, NextResponse } from "next/server";
 import { completeStorePickupAddress } from "@/lib/marketplace-checkout/store-pickup-selection";
@@ -90,6 +92,12 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const agreement = SignupAgreementSchema.safeParse(raw.agreement);
+  if (!agreement.success) return NextResponse.json({ code: "SIGNUP_AGREEMENT_REQUIRED", error: "Confirm that you are at least 18, have legal capacity, accept the Terms and acknowledge the Privacy Notice." }, { status: 422, headers: { "Cache-Control": "no-store" } });
+  try { await assertCurrentSignupAgreement(prisma, agreement.data); } catch (error) {
+    if (error instanceof SignupAgreementError) return NextResponse.json({ code: error.code, error: error.message }, { status: error.code === "SIGNUP_POLICY_CHANGED" ? 409 : 503, headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({ code: "SIGNUP_POLICY_UNAVAILABLE", error: "Registration policies are temporarily unavailable. Please try again." }, { status: 503, headers: { "Cache-Control": "no-store" } });
+  }
   const data = parsed.data;
   if (data.accountType === "PROMOTER" && !await resolvePromotersGovernedReady().catch(() => false)) return NextResponse.json({ error: "KT50 promoter registration is not open yet." }, { status: 503 });
 
@@ -142,6 +150,7 @@ export async function POST(req: NextRequest) {
           phone: data.phone ?? null,
         },
       });
+      await recordSignupAgreement(tx, newUser.id, agreement.data);
 
       let adminAlertEvent: AdminAlertEventInput | undefined;
       let promoterSubjectId = newUser.id;
@@ -319,6 +328,9 @@ export async function POST(req: NextRequest) {
     })
     .catch((error: unknown) => { transactionFailure = error; return null; });
 
+  if (!result && transactionFailure instanceof SignupAgreementError) {
+    return NextResponse.json({ code: transactionFailure.code, error: transactionFailure.message }, { status: transactionFailure.code === "SIGNUP_POLICY_CHANGED" ? 409 : 503, headers: { "Cache-Control": "no-store" } });
+  }
   if (!result && transactionFailure instanceof PromoterError) {
     return NextResponse.json({ code: "PROMOTER_REFERRAL_UNAVAILABLE", error: "This promoter referral cannot be used. Open a fresh referral link or continue without the referral." }, { status: 422, headers: { "Cache-Control": "no-store" } });
   }

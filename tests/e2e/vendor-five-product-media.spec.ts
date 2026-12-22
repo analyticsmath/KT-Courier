@@ -37,7 +37,10 @@ test("new vendor verifies, creates five products with ten images, publishes, sel
   await field("Email address").fill(email); await field("Phone number").fill("0821112233");
   await field("Password").fill("ChangeMe123!"); await field("Confirm password").fill("ChangeMe123!");
   const signup = page.waitForResponse(response => response.url().endsWith("/api/auth/signup"));
-  await page.getByRole("button", { name: "Create account", exact: true }).click();
+  await page.getByLabel("I am at least 18 years old and have legal capacity to contract.").check();
+    await page.getByLabel(/I have read and accept the Terms/).check();
+    await page.getByLabel(/I acknowledge the Privacy Notice/).check();
+    await page.getByRole("button", { name: "Create account", exact: true }).click();
   const created = await signup; expect([201, 202], await created.text()).toContain(created.status());
   const registrationReply = await created.json();
   const repeatedSignup = await page.request.post("/api/auth/signup", { headers, data: created.request().postDataJSON() });
