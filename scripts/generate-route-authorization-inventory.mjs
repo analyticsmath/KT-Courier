@@ -51,7 +51,7 @@ for (const file of routeFiles) {
 
   // Promoter route wrappers export arrow functions and imported handlers.
   // Detect these explicitly instead of recording "ALL" as a read-only route.
-  const subscriptionMutation = content.includes("renewalControlResponse") || content.includes("planChangeResponse");
+  const subscriptionMutation = content.includes("renewalControlResponse") || content.includes("planChangeResponse") || content.includes("cardReplacementResponse");
   const sellerBannerRoute = relPath === "app/api/store/banners/route.ts" || relPath === "app/api/admin/store-banners/route.ts";
   const promoterAdmin = relPath.startsWith("app/api/admin/promoter");
   const delegatedPromoterAdmin = promoterAdmin && /@\/lib\/promoters\/(?:admin-lifecycle-route|admin-read|reconciliation-route|dispute-admin-route)/.test(content);

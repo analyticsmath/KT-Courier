@@ -62,7 +62,7 @@ export async function reviewSubscriptionPlanChange(scope: Scope, database = pris
   return withSerializableRetry(() => database.$transaction(async tx => {
     const c = await owned(tx, scope);
     const review = await options(tx, c, new Date());
-    return { ...review, plans: review.plans.map(({ id: _id, ...p }) => p) };
+    return { ...review, plans: review.plans.map(p => ({ fingerprint: p.fingerprint, plan: p.plan, benefits: p.benefits, policies: p.policies, total: p.total, taxAmount: p.taxAmount, subtotal: p.subtotal })) };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
 }
 

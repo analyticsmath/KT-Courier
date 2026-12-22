@@ -51,7 +51,7 @@ export async function runSubscriptionRenewalBatch({ limit = 50, now = new Date()
     }
   }
   const liveReady = await canStartSubscriptionCheckout();
-  const rows = await prisma.subscriptionBillingCycle.findMany({ where: { billingDate: { lte: now }, contract: { status: { in: ["ACTIVE", "GRACE", "PAST_DUE"] }, ...(!liveReady ? { OR: [{ paymentAuthority: null }, { paymentAuthority: { mode: "PROVIDER_MANAGED_SUBSCRIPTION" as const } }] } : {}) }, OR: [{ status: "SCHEDULED" }, { status: "PAYMENT_PENDING", renewalJob: { status: "PAYMENT_PENDING", attemptCount: 0 }, contract: { paymentAuthority: { mode: "PLATFORM_SCHEDULED_TOKEN" } } }] }, select: { id: true, publicReference: true, contractId: true }, orderBy: [{ billingDate: "asc" }, { id: "asc" }], take: limit });
+  const rows = await prisma.subscriptionBillingCycle.findMany({ where: { billingDate: { lte: now }, contract: { status: { in: ["ACTIVE", "GRACE", "PAST_DUE"] }, changes: { none: { changeType: "PAYMENT_AUTHORITY_CHANGE", status: "SCHEDULED" } }, ...(!liveReady ? { OR: [{ paymentAuthority: null }, { paymentAuthority: { mode: "PROVIDER_MANAGED_SUBSCRIPTION" as const } }] } : {}) }, OR: [{ status: "SCHEDULED" }, { status: "PAYMENT_PENDING", renewalJob: { status: "PAYMENT_PENDING", attemptCount: 0 }, contract: { paymentAuthority: { mode: "PLATFORM_SCHEDULED_TOKEN" } } }] }, select: { id: true, publicReference: true, contractId: true }, orderBy: [{ billingDate: "asc" }, { id: "asc" }], take: limit });
   const repository = createPrismaSubscriptionRenewalLifecycleRepository();
   const result = { examined: rows.length, prepared: 0, skipped: 0, reconciled: 0, failed: 0, cancellationsExamined: cancellations.length, cancellationFailures, cancellationReconciliations };
   for (const row of rows) {

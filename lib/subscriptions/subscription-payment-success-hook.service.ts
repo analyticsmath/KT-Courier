@@ -3,6 +3,7 @@ import { resolvePaystackConfiguration } from "@/lib/payments/providers/paystack/
 import { openSubscriptionAuthorization, sealSubscriptionAuthorization, subscriptionAuthorizationFingerprint, verifiedSubscriptionAuthorization } from "./providers/paystack-authorization-vault";
 import { subscriptionPaystackMerchantReference } from "./paystack-attempt-identity";
 import { nextMonthlyBillingBoundary } from "./billing-calendar";
+import { parseReplacementMarker, replacementChangeForAttempt, replacementEmailHash } from "./subscription-card-replacement.service";
 import { scheduledPlanForPeriod, invoiceMatchesScheduledPlan } from "./subscription-plan-change.service";
 import { assertPaymentSubjectIntegrity } from "@/lib/payments/payment-subject-policy";
 import { SubscriptionError } from "@/lib/subscriptions/errors";
@@ -14,7 +15,7 @@ import { matchesSubscriptionVerifyFundingReceipt, recoveredPaymentReceiptInclude
 import { isBoundCourierExternalReceipt } from "@/lib/payments/canonical-external-receipt";
 import { resolveSubscriptionProviderEvent } from "@/lib/subscriptions/subscription-provider-event-resolution.service";
 
-type VerifiedAuthority = Readonly<{ priorSealed: string; sealed: string; fingerprint: string; authorityId: string }>;
+type VerifiedAuthority = Readonly<{ priorSealed: string; sealed: string; fingerprint: string; authorityId: string; replacementChangeId?: string }>;
 
 export type SubscriptionPaymentSuccessHookRepository = Readonly<{
   getSuccessfulSubscriptionPayment(paymentId: string): Promise<Readonly<{ id: string; subjectType: "COURIER_ORDER" | "MARKETPLACE_CHECKOUT" | "SUBSCRIPTION_INVOICE"; userId: string | null; orderId: string | null; marketplaceCheckoutId: string | null; marketplaceOrderId: string | null; subscriptionInvoiceId: string | null; subscriptionInvoicePayerUserId: string | null; status: string; verifiedAuthority?: VerifiedAuthority; providerEvent?: Readonly<{ merchantInvoiceReference: string; preparedInvoiceReference: string; providerPaymentReference: string; previousProviderPaymentReference: string | null; providerTokenFingerprint: string | null; expectedTokenFingerprint: string | null; amount: string; invoiceAmount: string; currency: string; invoiceCurrency: string; providerEnvironment: "SANDBOX" | "PRODUCTION"; preparedEnvironment: "SANDBOX" | "PRODUCTION"; cycleNumber: number; invoiceStatus: "ISSUED" | "PAID" | "VOID" | "REFUNDED" }> }> | null>;
@@ -143,9 +144,15 @@ export function createPrismaSubscriptionPaymentSuccessHookRepository(database: a
           const { runtime } = resolvePaystackConfiguration();
           if (!runtime || expected.environment !== payment.successfulAttempt.providerEnvironment || expected.environment !== (runtime.environment === "production" ? "PRODUCTION" : "SANDBOX") ||
             (invoice.billingCycle.cycleNumber === 1 ? expected.kind !== "PENDING" : expected.kind !== "AUTHORIZED")) throw new Error("AUTHORIZATION_ENVIRONMENT_MISMATCH");
+          const marker = parseReplacementMarker(payment.successfulAttempt.requestSnapshot);
+          const replacement = marker && await replacementChangeForAttempt(database, marker, { contractId: invoice.contractId, invoiceId: invoice.id, authorityId: authority.id, authorityVersion: authority.version, cycleNumber: invoice.billingCycle.cycleNumber, periodStart: invoice.billingCycle.periodStart, payerUserId: invoice.payerUserId, total: invoice.total, currency: invoice.currency, dueAt: invoice.dueAt });
+          if (marker && !replacement) throw new Error("CARD_REPLACEMENT_MISMATCH");
           const transaction = await new PaystackClient({ secretKey: runtime.secretKey }).verifyTransaction(attemptReference, AbortSignal.timeout(15_000));
-          const credential = verifiedSubscriptionAuthorization({ reference: attemptReference, amountCents: payment.amount.mul(100).toNumber(), expected, transaction });
-          verifiedAuthority = { priorSealed, sealed: sealSubscriptionAuthorization(authority.publicReference, credential), fingerprint: subscriptionAuthorizationFingerprint(authority.publicReference, credential), authorityId: authority.id };
+          const newEmail = transaction.customer?.email;
+          if (replacement && (!newEmail || !marker || replacementEmailHash(newEmail) !== marker.emailHash)) throw new Error("CARD_REPLACEMENT_EMAIL_MISMATCH");
+          const verifiedExpected = replacement && newEmail ? { kind: "PENDING" as const, email: newEmail, environment: expected.environment } : expected;
+          const credential = verifiedSubscriptionAuthorization({ reference: attemptReference, amountCents: payment.amount.mul(100).toNumber(), expected: verifiedExpected, transaction });
+          verifiedAuthority = { priorSealed, sealed: sealSubscriptionAuthorization(authority.publicReference, credential), fingerprint: subscriptionAuthorizationFingerprint(authority.publicReference, credential), authorityId: authority.id, ...(replacement ? { replacementChangeId: replacement.id } : {}) };
         } catch {
           // Money remains ledger-confirmed; only subscription activation is held.
           await database.subscriptionReconciliationCase.upsert({ where: { caseKey: `subscription-payment:${paymentId}:AUTHORIZATION_VERIFICATION_REQUIRED` }, create: { publicReference: safeReference("subrec", paymentId + "_authorization"), caseKey: `subscription-payment:${paymentId}:AUTHORIZATION_VERIFICATION_REQUIRED`, paymentId, invoiceId: invoice.id, reason: "PROVIDER_EVENT_MISMATCH", priority: "HIGH", safeSummary: "Verified payment requires reusable card authorization verification." }, update: { lastObservedAt: new Date() } });
@@ -159,7 +166,7 @@ export function createPrismaSubscriptionPaymentSuccessHookRepository(database: a
             providerPaymentReference: payment.successfulAttempt.providerReference,
             previousProviderPaymentReference: invoice.status === "PAID" ? payment.successfulAttempt.providerReference : null,
             providerTokenFingerprint: verifiedAuthority?.fingerprint ?? (authority?.mode === "PLATFORM_SCHEDULED_TOKEN" && invoice.status === "PAID" ? authority.providerTokenFingerprint : typeof tokenFingerprint === "string" ? tokenFingerprint : null),
-            expectedTokenFingerprint: invoice.contract.paymentAuthority?.providerTokenFingerprint ?? null,
+            expectedTokenFingerprint: verifiedAuthority?.replacementChangeId ? verifiedAuthority.fingerprint : invoice.contract.paymentAuthority?.providerTokenFingerprint ?? null,
             amount: payment.amount.toFixed(2), invoiceAmount: invoice.total.toFixed(2), currency: payment.currency, invoiceCurrency: invoice.currency,
             providerEnvironment: event?.environment ?? payment.successfulAttempt.providerEnvironment, preparedEnvironment: payment.successfulAttempt.providerEnvironment,
             cycleNumber: invoice.billingCycle.cycleNumber, invoiceStatus: invoice.status,
@@ -193,8 +200,12 @@ export function createPrismaSubscriptionPaymentSuccessHookRepository(database: a
         // Never reactivate a paused, cancelled, or reconciliation-held
         // payment authority from a delayed successful charge.
         if (!authority || authority.provider !== "PAYSTACK" || !["PENDING", "ACTIVE"].includes(authority.status)) return { outcome: "RECONCILIATION_REQUIRED" as const };
+        const marker = parseReplacementMarker(payment.successfulAttempt?.requestSnapshot);
+        const cardReplacement = marker && await replacementChangeForAttempt(tx, marker, { contractId: invoice.contractId, invoiceId: invoice.id, authorityId: authority.id, authorityVersion: authority.version, cycleNumber: invoice.billingCycle.cycleNumber, periodStart: invoice.billingCycle.periodStart, payerUserId: invoice.payerUserId, total: invoice.total, currency: invoice.currency, dueAt: invoice.dueAt });
+        const pendingCardReplacement = await tx.subscriptionContractChange.findFirst({ where: { contractId: invoice.contractId, changeType: "PAYMENT_AUTHORITY_CHANGE", status: "SCHEDULED", effectiveAt: invoice.billingCycle.periodStart }, select: { id: true } });
+        if ((marker && !cardReplacement) || (pendingCardReplacement && pendingCardReplacement.id !== cardReplacement?.id) || verifiedAuthority?.replacementChangeId !== (cardReplacement?.id ?? undefined) || (cardReplacement && invoice.billingCycle.periodEnd <= new Date())) return { outcome: "RECONCILIATION_REQUIRED" as const };
         if (authority.mode === "PLATFORM_SCHEDULED_TOKEN" && (!verifiedAuthority || verifiedAuthority.authorityId !== authority.id || verifiedAuthority.priorSealed !== authority.providerTokenReferenceEncrypted ||
-          (authority.providerTokenFingerprint && authority.providerTokenFingerprint !== verifiedAuthority.fingerprint))) return { outcome: "RECONCILIATION_REQUIRED" as const };
+          (!cardReplacement && authority.providerTokenFingerprint && authority.providerTokenFingerprint !== verifiedAuthority.fingerprint))) return { outcome: "RECONCILIATION_REQUIRED" as const };
         const replacement = await scheduledPlanForPeriod(tx, invoice.contractId, invoice.billingCycle.periodStart);
         if (replacement && !invoiceMatchesScheduledPlan(invoice, replacement)) return { outcome: "RECONCILIATION_REQUIRED" as const };
         if (!existingSettlement) {
@@ -211,6 +222,7 @@ export function createPrismaSubscriptionPaymentSuccessHookRepository(database: a
         // Applying the token fingerprint must be part of that same atomic unit.
         if (authority.mode === "PLATFORM_SCHEDULED_TOKEN" && verifiedAuthority) {
           await tx.subscriptionPaymentAuthority.update({ where: { id: authority.id }, data: { providerTokenReferenceEncrypted: verifiedAuthority.sealed, providerTokenFingerprint: verifiedAuthority.fingerprint, providerTokenRotatedAt: new Date(), status: "ACTIVE", authorisedAt: authority.authorisedAt ?? new Date(), version: { increment: 1 } } });
+          if (cardReplacement) await tx.subscriptionContractChange.update({ where: { id: cardReplacement.id }, data: { status: "APPLIED", appliedAt: new Date() } });
         } else if (!authority.providerTokenFingerprint && typeof tokenFingerprint === "string") {
           await tx.subscriptionPaymentAuthority.update({ where: { id: authority.id }, data: { providerTokenFingerprint: tokenFingerprint, providerTokenRotatedAt: new Date(), status: "ACTIVE", authorisedAt: authority.authorisedAt ?? new Date(), version: { increment: 1 } } });
         }

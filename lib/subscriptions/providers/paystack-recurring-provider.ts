@@ -12,7 +12,7 @@ import type { RecurringPaymentProvider, SubscriptionProviderStatus } from "./rec
 const invalid = () => new SubscriptionError("SUBSCRIPTION_PROVIDER_PROTOCOL_INVALID", "The prepared subscription payment does not match its authorized billing scope.");
 const uncertain = () => new SubscriptionError("SUBSCRIPTION_RECONCILIATION_REQUIRED", "Subscription payment preparation requires verification before another attempt.");
 
-async function runtimeForCharge() {
+export async function runtimeForCharge() {
   await assertSubscriptionsGovernedReady("RECURRING_CHARGE");
   const [activation, scope] = await Promise.all([evaluateLiveCommerceActivation(), readGovernedCommercialLaunchScope()]);
   const { runtime } = resolvePaystackConfiguration();
@@ -84,13 +84,13 @@ export function createPaystackRecurringProvider(database = prisma): RecurringPay
           invoice.billingCycle.billingDate > new Date() || invoice.status !== "ISSUED" ||
           invoice.billingCycle.status !== "PAYMENT_PENDING" || invoice.payment.publicReference !== input.paymentReference ||
           invoice.payment.status !== "PROVIDER_PENDING" || job.operationId !== input.operationId ||
-          attempt.status !== "REQUESTING" || attempt.providerEnvironment !== env || input.currency !== "ZAR" ||
+          attempt.status !== "REQUESTING" || attempt.requestSnapshot && typeof attempt.requestSnapshot === "object" && !Array.isArray(attempt.requestSnapshot) && attempt.requestSnapshot.type === "SUBSCRIPTION_CARD_REPLACEMENT" || attempt.providerEnvironment !== env || input.currency !== "ZAR" ||
           !attempt.amount.equals(input.amount) || !invoice.total.equals(attempt.amount)) throw invalid();
         const token = openSubscriptionAuthorization(authority.publicReference, authority.providerTokenReferenceEncrypted);
         if (token.kind !== "AUTHORIZED" || token.environment !== env || subscriptionAuthorizationFingerprint(authority.publicReference, token) !== authority.providerTokenFingerprint) throw invalid();
         // Job fencing is the authorization to submit exactly once; even a crash
         // after the commit must be recovered by verification, not re-debiting.
-        const changed = await tx.subscriptionRenewalJob.updateMany({ where: { id: job.id, status: "PAYMENT_PENDING", attemptCount: 0, contract: { status: { in: ["ACTIVE", "GRACE", "PAST_DUE"] }, cancellationScheduledAt: null } }, data: { status: "PROCESSING", attemptCount: 1 } });
+        const changed = await tx.subscriptionRenewalJob.updateMany({ where: { id: job.id, status: "PAYMENT_PENDING", attemptCount: 0, contract: { status: { in: ["ACTIVE", "GRACE", "PAST_DUE"] }, cancellationScheduledAt: null, changes: { none: { changeType: "PAYMENT_AUTHORITY_CHANGE", status: "SCHEDULED" } } } }, data: { status: "PROCESSING", attemptCount: 1 } });
         if (!changed.count) throw uncertain();
         return { jobId: job.id, attemptId: attempt.id, reference: attempt.merchantReference, amount: cents(attempt.amount), token, invoiceId: invoice.id, contractId: invoice.contractId, billingCycleId: invoice.billingCycleId };
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });

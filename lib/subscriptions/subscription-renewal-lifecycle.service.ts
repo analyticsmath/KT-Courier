@@ -88,6 +88,9 @@ export function createPrismaSubscriptionRenewalLifecycleRepository(database: any
         const cycle = await tx.subscriptionBillingCycle.findUnique({ where: { publicReference: input.billingCycleReference }, include: { invoice: true, contract: { include: { paymentAuthority: true } } } });
         if (!cycle?.invoice || !cycle.contract.paymentAuthority) return { outcome: "RECONCILIATION_REQUIRED" as const };
         if (["PAUSED", "CANCELLATION_SCHEDULED", "CANCELLED"].includes(cycle.contract.status)) return { outcome: "CANCELLED" as const };
+        // A payer has chosen hosted re-authorization for this invoice. It is
+        // not a scheduled token charge, even if a worker selected a stale row.
+        if (await tx.subscriptionContractChange.findFirst({ where: { contractId: cycle.contractId, changeType: "PAYMENT_AUTHORITY_CHANGE", status: "SCHEDULED" }, select: { id: true } })) return { outcome: "CANCELLED" as const };
         const authority = cycle.contract.paymentAuthority;
         if (authority.status !== "ACTIVE" || !authority.authorisedAt || authority.provider !== "PAYSTACK" || (authority.mode !== "PROVIDER_MANAGED_SUBSCRIPTION" && (authority.mode !== "PLATFORM_SCHEDULED_TOKEN" || !authority.providerTokenReferenceEncrypted || !authority.providerTokenFingerprint))) return { outcome: "RECONCILIATION_REQUIRED" as const };
         if (!["ACTIVE", "GRACE", "PAST_DUE"].includes(cycle.contract.status) || !["SCHEDULED", "INVOICE_CREATED", "PAYMENT_PENDING"].includes(cycle.status)) return { outcome: "RECONCILIATION_REQUIRED" as const };

@@ -6,8 +6,8 @@
     "authenticatedRoutes": 759,
     "permissionGatedRoutes": 592,
     "webhookSignatureRoutes": 5,
-    "rateLimitedRoutes": 325,
-    "generatedAt": "2026-12-22T19:22:14.543Z"
+    "rateLimitedRoutes": 327,
+    "generatedAt": "2026-12-22T19:26:04.323Z"
   },
   "serverActions": [],
   "routes": [
@@ -15018,6 +15018,7 @@
     {
       "routePath": "app/api/store/subscription/[reference]/update-payment-authority/route.ts",
       "httpMethods": [
+        "GET",
         "POST"
       ],
       "authorizationMechanism": "BUSINESS_SESSION_EXACT_MODULE",
@@ -15026,8 +15027,8 @@
         "STORE"
       ],
       "requiredPermissions": [],
-      "rateLimitingApplied": false,
-      "idempotencyEnforced": false,
+      "rateLimitingApplied": true,
+      "idempotencyEnforced": true,
       "bolaOwnershipValidated": true,
       "originProtection": "DELEGATED_TO_GUARD_HELPER",
       "remediationStatus": "COMPLIANT",
@@ -15473,6 +15474,7 @@
     {
       "routePath": "app/api/subscriptions/customer/[reference]/update-payment-authority/route.ts",
       "httpMethods": [
+        "GET",
         "POST"
       ],
       "authorizationMechanism": "CUSTOMER_SESSION",
@@ -15480,11 +15482,11 @@
         "CUSTOMER"
       ],
       "requiredPermissions": [],
-      "rateLimitingApplied": false,
-      "idempotencyEnforced": false,
-      "bolaOwnershipValidated": false,
-      "originProtection": "NOT_DETECTED",
-      "remediationStatus": "REVIEW_REQUIRED_ORIGIN_PROTECTION",
+      "rateLimitingApplied": true,
+      "idempotencyEnforced": true,
+      "bolaOwnershipValidated": true,
+      "originProtection": "DELEGATED_TO_GUARD_HELPER",
+      "remediationStatus": "COMPLIANT",
       "authorizationEvidence": "Static route inventory; service authority and runtime behavior require separate verification."
     },
     {

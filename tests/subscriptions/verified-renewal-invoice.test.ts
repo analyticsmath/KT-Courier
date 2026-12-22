@@ -26,7 +26,7 @@ function fixture() {
     subscriptionInvoiceSettlement: { findUnique: vi.fn(async () => settlement) },
     subscriptionPaymentAuthority: writes(), subscriptionRenewalApplication: writes(),
     subscriptionBillingCycle: { ...writes(), upsert: vi.fn(async () => nextCycle) },
-    subscriptionContract: writes(), subscriptionContractChange: { findMany: vi.fn().mockResolvedValue([]), update: vi.fn() }, subscriptionBenefitDefinition: { findMany: vi.fn(async () => []) },
+    subscriptionContract: writes(), subscriptionContractChange: { findMany: vi.fn().mockResolvedValue([]), findFirst: vi.fn().mockResolvedValue(null), update: vi.fn() }, subscriptionBenefitDefinition: { findMany: vi.fn(async () => []) },
     subscriptionRevenueRecognitionSchedule: writes(), subscriptionRenewalJob: writes(), subscriptionContractStatusHistory: writes(), subscriptionEventIntent: writes(),
     ledgerAccount: { findMany: vi.fn(async () => []) },
   };
@@ -125,4 +125,25 @@ it("creates the scheduled replacement invoice without changing the already-paid 
   expect(tx.subscriptionInvoice.upsert).toHaveBeenCalledWith(expect.objectContaining({ create: expect.objectContaining({ total: "75.00", planSnapshot: terms.plan, benefitSnapshot: [] }) }));
   expect(tx.subscriptionContract.update.mock.calls[0][0].data).not.toHaveProperty("planVersionId");
   expect(tx.subscriptionContractChange.update).not.toHaveBeenCalled();
+});
+
+it("rotates the recurring credential only through the exact scheduled hosted replacement", async () => {
+  const { repository, tx, input, authority, invoice, payment } = fixture();
+  const { createHash } = await import("node:crypto");
+  const { replacementEmailHash } = await import("@/lib/subscriptions/subscription-card-replacement.service");
+  Object.assign(authority, { mode: "PLATFORM_SCHEDULED_TOKEN", version: 4, providerTokenFingerprint: "old-fingerprint", providerTokenReferenceEncrypted: "prior-sealed" });
+  Object.assign(invoice, { dueAt: invoice.billingCycle.periodStart });
+  invoice.billingCycle.cycleNumber = 2;
+  Object.assign(tx.subscriptionBillingCycle, { findUniqueOrThrow: vi.fn().mockResolvedValue({ periodStart: new Date("2029-12-01") }) });
+  const marker = { type: "SUBSCRIPTION_CARD_REPLACEMENT", changeId: "change", contractId: "contract", invoiceId: "invoice", authorityId: "authority", authorityVersion: 4, emailHash: replacementEmailHash("payer@example.test") };
+  Object.assign(payment.successfulAttempt, { requestSnapshot: marker });
+  const change = { id: "change", contractId: "contract", changeType: "PAYMENT_AUTHORITY_CHANGE", status: "SCHEDULED", effectiveAt: invoice.billingCycle.periodStart, customerAcknowledgedAt: new Date(), commercialFingerprint: createHash("sha256").update(JSON.stringify(["contract","payer","invoice","10.00","ZAR",invoice.billingCycle.periodStart.toISOString()])).digest("hex") };
+  Object.assign(tx.subscriptionContractChange, { findUnique: vi.fn().mockResolvedValue(change) });
+  tx.subscriptionContractChange.findFirst.mockResolvedValue({ id:"change" });
+  const credential = { authorityId: "authority", priorSealed: "prior-sealed", sealed: "replacement-sealed", fingerprint: "new-fingerprint" };
+  expect(await repository.settleAndActivatePaidInvoice({ ...input, verifiedAuthority: credential })).toEqual({ outcome:"RECONCILIATION_REQUIRED" });
+  expect(tx.subscriptionPaymentAuthority.update).not.toHaveBeenCalled();
+  expect(await repository.settleAndActivatePaidInvoice({ ...input, verifiedAuthority: { ...credential, replacementChangeId: "change" } })).toEqual({ outcome:"ACTIVATED" });
+  expect(tx.subscriptionPaymentAuthority.update).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({providerTokenReferenceEncrypted:"replacement-sealed",providerTokenFingerprint:"new-fingerprint"})}));
+  expect(tx.subscriptionContractChange.update).toHaveBeenCalledWith({where:{id:"change"},data:{status:"APPLIED",appliedAt:expect.any(Date)}});
 });
