@@ -7,7 +7,7 @@ import { OperationalPanel } from "@/components/protected-v2/surfaces/Operational
 import { ProtectedStatus } from "@/components/protected-v2/feedback/ProtectedStatus";
 import styles from "@/components/protected-v2/driver/driver-pages.module.css";
 import { FileInput } from "@/components/ui/FileInput";
-import { VEHICLE_SUBTYPES, VEHICLE_SUBTYPE_LABELS, VEHICLE_TYPE_FOR_SUBTYPE, type VehicleSubtype } from "@/lib/driver-operations/vehicle-subtypes";
+import { DEFAULT_VEHICLE_SUBTYPE_CATALOGUE, VEHICLE_TYPE_FOR_SUBTYPE, type VehicleSubtype, type VehicleSubtypeOption } from "@/lib/driver-operations/vehicle-subtypes";
 
 interface DocumentRow {
   id: string;
@@ -79,6 +79,7 @@ export function DriverOnboardingExperience({
   initialDriver,
   initialDocuments = [],
   initialVehicles = [],
+  vehicleCatalogue = DEFAULT_VEHICLE_SUBTYPE_CATALOGUE,
   initialRegions,
   initialReadiness,
   initialTab = "identity",
@@ -86,6 +87,7 @@ export function DriverOnboardingExperience({
   initialDriver: DriverSelfDto;
   initialDocuments?: DocumentRow[];
   initialVehicles?: VehicleRow[];
+  vehicleCatalogue?: readonly VehicleSubtypeOption[];
   initialRegions?: {
     allRegions: RegionOption[];
     assignedRegions: AssignedRegion[];
@@ -127,7 +129,8 @@ export function DriverOnboardingExperience({
   const [vYear, setVYear] = useState<string>("");
   const [vColour, setVColour] = useState("");
   const [vReg, setVReg] = useState("");
-  const [vType, setVType] = useState<VehicleSubtype>("MOTORCYCLE");
+  const enabledVehicleTypes = vehicleCatalogue.filter(row => row.enabled);
+  const [vType, setVType] = useState<VehicleSubtype | "">(() => enabledVehicleTypes[0]?.code ?? "");
   const [vCapacityKg, setVCapacityKg] = useState("");
   const [vehicleFieldErrors, setVehicleFieldErrors] = useState<Record<string, string>>({});
 
@@ -336,6 +339,10 @@ export function DriverOnboardingExperience({
   // Handle vehicle registration
   async function handleVehicleCreate(e: React.FormEvent) {
     e.preventDefault();
+    if (!vType || !enabledVehicleTypes.some(row => row.code === vType)) {
+      setError("Choose a currently enabled vehicle category or contact operations.");
+      return;
+    }
     setVehicleFieldErrors({});
     setLoading(true);
     setMessage("");
@@ -370,7 +377,7 @@ export function DriverOnboardingExperience({
         setSelectedVehicleMediaId(data.id);
       }
       setMessage("Vehicle registered for review. Upload its compliance documents and vehicle photographs below.");
-      setVType("MOTORCYCLE");
+      setVType(enabledVehicleTypes[0]?.code ?? "");
       setVMake("");
       setVModel("");
       setVYear("");
@@ -1139,7 +1146,8 @@ export function DriverOnboardingExperience({
                       className="w-full text-sm rounded-xl border border-[var(--kt-soft-border)] px-3 py-2 bg-white text-[var(--kt-text)]"
                       aria-invalid={Boolean(vehicleFieldErrors.vehicleType || vehicleFieldErrors.vehicleSubtype)}
                     >
-                      {VEHICLE_SUBTYPES.map(type => <option key={type} value={type}>{VEHICLE_SUBTYPE_LABELS[type]}</option>)}
+                      {enabledVehicleTypes.length === 0 && <option value="">No vehicle categories available</option>}
+                      {enabledVehicleTypes.map(row => <option key={row.code} value={row.code}>{row.label}</option>)}
                     </select>
                   </div>
 
@@ -1241,7 +1249,7 @@ export function DriverOnboardingExperience({
                 <div className="flex justify-end">
                   <button
                     type="submit"
-                    disabled={loading}
+                    disabled={loading || !vType}
                     className="eo-driver-button eo-driver-button--secondary"
                   >
                     {loading ? "Registering..." : "+ Register Vehicle"}

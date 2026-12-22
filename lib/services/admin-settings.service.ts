@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db/prisma";
+import { VEHICLE_SUBTYPE_CATALOGUE_KEY } from "@/lib/driver-operations/vehicle-subtypes";
 import { createHash } from "node:crypto";
 import { withLedgerRetry } from "@/lib/ledger/retry";
 import { Prisma } from "@prisma/client";
@@ -59,6 +60,7 @@ function requiresAtomicPolicyAudit(key: string): boolean {
     || key === "referral.reward_zar"
     || key === "referral.reward_issuing_enabled"
     || key === "notifications.admin_alert_recipients"
+    || key === VEHICLE_SUBTYPE_CATALOGUE_KEY
     || requiresCommercePolicyRevisionBump(key);
 }
 
@@ -103,14 +105,14 @@ export async function updateSettingValue(
         if (actor.role !== "SUPER_ADMIN") return { error: "Only the superuser may change VAT settings." };
         if (!reason || reason.trim().length < 5 || reason.trim().length > 500) return { error: "A VAT change reason of 5–500 characters is required." };
       }
-      if (key === "notifications.admin_alert_recipients") {
+      if (key === "notifications.admin_alert_recipients" || key === VEHICLE_SUBTYPE_CATALOGUE_KEY) {
         const permitted = await hasPermission({
           userId: actor.id,
           role: actor.role,
           permissionKey: PERMISSIONS.SETTINGS_UPDATE,
         });
         if (!permitted) {
-          return { error: "Recipient policy updates require settings.update permission." };
+          return { error: key === VEHICLE_SUBTYPE_CATALOGUE_KEY ? "Vehicle catalogue updates require settings.update permission." : "Recipient policy updates require settings.update permission." };
         }
       }
       await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "SystemSetting" WHERE "key" = ${key} FOR UPDATE`);

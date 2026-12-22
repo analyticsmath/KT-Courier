@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parseVehicleSubtypeCatalogue, VEHICLE_SUBTYPE_CATALOGUE_KEY } from "@/lib/driver-operations/vehicle-subtypes";
 import { SystemSettingType } from "@/types/db";
 import { getSystemSettingDefinition } from "@/lib/settings/catalog";
 import { parseHighRiskAreas } from "@/lib/settings/high-risk-area-policy";
@@ -75,6 +76,11 @@ export function validateSettingValue(
       if (typeof value === "string") {
         try { parsed = JSON.parse(value); }
         catch { return { ok: false, error: "Value must be valid JSON." }; }
+      }
+      if (key === VEHICLE_SUBTYPE_CATALOGUE_KEY) {
+        const catalogue = parseVehicleSubtypeCatalogue(parsed);
+        if (!catalogue) return { ok: false, error: "Keep every stable vehicle category and dispatch class; provide unique labels and enabled flags." };
+        return { ok: true, value: catalogue };
       }
       if (key === "delivery.high_risk_areas") {
         const riskAreas = parseHighRiskAreas(parsed);

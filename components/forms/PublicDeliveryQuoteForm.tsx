@@ -642,7 +642,7 @@ export function PublicDeliveryQuoteForm({
               </div>
               <div>
                 <Label htmlFor="scheduledFor">
-                  Future collection (optional, SAST)
+                  Future collection (optional) — SAST
                 </Label>
                 <Input
                   id="scheduledFor"

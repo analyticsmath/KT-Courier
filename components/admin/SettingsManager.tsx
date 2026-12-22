@@ -8,6 +8,8 @@ import { Input } from "@/components/ui/Input";
 import { Textarea } from "@/components/ui/Textarea";
 import type { SystemSettingDto } from "@/lib/dto/settings.dto";
 import { isVatSetting } from "@/lib/settings/vat-setting-keys";
+import { VEHICLE_SUBTYPE_CATALOGUE_KEY } from "@/lib/driver-operations/vehicle-subtypes";
+import { VehicleSubtypeCatalogueEditor } from "./VehicleSubtypeCatalogueEditor";
 import { HighRiskAreasEditor } from "./HighRiskAreasEditor";
 
 interface SettingRowProps {
@@ -82,6 +84,7 @@ function SettingRow({ setting, canChangeVat }: SettingRowProps) {
 
   const inputId = `setting-${setting.key}`;
   const isHighRiskAreas = setting.key === "delivery.high_risk_areas";
+  const isVehicleCatalogue = setting.key === VEHICLE_SUBTYPE_CATALOGUE_KEY;
 
   return (
     <div className="border border-[--kt-border] rounded-xl p-4 space-y-3">
@@ -100,7 +103,9 @@ function SettingRow({ setting, canChangeVat }: SettingRowProps) {
         </span>
       </div>
 
-      {isHighRiskAreas ? (
+      {isVehicleCatalogue ? (
+        <VehicleSubtypeCatalogueEditor initialValue={setting.value} onSave={saveSettingValue} loading={loading} />
+      ) : isHighRiskAreas ? (
         <HighRiskAreasEditor
           initialValue={setting.value}
           onSave={saveSettingValue}
@@ -155,7 +160,7 @@ function SettingRow({ setting, canChangeVat }: SettingRowProps) {
         <p className="text-xs text-green-600">Saved.</p>
       )}
 
-      {!isHighRiskAreas && !readOnly && (
+      {!isHighRiskAreas && !isVehicleCatalogue && !readOnly && (
         <div className="flex justify-end">
           <Button variant="primary" size="sm" onClick={handleSave} disabled={loading || (vat && reason.trim().length < 5)}>
             {loading ? "Saving…" : "Save"}

@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { VehicleType } from "@/types/db";
+import { DEFAULT_VEHICLE_SUBTYPE_CATALOGUE } from "@/lib/driver-operations/vehicle-subtypes";
 
 const mock = vi.hoisted(() => ({
   driverProfile: { findUnique: vi.fn() },
+  systemSetting: { findUnique: vi.fn() },
   vehicle: { findFirst: vi.fn(), create: vi.fn() },
   $executeRaw: vi.fn(),
   $transaction: vi.fn(),
@@ -27,6 +29,7 @@ const stored = {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  mock.systemSetting.findUnique.mockResolvedValue(null);
   mock.driverProfile.findUnique.mockResolvedValue({ id: "driver-one" });
   mock.$transaction.mockImplementation((work: (tx: typeof mock) => unknown) => work(mock));
   mock.vehicle.findFirst.mockResolvedValue(null);
@@ -52,6 +55,18 @@ describe("driver vehicle registration remains single-owner and retry safe", () =
     expect(result.id).toBe(stored.id);
     expect(result.publicReference).toBe(stored.publicReference);
     expect(mock.vehicle.create).not.toHaveBeenCalled();
+  });
+  it("rejects a retired category for new vehicles but preserves exact historical replays", async () => {
+    mock.systemSetting.findUnique.mockResolvedValue({ value: DEFAULT_VEHICLE_SUBTYPE_CATALOGUE.map(row => row.code === "BAKKIE" ? { ...row, enabled: false } : row) });
+    await expect(createOwnVehicle("driver-user", input)).rejects.toMatchObject({ code: "VEHICLE_CATEGORY_UNAVAILABLE" });
+    await expect(createOwnVehicle("driver-user", { ...input, vehicleSubtype: undefined })).rejects.toMatchObject({ code: "VEHICLE_CATEGORY_UNAVAILABLE" });
+    expect(mock.vehicle.create).not.toHaveBeenCalled();
+    mock.vehicle.findFirst.mockResolvedValue(stored);
+    expect((await createOwnVehicle("driver-user", input)).id).toBe(stored.id);
+  });
+  it("refuses a new registration when the stored catalogue is malformed", async () => {
+    mock.systemSetting.findUnique.mockResolvedValue({ value: [] });
+    await expect(createOwnVehicle("driver-user", input)).rejects.toMatchObject({ code: "VEHICLE_CATEGORY_UNAVAILABLE" });
   });
   it("refuses another driver's vehicle without changing its owner or record", async () => {
     mock.vehicle.findFirst.mockResolvedValue({ ...stored, driverProfileId: "another-driver" });

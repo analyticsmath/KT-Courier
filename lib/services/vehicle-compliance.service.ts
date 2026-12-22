@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { recordAdminActivity } from "@/lib/services/admin-activity.service";
-import { VEHICLE_TYPE_FOR_SUBTYPE, type VehicleSubtype } from "@/lib/driver-operations/vehicle-subtypes";
+import { getVehicleSubtypeCatalogue } from "@/lib/driver-operations/vehicle-subtype-catalogue.server";
+import { canRegisterVehicleSubtype, VEHICLE_TYPE_FOR_SUBTYPE, type VehicleSubtype } from "@/lib/driver-operations/vehicle-subtypes";
 import { DocumentStatus, OrderStatus, PrivateMediaOwnerType, PrivateMediaPurpose, VehicleComplianceStatus, VehicleDocumentType, VehicleMediaPurpose, VehicleType } from "@/types/db";
 
 export class VehicleComplianceError extends Error {
@@ -84,6 +85,10 @@ export async function createOwnVehicle(driverUserId: string, input: CreateVehicl
           status: existing.status,
           createdAt: existing.createdAt,
         };
+      }
+      const catalogue = await getVehicleSubtypeCatalogue(tx);
+      if (!canRegisterVehicleSubtype(catalogue, input.vehicleType, input.vehicleSubtype)) {
+        throw new VehicleComplianceError("VEHICLE_CATEGORY_UNAVAILABLE", 422, "This vehicle category is not currently accepting new registrations. Refresh the fleet form or contact operations.");
       }
       return tx.vehicle.create({
         data: {

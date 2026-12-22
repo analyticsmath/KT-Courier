@@ -5,6 +5,7 @@ import { ProtectedPageFrame } from "@/components/protected-v2/surfaces/Protected
 import { ProtectedPageHeader } from "@/components/protected-v2/surfaces/ProtectedPageHeader";
 import { requireRole } from "@/lib/auth/guards";
 import { getDriverProfileByUserId, listOwnDriverDocuments, getOwnDriverRegions } from "@/lib/services/driver-profile.service";
+import { getVehicleSubtypeCatalogue } from "@/lib/driver-operations/vehicle-subtype-catalogue.server";
 import { listOwnVehicles } from "@/lib/services/vehicle-compliance.service";
 import { evaluateDriverReadiness } from "@/lib/services/driver-readiness.service";
 import { UserRole } from "@/types/db";
@@ -20,11 +21,12 @@ export default async function DriverOnboardingPage({
   const driver = await getDriverProfileByUserId(user.id);
   if (!driver) notFound();
 
-  const [rawDocs, rawVehicles, regionsData, readiness] = await Promise.all([
+  const [rawDocs, rawVehicles, regionsData, readiness, vehicleCatalogue] = await Promise.all([
     listOwnDriverDocuments(user.id).catch(() => []),
     listOwnVehicles(user.id).catch(() => []),
     getOwnDriverRegions(user.id).catch(() => ({ allRegions: [], assignedRegions: [], primaryRegionId: null })),
     evaluateDriverReadiness(driver.id).catch(() => null),
+    getVehicleSubtypeCatalogue().catch(() => []),
   ]);
 
   const params = searchParams ? await searchParams : {};
@@ -78,6 +80,7 @@ export default async function DriverOnboardingPage({
         initialDriver={driver}
         initialDocuments={initialDocuments}
         initialVehicles={initialVehicles}
+        vehicleCatalogue={vehicleCatalogue}
         initialRegions={regionsData}
         initialReadiness={readiness}
         initialTab={initialTab}
