@@ -45,6 +45,7 @@ export function StoreProfileForm({ defaultValues, userEmail }: StoreProfileFormP
     () => defaultValues?.operatingHours ?? DEFAULT_STORE_OPERATING_HOURS,
   );
   const [saved, setSaved] = useState(false);
+  const [pickupFeedback, setPickupFeedback] = useState<{ message: string; checkedAt: string | null } | null>(null);
   const [loading, setLoading] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [serverError, setServerError] = useState<string | null>(null);
@@ -84,6 +85,7 @@ export function StoreProfileForm({ defaultValues, userEmail }: StoreProfileFormP
         success?: boolean;
         fields?: Record<string, string>;
         error?: string;
+        pickupPreflight?: { message: string; checkedAt: string | null } | null;
       };
 
       if (!res.ok) {
@@ -95,6 +97,7 @@ export function StoreProfileForm({ defaultValues, userEmail }: StoreProfileFormP
         return;
       }
 
+      setPickupFeedback(data.pickupPreflight ?? null);
       setSaved(true);
       router.refresh();
     } catch {
@@ -190,6 +193,7 @@ export function StoreProfileForm({ defaultValues, userEmail }: StoreProfileFormP
           <span role="status" className="text-sm text-[--kt-green] font-medium">Changes saved</span>
         )}
       </div>
+      {saved && pickupFeedback && <p role="status" className="text-sm">{pickupFeedback.message}{pickupFeedback.checkedAt && <> Checked {new Date(pickupFeedback.checkedAt).toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg" })} SAST.</>} <a href="#pickup-address" className="underline">Review pickup address</a></p>}
       </fieldset>
     </form>
   );

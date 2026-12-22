@@ -9,6 +9,7 @@ import { ok, unauthorized, unprocessable, serverError } from "@/lib/api/response
 import { StoreProfileUpdateSchema } from "@/lib/validation/profile";
 import { formatZodErrors } from "@/lib/validation/auth";
 
+import { getStorePickupSaveFeedback } from "@/lib/admin/store-pickup-preflight.service";
 import { enforceSameOriginRequest } from "@/lib/security/request-origin";
 
 export async function GET() {
@@ -47,7 +48,7 @@ export async function PATCH(req: NextRequest) {
 
   try {
     const updated = await updateStoreProfile(session.id, parsed.data);
-    return ok(updated);
+    return ok({ ...updated, pickupPreflight: updated.store ? await getStorePickupSaveFeedback(updated.store.id) : null });
   } catch {
     return serverError();
   }

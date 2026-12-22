@@ -6,17 +6,19 @@ import {
   type CheckoutCapabilityPreflightFacts,
   type StorePickupPreflightFacts,
 } from "@/lib/admin/store-operational-preflight";
+import { DEFAULT_STORE_OPERATING_HOURS } from "@/lib/qa-acceptance/operating-hours";
 import { isStoreOnboardingOwnerOfferPrepared, type StoreOnboardingOwnerOfferFacts } from "@/lib/services/store-onboarding.service";
 
 const ready: StorePickupPreflightFacts = {
   status: "ACTIVE", hasContact: true, pickupConfigured: true,
   suburbValid: true, postalCodeValid: true, mapCoordinatesValid: true, area: "COVERED", matchingServiceCount: 1,
+  operatingHours: DEFAULT_STORE_OPERATING_HOURS, routeVerified: true,
 };
 
 describe("admin store collection and pickup-area preflight", () => {
   it("does not claim route or checkout certification after a valid pickup check", () => {
-    const result = evaluateStorePickupPreflight(ready);
-    expect(result).toMatchObject({ stage: "PICKUP_AREA_READY", blockers: [], checkoutCertified: false, routeVerified: false });
+    const result = evaluateStorePickupPreflight({ ...ready, operatingHours: null, routeVerified: false });
+    expect(result).toMatchObject({ stage: "INCOMPLETE", blockers: ["TRADING_HOURS_NOT_CONFIRMED", "DESTINATION_ROUTE_UNVERIFIED"], checkoutCertified: false, routeVerified: false });
     expect(result.outstandingChecks).toEqual(expect.arrayContaining(["TRADING_HOURS_NOT_CONFIRMED", "DESTINATION_ROUTE_NOT_TESTED", "CHECKOUT_NOT_TESTED"]));
   });
   it("requires a saved checkout-owned collection address", () => {

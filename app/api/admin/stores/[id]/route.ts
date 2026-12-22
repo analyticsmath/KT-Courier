@@ -14,6 +14,7 @@ import {
 } from "@/lib/api/response";
 import { AdminStoreUpdateSchema } from "@/lib/validation/admin";
 import { formatZodErrors } from "@/lib/validation/auth";
+import { getStorePickupSaveFeedback } from "@/lib/admin/store-pickup-preflight.service";
 import { enforceSameOriginRequest } from "@/lib/security/request-origin";
 
 export async function GET(
@@ -73,7 +74,7 @@ export async function PATCH(
       metadata: { changes: Object.keys(parsed.data) },
     });
 
-    return ok(updated);
+    return ok({ ...updated, pickupPreflight: await getStorePickupSaveFeedback(id) });
   } catch {
     return serverError();
   }

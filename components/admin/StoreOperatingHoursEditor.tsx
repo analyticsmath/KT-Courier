@@ -30,7 +30,7 @@ export function StoreOperatingHoursEditor({ storeId, initialHours }: {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ operatingHours: hours }),
       });
-      const body = await response.json() as { error?: string; fields?: Record<string, string> };
+      const body = await response.json() as { error?: string; fields?: Record<string, string>; pickupPreflight?: { message: string; checkedAt: string | null } };
       if (!response.ok) {
         setErrors(Object.entries(body.fields ?? {}));
         setError(body.error ?? "Could not save trading hours.");
@@ -38,7 +38,7 @@ export function StoreOperatingHoursEditor({ storeId, initialHours }: {
       }
       setConfigured(true);
       setConfirmed(false);
-      setMessage("Trading hours saved.");
+      setMessage(["Trading hours saved.", body.pickupPreflight?.message, body.pickupPreflight?.checkedAt ? `Checked ${new Date(body.pickupPreflight.checkedAt).toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg" })} SAST.` : null].filter(Boolean).join(" "));
       router.refresh();
     } catch {
       setError("Could not save trading hours. Check your connection and try again.");

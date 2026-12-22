@@ -23,6 +23,7 @@ vi.mock("@/lib/admin/store-commission-readiness", () => ({ getStoreCommissionRea
 import {
   approveStoreCheckoutCertification,
   currentStoreCertificationFacts,
+  pickupCertificationFingerprint,
   prepareStoreCheckoutCertification,
   REAL_CHECKOUT_PROOF_EVIDENCE_TYPE,
   STORE_CHECKOUT_ENGINE_PROOF_SUITE_SHA,
@@ -37,7 +38,7 @@ const evidence = { routeEvidenceReference: "real-route-ref-123", checkoutEvidenc
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.store.mockResolvedValue({ status: "ACTIVE", commerceReadinessRevision: 1, defaultPickupAddress: pickup, savedAddresses: [pickup] });
-  mocks.preflight.mockResolvedValue({ blockers: [], pickupRegionId: "jhb", matchingServiceVersions: ["service-1:1"] });
+  mocks.preflight.mockResolvedValue({ blockers: [], pickupAddressId: pickup.id, pickupFingerprint: pickupCertificationFingerprint(pickup), pickupRegionId: "jhb", matchingServiceVersions: ["service-1:1"] });
   mocks.cert.mockResolvedValue(null);
   mocks.upsert.mockResolvedValue({ id: "cert", status: "PENDING_REVIEW", revision: 0, expiresAt: new Date(Date.now() + 86400000) });
   mocks.globalRevision.mockResolvedValue(1);
@@ -54,6 +55,12 @@ describe("certification recovery for existing stores", () => {
   it("cannot replace a current pending real-source proof with legacy manual references", async () => {
     mocks.cert.mockResolvedValue({ status: "PENDING_REVIEW", evidenceType: REAL_CHECKOUT_PROOF_EVIDENCE_TYPE, expiresAt: new Date(Date.now() + 86400000) });
     await expect(prepareStoreCheckoutCertification("store", "other-admin", evidence)).rejects.toMatchObject({ code: "CERTIFICATION_ALREADY_APPROVED" });
+    expect(mocks.upsert).not.toHaveBeenCalled();
+  });
+
+  it("rejects an address edit made after the fresh route check", async () => {
+    mocks.store.mockResolvedValue({ status: "ACTIVE", commerceReadinessRevision: 2, defaultPickupAddress: { ...pickup, latitude: -26.15 }, savedAddresses: [pickup] });
+    await expect(prepareStoreCheckoutCertification("store", "preparer", evidence)).rejects.toMatchObject({ code: "STORE_PICKUP_CHANGED" });
     expect(mocks.upsert).not.toHaveBeenCalled();
   });
 

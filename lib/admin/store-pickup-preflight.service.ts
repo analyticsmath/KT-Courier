@@ -1,3 +1,7 @@
+import { createHash } from "node:crypto";
+import { computeStorePickupFingerprint } from "./store-pickup-fingerprint";
+import { getGlobalCommercePolicyRevision } from "./commerce-readiness-revision";
+import { REAL_CHECKOUT_PROOF_EVIDENCE_TYPE } from "./store-checkout-proof-constants";
 import { prisma } from "@/lib/db/prisma";
 import { selectStorePickupCandidate } from "@/lib/marketplace-checkout/store-pickup-selection";
 import { describeStoreCollectionEvidence } from "@/lib/admin/store-pickup-readiness";
@@ -9,11 +13,13 @@ import {
   resolveVerifiedStorePickupCoordinates,
   type StorePickupCoordinateResolver,
 } from "@/lib/marketplace-checkout/verified-store-pickup-coordinates";
+import { checkStoreRepresentativeRoute, type StoreRepresentativeRouteCalculator } from "./store-representative-route";
 import { isActiveDeliveryServiceForPickup } from "./store-service-matching";
 
 export type StorePickupPreflightOptions = Readonly<{
   coordinateResolver?: StorePickupCoordinateResolver;
   zoneChecker?: (lat: number, lng: number) => Promise<DeliveryZoneCheckResult>;
+  routeCalculator?: StoreRepresentativeRouteCalculator;
   serviceCatalogLoader?: () => Promise<
     ReadonlyArray<{
       id: string;
@@ -41,6 +47,7 @@ export async function getStorePickupOperationalPreflight(
       contactEmail: true,
       contactPhone: true,
       operatingHours: true,
+      commerceReadinessRevision: true,
       defaultPickupAddress: true,
       savedAddresses: { where: { type: "PICKUP" } },
       checkoutCertification: {
@@ -51,6 +58,10 @@ export async function getStorePickupOperationalPreflight(
           approvedByUserId: true,
           preparedByUserId: true,
           pickupAddressId: true,
+          pickupFingerprint: true,
+          sourceCommerceReadinessRevision: true,
+          globalPolicyRevision: true,
+          evidenceType: true,
           coverageRegionId: true,
           serviceSignature: true,
           routeEvidenceDigest: true,
@@ -63,6 +74,7 @@ export async function getStorePickupOperationalPreflight(
   if (!store) return null;
   const pickup = selectStorePickupCandidate(store.id, store.defaultPickupAddress, store.savedAddresses);
   const evidence = describeStoreCollectionEvidence(pickup);
+  const pickupFingerprint = computeStorePickupFingerprint(pickup);
   const suburbValid = !evidence.missing.includes("Suburb / area missing");
   const postalCodeValid = !evidence.missing.includes("Postal code missing");
   const mapCoordinatesValid = !evidence.missing.includes("Map coordinates missing");
@@ -71,6 +83,7 @@ export async function getStorePickupOperationalPreflight(
   let pickupRegionId: string | null = null;
   let matchingServiceCount = 0;
   let matchingServiceVersions: string[] = [];
+  let routeFeasibility: Awaited<ReturnType<typeof checkStoreRepresentativeRoute>> | null = null;
 
   if (pickup && evidence.checkoutPickupConfigured) {
     try {
@@ -93,6 +106,7 @@ export async function getStorePickupOperationalPreflight(
         );
         matchingServiceCount = matching.length;
         matchingServiceVersions = matching.map(service => service.id + ":" + service.version).sort();
+        if (matching.length && verifiedCoordinates) routeFeasibility = await checkStoreRepresentativeRoute(decision.regionId, verifiedCoordinates, options?.routeCalculator, checkZone);
       } else {
         area = "UNVERIFIED";
       }
@@ -106,24 +120,22 @@ export async function getStorePickupOperationalPreflight(
 
   const now = new Date();
   const cert = store.checkoutCertification;
+  const globalPolicyRevision = cert ? await getGlobalCommercePolicyRevision() : null;
+  const serviceSignature = matchingServiceVersions.length ? createHash("sha256").update(JSON.stringify(matchingServiceVersions)).digest("hex") : null;
   const certApproved = Boolean(
     cert &&
       cert.status === "APPROVED" &&
-      cert.approvedAt &&
+      cert.approvedAt && cert.approvedAt <= now &&
       cert.approvedByUserId &&
       cert.approvedByUserId !== cert.preparedByUserId &&
       cert.expiresAt > now &&
-      (!pickup?.id || cert.pickupAddressId === pickup.id) &&
-      (!pickupRegionId || cert.coverageRegionId === pickupRegionId) &&
+      pickup?.id && pickupFingerprint && cert.pickupAddressId === pickup.id && cert.pickupFingerprint === pickupFingerprint &&
+      pickupRegionId && cert.coverageRegionId === pickupRegionId && serviceSignature && cert.serviceSignature === serviceSignature &&
+      cert.evidenceType === REAL_CHECKOUT_PROOF_EVIDENCE_TYPE &&
+      cert.sourceCommerceReadinessRevision === store.commerceReadinessRevision && cert.globalPolicyRevision === globalPolicyRevision &&
+      /^[a-f0-9]{64}$/.test(cert.engineProofDigest ?? "") &&
       /^[a-f0-9]{64}$/.test(cert.routeEvidenceDigest ?? "") &&
       /^[a-f0-9]{64}$/.test(cert.checkoutEvidenceDigest ?? ""),
-  );
-  const routeVerifiedFromCert = Boolean(
-    area === "COVERED" &&
-      matchingServiceCount > 0 &&
-      cert &&
-      certApproved &&
-      /^[a-f0-9]{64}$/.test(cert.routeEvidenceDigest ?? ""),
   );
 
   return {
@@ -139,13 +151,40 @@ export async function getStorePickupOperationalPreflight(
       area,
       matchingServiceCount,
       operatingHours: store.operatingHours,
-      routeVerified: routeVerifiedFromCert,
+      routeVerified: routeFeasibility?.verified === true,
       checkoutCertified: certApproved,
       independentHoursReviewRecorded: certApproved,
     }),
+    routeFeasibility,
+    pickupAddressId: pickup?.id ?? null,
+    pickupFingerprint,
     pickupRegionName,
     pickupRegionId,
     matchingServiceCount,
     matchingServiceVersions,
   };
+}
+
+/** Save feedback must not turn a successful database mutation into a failed
+ * save when an external route provider is temporarily unavailable. */
+export async function getStorePickupSaveFeedback(storeId: string) {
+  try {
+    const readiness = await getStorePickupOperationalPreflight(storeId);
+    if (readiness) {
+      return {
+        verified: readiness.routeVerified,
+        checkedAt: readiness.routeFeasibility?.checkedAt ?? null,
+        message: readiness.routeVerified
+          ? readiness.checkoutCertified
+            ? "Current representative courier route verified and independent checkout evidence is current."
+            : "Current representative courier route verified. Independent checkout approval is still required for publication."
+          : readiness.routeFeasibility
+            ? "The current representative courier route could not be verified. Recheck pickup readiness before requesting checkout approval."
+            : "The route was not checked. Complete the collection address, covered area and active courier service in pickup readiness.",
+      };
+    }
+  } catch {
+    // Provider/database read failure does not undo the saved profile.
+  }
+  return { verified: false, checkedAt: null, message: "Details saved, but pickup readiness could not be checked. Retry from the pickup address and readiness screens." };
 }

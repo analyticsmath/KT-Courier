@@ -108,6 +108,8 @@ export function evaluateStorePickupPreflight(facts: StorePickupPreflightFacts): 
   }
   const blockers: string[] = [];
   if (!facts.hasContact) blockers.push("STORE_CONTACT_MISSING");
+  if (operatingHoursState.status === "ABSENT") blockers.push("TRADING_HOURS_NOT_CONFIRMED");
+  else if (operatingHoursState.status === "INVALID") blockers.push("TRADING_HOURS_INVALID");
   if (!facts.pickupConfigured) blockers.push("PICKUP_ADDRESS_MISSING");
   else {
     if (!facts.suburbValid) blockers.push("PICKUP_SUBURB_MISSING");
@@ -116,6 +118,7 @@ export function evaluateStorePickupPreflight(facts: StorePickupPreflightFacts): 
     if (facts.suburbValid && facts.postalCodeValid && facts.mapCoordinatesValid) {
       if (facts.area !== "COVERED") blockers.push("PICKUP_COVERAGE_UNVERIFIED");
       else if (!Number.isSafeInteger(facts.matchingServiceCount) || facts.matchingServiceCount <= 0) blockers.push("ACTIVE_COURIER_SERVICE_MISSING");
+      else if (!routeVerified) blockers.push("DESTINATION_ROUTE_UNVERIFIED");
     }
   }
   return {

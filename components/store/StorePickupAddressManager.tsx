@@ -128,7 +128,7 @@ export function StorePickupAddressManager({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [readiness, setReadiness] = useState<{ stage: string; blockers: string[]; outstandingChecks: string[] } | null>(null);
+  const [readiness, setReadiness] = useState<{ stage: string; blockers: string[]; outstandingChecks: string[]; routeFeasibility?: { verified: boolean; checkedAt: string } | null } | null>(null);
   // A registered merchant may have an address but still be blocked from
   // checkout. Show the server's exact region/collection blockers immediately,
   // without asking the merchant to resave unchanged location data.
@@ -138,7 +138,7 @@ export function StorePickupAddressManager({
       credentials: "same-origin", cache: "no-store", signal: controller.signal,
     })
       .then(async response => response.ok
-        ? await response.json() as { readiness?: { stage: string; blockers: string[]; outstandingChecks: string[] } | null }
+        ? await response.json() as { readiness?: { stage: string; blockers: string[]; outstandingChecks: string[]; routeFeasibility?: { verified: boolean; checkedAt: string } | null } | null }
         : null)
       .then(result => {
         if (!controller.signal.aborted && result?.readiness) setReadiness(result.readiness);
@@ -229,7 +229,7 @@ export function StorePickupAddressManager({
       });
       const data = await res.json() as {
         pickupAddress?: SavedAddressDto;
-        readiness?: { stage: string; blockers: string[]; outstandingChecks: string[] } | null;
+        readiness?: { stage: string; blockers: string[]; outstandingChecks: string[]; routeFeasibility?: { verified: boolean; checkedAt: string } | null } | null;
         error?: string;
         fields?: Record<string, string>;
       };
@@ -282,6 +282,7 @@ export function StorePickupAddressManager({
         <div role="status" className="rounded-xl border border-[var(--kt-border)] bg-[var(--kt-surface-muted)] px-4 py-3 text-sm">
           <strong>Collection area check: {readiness.stage === "PICKUP_AREA_READY" ? "Pickup service area recorded" : "Needs further verification"}</strong>
           <p className="mt-1 text-[var(--kt-text-muted)]">Saving an address does not activate your store. Trading hours, the actual destination road route, seller checks, and checkout still require verification.</p>
+          {readiness.routeFeasibility && <p className="mt-1">Representative road route: {readiness.routeFeasibility.verified ? "verified" : "not verified"} · {new Date(readiness.routeFeasibility.checkedAt).toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg" })} SAST. Buyer destinations are checked separately.</p>}
           {readiness.blockers.length ? <ul className="mt-2 list-disc space-y-1 pl-5">
             {readiness.blockers.map(code => <li key={code}>{
               ({
@@ -292,6 +293,9 @@ export function StorePickupAddressManager({
                 PICKUP_MAP_LOCATION_MISSING: "Select an accurate map location.",
                 PICKUP_COVERAGE_UNVERIFIED: "The pickup area could not be independently verified. Check the address or contact operations.",
                 ACTIVE_COURIER_SERVICE_MISSING: "Courier service is not yet active for this pickup area.",
+                TRADING_HOURS_NOT_CONFIRMED: "Save trading and collection hours in store settings.",
+                TRADING_HOURS_INVALID: "Correct invalid trading and collection hours.",
+                DESTINATION_ROUTE_UNVERIFIED: "The current representative road route could not be verified. Retry or contact operations.",
                 STORE_ACCOUNT_PAUSED: "Store account is paused; contact operations.",
               } as Record<string, string>)[code] ?? "Collection details need administrator review."
             }</li>)}

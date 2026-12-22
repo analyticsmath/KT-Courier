@@ -36,3 +36,17 @@ it("rejects whitespace-only business names and contact names", () => {
   expect(StoreProfileUpdateSchema.safeParse({ storeName: "   " }).success).toBe(false);
   expect(StoreProfileUpdateSchema.safeParse({ contactPerson: "   " }).success).toBe(false);
 });
+
+it("shows successful profile save separately from a failed fresh route check", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ pickupPreflight: { message: "The current representative courier route could not be verified.", checkedAt: "2026-12-22T21:00:00Z" } }) }));
+  const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(StoreProfileForm, { defaultValues: { storeName: "Test store", contactPerson: "Owner" } })));
+    await act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(host.textContent).toContain("Changes saved");
+    expect(host.textContent).toContain("could not be verified");
+    expect(host.textContent).toContain("SAST");
+    expect(host.querySelector('a[href="#pickup-address"]')).not.toBeNull();
+  } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
+});

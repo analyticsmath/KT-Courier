@@ -3,7 +3,6 @@ import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import {
-  resolveStorePickupSuburb,
   selectStorePickupCandidate,
   type StorePickupAddressCandidate,
 } from "@/lib/marketplace-checkout/store-pickup-selection";
@@ -25,7 +24,8 @@ import {
   type StorePickupCoordinateResolver,
 } from "@/lib/marketplace-checkout/verified-store-pickup-coordinates";
 import { checkDeliveryZone } from "@/lib/maps/delivery-zone.service";
-import { calculateRoute } from "@/lib/maps/routes.service";
+import { computeStorePickupFingerprint } from "./store-pickup-fingerprint";
+import { checkStoreRepresentativeRoute } from "./store-representative-route";
 import type { DeliveryZoneCheckResult, RouteCalculationResult } from "@/lib/maps/google-maps.types";
 import { deliveryCatalog } from "@/lib/client-platform/delivery.service";
 import { createProductionPaymentProviderRegistry } from "@/lib/payments/providers/payment-provider-registry";
@@ -81,26 +81,9 @@ export type StoreCertificationFacts = Readonly<{
 }>;
 
 export function pickupCertificationFingerprint(pickup: StorePickupAddressCandidate): string {
-  if (!pickup.id || !pickup.storeId || pickup.type !== "PICKUP" ||
-      pickup.latitude == null || pickup.longitude == null) {
-    throw new StoreCertificationError("PICKUP_UNVERIFIED", "A mapped, saved pickup address is required.");
-  }
-  const normalize = (value: string | null | undefined) =>
-    (value ?? "").trim().replace(/\s+/g, " ").toLocaleLowerCase("en-ZA");
-  const lat = Number(pickup.latitude);
-  const lng = Number(pickup.longitude);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng) ||
-      lat < -90 || lat > 90 || lng < -180 || lng > 180 ||
-      (lat === 0 && lng === 0)) {
-    throw new StoreCertificationError("PICKUP_UNVERIFIED", "The saved map point is invalid.");
-  }
-  return createHash("sha256").update(JSON.stringify({
-    storeId: pickup.storeId, addressId: pickup.id,
-    street: normalize(pickup.line1), suburb: normalize(resolveStorePickupSuburb(pickup)),
-    city: normalize(pickup.city), province: normalize(pickup.province),
-    postcode: normalize(pickup.postalCode), country: normalize(pickup.country),
-    lat: lat.toFixed(7), lng: lng.toFixed(7), placeId: normalize(pickup.placeId),
-  })).digest("hex");
+  const fingerprint = computeStorePickupFingerprint(pickup);
+  if (!fingerprint) throw new StoreCertificationError("PICKUP_UNVERIFIED", "A valid, mapped, saved store collection address is required.");
+  return fingerprint;
 }
 
 async function lockedStorePickup(tx: Prisma.TransactionClient, storeId: string) {
@@ -131,15 +114,11 @@ export async function currentStoreCertificationFacts(
     throw new StoreCertificationError("STORE_SERVICE_NOT_READY",
       "Verify the store pickup point, covered region and active courier service before certification.");
   }
-  const store = await prisma.store.findUnique({
-    where: { id: storeId },
-    select: { defaultPickupAddress: true, savedAddresses: { where: { type: "PICKUP" } } },
-  });
-  if (!store) throw new StoreCertificationError("STORE_NOT_FOUND", "Store not found.");
-  const pickup = selectStorePickupCandidate(storeId, store.defaultPickupAddress, store.savedAddresses);
-  if (!pickup?.id) throw new StoreCertificationError("PICKUP_UNVERIFIED", "Store pickup not found.");
+  if (!readiness.pickupAddressId || !readiness.pickupFingerprint) {
+    throw new StoreCertificationError("PICKUP_UNVERIFIED", "Store pickup evidence is unavailable; repeat the current preflight.");
+  }
   return {
-    storeId, pickupAddressId: pickup.id, pickupFingerprint: pickupCertificationFingerprint(pickup),
+    storeId, pickupAddressId: readiness.pickupAddressId, pickupFingerprint: readiness.pickupFingerprint,
     coverageRegionId: readiness.pickupRegionId,
     serviceSignature: createHash("sha256").update(JSON.stringify(readiness.matchingServiceVersions)).digest("hex"),
   };
@@ -593,51 +572,11 @@ export async function evaluateStoreCheckoutCapabilityPreflight(
               .digest("hex");
           }
 
-          const regionRow = prisma.deliveryRegion?.findUnique
-            ? await prisma.deliveryRegion.findUnique({
-                where: { id: decision.regionId },
-                select: { centerLat: true, centerLng: true, maxDistanceKm: true },
-              })
-            : null;
-          let repLat = verifiedCoordinates.latitude + 0.005;
-          let repLng = verifiedCoordinates.longitude + 0.005;
-          if (regionRow?.centerLat != null && regionRow?.centerLng != null) {
-            const cLat = Number(regionRow.centerLat);
-            const cLng = Number(regionRow.centerLng);
-            if (
-              Number.isFinite(cLat) &&
-              Number.isFinite(cLng) &&
-              (Math.abs(cLat - verifiedCoordinates.latitude) >= 0.0001 ||
-                Math.abs(cLng - verifiedCoordinates.longitude) >= 0.0001)
-            ) {
-              repLat = cLat;
-              repLng = cLng;
-            }
-          }
-
-          const routeCalc = options?.routeCalculator ?? calculateRoute;
-          const routeRes = await routeCalc(
-            verifiedCoordinates.latitude,
-            verifiedCoordinates.longitude,
-            repLat,
-            repLng,
-          );
-          const maxMeters =
-            regionRow?.maxDistanceKm != null
-              ? Number(regionRow.maxDistanceKm) * 1000
-              : null;
-          if (
-            routeRes.ok &&
-            routeRes.route.distanceMeters > 0 &&
-            (maxMeters === null ||
-              !Number.isFinite(maxMeters) ||
-              routeRes.route.distanceMeters <= maxMeters)
-          ) {
-            routeVerified = true;
-            routeProvider = routeRes.route.provider;
-            routeDistanceMeters = routeRes.route.distanceMeters;
-            routeDurationSeconds = routeRes.route.durationSeconds;
-          }
+          const route = await checkStoreRepresentativeRoute(decision.regionId, verifiedCoordinates, options?.routeCalculator, zoneChecker);
+          routeVerified = route.verified;
+          routeProvider = route.provider;
+          routeDistanceMeters = route.distanceMeters;
+          routeDurationSeconds = route.durationSeconds;
         }
       }
     } catch {

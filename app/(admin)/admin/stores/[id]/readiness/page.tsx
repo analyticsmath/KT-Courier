@@ -23,6 +23,9 @@ const BLOCKER_LABELS: Record<string, string> = {
   PICKUP_POSTAL_CODE_MISSING: "Add a valid four-digit postal code to the collection address.",
   PICKUP_MAP_LOCATION_MISSING: "Confirm the collection location on the map.",
   PICKUP_COVERAGE_UNVERIFIED: "The saved pickup is not confirmed within enabled coverage. Review regions and geocoding.",
+  TRADING_HOURS_NOT_CONFIRMED: "Save trading and collection hours.",
+  TRADING_HOURS_INVALID: "Correct invalid trading and collection hours.",
+  DESTINATION_ROUTE_UNVERIFIED: "A fresh representative road-route check failed or is unavailable.",
   ACTIVE_COURIER_SERVICE_MISSING: "No active courier service currently includes this pickup region.",
   ...CHECKOUT_CAPABILITY_BLOCKER_MESSAGES,
 };

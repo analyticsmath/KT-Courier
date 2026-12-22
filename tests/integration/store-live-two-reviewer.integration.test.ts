@@ -32,6 +32,8 @@ import {
   revalidateStoreCheckoutCertification,
   StoreCertificationError,
 } from "@/lib/admin/store-checkout-certification.service";
+import { computeStorePickupFingerprint } from "@/lib/admin/store-pickup-fingerprint";
+import { selectStorePickupCandidate } from "@/lib/marketplace-checkout/store-pickup-selection";
 import { setStoreStatus } from "@/lib/services/admin-stores.service";
 import {
   activateCommissionPlan,
@@ -41,10 +43,15 @@ import {
 } from "@/lib/services/commission-plan.service";
 
 vi.mock("@/lib/admin/store-pickup-preflight.service", () => ({
-  getStorePickupOperationalPreflight: vi.fn(async () => ({
-    blockers: [], pickupRegionId: "isolated-covered-jhb", pickupRegionName: "Johannesburg",
-    matchingServiceVersions: ["service-1:1"], matchingServiceCount: 1,
-  })),
+  getStorePickupOperationalPreflight: vi.fn(async (storeId: string) => {
+    const store = await prisma.store.findUniqueOrThrow({ where: { id: storeId }, include: { defaultPickupAddress: true, savedAddresses: { where: { type: "PICKUP" } } } });
+    const pickup = selectStorePickupCandidate(storeId, store.defaultPickupAddress, store.savedAddresses);
+    return {
+      blockers: [], pickupAddressId: pickup?.id, pickupFingerprint: computeStorePickupFingerprint(pickup),
+      pickupRegionId: "isolated-covered-jhb", pickupRegionName: "Johannesburg",
+      matchingServiceVersions: ["service-1:1"], matchingServiceCount: 1,
+    };
+  }),
 }));
 
 async function seedRealPublishedOfferForProof(params: {
