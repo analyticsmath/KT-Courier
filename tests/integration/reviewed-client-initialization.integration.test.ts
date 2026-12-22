@@ -12,7 +12,7 @@ const enabled = process.env.NODE_ENV !== "production" &&
 describe.skipIf(!enabled)("reviewed client initialization on isolated PostgreSQL", () => {
   it("publishes the actual canonical policies and confirmed tariff once, leaving parcel examples as drafts", async () => {
     await prisma.user.create({ data: { email: "reviewed-admin@example.test", role: "SUPER_ADMIN", status: "ACTIVE" } });
-    const execute = (script: string) => execFileSync(process.execPath, ["node_modules/tsx/dist/cli.mjs", script], { env: process.env, timeout: 60_000, stdio: "pipe" });
+    const execute = (script: string) => execFileSync(process.execPath, ["--import", "tsx", script], { env: process.env, timeout: 60_000, stdio: "pipe" });
     execute("scripts/initialize-client-delivery.ts");
     execute("scripts/initialize-reviewed-client-launch.ts");
     const company = await prisma.companyProfileVersion.findMany();
