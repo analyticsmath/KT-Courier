@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { assertInternalDestination, assertPromoterActivationEligibility, assertPromoterTargetAvailable, assertPromoterEventMatchesTarget } from "./policy";
 import { PromoterError } from "./errors";
+import { validateSupplementalRewards } from "./supplemental-reward-policy";
 import { assertProgrammeDates, validateRankConfiguration, validateStoredRankConfiguration } from "./rank-configuration";
 import { writeDraftRankConfiguration } from "./rank-configuration-persistence";
 import { assertPromotersProductionReady, resolvePromotersGovernedReady } from "./production-readiness";
@@ -88,6 +89,7 @@ export class PromoterLifecycleService {
     assertPromoterEventMatchesTarget(input.targetType, input.versionTerms.qualifyingEventType);
     assertProgrammeDates(input.versionTerms.startsAt, input.versionTerms.endsAt);
     const configuration = validateRankConfiguration(input);
+    const rewards = validateSupplementalRewards(input.versionTerms, configuration.rankDefinitions);
     const requestHash = hash({ ...input, requestHash: undefined });
     return this.db.$transaction(async (tx: Db) => {
       const replay = await tx.promoterEventIntent.findUnique({ where: { operationId: `program:${input.operationId}` } });
@@ -96,7 +98,7 @@ export class PromoterLifecycleService {
         return tx.promoterProgram.findUnique({ where: { publicReference: replay.aggregateReference } });
       }
       const program = await tx.promoterProgram.create({ data: { publicReference: ref("PPG"), code: input.code.trim().toUpperCase(), name: input.name.trim(), targetType: input.targetType, status: "DRAFT" } });
-      const version = await tx.promoterProgramVersion.create({ data: { publicReference: ref("PPV"), programId: program.id, versionNumber: 1, status: "DRAFT", ...input.versionTerms, draftedByUserId: input.actorUserId } });
+      const version = await tx.promoterProgramVersion.create({ data: { publicReference: ref("PPV"), programId: program.id, versionNumber: 1, status: "DRAFT", ...input.versionTerms, teamRules: rewards.teamRules ?? { rewards: [] }, bonusRules: rewards.bonusRules ?? { rewards: [] }, draftedByUserId: input.actorUserId } });
       await writeDraftRankConfiguration(tx, version.id, configuration);
       await tx.promoterEventIntent.create({ data: { eventType: "PROMOTER_PROGRAM_ENROLLED", aggregateReference: program.publicReference, operationId: `program:${input.operationId}`, safePayload: { phase: 25, requestHash } } });
       return { ...program, version };
@@ -131,9 +133,10 @@ export class PromoterLifecycleService {
       assertProgrammeDates(input.versionTerms.startsAt, input.versionTerms.endsAt);
       if (version.versionNumber > 1 && (input.code.trim().toUpperCase() !== program.code || input.targetType !== program.targetType)) throw new PromoterError("PROMOTER_INVALID_COMMAND", "Programme identity and acquisition target cannot change across versions.");
       const configuration = validateRankConfiguration(input);
+    const rewards = validateSupplementalRewards(input.versionTerms, configuration.rankDefinitions);
       await writeDraftRankConfiguration(tx, version.id, configuration, true);
       await tx.promoterProgram.update({ where: { id: program.id }, data: { code: input.code.trim().toUpperCase(), name: input.name.trim(), targetType: input.targetType } });
-      return tx.promoterProgramVersion.update({ where: { id: version.id }, data: { ...input.versionTerms, endsAt: input.versionTerms.endsAt ?? null, maximumQualificationsPerPromoter: input.versionTerms.maximumQualificationsPerPromoter ?? null, maximumQualificationsPerDay: input.versionTerms.maximumQualificationsPerDay ?? null, maximumQualificationsPerSubject: input.versionTerms.maximumQualificationsPerSubject ?? null, draftedByUserId: input.actorUserId, submittedByUserId: null } });
+      return tx.promoterProgramVersion.update({ where: { id: version.id }, data: { ...input.versionTerms, teamRules: rewards.teamRules ?? { rewards: [] }, bonusRules: rewards.bonusRules ?? { rewards: [] }, endsAt: input.versionTerms.endsAt ?? null, maximumQualificationsPerPromoter: input.versionTerms.maximumQualificationsPerPromoter ?? null, maximumQualificationsPerDay: input.versionTerms.maximumQualificationsPerDay ?? null, maximumQualificationsPerSubject: input.versionTerms.maximumQualificationsPerSubject ?? null, draftedByUserId: input.actorUserId, submittedByUserId: null } });
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
   private async changeProgram(input: Command, status: string, expected?: string | readonly string[], versionStatus?: string) { await gate(this.db); validOperation(input); return this.db.$transaction(async (tx: Db) => { const program = await tx.promoterProgram.findUnique({ where: { id: input.programId } }); const allowedFrom = expected ? (Array.isArray(expected) ? expected : [expected]) : undefined; if (!program || (allowedFrom && !allowedFrom.includes(program.status)) || !programTransitions[program.status]?.includes(status)) throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "Program transition is not allowed."); if (status === "ACTIVE" && !input.programVersionId) throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "Select an approved programme version before activation."); if (input.programVersionId && versionStatus) { const version = await tx.promoterProgramVersion.findUnique({ where: { id: input.programVersionId }, include: { rankDefinitions: true, qualificationRules: true } }); if (!version || version.programId !== program.id || !["DRAFT", "APPROVED", "ACTIVE", "PAUSED"].includes(version.status)) throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "Program version does not belong to the transition."); if (status === "ACTIVE") { const plan = await tx.commissionPlan.findUnique({ where: { id: version.commissionPlanVersionId }, include: { rules: true } }); if (version.status !== "APPROVED" || !isPromoterProgrammePlan(plan, program.code, version.startsAt, version.endsAt)) throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "The independently approved reward plan must remain active and cover the programme effective dates."); validateStoredRankConfiguration(version); assertProgrammeDates(version.startsAt, version.endsAt); if (version.endsAt && version.endsAt <= new Date()) throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "The programme effective period has already ended."); } await tx.promoterProgramVersion.update({ where: { id: input.programVersionId }, data: { status: versionStatus, ...(status === "ACTIVE" ? { activatedAt: new Date() } : {}), ...(status === "PAUSED" ? { pausedAt: new Date() } : {}), ...(status === "ENDED" ? { endedAt: new Date() } : {}) } }); } return tx.promoterProgram.update({ where: { id: input.programId }, data: { status } }); }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }); }

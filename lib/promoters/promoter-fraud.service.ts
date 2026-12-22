@@ -78,8 +78,8 @@ export async function confirmPromoterFraud(db: Db, input: any) {
     if (row.qualificationId) await invalidatePromoterQualification(tx, { qualificationId: row.qualificationId, operationId: `fraud:qualification:${input.operationId}` });
     if (row.earningId) {
       const earning = await tx.promoterEarning.findUnique({ where: { id: row.earningId }, select: { qualificationId: true, fundingLedgerJournalId: true } });
-      if (earning?.fundingLedgerJournalId) await invalidatePromoterQualification(tx, { qualificationId: earning.qualificationId, operationId: `fraud:earning-qualification:${input.operationId}` });
-      else if (input.reversal) await reversePromoterEarning(tx, { ...input.reversal, earningId: row.earningId, operationId: `fraud:reversal:${input.operationId}` });
+      if (earning?.fundingLedgerJournalId && earning.qualificationId) await invalidatePromoterQualification(tx, { qualificationId: earning.qualificationId, operationId: `fraud:earning-qualification:${input.operationId}` });
+      else if (!earning?.fundingLedgerJournalId && input.reversal) await reversePromoterEarning(tx, { ...input.reversal, earningId: row.earningId, operationId: `fraud:reversal:${input.operationId}` });
     }
     await event(tx, "PROMOTER_FRAUD_REVIEW_REQUIRED", confirmed.publicReference, input.operationId, { reasonCode: confirmed.resolutionCode, action: "CONFIRMED" });
     return confirmed;

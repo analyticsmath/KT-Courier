@@ -3,6 +3,7 @@ import { isPromoterProgrammePlan } from "./revenue-funding-policy";
 import { createHash, randomUUID } from "node:crypto";
 import { assertPromoterEventMatchesTarget } from "./policy";
 import { PromoterError } from "./errors";
+import { validateSupplementalRewards } from "./supplemental-reward-policy";
 import { assertProgrammeDates, validateRankConfiguration, validateStoredRankConfiguration } from "./rank-configuration";
 import { writeDraftRankConfiguration } from "./rank-configuration-persistence";
 import { Prisma } from "@prisma/client";
@@ -21,6 +22,7 @@ export class PromoterProgrammeConfigService {
 
   async createVersion(input: Input) {
     if (!await resolvePromotersGovernedReady({ db: this.db }).catch(() => false)) assertPromotersProductionReady(); command(input); const configuration = validateRankConfiguration(input);
+    const rewards = validateSupplementalRewards(input, configuration.rankDefinitions);
     assertProgrammeDates(new Date(input.startsAt), input.endsAt ? new Date(input.endsAt) : null);
     const requestHash = hash({ ...input, requestHash: undefined });
     return this.db.$transaction(async (tx: Db) => {
@@ -45,7 +47,7 @@ export class PromoterProgrammeConfigService {
         maximumQualificationsPerPromoter: input.maximumQualificationsPerPromoter ?? null, maximumQualificationsPerDay: input.maximumQualificationsPerDay ?? null,
         maximumQualificationsPerSubject: input.maximumQualificationsPerSubject ?? null, geographicPolicyVersion: input.geographicPolicyVersion,
         fraudPolicyVersion: input.fraudPolicyVersion, disclosurePolicyVersion: input.disclosurePolicyVersion, reversalPolicyVersion: input.reversalPolicyVersion,
-        legalTermsVersion: input.legalTermsVersion, ...(input.teamRules ? { teamRules: input.teamRules } : {}), ...(input.bonusRules ? { bonusRules: input.bonusRules } : {}), startsAt: new Date(input.startsAt), endsAt: input.endsAt ? new Date(input.endsAt) : null,
+        legalTermsVersion: input.legalTermsVersion, teamRules: rewards.teamRules ?? { rewards: [] }, bonusRules: rewards.bonusRules ?? { rewards: [] }, startsAt: new Date(input.startsAt), endsAt: input.endsAt ? new Date(input.endsAt) : null,
       } });
       await writeDraftRankConfiguration(tx, version.id, configuration);
       // A replacement begins a new review only after the previous programme has ended or was rejected.

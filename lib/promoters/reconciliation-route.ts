@@ -33,6 +33,12 @@ export async function promoterRecoveryRoute(request: NextRequest, path: string, 
     }
     if (operation === "accrual" || operation === "release" || operation === "reversal") {
       const linked = row.earningId ? await prisma.promoterEarning.findUnique({ where: { id: row.earningId } }) : null;
+      if (linked?.supplementalQualificationId) {
+        const expected = operation === "accrual" ? "ACCRUED_HELD" : operation === "release" ? "PAYABLE" : "REVERSED";
+        if (linked.status !== expected) await (await import("./revenue-funding.service")).processPromoterRevenueQualification(linked.supplementalQualificationId, operation, { earningId: linked.id });
+        const earning = await prisma.promoterEarning.findUnique({ where: { id: linked.id } });
+        return earning?.status === expected ? Response.json({ recovery: { earningReference: earning.publicReference, status: earning.status } }) : Response.json({ error: "The supplemental reward does not yet have canonical recovery evidence." }, { status: 409 });
+      }
       const qualificationId = row.qualificationId ?? linked?.qualificationId;
       if (qualificationId) {
         const q = await prisma.promoterQualification.findUnique({ where: { id: qualificationId }, include: { earning: true, programVersion: true } });

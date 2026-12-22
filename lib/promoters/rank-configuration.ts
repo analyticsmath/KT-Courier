@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { PromoterError } from "./errors";
+import { validateSupplementalRewards } from "./supplemental-reward-policy";
 
 export const qualificationRuleTypes = [
   "DIRECT_REFERRAL_COUNT", "QUALIFIED_TARGET_COUNT", "MONTHLY_ACTIVITY_COUNT",
@@ -59,12 +60,14 @@ export function validateRankConfiguration(input: unknown): RankConfiguration {
 }
 
 /** Prisma rows also contain internal metadata; only the editable fields are validated. */
-export function validateStoredRankConfiguration(version: { rankDefinitions?: unknown; qualificationRules?: unknown }) {
+export function validateStoredRankConfiguration(version: { rankDefinitions?: unknown; qualificationRules?: unknown; teamRules?: unknown; bonusRules?: unknown }) {
   const select = (rows: unknown, keys: string[]) => Array.isArray(rows) ? rows.map(row => Object.fromEntries(keys.filter(key => row[key] !== undefined).map(key => [key, row[key]]))) : rows;
-  return validateRankConfiguration({
+  const configuration = validateRankConfiguration({
     rankDefinitions: select(version.rankDefinitions, ["code", "displayName", "rankOrder", "qualificationRuleCodes", "benefitConfiguration"]),
     qualificationRules: select(version.qualificationRules, ["code", "type", "configuration", "required"]),
   });
+  validateSupplementalRewards(version, configuration.rankDefinitions);
+  return configuration;
 }
 
 export function assertProgrammeDates(startsAt: unknown, endsAt: unknown) {

@@ -34,4 +34,4 @@ export async function requirePromoterRead(permission: string, request?: NextRequ
   return requirePromoterPermission(permission);
 }
 export function promoterJson(payload: unknown, status = 200) { return NextResponse.json(payload, { status, headers: { "Cache-Control": "no-store" } }); }
-export function safePromoterRow<T extends Record<string, unknown>>(row: T) { const clone = { ...row } as Record<string, unknown>; for (const key of ["legalName", "complianceEvidence", "safeEvidence", "codeHmac", "codeFingerprint", "customerUserId", "businessAccountId", "paymentId", "courierOrderId", "marketplaceOrderId", "marketplaceStoreOrderId", "storeSettlementId"]) delete clone[key]; return clone; }
+export function safePromoterRow<T extends Record<string, unknown>>(row: T) { const clone = { ...row } as Record<string, unknown>; for (const key of ["legalName", "complianceEvidence", "safeEvidence", "codeHmac", "codeFingerprint", "customerUserId", "businessAccountId", "paymentId", "courierOrderId", "marketplaceOrderId", "marketplaceStoreOrderId", "storeSettlementId", "rewardEvidence", "rewardKey", "supplementalQualificationId"]) delete clone[key]; return clone; }

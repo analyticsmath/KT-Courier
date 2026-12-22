@@ -4,6 +4,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { PromoterTeamEditor } from "./PromoterTeamEditor";
 import { PromoterRankEditor, PromoterRankReview, rankEditorPayload, useRankEditor } from "./PromoterRankEditor";
+import { PromoterRewardEditor, PromoterRewardReview, rewardDraft, rewardPayload } from "./PromoterRewardEditor";
+import { validateSupplementalRewards } from "@/lib/promoters/supplemental-reward-policy";
 import { validateRankConfiguration } from "@/lib/promoters/rank-configuration";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ProtectedPageFrame } from "@/components/protected-v2/surfaces/ProtectedPageFrame";
@@ -19,7 +21,7 @@ const targets = {
 };
 const label = (value: string) => value.replaceAll("_", " ").toLowerCase().replace(/^./, char => char.toUpperCase());
 const termsFields = ["qualifyingEventType", "attributionWindowDays", "qualificationHoldDays", "commissionPlanVersionId", "geographicPolicyVersion", "fraudPolicyVersion", "disclosurePolicyVersion", "reversalPolicyVersion", "legalTermsVersion", "startsAt", "endsAt", "maximumQualificationsPerPromoter", "maximumQualificationsPerDay", "maximumQualificationsPerSubject"];
-const visibleFields = ["publicReference", "code", "name", "displayName", "title", "targetType", "subjectType", "qualifyingEventType", "status", "reason", "priority", "safeSummary", "grossAmount", "payableAmount", "reversedAmount", "withdrawnAmount", "createdAt", "startsAt", "endsAt", "holdUntil"];
+const visibleFields = ["publicReference", "code", "name", "displayName", "title", "targetType", "subjectType", "qualifyingEventType", "rewardKind", "status", "reason", "priority", "safeSummary", "grossAmount", "payableAmount", "reversedAmount", "withdrawnAmount", "createdAt", "startsAt", "endsAt", "holdUntil"];
 const actionMap: Record<string, Record<string, string[]>> = {
   "promoters": { APPLIED: ["approve", "request-changes", "terminate"], CHANGES_REQUIRED: ["approve", "terminate"], APPROVED: ["activate", "terminate"], ACTIVE: ["suspend", "terminate"], SUSPENDED: ["terminate"] },
   "promoter-programs": { DRAFT: ["submit"], UNDER_REVIEW: ["approve", "reject"], APPROVED: ["activate"], ACTIVE: ["pause", "end"], PAUSED: ["end"] },
@@ -33,6 +35,7 @@ const primary = "rounded bg-slate-900 px-4 py-2 text-sm font-medium text-white d
 
 function ProgrammeForm({ onSave, busy, initial, replacement = false }: { onSave: (body: RecordRow) => Promise<void>; busy: boolean; initial?: RecordRow; replacement?: boolean }) {
   const [rankConfig, setRankConfig] = useRankEditor(initial);
+  const [rewards, setRewards] = useState(() => rewardDraft(initial));
   const [formError, setFormError] = useState("");
   const [target, setTarget] = useState<keyof typeof targets>((initial?.targetType as keyof typeof targets) ?? "CUSTOMER");
   const value = (key: string) => initial?.[key] == null ? "" : String(initial[key]);
@@ -54,12 +57,14 @@ function ProgrammeForm({ onSave, busy, initial, replacement = false }: { onSave:
     event.preventDefault();
     setFormError("");
     const configuration = rankEditorPayload(rankConfig);
-    try { validateRankConfiguration(configuration); } catch (error) { setFormError(error instanceof Error ? error.message : "Check the rank and rule definitions."); return; }
+    const rewardTerms = rewardPayload(rewards);
+    try { validateRankConfiguration(configuration); validateSupplementalRewards(rewardTerms, configuration.rankDefinitions); } catch (error) { setFormError(error instanceof Error ? error.message : "Check the rank and rule definitions."); return; }
     const form = new FormData(event.currentTarget);
     const get = (name: string) => String(form.get(name) ?? "").trim();
     const date = (name: string) => new Date(get(name)).toISOString();
     const optionalInt = (name: string) => get(name) ? { [name]: Number(get(name)) } : {};
     const versionTerms = {
+      ...rewardTerms,
       qualifyingEventType: get("qualifyingEventType"), attributionWindowDays: Number(get("attributionWindowDays")), qualificationHoldDays: Number(get("qualificationHoldDays")),
       commissionPlanVersionId: get("commissionPlanVersionId"), geographicPolicyVersion: get("geographicPolicyVersion"), fraudPolicyVersion: get("fraudPolicyVersion"), disclosurePolicyVersion: get("disclosurePolicyVersion"),
       reversalPolicyVersion: get("reversalPolicyVersion"), legalTermsVersion: get("legalTermsVersion"), startsAt: date("startsAt"), ...(get("endsAt") ? { endsAt: date("endsAt") } : {}),
@@ -86,6 +91,7 @@ function ProgrammeForm({ onSave, busy, initial, replacement = false }: { onSave:
     <label>Effective from<input required type="datetime-local" name="startsAt" defaultValue={replacement ? "" : dateValue("startsAt")} className={control}/></label>
     <label>Effective until (optional)<input type="datetime-local" name="endsAt" defaultValue={replacement ? "" : dateValue("endsAt")} className={control}/></label>
     <PromoterRankEditor value={rankConfig} onChange={setRankConfig} busy={busy}/>
+    <PromoterRewardEditor value={rewards} onChange={setRewards} ranks={rankEditorPayload(rankConfig).rankDefinitions} busy={busy}/>
     {formError && <p role="alert" className="sm:col-span-2 text-red-700">{formError}</p>}
     <div className="sm:col-span-2"><button type="submit" className={primary} disabled={busy}>Save programme draft</button></div>
   </form>;
@@ -174,7 +180,7 @@ export function PromoterAdministrationLockedPage({ title }: { title: string; det
               {([["identityStatus", "Identity", "VERIFIED"], ["taxProfileStatus", "Tax profile", "READY"], ["payoutReadinessStatus", "Payout destination", "READY"]] as const).map(([field, label, ready]) => <label key={field}>{label}<select className={control} name={field} defaultValue={String(row[field] ?? "PENDING")}><option value="PENDING">Pending</option><option value={ready}>Verified / ready</option></select></label>)}
               <label>Verification record reference<input className={control} name="evidenceReference" required minLength={6} maxLength={160} pattern="[A-Za-z0-9._:\-]{6,160}"/></label><button className={primary} disabled={busy} type="submit">Save reviewed compliance</button>
             </form></details>}
-            {version && <details className="mt-3 rounded border p-3"><summary className="cursor-pointer font-medium">Review programme terms · v{String(version.versionNumber)}</summary><dl className="mt-3 grid gap-2 sm:grid-cols-3">{termsFields.filter(key => version[key] != null).map(key => <div key={key}><dt className="text-sm text-slate-600">{key.replace(/([a-z])([A-Z])/g, "$1 $2")}</dt><dd className="break-words">{String(version[key])}</dd></div>)}</dl><PromoterRankReview version={version}/></details>}
+            {version && <details className="mt-3 rounded border p-3"><summary className="cursor-pointer font-medium">Review programme terms · v{String(version.versionNumber)}</summary><dl className="mt-3 grid gap-2 sm:grid-cols-3">{termsFields.filter(key => version[key] != null).map(key => <div key={key}><dt className="text-sm text-slate-600">{key.replace(/([a-z])([A-Z])/g, "$1 $2")}</dt><dd className="break-words">{String(version[key])}</dd></div>)}</dl><PromoterRankReview version={version}/><PromoterRewardReview version={version}/></details>}
             {reference && resource === "promoter-programs" && status === "ACTIVE" && <PromoterTeamEditor reference={reference}/>}
             {reference && resource === "promoter-programs" && status === "DRAFT" && version && <div className="mt-3">
               <button className={button} disabled={busy} onClick={() => setEditing(editing === reference ? "" : reference)}>{editing === reference ? "Cancel edit" : "Edit draft"}</button>

@@ -7349,7 +7349,9 @@ model PromoterQualification {
   updatedAt               DateTime                    @updatedAt
   attribution             PromoterAttribution         @relation(fields: [attributionId], references: [id], onDelete: Restrict)
   programVersion          PromoterProgramVersion      @relation(fields: [programVersionId], references: [id], onDelete: Restrict)
-  earning                 PromoterEarning?
+  earning                 PromoterEarning? @relation("DirectPromoterQualification")
+  supplementalEarnings   PromoterEarning[] @relation("SupplementalPromoterQualification")
+  supplementalFundingSources PromoterRevenueFunding[]
   fraudCases              PromoterFraudCase[]
 
   @@unique([attributionId, programVersionId])
@@ -7359,7 +7361,11 @@ model PromoterEarning {
   id                      String                @id @default(cuid())
   publicReference         String                @unique
   promoterAccountId       String
-  qualificationId         String                @unique
+  qualificationId         String?               @unique
+  supplementalQualificationId String?
+  rewardKind              String                @default("DIRECT")
+  rewardKey               String?               @unique
+  rewardEvidence          Json?
   commissionPlanVersionId String
   commissionAccrualId     String?
   fundingLedgerJournalId  String? @unique
@@ -7380,7 +7386,8 @@ model PromoterEarning {
   createdAt               DateTime              @default(now())
   updatedAt               DateTime              @updatedAt
   promoterAccount         PromoterAccount       @relation(fields: [promoterAccountId], references: [id], onDelete: Restrict)
-  qualification           PromoterQualification @relation(fields: [qualificationId], references: [id], onDelete: Restrict)
+  qualification           PromoterQualification? @relation("DirectPromoterQualification", fields: [qualificationId], references: [id], onDelete: Restrict)
+  supplementalQualification PromoterQualification? @relation("SupplementalPromoterQualification", fields: [supplementalQualificationId], references: [id], onDelete: Restrict)
   fraudCases              PromoterFraudCase[]
   disputes                PromoterDispute[]
   fundingLedgerJournal    LedgerJournal? @relation("PromoterEarningFundingJournal", fields: [fundingLedgerJournalId], references: [id], onDelete: Restrict)
@@ -7390,6 +7397,7 @@ model PromoterEarning {
   withdrawalAllocations   WithdrawalEarningAllocation[]
 
   @@index([status, holdUntil])
+  @@index([supplementalQualificationId])
 }
 
 // Revenue-backed promoter rewards are separate from seller and driver deductions.
@@ -7397,13 +7405,16 @@ model PromoterRevenueFunding {
   id                 String @id @default(cuid())
   earningId          String
   sourceAllocationId String
+  sourceQualificationId String?
   amount             Decimal @db.Decimal(18, 2)
   createdAt          DateTime @default(now())
   earning            PromoterEarning @relation(fields: [earningId], references: [id], onDelete: Restrict)
   sourceAllocation   CommissionAllocation @relation(fields: [sourceAllocationId], references: [id], onDelete: Restrict)
+  sourceQualification PromoterQualification? @relation(fields: [sourceQualificationId], references: [id], onDelete: Restrict)
 
   @@unique([earningId, sourceAllocationId])
   @@index([sourceAllocationId])
+  @@index([sourceQualificationId])
 }
 
 model PromoterFraudCase {

@@ -11,6 +11,7 @@ import {
   resolveOwnerReceivableAccount,
 } from "@/lib/services/payment-dispute.service";
 import { postLedgerJournalWithinTransaction } from "@/lib/services/ledger-posting.service";
+import { supplementalFundingValidity } from "@/lib/promoters/supplemental-funding-validity";
 import { canonicalPromoterQualification } from "@/lib/promoters/canonical-reconciliation";
 import { WithdrawalError } from "@/lib/withdrawals/errors";
 
@@ -196,13 +197,17 @@ export async function allocateEarningsForWithdrawal(
       where: { id: { in: locked.map(row => row.id) } },
       include: {
         qualification: { include: { attribution: { include: { programVersion: true } } } },
+        supplementalQualification: { include: { attribution: { include: { programVersion: true } } } },
+        revenueFunding: true,
         withdrawalAllocations: { where: { status: { in: ["RESERVED", "SETTLED"] } } },
       },
       orderBy: [{ releasedAt: "asc" }, { id: "asc" }],
     });
     for (const earning of earnings) {
       if (remainingNeededCents <= 0) break;
-      if (!await canonicalPromoterQualification(tx, earning.qualification, earning.qualification.attribution)) continue;
+      const qualification = earning.qualification ?? earning.supplementalQualification;
+      if (!qualification || ["INVALIDATED", "REVERSED"].includes(qualification.status) || !await canonicalPromoterQualification(tx, qualification, qualification.attribution)) continue;
+      if (earning.supplementalQualificationId && await supplementalFundingValidity(tx, earning.revenueFunding) !== "VALID") continue;
       const allocated = earning.withdrawalAllocations.reduce((sum, row) => sum.add(row.allocatedAmount), new Prisma.Decimal(0));
       const available = earning.grossAmount.sub(earning.reversedAmount).sub(allocated);
       const cents = Math.min(remainingNeededCents, Math.max(0, available.mul(100).toNumber()));
@@ -236,11 +241,13 @@ export async function assertPromoterWithdrawalEvidence(tx: Prisma.TransactionCli
   if (!owner || owner.user.isQaAcceptance || owner.user.status !== "ACTIVE" || owner.status !== "ACTIVE" || owner.identityStatus !== "VERIFIED" || owner.taxProfileStatus !== "READY" || owner.payoutReadinessStatus !== "READY" || owner.agreementStatus !== "ACCEPTED" || !hasReviewedPromoterCompliance(owner.complianceEvidence) || !await hasCurrentPromoterAgreement(tx, owner.id) || risk || outstanding) {
     throw new WithdrawalError("WITHDRAWAL_OWNER_INELIGIBLE", "Promoter compliance or financial reconciliation requires review before payout.");
   }
-  const allocations = await tx.withdrawalEarningAllocation.findMany({ where: { withdrawalRequestId: withdrawal.id, status: "RESERVED", earningType: "PROMOTER" }, include: { promoterEarning: { include: { revenueFunding: { include: { sourceAllocation: { include: { accrual: true } } } }, qualification: { include: { attribution: { include: { programVersion: true } } } } } } } });
+  const allocations = await tx.withdrawalEarningAllocation.findMany({ where: { withdrawalRequestId: withdrawal.id, status: "RESERVED", earningType: "PROMOTER" }, include: { promoterEarning: { include: { revenueFunding: { include: { sourceAllocation: { include: { accrual: true } } } }, qualification: { include: { attribution: { include: { programVersion: true } } } }, supplementalQualification: { include: { attribution: { include: { programVersion: true } } } } } } } });
   let total = new Prisma.Decimal(0);
   for (const allocation of allocations) {
     const earning = allocation.promoterEarning;
-    if (!earning || earning.promoterAccountId !== owner.id || !earning.releaseLedgerJournalId || !earning.revenueFunding.length || earning.revenueFunding.some(row => row.sourceAllocation.status !== "ACCRUED" || row.sourceAllocation.accrual.status !== "ACCRUED") || !["PAYABLE", "PARTIALLY_WITHDRAWN"].includes(earning.status) || !await canonicalPromoterQualification(tx, earning.qualification, earning.qualification.attribution)) throw new WithdrawalError("WITHDRAWAL_INVALID_STATE", "A qualifying sale has changed. Review or cancel this withdrawal before payout.");
+    const qualification = earning?.qualification ?? earning?.supplementalQualification;
+    if (!qualification || ["INVALIDATED", "REVERSED"].includes(qualification.status) || !earning || earning.promoterAccountId !== owner.id || !earning.releaseLedgerJournalId || !earning.revenueFunding.length || earning.revenueFunding.some(row => row.sourceAllocation.status !== "ACCRUED" || row.sourceAllocation.accrual.status !== "ACCRUED") || !["PAYABLE", "PARTIALLY_WITHDRAWN"].includes(earning.status) || !await canonicalPromoterQualification(tx, qualification, qualification.attribution)) throw new WithdrawalError("WITHDRAWAL_INVALID_STATE", "A qualifying sale has changed. Review or cancel this withdrawal before payout.");
+    if (earning.supplementalQualificationId && await supplementalFundingValidity(tx, earning.revenueFunding) !== "VALID") throw new WithdrawalError("WITHDRAWAL_INVALID_STATE", "A supplemental reward funding sale has changed. Review this withdrawal.");
     total = total.add(allocation.allocatedAmount);
   }
   if (!total.eq(withdrawal.amount)) throw new WithdrawalError("WITHDRAWAL_INSUFFICIENT_BALANCE", "The exact withdrawal must be backed by released promoter rewards.");

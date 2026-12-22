@@ -22,6 +22,7 @@ export async function recoverPromoterFinancialEvidence(
     const finding = await tx.promoterReconciliationCase.findUnique({ where: { publicReference: caseReference } });
     if (!finding || !["OPEN", "MONITORING", "RESOLVED"].includes(finding.status)) throw blocked();
     const linked = finding.earningId ? await tx.promoterEarning.findUnique({ where: { id: finding.earningId } }) : null;
+    if (linked?.supplementalQualificationId) throw blocked();
     const qualificationId = finding.qualificationId ?? linked?.qualificationId;
     if (!qualificationId) throw blocked();
     await tx.$queryRaw(Prisma.sql`SELECT id FROM "PromoterQualification" WHERE id = ${qualificationId} FOR UPDATE`);

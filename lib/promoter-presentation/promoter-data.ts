@@ -47,6 +47,7 @@ export type PromoterEarningRecord = {
   reversedAt: Date | null;
   createdAt: Date;
   qualificationReference: string | null;
+  rewardKind?: string;
 };
 
 export type PromoterWithdrawalRecord = {
@@ -144,7 +145,7 @@ export async function getPromoterEarningRecords(accountId: string, take?: number
     select: {
       publicReference: true, status: true, currency: true, grossAmount: true, payableAmount: true,
       reversedAmount: true, withdrawnAmount: true, holdUntil: true, accruedAt: true, releasedAt: true,
-      reversedAt: true, createdAt: true, qualification: { select: { publicReference: true } },
+      reversedAt: true, createdAt: true, rewardKind: true, qualification: { select: { publicReference: true } },
     },
     orderBy: [{ createdAt: "desc" }, { id: "asc" }],
     ...(take ? { take } : {}),
@@ -154,7 +155,7 @@ export async function getPromoterEarningRecords(accountId: string, take?: number
     grossAmount: row.grossAmount, payableAmount: row.payableAmount, reversedAmount: row.reversedAmount,
     withdrawnAmount: row.withdrawnAmount, holdUntil: row.holdUntil, accruedAt: row.accruedAt ?? null,
     releasedAt: row.releasedAt ?? null, reversedAt: row.reversedAt ?? null, createdAt: row.createdAt,
-    qualificationReference: row.qualification?.publicReference ?? null,
+    qualificationReference: row.qualification?.publicReference ?? null, rewardKind: row.rewardKind ?? "DIRECT",
   }));
 }
 
@@ -164,7 +165,7 @@ export async function getPromoterEarningRecord(accountId: string, reference: str
     select: {
       publicReference: true, status: true, currency: true, grossAmount: true, payableAmount: true,
       reversedAmount: true, withdrawnAmount: true, holdUntil: true, accruedAt: true, releasedAt: true,
-      reversedAt: true, createdAt: true, qualification: { select: { publicReference: true } },
+      reversedAt: true, createdAt: true, rewardKind: true, qualification: { select: { publicReference: true } },
     },
   });
   if (!row) return null;
@@ -173,7 +174,7 @@ export async function getPromoterEarningRecord(accountId: string, reference: str
     grossAmount: row.grossAmount, payableAmount: row.payableAmount, reversedAmount: row.reversedAmount,
     withdrawnAmount: row.withdrawnAmount, holdUntil: row.holdUntil, accruedAt: row.accruedAt ?? null,
     releasedAt: row.releasedAt ?? null, reversedAt: row.reversedAt ?? null, createdAt: row.createdAt,
-    qualificationReference: row.qualification?.publicReference ?? null,
+    qualificationReference: row.qualification?.publicReference ?? null, rewardKind: row.rewardKind ?? "DIRECT",
   };
 }
 

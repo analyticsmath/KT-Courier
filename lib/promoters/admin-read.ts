@@ -8,7 +8,7 @@ const DELEGATES: Record<string, string> = {
 const programmeInclude = { versions: { orderBy: { versionNumber: "desc" }, take: 1, select: {
   publicReference: true, versionNumber: true, status: true, qualifyingEventType: true, attributionWindowDays: true, qualificationHoldDays: true,
   commissionPlanVersionId: true, geographicPolicyVersion: true, fraudPolicyVersion: true, disclosurePolicyVersion: true, reversalPolicyVersion: true,
-  legalTermsVersion: true, startsAt: true, endsAt: true, maximumQualificationsPerPromoter: true, maximumQualificationsPerDay: true, maximumQualificationsPerSubject: true,
+  legalTermsVersion: true, teamRules: true, bonusRules: true, startsAt: true, endsAt: true, maximumQualificationsPerPromoter: true, maximumQualificationsPerDay: true, maximumQualificationsPerSubject: true,
   rankDefinitions: { orderBy: { rankOrder: "asc" }, select: { code: true, displayName: true, rankOrder: true, qualificationRuleCodes: true, benefitConfiguration: true } },
   qualificationRules: { orderBy: { code: "asc" }, select: { code: true, type: true, configuration: true, required: true } },
 } } } as const;
