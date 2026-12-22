@@ -333,6 +333,7 @@ export async function createPublicQuote(input: PublicQuoteInput, scope: {ownerTy
       metadata: {
         serviceName: selected.displayName,
         turnaround: selected.turnaround,
+        collectionSchedule: selected.collectionSchedule ?? null,
         bookingInput,
         ...(scope?.ownerType === "STORE" ? { storePickupAtQuote: input.pickupAddress } : {}),
         routeSummary: route.route.routeSummary,
@@ -371,6 +372,7 @@ export async function createPublicQuote(input: PublicQuoteInput, scope: {ownerTy
     serviceName: selected.displayName,
     personalizedRateApplied: Boolean(personalRate),
     turnaround: selected.turnaround,
+    collectionSchedule: selected.collectionSchedule ?? null,
     parcelSize: input.parcelSize,
     pickupSummary: input.pickupAddress.line1,
     dropoffSummary: input.dropoffAddress.line1,

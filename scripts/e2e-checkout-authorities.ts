@@ -10,6 +10,7 @@ import { REAL_CHECKOUT_PROOF_EVIDENCE_TYPE } from "@/lib/admin/store-checkout-pr
 import { STORE_CHECKOUT_ENGINE_PROOF_SUITE_SHA } from "@/lib/admin/store-checkout-engine-proof.service";
 import { getGlobalCommercePolicyRevision } from "@/lib/admin/commerce-readiness-revision";
 import { saveDeliveryConfiguration } from "@/lib/client-platform/delivery.service";
+import { DISPOSABLE_COLLECTION_SCHEDULE } from "../tests/e2e/fixtures/scheduled-collection-policy";
 import { INITIAL_DELIVERY } from "@/lib/client-platform/initial-delivery";
 import { saveParcelProfile } from "@/lib/commercial/parcel-profiles";
 import { saveDeliveryMatrix, actOnDeliveryMatrix, listDeliveryMatrices } from "@/lib/marketplace-checkout/delivery-policy-configuration";
@@ -88,7 +89,7 @@ export async function createDisposableCheckoutAuthorities() {
   const region = await prisma.deliveryRegion.findUniqueOrThrow({ where: { slug: "johannesburg-metro" } });
   const initial = INITIAL_DELIVERY[0];
   const priorService = await prisma.deliveryServiceDefinition.findFirst({ where: { stableKey: initial.stableKey }, orderBy: { versionNumber: "desc" } });
-  await saveDeliveryConfiguration(maker.id, { ...initial, regionIds: [region.id], expectedVersion: priorService?.versionNumber ?? 0, reason: "Disposable service fixture; no production coverage approval implied." });
+  await saveDeliveryConfiguration(maker.id, { ...initial, collectionSchedule: DISPOSABLE_COLLECTION_SCHEDULE, regionIds: [region.id], expectedVersion: priorService?.versionNumber ?? 0, reason: "Disposable service fixture; no production coverage approval implied." });
   for (const parcel of [
     { stableKey: "SMALL", displayName: "Disposable small parcel", lengthCm: 30, widthCm: 20, heightCm: 15, maximumWeightKg: 10 },
     { stableKey: "MEDIUM", displayName: "Disposable medium parcel", lengthCm: 45, widthCm: 35, heightCm: 25, maximumWeightKg: 15 },

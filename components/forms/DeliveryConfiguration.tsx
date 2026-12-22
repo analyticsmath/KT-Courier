@@ -67,6 +67,15 @@ export function DeliveryConfiguration() {
                 turnaround: f.get("turnaround"),
                 provinces: f.getAll("province"),
                 regionIds: selected?.regionIds ?? [],
+                collectionSchedule: f.get("scheduleEnabled") === "on" ? {
+                  weekdays: f.getAll("collectionDay").map(Number),
+                  opens: f.get("collectionOpens"),
+                  closes: f.get("collectionCloses"),
+                  capacityPerSlot: Number(f.get("collectionCapacity")),
+                  leadHours: Number(f.get("collectionLeadHours")),
+                  advanceDays: Number(f.get("collectionAdvanceDays")),
+                  closedDates: String(f.get("collectionClosedDates") ?? "").split(/[,\n]/).map(v => v.trim()).filter(Boolean),
+                } : null,
                 tariffs: {
                   SMALL: tariff("SMALL"),
                   MEDIUM: tariff("MEDIUM"),
@@ -154,6 +163,21 @@ export function DeliveryConfiguration() {
             Mapped addresses must also fall inside operationally active delivery
             regions. Configure those regions in coverage settings.
           </p>
+        </fieldset>
+        <fieldset className="space-y-3">
+          <legend className="font-semibold">Scheduled collection capacity (South African time)</legend>
+          <label className="flex items-center gap-2"><input name="scheduleEnabled" type="checkbox" defaultChecked={!!selected?.collectionSchedule} /> Offer advance collection slots</label>
+          <p className="text-sm">Each 30-minute slot is limited per originating region and service. When disabled, standard unscheduled bookings remain available.</p>
+          <div className="flex flex-wrap gap-3">{["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((day, i) =>
+            <label key={day}><input type="checkbox" name="collectionDay" value={i + 1} defaultChecked={selected?.collectionSchedule?.weekdays.includes(i + 1)} /> {day}</label>)}</div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div><Label htmlFor="collectionOpens">Opening time (HH:MM)</Label><Input name="collectionOpens" id="collectionOpens" type="time" step={1800} defaultValue={selected?.collectionSchedule?.opens ?? ""} /></div>
+            <div><Label htmlFor="collectionCloses">Closing time (HH:MM; 24:00 allowed)</Label><Input name="collectionCloses" id="collectionCloses" placeholder="17:00" defaultValue={selected?.collectionSchedule?.closes ?? ""} /></div>
+            <div><Label htmlFor="collectionCapacity">Maximum bookings per slot / region</Label><Input type="number" id="collectionCapacity" name="collectionCapacity" min={1} max={1000} defaultValue={selected?.collectionSchedule?.capacityPerSlot ?? ""} /></div>
+            <div><Label htmlFor="collectionLeadHours">Minimum booking notice (hours)</Label><Input type="number" id="collectionLeadHours" name="collectionLeadHours" min={1} max={168} defaultValue={selected?.collectionSchedule?.leadHours ?? ""} /></div>
+            <div><Label htmlFor="collectionAdvanceDays">Maximum days ahead</Label><Input type="number" id="collectionAdvanceDays" name="collectionAdvanceDays" min={1} max={90} defaultValue={selected?.collectionSchedule?.advanceDays ?? ""} /></div>
+            <div><Label htmlFor="collectionClosedDates">Holiday / closure dates (YYYY-MM-DD, comma separated)</Label><Input id="collectionClosedDates" name="collectionClosedDates" defaultValue={selected?.collectionSchedule?.closedDates.join(", ") ?? ""} /></div>
+          </div>
         </fieldset>
         {SIZES.map((size) => (
           <fieldset key={size} className="grid gap-4 sm:grid-cols-4">

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CollectionScheduleSchema } from "./collection-schedule";
 export class PlatformError extends Error {
   constructor(
     readonly code: string,
@@ -40,6 +41,7 @@ export const DeliveryConfigurationSchema = z
     turnaround: z.string().trim().min(2).max(150),
     provinces: z.array(z.enum(PROVINCES)).min(1).max(9),
     regionIds: z.array(z.string().cuid()).max(100),
+    collectionSchedule: CollectionScheduleSchema.nullable().optional(),
     tariffs: z
       .object({ SMALL: tariff, MEDIUM: tariff, LARGE: tariff })
       .strict(),

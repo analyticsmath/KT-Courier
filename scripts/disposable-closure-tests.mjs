@@ -47,6 +47,7 @@ files.push("tests/integration/promoter-invariants.integration.test.ts");
 files.push("tests/integration/promoter-program.integration.test.ts");
 files.push("tests/integration/promoter-qualification.integration.test.ts");
 files.push("tests/integration/promoter-reconciliation.integration.test.ts");
+files.push("tests/integration/parcel-collection-capacity.integration.test.ts");
 files.push("tests/integration/promoter-reversal.integration.test.ts");
 files.push("tests/integration/promoter-wallet.integration.test.ts");
 files.push("tests/integration/developer-credential-expiry-postgres.integration.test.ts");

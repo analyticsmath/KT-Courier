@@ -23,6 +23,7 @@ export async function GET(
     const m = q.metadata as {
       serviceName: string;
       turnaround: string;
+      collectionSchedule?: unknown;
       bookingInput: {
         pickupAddress: { line1: string };
         dropoffAddress: { line1: string };
@@ -32,6 +33,7 @@ export async function GET(
       ...toQuoteDto(q),
       serviceName: m.serviceName,
       turnaround: m.turnaround,
+      collectionSchedule: m.collectionSchedule ?? null,
       parcelSize: (q.ruleSnapshot as { parcelSize: string }).parcelSize,
       pickupSummary: m.bookingInput.pickupAddress.line1,
       dropoffSummary: m.bookingInput.dropoffAddress.line1,

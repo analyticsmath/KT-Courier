@@ -1,4 +1,5 @@
 "use client";
+import { collectionSlot, type CollectionSchedule } from "@/lib/client-platform/collection-schedule";
 import { parseJohannesburgLocalTime } from "@/lib/dashboard-insights/dashboard-period";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AddressAutocomplete } from "@/components/maps/AddressAutocomplete";
@@ -33,6 +34,7 @@ type Quote = {
   currency: string;
   serviceName: string;
   turnaround: string;
+  collectionSchedule?: CollectionSchedule | null;
   parcelSize: string;
   expiresAt: string;
   pickupSummary: string;
@@ -554,7 +556,7 @@ export function PublicDeliveryQuoteForm({
                 try {
                   const scheduled = f.get("scheduledFor");
                   const scheduledInstant = scheduled ? parseJohannesburgLocalTime(String(scheduled)) : null;
-                  if (scheduled && !scheduledInstant) throw new Error("Choose a valid South African collection date and time.");
+                  if (scheduled && (!scheduledInstant || !quote.collectionSchedule || !collectionSlot(quote.collectionSchedule, scheduledInstant))) throw new Error("Choose a future SAST collection slot within the quoted service hours and booking notice.");
                   const r = await fetch(
                     `/api/public/delivery-quotes/${quote.id}/book`,
                     {
@@ -648,10 +650,16 @@ export function PublicDeliveryQuoteForm({
                   id="scheduledFor"
                   name="scheduledFor"
                   type="datetime-local"
+                  step={1800}
+                  disabled={!quote.collectionSchedule}
                 />
-                <p className="text-sm">
-                  Scheduling keeps this service&apos;s quoted tariff.
-                </p>
+                {quote.collectionSchedule ? (
+                  <p className="text-sm">
+                    30-minute windows on {quote.collectionSchedule.weekdays.map(day => ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][day - 1]).join(", ")}, {quote.collectionSchedule.opens}–{quote.collectionSchedule.closes} SAST.
+                    Book at least {quote.collectionSchedule.leadHours} hours ahead and within {quote.collectionSchedule.advanceDays} days.
+                    Capacity and closure dates are checked before booking. The quoted tariff is unchanged.
+                  </p>
+                ) : <p className="text-sm">Advance collection slots are not configured for this service. Leave the time blank to continue with the normal service turnaround.</p>}
               </div>
               <ParcelPaymentChoice
                 total={quote.total}

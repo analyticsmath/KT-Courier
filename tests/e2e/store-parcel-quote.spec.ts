@@ -4,6 +4,8 @@ import path from "node:path";
 import { prisma } from "@/lib/db/prisma";
 import { INITIAL_DELIVERY } from "@/lib/client-platform/initial-delivery";
 import { assertDisposablePaystackAcceptance } from "@/lib/testing/disposable-paystack-policy";
+import { johannesburgDateKey } from "@/lib/dashboard-insights/dashboard-period";
+import { DISPOSABLE_COLLECTION_SCHEDULE } from "./fixtures/scheduled-collection-policy";
 import { login } from "./fixtures/auth";
 
 for (const width of [1440, 390]) test(`store saved pin to parcel booking at ${width}px`, async ({ page, browser }, info) => {
@@ -17,7 +19,7 @@ for (const width of [1440, 390]) test(`store saved pin to parcel booking at ${wi
   const active = await prisma.deliveryServiceDefinition.findFirst({ where: { stableKey: config.stableKey, status: "ACTIVE" } });
   if (!active) {
     const latest = await prisma.deliveryServiceDefinition.findFirst({ where: { stableKey: config.stableKey }, orderBy: { versionNumber: "desc" } });
-    await prisma.deliveryServiceDefinition.create({ data: { stableKey: config.stableKey, versionNumber: (latest?.versionNumber ?? 0) + 1, displayName: config.displayName, status: "ACTIVE", effectiveFrom: new Date(Date.now() - 60_000), createdByUserId: owner.id, pricingPolicy: config, coveragePolicy: { provinces: config.provinces, regionIds: [] }, slaMetadata: { turnaround: config.turnaround } } });
+    await prisma.deliveryServiceDefinition.create({ data: { stableKey: config.stableKey, versionNumber: (latest?.versionNumber ?? 0) + 1, displayName: config.displayName, status: "ACTIVE", effectiveFrom: new Date(Date.now() - 60_000), createdByUserId: owner.id, pricingPolicy: { ...config, collectionSchedule: DISPOSABLE_COLLECTION_SCHEDULE }, coveragePolicy: { provinces: config.provinces, regionIds: [] }, slaMetadata: { turnaround: config.turnaround } } });
   }
   const medium = await prisma.parcelProfileVersion.findFirst({ where: { stableKey: "MEDIUM", status: "ACTIVE" } });
   if (!medium) await prisma.parcelProfileVersion.create({ data: { stableKey: "MEDIUM", versionNumber: 1, displayName: "Medium", lengthCm: 50, widthCm: 35, heightCm: 25, maximumWeightKg: 15, status: "ACTIVE", effectiveFrom: new Date(Date.now() - 60_000), createdByUserId: owner.id } });
@@ -82,7 +84,7 @@ for (const width of [1440, 390]) test(`store saved pin to parcel booking at ${wi
   const screenshot = await page.screenshot({ fullPage: true, path: path.join(screenshotDirectory, `store-quote-${width}.png`) });
   await info.attach(`store-quote-${width}`, { body: screenshot, contentType: "image/png" });
   for (const [label, value] of [["Sender name", "Disposable sender"], ["Sender phone", "+27820000000"], ["Sender email for pickup code", "sender@example.test"], ["Recipient name", "Disposable recipient"], ["Recipient email for delivery code", "recipient@example.test"], ["Recipient phone", "+27820000001"]]) await page.getByLabel(label, { exact: true }).fill(value);
-  await page.getByLabel("Future collection (optional)").fill(new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString().slice(0, 16));
+  await page.getByLabel("Future collection (optional)").fill(johannesburgDateKey(new Date(Date.now() + 48 * 60 * 60 * 1000)) + "T10:00");
   const bookedResponse = page.waitForResponse(response => response.url().endsWith(`/api/public/delivery-quotes/${dto.id}/book`) && response.request().method() === "POST");
   await page.getByRole("button", { name: "Book and continue to payment" }).click();
   const booked = await bookedResponse;

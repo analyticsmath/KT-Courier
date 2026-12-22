@@ -1,3 +1,4 @@
+import { assertCollectionSlotAvailable } from "@/lib/client-platform/collection-schedule.server";
 import { getParcelCouponSnapshot, reserveParcelCouponInTx } from "@/lib/promotions/parcel-coupon.service";
 import { storeAccess } from "@/lib/client-platform/store-access";
 import { newCommerceAdmissionBlockReason, type NewCommerceAdmissionContext } from "@/lib/runtime/new-commerce-admission.server";
@@ -151,6 +152,7 @@ export async function createOrder(
       quoteInputHash,
       storeId,
     );
+    if (input.scheduledFor) await assertCollectionSlotAvailable(tx, quote, new Date(input.scheduledFor), Boolean(qaAcceptance?.isQaAcceptance));
     const parcelCoupon = getParcelCouponSnapshot(quote.metadata);
     const ruleSnapshot = quote.ruleSnapshot as {
       serviceKey?: string;
