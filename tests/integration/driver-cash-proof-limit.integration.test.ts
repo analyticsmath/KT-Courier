@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { requireDisposableAuditDatabase } from "@/scripts/disposable-audit-database-guard";
 import { Prisma, PrismaClient } from "@prisma/client";
 import { assertDriverCashCapacityForAssignment, updateDriverCashLimit } from "@/lib/services/driver-cash-capacity.service";
 import { submitDriverDeposit, driverCashSummary } from "@/lib/client-platform/driver-cash.service";
@@ -10,14 +11,13 @@ const ids: string[] = [];
 let driverId = "", driverUserId = "", adminId = "", customerId = "";
 let bankPrevious: unknown = null;
 let bankExisted = false;
+let guarded = false;
+let bankTouched = false;
 
 describe("Phase 2 bank evidence, cash assignment limit, and ledger hold in isolated PostgreSQL", () => {
   beforeAll(async () => {
-    const url = new URL(process.env.DATABASE_URL ?? "postgresql://localhost/no-db");
-    if (process.env.KT_ALLOW_ISOLATED_POSTGRES_TESTS !== "1" || process.env.KT_NETWORK_DISABLED !== "true"
-        || !["localhost", "127.0.0.1"].includes(url.hostname) || url.pathname !== "/kt_launch_test") {
-      throw new Error("Exact disposable PostgreSQL database is required; never run against customer money.");
-    }
+    await requireDisposableAuditDatabase(db, "cash_proof");
+    guarded = true;
     const user = await db.user.create({ data: { email: "p2cash-driver-" + tag + "@example.test", role: "DRIVER", status: "ACTIVE" } });
     driverUserId = user.id;
     const admin = await db.user.create({ data: { email: "p2cash-admin-" + tag + "@example.test", role: "SUPER_ADMIN", status: "ACTIVE" } });
@@ -38,19 +38,21 @@ describe("Phase 2 bank evidence, cash assignment limit, and ledger hold in isola
       update: { value: { bankName: "Disposable Bank", accountName: "KT Isolated", accountNumber: "1234567890",
         branchCode: "123456", referenceHint: "Disposable reference", expectedVersion: 0, handoverEnabled: false } },
     });
+    bankTouched = true;
   });
   afterAll(async () => {
     try {
-      await db.driverCashDeposit.deleteMany({ where: { driverProfileId: driverId } });
+      if (!guarded) return;
+      if (driverId) await db.driverCashDeposit.deleteMany({ where: { driverProfileId: driverId } });
       await db.adminActivityLog.deleteMany({ where: { actorUserId: { in: [adminId, driverUserId] } } });
       await db.orderAssignment.deleteMany({ where: { orderId: { in: ids } } });
       await db.cashOnDelivery.deleteMany({ where: { orderId: { in: ids } } });
       await db.order.deleteMany({ where: { id: { in: ids } } });
-      await db.privateMediaObject.deleteMany({ where: { ownerType: "DRIVER", ownerId: driverId } });
-      await db.driverProfile.delete({ where: { id: driverId } });
+      if (driverId) await db.privateMediaObject.deleteMany({ where: { ownerType: "DRIVER", ownerId: driverId } });
+      if (driverId) await db.driverProfile.deleteMany({ where: { id: driverId } });
       await db.user.deleteMany({ where: { id: { in: [driverUserId, adminId, customerId] } } });
-      if (bankExisted) await db.systemSetting.update({ where: { key: "client_cash_deposit_bank" }, data: { value: bankPrevious as Prisma.InputJsonValue } });
-      else await db.systemSetting.delete({ where: { key: "client_cash_deposit_bank" } });
+      if (bankTouched && bankExisted) await db.systemSetting.update({ where: { key: "client_cash_deposit_bank" }, data: { value: bankPrevious as Prisma.InputJsonValue } });
+      else if (bankTouched) await db.systemSetting.deleteMany({ where: { key: "client_cash_deposit_bank" } });
     } finally { await db.$disconnect(); }
   });
   async function codOrder(value: string, collected = false) {

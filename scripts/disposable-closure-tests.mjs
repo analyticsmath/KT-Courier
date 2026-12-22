@@ -151,7 +151,7 @@ try {
       assertSuccess(runCompose(["exec", "-T", "db", "psql", "-v", "ON_ERROR_STOP=1", "-U", env.POSTGRES_USER, "-d", "postgres", "-c", `CREATE DATABASE ${name} OWNER ${env.POSTGRES_USER}`], { projectName, env }), `Audit ${key} database creation`);
       const url = `postgresql://${env.POSTGRES_USER}:${env.POSTGRES_PASSWORD}@127.0.0.1:${port}/${name}?schema=public`;
       const auditReport = path.resolve(`output/production-closure/audit-${key}-vitest.json`);
-      const auditEnv = { ...initializationEnv, DATABASE_URL: url, DIRECT_URL: url,
+      const auditEnv = { ...initializationEnv, DATABASE_URL: url, DIRECT_URL: url, POSTGRES_DB: name, KT_AUDIT_REGRESSION_SUITE: key,
         SHADOW_DATABASE_URL: `postgresql://${env.POSTGRES_USER}:${env.POSTGRES_PASSWORD}@127.0.0.1:${port}/${name}_shadow?schema=public`,
         KT_VITEST_JSON_REPORT_PATH: auditReport };
       assertSuccess(spawnSync(process.execPath, ["node_modules/prisma/build/index.js", "migrate", "deploy"], { env: auditEnv, stdio: "inherit", timeout: 240_000 }), `Audit ${key} migrations`);

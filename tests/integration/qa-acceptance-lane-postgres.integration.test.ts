@@ -3,6 +3,7 @@ import { CompanyProfileVersionStatus, Prisma } from "@prisma/client";
 import { PDFDocument } from "pdf-lib";
 import sharp from "sharp";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { requireDisposableAuditDatabase } from "@/scripts/disposable-audit-database-guard";
 import { prisma } from "@/lib/db/prisma";
 import {
   DeliveryType,
@@ -253,15 +254,7 @@ describe("GitHub Issue #40 — Isolated QA Acceptance Lane End-to-End (PostgreSQ
   });
 
   beforeAll(async () => {
-    const url = new URL(process.env.DATABASE_URL ?? "postgres://localhost/absent");
-    if (
-      process.env.NODE_ENV === "production" ||
-      process.env.KT_ALLOW_ISOLATED_POSTGRES_TESTS !== "1" ||
-      url.pathname !== "/kt_launch_test" ||
-      !["localhost", "127.0.0.1"].includes(url.hostname)
-    ) {
-      throw new Error("Disposable kt_launch_test PostgreSQL database is required.");
-    }
+    await requireDisposableAuditDatabase(prisma, "qa_lane");
 
     await installSystemPermissionDefaults(prisma);
 

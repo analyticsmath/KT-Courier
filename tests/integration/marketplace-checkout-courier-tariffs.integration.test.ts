@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/db/prisma";
-import { isSafeLocalTestDatabaseUrl } from "@/lib/testing/safe-postgres-validator";
+import { requireDisposableAuditDatabase } from "@/scripts/disposable-audit-database-guard";
 import { createGate4ActiveProductScenario, createGate4Store } from "./gate4/fixtures";
 import { activateOwnerSelectedCourierTariffs, MARKETPLACE_COURIER_TARIFF_POLICY_KEY } from "@/lib/marketplace-checkout/courier-tariff-policy";
 import { actOnTrustedPackageVersion, listTrustedPackageVersions, saveTrustedPackageVersion } from "@/lib/marketplace-checkout/parcel-configuration.service";
@@ -16,7 +16,7 @@ vi.mock("@/lib/maps/routes.service", () => ({ calculateRoute: async () => ({ ok:
 
 describe("marketplace courier tariff persistence on isolated PostgreSQL", () => {
   it("audits activation, binds reviewed measured packaging and freezes the selected tariff", async () => {
-    if (process.env.NODE_ENV === "production" || process.env.KT_ALLOW_ISOLATED_POSTGRES_TESTS !== "1" || !isSafeLocalTestDatabaseUrl(process.env.DATABASE_URL)) throw new Error("A disposable local test database is required.");
+    await requireDisposableAuditDatabase(prisma, "courier_tariffs");
     const nonce = randomUUID();
     const actor = await prisma.user.create({ data: { email: `tariff-reviewer-${nonce}@example.test`, role: "SUPER_ADMIN", status: "ACTIVE" } });
     const { store, ownerId } = await createGate4Store("tariffs", "quoted");
