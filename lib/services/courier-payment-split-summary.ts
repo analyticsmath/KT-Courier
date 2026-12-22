@@ -1,4 +1,6 @@
 import { Prisma } from "@prisma/client";
+import { courierExternalReceiptSelect, isBoundCourierExternalReceipt } from "@/lib/payments/canonical-external-receipt";
+import { verifiedFullWalletReceipt } from "@/lib/payments/verified-full-wallet-receipt";
 import { verifiedCodCollectionReceipt, type CodCollectionEvidence } from "@/lib/payments/verified-cod-collection-receipt";
 import { verifiedSplitWalletReceipt } from "@/lib/payments/verified-split-wallet-receipt";
 import { isHighRiskCashPolicyEvidence } from "@/lib/settings/high-risk-region-policy";
@@ -26,12 +28,6 @@ export type CourierPaymentSplitSummary = Readonly<{
   adminPaidSummary: string;
   adminAcceptedSummary: string;
 }>;
-
-function isValidSplitAmount(value: unknown): value is string {
-  return (
-    typeof value === "string" && /^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(value)
-  );
-}
 
 /** Reconstruct current collection state for delayed/retried notifications.
  * Never ask for the original cash twice, or mark cash collected on a row alone. */
@@ -69,6 +65,8 @@ export async function describeCourierOrderPaymentSplitFromDb(
     select: {
       id: true,
       orderNumber: true,
+      customerId: true,
+      storeId: true,
       isQaAcceptance: true,
       pricingSnapshot: true,
       cashOnDelivery: {
@@ -108,13 +106,16 @@ export async function describeCourierOrderPaymentSplitFromDb(
           id: true,
           publicReference: true,
           provider: true,
+          currency: true,
+          status: true,
+          creationIdempotencyKey: true,
           subjectType: true,
           orderId: true,
           isQaAcceptance: true,
           amount: true,
           metadata: true,
           successLedgerJournalId: true,
-          successLedgerJournal: { select: { reversalOfJournalId: true, reversalJournal: { select: { id: true } } } },
+          successLedgerJournal: { select: courierExternalReceiptSelect },
         },
       },
     },
@@ -174,7 +175,11 @@ export async function describeCourierOrderPaymentSplitFromDb(
   // A missing or reversed receipt is not a full payment; never fall back to
   // a different successful attempt or to the original (possibly discounted) quote.
   if (!payment?.successLedgerJournalId || !payment.successLedgerJournal ||
+      payment.status !== "SUCCEEDED" || payment.subjectType !== "COURIER_ORDER" || payment.orderId !== order.id ||
+      payment.isQaAcceptance !== order.isQaAcceptance ||
       payment.successLedgerJournal.reversalOfJournalId || payment.successLedgerJournal.reversalJournal) return null;
+  const ownerId = order.storeId ?? order.customerId;
+  const ownerType = order.storeId ? "STORE" as const : "CUSTOMER" as const;
   const meta =
     payment.metadata &&
     typeof payment.metadata === "object" &&
@@ -183,12 +188,14 @@ export async function describeCourierOrderPaymentSplitFromDb(
       : {};
   let walletPaid = new Prisma.Decimal(0);
   let providerPaid = payment.amount;
-  if (meta.walletSettled === true) {
-    if (payment.provider !== "MANUAL" || !isValidSplitAmount(meta.walletAmount) ||
-        !payment.amount.equals(meta.walletAmount) || meta.walletJournalId !== payment.successLedgerJournalId) return null;
+  if (payment.provider === "MANUAL") {
+    if (!ownerId || !await verifiedFullWalletReceipt(db, payment, { id: order.id, reference: order.orderNumber, ownerType, ownerId }).catch(() => false)) return null;
     walletPaid = payment.amount;
     providerPaid = new Prisma.Decimal(0);
+  } else if (!isBoundCourierExternalReceipt(payment)) {
+    return null;
   } else if (meta.walletSplit === true) {
+    if (!ownerId || meta.walletOwnerType !== ownerType || meta.walletOwnerId !== ownerId) return null;
     // The wallet portion counts only after its exact reservation was consumed
     // into the unreversed, ownership-matched financial journal.
     const receipt = await verifiedSplitWalletReceipt(db, payment).catch(() => null);

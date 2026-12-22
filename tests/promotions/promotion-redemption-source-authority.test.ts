@@ -21,7 +21,7 @@ import { normalizeLedgerPosting } from "@/lib/ledger/posting-normalization";
 
 const money = (value: string) => new Prisma.Decimal(value);
 const payment = () => ({
-  id: "pay-1", marketplaceCheckoutId: "ck-1", marketplaceOrderId: "order-1",
+  id: "pay-1", publicReference: "PAY-PROMOTION-1", provider: "PAYSTACK", successLedgerJournalId: "provider-receipt", marketplaceCheckoutId: "ck-1", marketplaceOrderId: "order-1",
   createdAt: new Date("2026-11-08T11:00:00Z"),
   subjectType: "MARKETPLACE_CHECKOUT", status: "SUCCEEDED", currency: "ZAR",
   amount: money("50.00"),
@@ -30,7 +30,7 @@ const payment = () => ({
     processingStatus: "APPLIED", signatureVerified: true, merchantVerified: true,
     amountVerified: true, providerDataVerified: true,
   },
-  successLedgerJournal: {
+  successLedgerJournal: { id: "provider-receipt", correlationId: "PAY-PROMOTION-1", reversalOfJournalId: null, reversalJournal: null,
     type: "EXTERNAL_PAYMENT_RECEIPT", currency: "ZAR",
     totalDebits: money("50.00"), totalCredits: money("50.00"),
     entries: [

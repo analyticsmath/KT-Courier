@@ -1,3 +1,5 @@
+import { Prisma } from "@prisma/client";
+import { courierProviderReceipt } from "../utils/courier-provider-receipt";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
@@ -72,17 +74,8 @@ describe("dispatch assignment system actor attribution", () => {
         id: "ord-1",
         pricingSnapshot: null,
         cashOnDelivery: null,
-        payments: [
-          {
-            id: "pay-1",
-            metadata: null,
-            publicReference: "pay-ref-1",
-            status: "SUCCEEDED",
-            amount: { toFixed: () => "100.00" },
-            successLedgerJournalId: "jrn-1",
-            reconciliationStatus: "NONE",
-          },
-        ],
+        priceEstimate: new Prisma.Decimal("100.00"),
+        payments: [courierProviderReceipt({ orderId: "ord-1", paymentId: "pay-1", reference: "pay-ref-1", journalId: "jrn-1", amount: "100.00" })],
         marketplaceStoreOrderBridge: null,
       },
     ]);

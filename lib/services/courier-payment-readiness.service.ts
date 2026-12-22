@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db/prisma";
 import { Prisma } from "@prisma/client";
 import { OrderTransitionError } from "@/lib/orders/order-state-machine";
+import { courierExternalReceiptSelect, isBoundCourierExternalReceipt } from "@/lib/payments/canonical-external-receipt";
 import { verifiedCodCollectionReceipt } from "@/lib/payments/verified-cod-collection-receipt";
 import { verifiedFullWalletReceipt } from "@/lib/payments/verified-full-wallet-receipt";
 import { verifiedSplitWalletReceipt } from "@/lib/payments/verified-split-wallet-receipt";
@@ -63,6 +64,7 @@ type CourierOrderPaymentEvidence = {
   payments: readonly PaymentEvidence[];
   cashOnDelivery: CodEvidence | null;
   fullWalletReceiptVerified?: boolean;
+  externalFundingVerified?: boolean;
   splitWalletReceipt?: { amount: Prisma.Decimal; journalId: string } | null;
   cashCollectionReceipt?: { amount: Prisma.Decimal; journalId: string } | null;
   marketplaceStoreOrderBridge: {
@@ -137,7 +139,8 @@ export function classifyCourierPayment(evidence: CourierOrderPaymentEvidence): C
   if (payment && (payment.reconciliationStatus === "REQUIRED" ||
       payment.successLedgerJournal?.reversalOfJournalId || payment.successLedgerJournal?.reversalJournal ||
       (payment.status === "SUCCEEDED" && splitWallet && !evidence.splitWalletReceipt) ||
-      (payment.status === "SUCCEEDED" && payment.provider === "MANUAL" && !evidence.fullWalletReceiptVerified))) {
+      (payment.status === "SUCCEEDED" && (payment.provider === "MANUAL"
+        ? !evidence.fullWalletReceiptVerified : !evidence.externalFundingVerified)))) {
     return Object.freeze({
       ...empty("RECONCILIATION_REQUIRED", "PAYMENT_LEDGER_RECONCILIATION_REQUIRED"),
       paymentReference: payment.publicReference,
@@ -324,7 +327,7 @@ const financialPaymentSelect = {
   marketplaceCheckoutId: true,
   marketplaceOrderId: true,
   isQaAcceptance: true,
-  successLedgerJournal: { select: { reversalOfJournalId: true, reversalJournal: { select: { id: true } } } },
+  successLedgerJournal: { select: courierExternalReceiptSelect },
 } as const;
 
 /** One bounded, ownership-independent admin/dispatch read from canonical order and payment links. */
@@ -392,17 +395,22 @@ export async function listCourierPaymentReadiness(
     // ownership, never from the wallet metadata asserted by the payment.
     const directOwnerId = order.storeId ?? order.customerId;
     const checkout = parent?.checkout;
+    const boundToOriginalSubject = order.payments.length
+      ? payment?.subjectType === "COURIER_ORDER" && payment.orderId === order.id
+      : Boolean(parent && checkout && payment?.subjectType === "MARKETPLACE_CHECKOUT" &&
+          payment.marketplaceCheckoutId === checkout.id && payment.marketplaceOrderId === parent.id);
+    const sameFundingScope = Boolean(boundToOriginalSubject && payment &&
+      Boolean(payment.isQaAcceptance) === Boolean(order.isQaAcceptance));
+    const required = order.payments.length ? order.cashOnDelivery?.digitalRequired ?? order.priceEstimate : parent?.digitalRequired;
     const subject = order.payments.length
-      ? payment?.subjectType === "COURIER_ORDER" && payment.orderId === order.id && directOwnerId
+      ? boundToOriginalSubject && directOwnerId
         ? { id: order.id, reference: order.orderNumber, ownerType: order.storeId ? "STORE" as const : "CUSTOMER" as const, ownerId: directOwnerId }
         : null
-      : parent && checkout?.customerUserId && payment?.subjectType === "MARKETPLACE_CHECKOUT" && payment.marketplaceCheckoutId === checkout.id && payment.marketplaceOrderId === parent.id
+      : boundToOriginalSubject && checkout?.customerUserId
         ? { id: checkout.id, reference: checkout.publicReference, ownerType: "CUSTOMER" as const, ownerId: checkout.customerUserId }
         : null;
     let fullWalletReceiptVerified = false;
-    if (payment?.status === "SUCCEEDED" && payment.provider === "MANUAL" && subject &&
-        Boolean(payment.isQaAcceptance) === Boolean(order.isQaAcceptance)) {
-      const required = order.payments.length ? order.cashOnDelivery?.digitalRequired ?? order.priceEstimate : parent?.digitalRequired;
+    if (payment?.status === "SUCCEEDED" && payment.provider === "MANUAL" && subject && sameFundingScope) {
       if (required && payment.amount.equals(required)) {
         let proof = fullWalletReceipts.get(payment.id);
         if (!proof) {
@@ -413,7 +421,9 @@ export async function listCourierPaymentReadiness(
       }
     }
     let splitWalletReceipt: Awaited<ReturnType<typeof verifiedSplitWalletReceipt>> = null;
-    if (payment?.status === "SUCCEEDED" && paymentUsesSplitWallet(payment)) {
+    const metadata = payment?.metadata && typeof payment.metadata === "object" && !Array.isArray(payment.metadata) ? payment.metadata as Record<string, unknown> : {};
+    if (payment?.status === "SUCCEEDED" && paymentUsesSplitWallet(payment) && sameFundingScope && subject &&
+        metadata.walletOwnerType === subject.ownerType && metadata.walletOwnerId === subject.ownerId) {
       let proof = splitReceipts.get(payment.id);
       if (!proof) {
         proof = verifiedSplitWalletReceipt(db, payment).catch(() => null);
@@ -421,11 +431,16 @@ export async function listCourierPaymentReadiness(
       }
       splitWalletReceipt = await proof;
     }
+    // Verify the exact external portion plus any consumed wallet balance
+    // against the frozen parcel quote, deposit, or original buyer checkout.
+    const externalFundingVerified = Boolean(payment?.status === "SUCCEEDED" && sameFundingScope && required &&
+      payment.provider !== "MANUAL" && isBoundCourierExternalReceipt(payment) &&
+      payment.amount.add(splitWalletReceipt?.amount ?? 0).equals(required));
     const cod = order.cashOnDelivery;
     const cashCollectionReceipt = cod && ["COLLECTED", "UNDER_RECONCILIATION", "RECONCILED"].includes(cod.status)
       ? await verifiedCodCollectionReceipt(db, cod, Boolean(cod.isQaAcceptance || order.isQaAcceptance))
       : null;
-    const readiness = classifyCourierPayment({ ...order, fullWalletReceiptVerified, splitWalletReceipt, cashCollectionReceipt });
+    const readiness = classifyCourierPayment({ ...order, fullWalletReceiptVerified, externalFundingVerified, splitWalletReceipt, cashCollectionReceipt });
     return [order.id, !order.payments.length && payment
       ? Object.freeze({ ...readiness, paymentScope: "MARKETPLACE_CHECKOUT" as const })
       : readiness] as const;

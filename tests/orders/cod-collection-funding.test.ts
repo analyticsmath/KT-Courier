@@ -48,6 +48,14 @@ function fixture(mode: "PROVIDER" | "SPLIT_WALLET" | "FULL_WALLET" = "SPLIT_WALL
     provider: walletOnly ? "MANUAL" : "PAYSTACK",
     amount: new Prisma.Decimal(split ? "64.50" : "89.50"),
     successLedgerJournalId: (walletOnly ? "wallet-consume-1" : "provider-receipt-1") as string | null,
+    successLedgerJournal: { id: "provider-receipt-1", type: "EXTERNAL_PAYMENT_RECEIPT", correlationId: "pay-deposit-1", currency: "ZAR",
+      reversalOfJournalId: null, reversalJournal: null,
+      totalDebits: new Prisma.Decimal(split ? "64.50" : "89.50"), totalCredits: new Prisma.Decimal(split ? "64.50" : "89.50"),
+      entries: [
+        { direction: "DEBIT", amount: new Prisma.Decimal(split ? "64.50" : "89.50"), account: { code: "PLATFORM-CASH-CLEARING-ZAR", category: "ASSET", purpose: "CASH_CLEARING" } },
+        { direction: "CREDIT", amount: new Prisma.Decimal(split ? "64.50" : "89.50"), account: { code: "PLATFORM-CUSTOMER-FUNDS-HELD-ZAR", category: "LIABILITY", purpose: "HELD" } },
+      ],
+    },
     reconciliationStatus: "NOT_REQUIRED", currency: "ZAR", creationIdempotencyKey: "deposit-operation-1", isQaAcceptance: false,
     metadata: (split
       ? { walletSplit: true, walletAmount: "25.00", walletOwnerType: "CUSTOMER", walletOwnerId: "customer-1", totalPayableAmount: "89.50" }

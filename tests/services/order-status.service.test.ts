@@ -1,3 +1,5 @@
+import { Prisma } from "@prisma/client";
+import { courierProviderReceipt } from "../utils/courier-provider-receipt";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const txMock = vi.hoisted(() => ({
@@ -47,17 +49,8 @@ describe("order status service", () => {
         id: "order-1",
         pricingSnapshot: null,
         cashOnDelivery: null,
-        payments: [
-          {
-            id: "payment-1",
-            metadata: null,
-            publicReference: "pay_1",
-            status: "SUCCEEDED",
-            amount: { toFixed: () => "150.00" },
-            successLedgerJournalId: "journal-1",
-            reconciliationStatus: "NONE",
-          },
-        ],
+        priceEstimate: new Prisma.Decimal("150.00"),
+        payments: [courierProviderReceipt({ orderId: "order-1", paymentId: "payment-1", reference: "pay_1", journalId: "journal-1", amount: "150.00" })],
         marketplaceStoreOrderBridge: null,
       },
     ]);

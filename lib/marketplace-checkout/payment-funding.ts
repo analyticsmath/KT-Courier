@@ -3,7 +3,8 @@ import { platformCodShortageCodeForIsolation } from "@/lib/qa-acceptance/ledger"
 import { verifiedSplitWalletAmount } from "@/lib/payments/verified-split-wallet-receipt";
 import { MarketplaceCheckoutError } from "./errors";
 import { matchesMarketplaceVerifyFundingReceipt, recoveredPaymentReceiptInclude } from "@/lib/payments/verified-parcel-receipt";
-import { isCanonicalExternalPaymentReceipt } from "@/lib/payments/canonical-external-receipt";
+import { verifiedFullWalletReceipt } from "@/lib/payments/verified-full-wallet-receipt";
+import { isBoundCourierExternalReceipt, isCanonicalExternalPaymentReceipt } from "@/lib/payments/canonical-external-receipt";
 
 /** Provider status alone is insufficient: the same verified receipt must credit
  * the platform's held funds for precisely the digital allocation. */
@@ -52,9 +53,23 @@ export function assertMarketplaceDigitalReceipt(payment: unknown, required: stri
   }
 }
 /** Returns total verified digital funding, not just the external provider portion. */
-export async function assertMarketplaceDigitalFunding(tx: Pick<Prisma.TransactionClient, "ledgerJournal">, payment: unknown, required?: string): Promise<Prisma.Decimal> {
-  const p = payment as Parameters<typeof verifiedSplitWalletAmount>[1] & { amount: Prisma.Decimal };
-  if (!p?.amount) throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "Missing digital payment.");
+export async function assertMarketplaceDigitalFunding(tx: Pick<Prisma.TransactionClient, "ledgerJournal" | "marketplaceCheckout">, payment: unknown, required?: string): Promise<Prisma.Decimal> {
+  type PersistedPayment = Parameters<typeof verifiedFullWalletReceipt>[1] & Parameters<typeof verifiedSplitWalletAmount>[1] & Parameters<typeof isBoundCourierExternalReceipt>[0];
+  const p = payment as PersistedPayment | null;
+  const invalid = () => new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "A source-bound verified digital receipt must belong to the original marketplace checkout.");
+  if (!p?.amount || p.subjectType !== "MARKETPLACE_CHECKOUT" || !p.marketplaceCheckoutId) throw invalid();
+  const meta = p.metadata && typeof p.metadata === "object" && !Array.isArray(p.metadata) ? p.metadata as Record<string, unknown> : {};
+  if (p.provider === "MANUAL" || meta.walletSplit === true) {
+    const checkout = await tx.marketplaceCheckout.findUnique({ where: { id: p.marketplaceCheckoutId }, select: {
+      id: true, publicReference: true, customerUserId: true, isQaAcceptance: true,
+    } });
+    if (!checkout?.customerUserId || Boolean(checkout.isQaAcceptance) !== Boolean(p.isQaAcceptance) ||
+        meta.walletOwnerType !== "CUSTOMER" || meta.walletOwnerId !== checkout.customerUserId) throw invalid();
+    if (p.provider === "MANUAL" && !await verifiedFullWalletReceipt(tx, p, {
+      id: checkout.id, reference: checkout.publicReference, ownerType: "CUSTOMER", ownerId: checkout.customerUserId,
+    }).catch(() => false)) throw invalid();
+  }
+  if (p.provider !== "MANUAL" && !isBoundCourierExternalReceipt(p)) throw invalid();
   let wallet: Prisma.Decimal;
   try { wallet = await verifiedSplitWalletAmount(tx, p); }
   catch { throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "Split payment has no matching verified wallet consumption receipt."); }

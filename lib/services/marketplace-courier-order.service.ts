@@ -171,7 +171,7 @@ export async function createMarketplaceCourierOrderFromFrozenEvidence(input: Rea
         payment.successWebhookEventId ??
         payment.successfulAttempt?.providerReference ??
         payment.publicReference;
-      await activateDepositCashOnDeliveryWithinTransaction(tx, { orderId: courierOrder.id, paymentId: payment.id, amount: payment.amount, verifiedEventReference: verifiedReference, ...((payment.metadata as Record<string, unknown> | null)?.walletSplit === true ? { marketplaceStoreOrderId: storeOrder.id } : {}) });
+      await activateDepositCashOnDeliveryWithinTransaction(tx, { orderId: courierOrder.id, paymentId: payment.id, amount: payment.amount, verifiedEventReference: verifiedReference, marketplaceStoreOrderId: storeOrder.id });
     }
     return Object.freeze({ courierOrderId: courierOrder.id, courierOrderReference: courierOrder.orderNumber, replayed: false });
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));

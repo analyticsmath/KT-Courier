@@ -1,3 +1,5 @@
+import { Prisma } from "@prisma/client";
+import { courierProviderReceipt } from "../utils/courier-provider-receipt";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn(), eventCreate: vi.fn(),
@@ -22,7 +24,8 @@ describe("dispatch financial authorization", () => {
   it("allows dispatch for a paid ledger-backed parcel", async () => {
     mocks.findMany.mockResolvedValue([{
       id: "order-1", cashOnDelivery: null, marketplaceStoreOrderBridge: null,
-      payments: [{ publicReference: "pay_1", status: "SUCCEEDED", successLedgerJournalId: "journal-1", amount: { toFixed: () => "205.85" } }],
+      priceEstimate: new Prisma.Decimal("205.85"),
+      payments: [courierProviderReceipt({ orderId: "order-1", paymentId: "payment-1", reference: "pay_1", journalId: "journal-1", amount: "205.85" })],
     }]);
     expect(await assertOrderAssignable("order-1")).toMatchObject({ ok: true });
   });
