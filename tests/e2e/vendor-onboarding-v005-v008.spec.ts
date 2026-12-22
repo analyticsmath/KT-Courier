@@ -155,10 +155,10 @@ test.describe("Vendor onboarding cockpit, VAT display, validation UX & increment
     await field("Phone number").fill("0825551100");
     await field("Password").fill("ChangeMe123!");
     await field("Confirm password").fill("ChangeMe123!");
-    const signupWait = page.waitForResponse((r) => r.url().endsWith("/api/auth/signup"));
     await page.getByLabel("I am at least 18 years old and have legal capacity to contract.").check();
     await page.getByLabel(/I have read and accept the Terms/).check();
     await page.getByLabel(/I acknowledge the Privacy Notice/).check();
+    const signupWait = page.waitForResponse((r) => r.url().endsWith("/api/auth/signup"));
     await page.getByRole("button", { name: "Create account", exact: true }).click();
     expect([201, 202]).toContain((await signupWait).status());
 

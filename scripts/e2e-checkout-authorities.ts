@@ -15,6 +15,7 @@ import { INITIAL_DELIVERY } from "@/lib/client-platform/initial-delivery";
 import { saveParcelProfile } from "@/lib/commercial/parcel-profiles";
 import { saveDeliveryMatrix, actOnDeliveryMatrix, listDeliveryMatrices } from "@/lib/marketplace-checkout/delivery-policy-configuration";
 import { createCommissionPlan, submitCommissionPlan, approveCommissionPlan, activateCommissionPlan } from "@/lib/services/commission-plan.service";
+import { loadSignupAgreement } from "@/lib/auth/signup-agreement.server";
 import { createLegalDocumentDraft, publishLegalDocumentVersion } from "@/lib/services/legal-documents.service";
 import { rebuildStorefrontStoreDocument } from "@/lib/services/storefront-store.service";
 import { createStoreOrderOperationalPolicy, submitStoreOrderOperationalPolicy, approveStoreOrderOperationalPolicy, activateStoreOrderOperationalPolicy } from "@/lib/store-orders/operational-policy.service";
@@ -152,4 +153,5 @@ export async function createDisposableCheckoutAuthorities() {
     const document = await createLegalDocumentDraft({ actorUserId: maker.id, documentType, jurisdiction: "ZA", version: "disposable-browser-v1", content: `Disposable ${documentType} content. This fixture is not production legal approval.` });
     await publishLegalDocumentVersion({ actorUserId: checker.id, publicReference: String(document.publicReference), operationId: `disposable-legal-${documentType}`, effectiveAt: new Date("2026-01-01") });
   }
+  if (!await loadSignupAgreement()) throw new Error("Disposable legal signup agreements were not published with valid current evidence.");
 }

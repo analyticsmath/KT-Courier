@@ -1,6 +1,7 @@
 import { signupAgreementDisplay } from "@/lib/auth/signup-agreement.server";
 import { resolvePromotersGovernedReady } from "@/lib/promoters/production-readiness";
 import type { Metadata } from "next";
+import { connection } from "next/server";
 import { Suspense } from "react";
 import { AuthRouteIntro } from "@/components/public-v2/auth";
 import { SignupForm } from "./SignupForm";
@@ -12,6 +13,9 @@ export const metadata: Metadata = {
 };
 
 export default async function SignupPage() {
+  // Legal versions and promoter eligibility must be resolved against the live
+  // database, never frozen into a static signup page during image compilation.
+  await connection();
   const [promotersOpen, agreement] = await Promise.all([resolvePromotersGovernedReady().catch(() => false), signupAgreementDisplay().catch(() => null)]);
   return (
     <>

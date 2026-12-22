@@ -39,10 +39,10 @@ for (const width of [1440, 390]) {
     await page.getByLabel("Password", { exact: true }).fill(password);
     await page.getByLabel("Confirm password", { exact: true }).fill(password);
 
-    const signupResponse = page.waitForResponse((response) => response.url().endsWith("/api/auth/signup") && response.request().method() === "POST");
     await page.getByLabel("I am at least 18 years old and have legal capacity to contract.").check();
     await page.getByLabel(/I have read and accept the Terms/).check();
     await page.getByLabel(/I acknowledge the Privacy Notice/).check();
+    const signupResponse = page.waitForResponse((response) => response.url().endsWith("/api/auth/signup") && response.request().method() === "POST");
     await page.getByRole("button", { name: "Create account", exact: true }).click();
     const created = await signupResponse;
     expect([201, 202], await created.text()).toContain(created.status());

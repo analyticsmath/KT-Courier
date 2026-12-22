@@ -24,9 +24,9 @@ for (const width of [1440, 390]) {
     await expect(page.getByRole("heading", { name: "Employees", exact: true })).toBeVisible();
     await page.getByLabel("Email address", { exact: true }).fill(employeeEmail);
     await page.getByLabel("Role", { exact: true }).fill("Catalog assistant");
-    await page.getByRole("checkbox", { name: "orders", exact: true }).uncheck();
-    await page.getByRole("checkbox", { name: "deliveries", exact: true }).uncheck();
-    await page.getByRole("checkbox", { name: "products", exact: true }).check();
+    await page.getByRole("checkbox", { name: "Orders", exact: true }).uncheck();
+    await page.getByRole("checkbox", { name: "Deliveries", exact: true }).uncheck();
+    await page.getByRole("checkbox", { name: "Products", exact: true }).check();
     const invitationResponse = page.waitForResponse(r => r.url().endsWith("/api/store/employees") && r.request().method() === "POST");
     await page.getByRole("button", { name: "Create invitation", exact: true }).click();
     expect((await invitationResponse).status()).toBe(201);
