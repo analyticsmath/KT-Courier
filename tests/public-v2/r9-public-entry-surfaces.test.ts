@@ -57,7 +57,7 @@ describe("R9 public marketplace, participation, and developer entry surfaces", (
     }
   });
 
-  it("uses canonical owner-scoped delivery tracking on order confirmation while cart and checkout remain unavailable", () => {
+  it("uses canonical owner-scoped delivery tracking and gates cart and checkout before rendering commerce", () => {
     const cart = read("app/(public)/cart/page.tsx");
     const checkout = read("app/(public)/checkout/page.tsx");
     const confirmation = read(
@@ -75,7 +75,10 @@ describe("R9 public marketplace, participation, and developer entry surfaces", (
     expect(cart).not.toMatch(
       /Continue to checkout|total|fixture|localStorage/i,
     );
-    expect(checkout).not.toMatch(/payment|PayFast|address|form/i);
+    expect(checkout).toContain("evaluateMarketplaceCheckoutPublicGate");
+    expect(checkout).toContain("!gate.enabled && !qaCtx && !controlledAccess?.eligible");
+    expect(checkout.indexOf('<MarketplaceUnavailable routeContext="checkout"')).toBeLessThan(checkout.indexOf("<CheckoutExperience"));
+    expect(checkout).not.toMatch(/PayFast|payment successful|localStorage|clientConfirmation/i);
 
     expect(confirmation).toContain("publicReference");
     expect(confirmation).toContain("getMarketplaceDeliveryTracking");
