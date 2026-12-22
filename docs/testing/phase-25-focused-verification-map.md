@@ -14,7 +14,7 @@ scaffolds are not counted as focused verification.
 | `tests/promoters/promoter-permissions.test.ts` | six permission assertions | `lib/auth/permission-keys.ts` | PARTIAL | Covers uniqueness, selected defaults, descriptions, and a narrow forbidden-finance check. |
 | `tests/promoters/promoter-source-audit.test.ts` | `has every required promoter self-service route`; `rejects prohibited production scaffolding` | Phase 25 routes and `scripts/audit-phase25-promoter-source.mjs` | PARTIAL | Proves route presence and the existing audit, but not the enumerated source invariants. |
 | `tests/auth/promoter-role-regression.test.ts` | four role regression assertions | `lib/auth/permissions.ts`; `lib/auth/role-redirects.ts`; order policy | PARTIAL | Protects promoter/admin separation, but not the complete Phase 25 permission set. |
-| `tests/integration/promoter-*.integration.test.ts` | skipped integration scenarios | Phase 25 database services | INVALID for focused count | Integration scaffolds are deliberately deferred and excluded. |
+| `tests/integration/promoter-*.integration.test.ts` | guarded PostgreSQL scenarios | Phase 25 database services | EXCLUDED from focused count | Original echo scaffolds replaced; actual database execution required, and positive settlement lifecycle proof remains separate. |
 | `tests/e2e/promoter-*.spec.ts` and `tests/e2e/admin-promoter-*.spec.ts` | skipped Playwright scenarios | Browser surfaces | INVALID for focused count | Browser validation is deferred to Phase 26.5. |
 
 ## Required behavior coverage before this verification

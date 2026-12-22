@@ -2,7 +2,7 @@
 
 ## 1. Status
 
-IMPLEMENTATION COMPLETE — DEEP VALIDATION DEFERRED TO PHASE 26.5
+HISTORICAL IMPLEMENTATION REVIEW — NOT CURRENT RELEASE AUTHORIZATION
 
 READY FOR ARCHITECT IMPLEMENTATION REVIEW
 
@@ -51,13 +51,13 @@ The pre-change inventory is recorded in [phase-25-focused-verification-map.md](p
 
 Deferred scaffold checks are in `tests/phase25/scaffold-audit.test.ts` (4 passing audit tests) and are not counted as integration or browser execution.
 
-## 16. Integration Scaffold Audit
+## 16. Integration Evidence Correction (22 December 2026)
 
-All eleven files exist, are non-empty, use `createDisposablePhase25Scenario`, and are covered by `tests/phase25/scaffold-audit.test.ts`:
+The original eleven string-echo scaffolds did not exercise PostgreSQL. They were replaced with service calls and independent database assertions using `withDisposablePhase25Scenario`, whose guarded transaction rolls back all test fixtures and records. These tests are part of the disposable closure suite.
 
 `promoter-account.integration.test.ts`, `promoter-attribution.integration.test.ts`, `promoter-code.integration.test.ts`, `promoter-earning.integration.test.ts`, `promoter-fraud.integration.test.ts`, `promoter-invariants.integration.test.ts`, `promoter-program.integration.test.ts`, `promoter-qualification.integration.test.ts`, `promoter-reconciliation.integration.test.ts`, `promoter-reversal.integration.test.ts`, `promoter-wallet.integration.test.ts`.
 
-No integration suite was executed.
+The replacement scenarios are unverified until actually executed on migrated disposable PostgreSQL. They cover account lifecycle, code handling, registration attribution, versioned programme configuration and negative financial boundaries. They do not prove a fully funded commission or bonus cycle, concurrent transactions, or successful withdrawal and reversal. The original focused test totals above remain historical and exclude these scenarios.
 
 ## 17. E2E Scaffold Audit
 

@@ -11,13 +11,18 @@ const e2eSource = e2e.map((file) => readFileSync(join(root, "tests/e2e", file), 
 describe("Phase 25 deferred scaffold audit", () => {
   it("contains all eleven non-empty PostgreSQL integration scenarios", () => {
     expect(integration).toHaveLength(11);
-    expect(integrationSource.every((source) => source.length > 200 && source.includes("beforeEach") && source.includes("execute") && source.includes("expect"))).toBe(true);
+    expect(integrationSource.every((source) => source.length > 200 && source.includes("withDisposablePhase25Scenario") && source.includes("await db.") && source.includes("expect"))).toBe(true);
   });
   it("uses only the disposable integration database contract", () => {
     const config = readFileSync(join(root, "vitest.promoter-integration.config.ts"), "utf8");
     expect(config).toContain("PHASE25_DISPOSABLE_DATABASE_URL");
     expect(config).not.toMatch(/process\.env\.DATABASE_URL|kt-courier(?:_dev|-dev)/i);
-    expect(integrationSource.every((source) => source.includes("createDisposablePhase25Scenario"))).toBe(true);
+    expect(integrationSource.every((source) => source.includes("withDisposablePhase25Scenario"))).toBe(true);
+    const support = readFileSync(join(root, "tests/integration/phase25-scenario-support.ts"), "utf8");
+    expect(support).toContain("requireDisposableStoreSettlementDatabase()");
+    expect(support).toContain("prisma.$transaction");
+    expect(support).toContain("throw rollback");
+    expect(support).not.toContain("async execute(action");
   });
   it("contains all ten non-empty skipped Playwright scenarios", () => {
     expect(e2e).toHaveLength(10);
