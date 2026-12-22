@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { johannesburgDateKey } from "@/lib/dashboard-insights/dashboard-period";
 import { requireBusinessPage } from "@/lib/client-platform/business-auth";
 import {
   EXPENSE_TYPES,
@@ -170,7 +171,7 @@ export default async function Page({
               {data.rows.slice((page - 1) * 100, page * 100).map((r) => (
                 <tr key={r.id} className="border-t">
                   <td className="py-4 pr-4 whitespace-nowrap">
-                    {r.date.slice(0, 10)}
+                    {johannesburgDateKey(new Date(r.date))}
                   </td>
                   <td className="pr-4">{r.type.toLowerCase()}</td>
                   <td className="pr-4">

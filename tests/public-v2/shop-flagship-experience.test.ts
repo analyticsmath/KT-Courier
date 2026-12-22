@@ -131,8 +131,12 @@ describe("Shop flagship contract", () => {
     expect(stores).toContain("Clear search →");
     expect(rules(cinemaCss, ".focusOutline")[0]?.props.border).toContain("dashed");
     expect(rules(cinemaCss, ".panel")[0]?.props.width).toBe("var(--store-focus-width)");
-    expect(route).toContain("listStorefrontStores({ query: q || undefined, limit: 48 })");
-    expect(route).toContain('<StoreCinema mode="directory" query={q} stores={stores} />');
+    expect(route).toContain("listStorefrontStores({ query: q || undefined, limit: 49, offset: (page - 1) * 48 })");
+    expect(route).toContain('<StoreCinema mode="directory" query={q} stores={stores.slice(0, 48)} directoryPage={page} />');
+    expect(route).toContain("Previous page");
+    expect(route).toContain("Next page");
+    expect(route).toContain("temporarily unavailable");
+    expect(stores).toContain("No stores are published yet");
     expect(route).not.toContain("MerchantDirectory");
     expect(route).not.toContain("CommerceBreadcrumbs");
   });

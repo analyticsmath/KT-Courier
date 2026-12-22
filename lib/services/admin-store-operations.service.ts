@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { liveStoreReviewOrder } from "@/lib/client-platform/store-review-policy";
 import { hasPermission } from "@/lib/auth/permissions";
-import { dashboardWindow } from "@/lib/dashboard-insights/dashboard-period";
+import { dashboardWindow, johannesburgDateRange } from "@/lib/dashboard-insights/dashboard-period";
 import type { DashboardPeriod } from "@/lib/dashboard-insights/types";
 import type { AuthenticatedUser } from "@/types/domain";
 
@@ -55,8 +55,8 @@ export async function getStoreOperationsSnapshot(
   const defaultWindow = dashboardWindow(period, now);
   const custom = range && parseStoreReportingRange(range.from, range.to, now);
   const window = custom ? {
-    start: new Date(custom.from + "T00:00:00+02:00"),
-    end: new Date(Math.min(now.getTime(), new Date(custom.to + "T23:59:59.999+02:00").getTime())),
+    start: johannesburgDateRange(custom.from, custom.to).start,
+    end: new Date(Math.min(now.getTime(), johannesburgDateRange(custom.from, custom.to).end.getTime() - 1)),
     label: `${custom.from} – ${custom.to} · Johannesburg`,
   } : defaultWindow;
   const createdAt = { gte: window.start, lte: window.end };

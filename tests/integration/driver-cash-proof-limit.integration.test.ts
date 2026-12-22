@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Prisma, PrismaClient } from "@prisma/client";
 import { assertDriverCashCapacityForAssignment, updateDriverCashLimit } from "@/lib/services/driver-cash-capacity.service";
@@ -92,13 +92,13 @@ describe("Phase 2 bank evidence, cash assignment limit, and ledger hold in isola
       publicReference: "PMO-" + randomUUID(), ownerType: "DRIVER", ownerId: "someone-else",
       purpose: "DRIVER_CASH_DEPOSIT_RECEIPT", status: "READY", storageProvider: "local",
       storageKey: "p2cash-forged-" + tag, originalFileName: "fake.pdf", declaredMimeType: "application/pdf",
-      detectedMimeType: "application/pdf", byteSize: 125, checksum: "a".repeat(64), createdByUserId: driverUserId,
+      detectedMimeType: "application/pdf", byteSize: 125, checksum: createHash("sha256").update(tag + ":forged").digest("hex"), createdByUserId: driverUserId,
     } });
     const original = await db.privateMediaObject.create({ data: {
       publicReference: "PMO-" + randomUUID(), ownerType: "DRIVER", ownerId: driverId,
       purpose: "DRIVER_CASH_DEPOSIT_RECEIPT", status: "READY", storageProvider: "local",
       storageKey: "p2cash-proper-" + tag, originalFileName: "deposit.pdf", declaredMimeType: "application/pdf",
-      detectedMimeType: "application/pdf", byteSize: 125, checksum: "b".repeat(64), createdByUserId: driverUserId,
+      detectedMimeType: "application/pdf", byteSize: 125, checksum: createHash("sha256").update(tag + ":proper").digest("hex"), createdByUserId: driverUserId,
     } });
     const input = {
       orderId: collected.id, amount: "25.00", bankReference: "BANK-ISOLATED-" + tag.slice(0, 6),

@@ -5,7 +5,7 @@ vi.mock("@/lib/promoters/production-readiness", () => ({
 }));
 import { validateRankConfiguration, validateStoredRankConfiguration } from "@/lib/promoters/rank-configuration";
 import { PromoterLifecycleService } from "@/lib/promoters/lifecycle.service";
-import { evaluatePromoterRules, projectRankProgress, readPromoterPeriodMetrics, type PromoterPeriodMetrics } from "@/lib/promoters/team-qualification.service";
+import { evaluatePromoterRules, projectRankProgress, readNamedDescendantRankRequirements, readPromoterPeriodMetrics, type PromoterPeriodMetrics } from "@/lib/promoters/team-qualification.service";
 import type { Prisma } from "@prisma/client";
 
 const config = {
@@ -83,4 +83,24 @@ it("scopes qualification metrics to the promoter and version, excludes invalid a
   expect(tx.promoterAttribution.count).toHaveBeenCalledWith({ where: { promoterAccountId: "root", programVersionId: "version", attributedAt: { gte: range.start, lt: range.end }, status: { in: ["ATTRIBUTED", "PENDING_QUALIFICATION", "QUALIFIED"] } } });
   expect(tx.promoterQualification.aggregate).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ programVersionId: "version", qualifiedAt: { gte: range.start, lt: range.end }, attribution: { promoterAccountId: "root", status: "QUALIFIED" } }) }));
   expect(tx.promoterQualification.count).toHaveBeenCalledWith({ where: expect.objectContaining({ attribution: { promoterAccountId: { in: ["child"] }, status: "QUALIFIED" } }) });
+});
+
+it("requires proven named descendant rank at the configured depth and prior-period cutoff", async () => {
+  const rules = [{ code: "TEAM_MANAGER", type: "TEAM_QUALIFIED_COUNT" as const, required: true, configuration: { minimum: 1, requiredDescendantRankCode: "STARTER", maxTeamDepth: 1 } }];
+  const configured = { rankDefinitions: [config.rankDefinitions[0], { ...config.rankDefinitions[1], qualificationRuleCodes: ["TEAM_MANAGER"] }], qualificationRules: rules };
+  expect(validateRankConfiguration(configured).qualificationRules).toEqual(rules);
+  expect(() => validateRankConfiguration({ ...configured, qualificationRules: [{ ...rules[0], configuration: { ...rules[0].configuration, requiredDescendantRankCode: "NEXT" } }] })).toThrow("strictly lower");
+  const rows = vi.fn().mockResolvedValue([{ publicReference: "EVALUATION-1" }]);
+  const edges = vi.fn().mockResolvedValue([{ childPromoterAccountId: "child" }, { childPromoterAccountId: "root" }]);
+  const db = { promoterTeamEdge: { findMany: edges }, promoterQualificationEvaluation: { findMany: rows } } as unknown as Prisma.TransactionClient;
+  const range = { start: new Date("2026-10-01"), end: new Date("2026-11-01") };
+  const evidence = await readNamedDescendantRankRequirements(db, "version", "root", rules, range);
+  expect(edges).toHaveBeenCalledTimes(1);
+  expect(rows).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ promoterAccountId: { in: ["child"] }, qualified: true, periodKey: "2026-09", rankDefinition: { code: "STARTER" }, evaluatedAt: { lt: range.end } }) }));
+  const metrics = { TEAM_QUALIFIED_COUNT: 50 } as PromoterPeriodMetrics;
+  expect(evaluatePromoterRules(rules, metrics)).toMatchObject([{ actual: 0, passed: false }]);
+  expect(evaluatePromoterRules(rules, metrics, evidence)).toMatchObject([{ actual: 1, passed: true, namedRankEvidence: { evaluationReferences: ["EVALUATION-1"] } }]);
+  rows.mockResolvedValue([]);
+  const demoted = await readNamedDescendantRankRequirements(db, "version", "root", rules, range);
+  expect(evaluatePromoterRules(rules, metrics, demoted)).toMatchObject([{ actual: 0, passed: false }]);
 });

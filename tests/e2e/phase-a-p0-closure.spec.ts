@@ -544,7 +544,7 @@ test.describe("Phase A P0 browser closure workflows (F01..F04)", () => {
     await expect(page.getByLabel("Sender name", { exact: true })).toHaveCount(0);
     await expect(page.getByLabel("Recipient name", { exact: true })).toHaveCount(0);
     await expect(page.getByRole("radio", { name: /^Card \/ online payment/i })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Book and continue to card payment", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Book and continue to payment", exact: true })).toHaveCount(0);
     expect(bookingRequests).toBe(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
 
@@ -569,7 +569,7 @@ test.describe("Phase A P0 browser closure workflows (F01..F04)", () => {
     await expect(page.getByLabel("Recipient name", { exact: true })).toBeVisible();
     await expect(page.getByRole("radio", { name: /^Card \/ online payment/i })).toBeEnabled();
     await expect(page.getByRole("radio", { name: /^50% online deposit/i })).toBeDisabled();
-    await expect(page.getByRole("button", { name: "Book and continue to card payment", exact: true })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Book and continue to payment", exact: true })).toBeEnabled();
     expect(bookingRequests).toBe(0);
     expect(await prisma.order.count({ where: { pricingQuoteId: quote.id } })).toBe(0);
     expect(await prisma.payment.count({ where: { userId: customer.id } })).toBe(0);

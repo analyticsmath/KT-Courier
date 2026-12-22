@@ -9,6 +9,7 @@ import { getCustomerPaymentStatusPresentation } from "@/lib/payment-presentation
 type ProviderState = Readonly<{
   active: boolean;
   eftActive?: boolean;
+  walletActive?: boolean;
   environment: string;
   blockReason: string | null;
 }>;
@@ -32,7 +33,7 @@ export function PaymentCheckoutClient({
 }) {
   const operations = useRef(createPaymentOperationIdStore());
   const [payment, setPayment] = useState(initialPayment);
-  const [channel, setChannel] = useState<"CARD" | "EFT">("CARD");
+  const [channel, setChannel] = useState<"CARD" | "EFT">(provider.active ? "CARD" : provider.eftActive ? "EFT" : "CARD");
   const [busy, setBusy] = useState(false);
   const [checkingStatus, setCheckingStatus] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -41,10 +42,12 @@ export function PaymentCheckoutClient({
   const [preparationPending, setPreparationPending] = useState(false);
   const limits = !payment && payableAmount && walletAvailable
     ? parcelWalletPreview(payableAmount, walletAvailable, "") : null;
-  const canUseWallet = Boolean(limits && limits.maximum !== "0.00");
+  const canUseWallet = Boolean((provider.walletActive ?? provider.active) && limits && limits.maximum !== "0.00");
   const preview = canUseWallet ? parcelWalletPreview(payableAmount!, walletAvailable!, requested) : null;
   const invalid = canUseWallet && !preview;
   const walletOnly = preview?.external === "0.00";
+  const externalActive = channel === "CARD" ? provider.active : provider.eftActive === true;
+  const fundingAvailable = walletOnly || externalActive;
   // Match the server: only uncharged or conclusively failed/expired payments
   // may reserve a new provider attempt. A pending customer action is unresolved.
   const terminal = payment && !["CREATED", "FAILED", "EXPIRED"].includes(payment.status);
@@ -97,7 +100,7 @@ export function PaymentCheckoutClient({
   }
 
   async function startCheckout() {
-    if (busy || checkingStatus || !provider.active || terminal || invalid) return;
+    if (busy || checkingStatus || !fundingAvailable || terminal || invalid) return;
     setBusy(true);
     setError(null);
     setStatusNotice(null);
@@ -174,7 +177,7 @@ export function PaymentCheckoutClient({
           Paystack Sandbox — no real money will be transferred
         </p>
       )}
-      {provider.environment === "production" && !provider.active && (
+      {provider.environment === "production" && !provider.active && !provider.eftActive && !canUseWallet && (
         <p className="rounded-xl bg-slate-100 px-4 py-3 text-sm text-slate-700">
           Payment checkout is unavailable until secure provider confirmation is enabled.
         </p>
@@ -187,7 +190,7 @@ export function PaymentCheckoutClient({
           Check the latest status below.
         </p>
       )}
-      {provider.active && canUseWallet && limits && (
+      {canUseWallet && limits && (
         <div className="space-y-2 rounded-xl border border-[var(--kt-border-strong)] p-4 text-sm">
           <label htmlFor="parcel-wallet" className="block font-semibold">Use wallet balance (optional)</label>
           <p id="wallet-limit">Available R {walletAvailable}. Use up to R {limits.maximum} toward the amount due online.</p>
@@ -205,7 +208,7 @@ export function PaymentCheckoutClient({
           {preparationPending && !busy && <p>Payment could not be confirmed. Retry the same amount or refresh this order to check its status.</p>}
         </div>
       )}
-      {provider.active && !terminal && !walletOnly && (
+      {(provider.active || provider.eftActive) && !terminal && !walletOnly && (
         <fieldset className="space-y-2 rounded-xl border border-[var(--kt-border-strong)] bg-white p-4">
           <legend className="px-1 text-xs font-bold uppercase tracking-wide text-[var(--kt-text-muted)]">
             Paystack payment channel
@@ -216,8 +219,8 @@ export function PaymentCheckoutClient({
               name="paystack-channel"
               value="CARD"
               checked={channel === "CARD"}
-              onChange={() => setChannel("CARD")}
-              disabled={busy}
+              onChange={() => provider.active && setChannel("CARD")}
+              disabled={busy || !provider.active}
             />
             <span>Card (Visa / Mastercard via Paystack)</span>
           </label>
@@ -246,7 +249,7 @@ export function PaymentCheckoutClient({
       <button
         type="button"
         onClick={startCheckout}
-        disabled={busy || checkingStatus || !provider.active || Boolean(terminal) || invalid}
+        disabled={busy || checkingStatus || !fundingAvailable || Boolean(terminal) || invalid}
         aria-busy={busy}
         className="inline-flex h-11 items-center justify-center rounded-xl bg-[var(--kt-brand-blue)] px-5 text-sm font-extrabold text-white disabled:cursor-not-allowed disabled:opacity-50"
       >

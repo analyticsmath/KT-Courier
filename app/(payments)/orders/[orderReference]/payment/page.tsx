@@ -1,3 +1,5 @@
+import { evaluateLiveCommerceActivation } from "@/lib/runtime/commercial-release-authority.server";
+import { isCommercialOperationIncluded } from "@/lib/runtime/commercial-launch-profile";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import {
@@ -81,6 +83,8 @@ export default async function OrderPaymentPage({
     : await parcelProvider(page, user.id);
   if (!providerConfig) notFound();
 
+  const activation = !page.isQaAcceptance ? await evaluateLiveCommerceActivation(process.env).catch(() => null) : null;
+  const walletActive = !page.isQaAcceptance && isCommercialOperationIncluded("PARCEL_WALLET_CHECKOUT") && Boolean(activation?.publicCheckoutExposed || providerConfig.checkoutReadiness.ready);
   const effectiveCanCheckout = page.isQaAcceptance && !qaCtx ? false : page.canCheckout;
   const effectiveBlockReason =
     page.isQaAcceptance && !qaCtx
@@ -142,6 +146,7 @@ export default async function OrderPaymentPage({
             provider={{
               active: providerConfig.checkoutReadiness.ready,
               eftActive: providerConfig.eftReadiness.ready,
+              walletActive,
               environment: providerConfig.environment,
               blockReason: providerConfig.blockReason,
             }}

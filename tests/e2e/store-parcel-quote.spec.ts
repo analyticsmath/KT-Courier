@@ -84,7 +84,7 @@ for (const width of [1440, 390]) test(`store saved pin to parcel booking at ${wi
   for (const [label, value] of [["Sender name", "Disposable sender"], ["Sender phone", "+27820000000"], ["Sender email for pickup code", "sender@example.test"], ["Recipient name", "Disposable recipient"], ["Recipient email for delivery code", "recipient@example.test"], ["Recipient phone", "+27820000001"]]) await page.getByLabel(label, { exact: true }).fill(value);
   await page.getByLabel("Future collection (optional)").fill(new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString().slice(0, 16));
   const bookedResponse = page.waitForResponse(response => response.url().endsWith(`/api/public/delivery-quotes/${dto.id}/book`) && response.request().method() === "POST");
-  await page.getByRole("button", { name: "Book and continue to card payment" }).click();
+  await page.getByRole("button", { name: "Book and continue to payment" }).click();
   const booked = await bookedResponse;
   expect(booked.status(), await booked.text()).toBe(201);
   const order = await booked.json();

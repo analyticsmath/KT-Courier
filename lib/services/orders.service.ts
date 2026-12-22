@@ -118,7 +118,7 @@ export async function createOrder(
 
   const persist = async (tx: Prisma.TransactionClient) => {
     const admissionBlock = await newCommerceAdmissionBlockReason(
-      input.paymentMethod && input.paymentMethod !== "DIGITAL_ONLY" ? "COD" : "PARCEL_CARD_CHECKOUT",
+      input.paymentMethod && input.paymentMethod !== "DIGITAL_ONLY" ? "COD" : "PARCEL_DIGITAL_BOOKING",
       { db: tx, isQaAcceptance: qaAcceptance?.isQaAcceptance, admission },
     );
     if (admissionBlock) throw new PricingError(admissionBlock, "This booking method is unavailable in the currently approved launch scope.", 503);

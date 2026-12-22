@@ -57,7 +57,7 @@ for (const width of [1440, 390]) test(`anonymous canonical courier quote, privat
   });
   await page.reload();
   await expect(page.getByRole("status").filter({ hasText: "Online booking is paused" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Book and continue to card payment" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Book and continue to payment" })).toHaveCount(0);
   expect(await prisma.order.count({ where: { pricingQuoteId: dto.id } })).toBe(0);
   await page.unroute(paymentMethodsPath);
   await page.getByRole("button", { name: "Check again", exact: true }).click();
@@ -81,7 +81,7 @@ for (const width of [1440, 390]) test(`anonymous canonical courier quote, privat
   // A DIGITAL_ONLY parcel must take the customer to the payment screen.
   // The explicit CTA also prevents cash users from mistaking booking for payment.
   const booked = page.waitForResponse(result => result.url().endsWith(endpoint));
-  await page.getByRole("button", { name: "Book and continue to card payment", exact: true }).click();
+  await page.getByRole("button", { name: "Book and continue to payment", exact: true }).click();
   const created = await booked; expect(created.status(), await created.text()).toBe(201); const result = await created.json();
   // A successful online booking must continue into the authenticated payment
   // journey; it is not yet a paid or dispatch-ready parcel.

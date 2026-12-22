@@ -126,6 +126,32 @@ try {
       testResults: [...mainSummary.testResults, ...initializationSummary.testResults],
       evidenceProfiles,
     };
+    // Audit regressions intentionally mutate global policies and unique proof data.
+    // Give each a fresh migrated database within this already-disposable container.
+    // Never run these against the deployment database or weaken their assertions.
+    const supplemental = [
+      ["cash_proof", "tests/integration/driver-cash-proof-limit.integration.test.ts"],
+      ["courier_tariffs", "tests/integration/marketplace-checkout-courier-tariffs.integration.test.ts"],
+      ["qa_lane", "tests/integration/qa-acceptance-lane-postgres.integration.test.ts"],
+    ];
+    for (const [key, testFile] of supplemental) {
+      const name = "kt_audit_" + key + "_test";
+      assertSuccess(runCompose(["exec", "-T", "db", "psql", "-v", "ON_ERROR_STOP=1", "-U", env.POSTGRES_USER, "-d", "postgres", "-c", `CREATE DATABASE ${name} OWNER ${env.POSTGRES_USER}`], { projectName, env }), `Audit ${key} database creation`);
+      const url = `postgresql://${env.POSTGRES_USER}:${env.POSTGRES_PASSWORD}@127.0.0.1:${port}/${name}?schema=public`;
+      const auditReport = path.resolve(`output/production-closure/audit-${key}-vitest.json`);
+      const auditEnv = { ...initializationEnv, DATABASE_URL: url, DIRECT_URL: url,
+        SHADOW_DATABASE_URL: `postgresql://${env.POSTGRES_USER}:${env.POSTGRES_PASSWORD}@127.0.0.1:${port}/${name}_shadow?schema=public`,
+        KT_VITEST_JSON_REPORT_PATH: auditReport };
+      assertSuccess(spawnSync(process.execPath, ["node_modules/prisma/build/index.js", "migrate", "deploy"], { env: auditEnv, stdio: "inherit", timeout: 240_000 }), `Audit ${key} migrations`);
+      assertSuccess(spawnSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run", "--config", "vitest.integration.config.ts", testFile, ...vitestJsonReporterArgs(auditEnv)], { env: auditEnv, stdio: "inherit", timeout: 300_000 }), `Audit ${key} regression`);
+      const report = JSON.parse(readFileSync(auditReport, "utf8"));
+      if (!report.numTotalTests || report.numPassedTests !== report.numTotalTests || report.numFailedTests || report.numPendingTests || report.numTodoTests || report.testResults.length !== 1) {
+        throw new Error(`Audit ${key} must execute all its assertions without skips.`);
+      }
+      summary = { ...summary, numTotalTests: summary.numTotalTests + report.numTotalTests,
+        numPassedTests: summary.numPassedTests + report.numPassedTests,
+        testResults: [...summary.testResults, ...report.testResults] };
+    }
     writeFileSync(finalReportPath, JSON.stringify(summary, null, 2));
     const passedFiles = summary.testResults.filter((testFile) => testFile.status === "passed").length;
     console.log(`Test Files ${passedFiles} passed (${summary.testResults.length})`);

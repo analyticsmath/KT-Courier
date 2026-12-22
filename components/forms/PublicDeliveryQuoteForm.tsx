@@ -1,4 +1,5 @@
 "use client";
+import { parseJohannesburgLocalTime } from "@/lib/dashboard-insights/dashboard-period";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AddressAutocomplete } from "@/components/maps/AddressAutocomplete";
 import type { AddressDto } from "@/lib/maps/google-maps.types";
@@ -7,7 +8,7 @@ import { useRouter } from "next/navigation";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
 import { Button } from "@/components/ui/Button";
-import { ParcelPaymentChoice, type ParcelPaymentMethod, type ParcelCodAvailability, type ParcelCardAvailability } from "@/components/forms/ParcelPaymentChoice";
+import { ParcelPaymentChoice, type ParcelPaymentMethod, type ParcelCodAvailability, type ParcelCardAvailability, type ParcelWalletAvailability, parcelOnlineFundingAvailable } from "@/components/forms/ParcelPaymentChoice";
 import { parcelBookingDestination, parcelBookingStepHref } from "@/lib/client-platform/parcel-booking-navigation";
 import { ParcelBookedNextStep } from "@/components/forms/ParcelBookedNextStep";
 import { resolveStorePickupSuburb } from "@/lib/marketplace-checkout/store-pickup-selection";
@@ -74,6 +75,8 @@ export function PublicDeliveryQuoteForm({
     items: { mode: string; digitalRequired: string; cashRequired: string }[];
     cod: ParcelCodAvailability;
     card: ParcelCardAvailability;
+    eft?: ParcelCardAvailability;
+    wallet?: ParcelWalletAvailability;
     checkoutPaused: boolean;
   } | null>(null);
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<ParcelPaymentMethod>("DIGITAL_ONLY");
@@ -108,6 +111,7 @@ export function PublicDeliveryQuoteForm({
         if (!r.ok) throw Error(b.error);
         if (!controller.signal.aborted) {
           setMethods({ quoteId: quote.id, items: b.methods, cod: b.cod, card: b.card ?? { eligible: false, message: "Card payment availability could not be verified." },
+            eft: b.eft, wallet: b.wallet,
             checkoutPaused: b.commerceActivation?.customerCheckoutAllowed === false,
           });
           setMethodError("");
@@ -121,6 +125,9 @@ export function PublicDeliveryQuoteForm({
       });
     return () => controller.abort();
   }, [quote, signedIn, storeWorkspaceHeaders, methodRevision]);
+  const digitalReady = Boolean(quote && methods?.quoteId === quote.id && !methods.checkoutPaused && parcelOnlineFundingAvailable(quote.total, methods.card, methods.eft, methods.wallet));
+  const deposit = methods?.items.find(item => item.mode === "DEPOSIT_PLUS_COD");
+  const depositReady = Boolean(quote && methods?.quoteId === quote.id && !methods.checkoutPaused && methods.cod.eligible && deposit && parcelOnlineFundingAvailable(deposit.digitalRequired, methods.card, methods.eft, methods.wallet));
   const [error, setError] = useState("");
   const [errorCode, setErrorCode] = useState("");
   const [busy, setBusy] = useState(false);
@@ -509,13 +516,13 @@ export function PublicDeliveryQuoteForm({
             Quote valid until {new Date(quote.expiresAt).toLocaleString()}.
             Available payment methods will be confirmed for this delivery before booking.
           </p>
-          {signedIn && !bookedNextStep && (methods?.quoteId !== quote.id || !methods.card.eligible) ? (
+          {signedIn && !bookedNextStep && (methods?.quoteId !== quote.id || !(digitalReady || depositReady)) ? (
             <div role={methodError ? "alert" : "status"} className="space-y-3 rounded-xl bg-[var(--kt-surface-muted)] p-4 text-sm">
               <p>{methodError ? "We could not check payment availability. Please try again."
                 : methods?.quoteId !== quote.id ? "Checking payment availability…"
                 : methods.checkoutPaused || methods.cod.reasonCode === "COMMERCE_DISABLED"
                   ? "Online booking is paused. Your quote is still visible until it expires. No delivery or payment has been started."
-                  : "Online payment is temporarily unavailable. Both card payment and a cash deposit require online checkout. No payment has been started."}</p>
+                  : "No eligible card, EFT or wallet funding is currently available. No payment has been started."}</p>
               <Link className="underline" href={business ? "/store/new-delivery" : "/quote"}>Get a new quote</Link>
               {" · "}<Link className="underline" href="/contact">Contact support</Link>
               {(methodError || methods?.quoteId === quote.id) && (
@@ -532,7 +539,7 @@ export function PublicDeliveryQuoteForm({
               className="grid gap-4 sm:grid-cols-2"
               onSubmit={async (e) => {
                 e.preventDefault();
-                if (bookingInFlight.current || bookedNextStep || methods?.quoteId !== quote.id || !methods.card.eligible) return;
+                if (bookingInFlight.current || bookedNextStep || methods?.quoteId !== quote.id || !(selectedPaymentMethod === "DIGITAL_ONLY" ? digitalReady : depositReady)) return;
                 const f = new FormData(e.currentTarget);
                 // Server revalidates the COD policy at booking; guard against stale client options too.
                 if (selectedPaymentMethod !== "DIGITAL_ONLY" &&
@@ -546,6 +553,8 @@ export function PublicDeliveryQuoteForm({
                 let bookingCommitted = false;
                 try {
                   const scheduled = f.get("scheduledFor");
+                  const scheduledInstant = scheduled ? parseJohannesburgLocalTime(String(scheduled)) : null;
+                  if (scheduled && !scheduledInstant) throw new Error("Choose a valid South African collection date and time.");
                   const r = await fetch(
                     `/api/public/delivery-quotes/${quote.id}/book`,
                     {
@@ -565,9 +574,7 @@ export function PublicDeliveryQuoteForm({
                         paymentMethod: selectedPaymentMethod,
                         ...(scheduled
                           ? {
-                              scheduledFor: new Date(
-                                String(scheduled),
-                              ).toISOString(),
+                              scheduledFor: scheduledInstant!.toISOString(),
                             }
                           : {}),
                       }),
@@ -635,7 +642,7 @@ export function PublicDeliveryQuoteForm({
               </div>
               <div>
                 <Label htmlFor="scheduledFor">
-                  Future collection (optional)
+                  Future collection (optional, SAST)
                 </Label>
                 <Input
                   id="scheduledFor"
@@ -652,6 +659,7 @@ export function PublicDeliveryQuoteForm({
                 onChange={setSelectedPaymentMethod}
                 cod={methods?.quoteId === quote.id ? methods.cod : null}
                 card={methods?.quoteId === quote.id ? methods.card : { eligible: false, message: "Checking Paystack availability." }}
+                eft={methods?.eft} wallet={methods?.wallet}
                 authorizedMethods={methods?.quoteId === quote.id ? methods.items : []}
                 loading={methods?.quoteId !== quote.id && !methodError}
                 error={methodError}
@@ -664,10 +672,10 @@ export function PublicDeliveryQuoteForm({
               <Button type="submit" loading={busy} disabled={busy || Boolean(bookedNextStep) ||
                   methods?.quoteId !== quote.id ||
                   (selectedPaymentMethod === "DIGITAL_ONLY"
-                    ? methods.card.eligible !== true
-                    : !methods.items.some(method => method.mode === selectedPaymentMethod))}
+                    ? !digitalReady
+                    : !depositReady)}
                 className="sm:col-span-2 sm:justify-self-start sm:min-w-64">
-                {bookedNextStep ? "Delivery booked" : selectedPaymentMethod === "DIGITAL_ONLY" ? "Book and continue to card payment" : "Book this delivery"}
+                {bookedNextStep ? "Delivery booked" : selectedPaymentMethod === "DIGITAL_ONLY" ? "Book and continue to payment" : "Book this delivery"}
               </Button>
               {bookedNextStep && <ParcelBookedNextStep href={bookedNextStep.href} paymentMethod={bookedNextStep.paymentMethod} />}
             </form>

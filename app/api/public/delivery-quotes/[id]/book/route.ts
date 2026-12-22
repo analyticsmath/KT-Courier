@@ -149,7 +149,7 @@ export async function POST(
         prisma.$transaction(async tx => {
           // Match the direct booking path lock order before claiming the quote.
           const admissionBlock = await newCommerceAdmissionBlockReason(
-            input.paymentMethod && input.paymentMethod !== "DIGITAL_ONLY" ? "COD" : "PARCEL_CARD_CHECKOUT",
+            input.paymentMethod && input.paymentMethod !== "DIGITAL_ONLY" ? "COD" : "PARCEL_DIGITAL_BOOKING",
             { db: tx, isQaAcceptance: Boolean(qaCtx), admission },
           );
           if (admissionBlock) throw new PlatformError(admissionBlock, "This booking method is currently unavailable.", 503);

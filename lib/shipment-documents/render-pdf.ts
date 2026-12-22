@@ -157,7 +157,7 @@ function formatIssuerLines(issuer: IssuerIdentitySnapshot): string[] {
   ].filter(Boolean);
   if (contactParts.length) lines.push(contactParts.join(" · "));
   if (issuer.physicalAddress) {
-    lines.push(`Office: ${issuer.physicalAddress}`);
+    lines.push(`${issuer.walkInOffice ? "Office" : "Registered address (no walk-in service)"}: ${issuer.physicalAddress}`);
   }
   return lines;
 }

@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/db/prisma";
@@ -10,6 +11,8 @@ import { openSecurityPayload } from "@/lib/notifications/security-payload-vault"
 import { guestContactSubjectKey } from "@/lib/notifications/guest-recipient";
 import { deliverQueuedEmails } from "@/lib/notifications/queued-email-delivery";
 import { resolveRequiredDomainPayload } from "@/lib/notifications/required-domain-payload";
+import { buildAdminAlertEventOperationId, buildAdminAlertDeliveryOperationId, dispatchAdminAlertsForEvent } from "@/lib/notifications/admin-alert-dispatch.service";
+import type { NotificationProvider } from "@/lib/notifications/providers";
 import { sendConversationMessage } from "@/lib/client-platform/conversations.service";
 vi.mock("@/lib/notifications/production-readiness", () => ({ assertNotificationProductionReady: () => {} }));
 
@@ -20,6 +23,8 @@ describe("durable required-domain notification intake on disposable PostgreSQL",
   let recipientSubjects: string[] = [];
   const conversationIds: string[] = [];
   const conversationIntentIds: string[] = [];
+  const supportAlertOps: string[] = [];
+  const supportEmails: string[] = [];
   const review = (action: Parameters<typeof reviewRequiredDomainNotification>[2], actor = "reviewer") => prisma.$transaction((tx) => reviewRequiredDomainNotification(tx, definition.eventType, action, `${prefix}-${actor}`));
   beforeAll(async () => {
     const url = new URL(process.env.DATABASE_URL ?? "postgres://localhost/absent");
@@ -38,6 +43,11 @@ describe("durable required-domain notification intake on disposable PostgreSQL",
     const payment = await prisma.payment.create({ data: { publicReference: `pay_${randomUUID()}`, userId, orderId, status: "FAILED", amount: "123.45", creationIdempotencyKey: randomUUID(), creationRequestHash: "a".repeat(64) } }); paymentId = payment.id;
   });
   afterEach(async () => {
+    for (const operationId of supportAlertOps) {
+      await prisma.notificationInboxItem.deleteMany({ where: { messageId: { startsWith: "admin-inbox:" + operationId + ":" } } });
+    }
+    await prisma.emailLog.deleteMany({ where: { recipient: { in: supportEmails } } });
+    supportAlertOps.length = 0; supportEmails.length = 0;
     if (conversationIds.length) {
       await prisma.notificationEventIntent.deleteMany({ where: { operationId: { in: conversationIntentIds } } });
       await prisma.platformConversationMessage.deleteMany({ where: { conversationId: { in: conversationIds } } });
@@ -115,28 +125,64 @@ describe("durable required-domain notification intake on disposable PostgreSQL",
     expect((await consumeCustomerOrderNotifications(50)).itemsExamined).toBe(0);
     expect(await hasRequiredDomainNotificationWork(prisma)).toBe(false);
   });
-  it("writes private message intents atomically and rechecks current support membership", async () => {
-    const support = await prisma.user.create({ data: { email: `${randomUUID()}@example.test`, role: "SUPER_ADMIN", status: "ACTIVE" } });
+  it("routes first-contact and assigned support to one governed admin inbox/email, and replies to the current private member", async () => {
+    const support = await prisma.user.create({ data: { email: `support-${randomUUID()}@example.test`, role: "SUPER_ADMIN", status: "ACTIVE", emailVerifiedAt: new Date() } });
+    const admin = await prisma.user.create({ data: { email: `support-${randomUUID()}@example.test`, role: "ADMIN", status: "ACTIVE", emailVerifiedAt: new Date() } });
+    supportEmails.push(support.email, admin.email);
     const conversation = await prisma.platformConversation.create({ data: {
       kind: "SUPPORT", subject: "Disposable support conversation", createdByUserId: userId,
-      members: { create: [{ userId }, { userId: support.id }] },
+      members: { create: [{ userId }] },
     } });
     conversationIds.push(conversation.id);
-    const result = await sendConversationMessage(
-      { id: userId, name: null, email: `${userId}@example.test`, role: "CUSTOMER", status: "ACTIVE" },
-      conversation.id,
-      "personal",
-      { body: "Private disposable support message", operationId: randomUUID() },
-    );
+    const customer = { id: userId, name: null, email: `${userId}@example.test`, role: "CUSTOMER" as const, status: "ACTIVE" as const };
+    const operation = { body: "Private disposable support message", operationId: randomUUID() };
+    const result = await sendConversationMessage(customer, conversation.id, "personal", operation);
     expect(result.replayed).toBe(false);
-    const operationId = `conversation-message-notification:${result.id}:${support.id}`;
-    conversationIntentIds.push(operationId);
-    const intent = await prisma.notificationEventIntent.findUniqueOrThrow({ where: { operationId } });
-    expect(intent.safePayload).toEqual({ sourceEventId: result.id, recipientUserId: support.id });
-    expect(JSON.stringify(intent.safePayload)).not.toContain("Private disposable support message");
-    expect(await resolveRequiredDomainPayload(prisma, intent)).toEqual({ actorUserId: support.id });
-    await prisma.platformConversationMember.delete({ where: { conversationId_userId: { conversationId: conversation.id, userId: support.id } } });
-    await expect(resolveRequiredDomainPayload(prisma, intent)).rejects.toMatchObject({ code: "CLIENT_NOTIFICATION_SOURCE_EVIDENCE_INVALID" });
+    expect(await sendConversationMessage(customer, conversation.id, "personal", operation)).toEqual({ id: result.id, replayed: true });
+    const alertOp = buildAdminAlertEventOperationId("NEW_SUPPORT_MESSAGE", result.id);
+    supportAlertOps.push(alertOp); conversationIntentIds.push(alertOp);
+    const intent = await prisma.notificationEventIntent.findUniqueOrThrow({ where: { operationId: alertOp } });
+    expect(intent).toMatchObject({ sourceAuthority: "ADMIN_ALERT", eventType: "NEW_SUPPORT_MESSAGE", aggregateReference: result.id });
+    expect(JSON.stringify(intent.safePayload)).not.toContain(operation.body);
+    for (const member of [support, admin]) {
+      expect(await prisma.notificationInboxItem.findUnique({ where: { messageId: `admin-inbox:${alertOp}:${member.id}` } })).toMatchObject({ ownerUserId: member.id, actionRoute: "/admin/support-chat" });
+    }
+    // A configured mailbox must be supplied by the operator. Exercise the real
+    // persistence and delivery authority here with disposable identities and a
+    // recording provider that cannot reach an external mailbox.
+    const key = "notifications.admin_alert_recipients";
+    const previous = await prisma.systemSetting.findUnique({ where: { key } });
+    const configured = [support, admin].map(member => ({ email: member.email, label: member.role, roleScope: member.role, active: true, events: ["NEW_SUPPORT_MESSAGE"] }));
+    const send = vi.fn<NotificationProvider["send"]>().mockImplementation(async () => ({ accepted: true, providerMessageReference: `support-test-${randomUUID()}` }));
+    const provider: NotificationProvider = { channel: "EMAIL", name: "disposable-support", send };
+    const dispatchInput = { eventType: "NEW_SUPPORT_MESSAGE" as const, aggregateReference: result.id, title: "New support message", summary: "A new private support message is available. Sign in to the support inbox to review it." };
+    try {
+      await prisma.systemSetting.upsert({ where: { key }, create: { key, type: "JSON", label: "Admin alert recipients", value: configured }, update: { value: configured } });
+      for (const member of [support, admin]) conversationIntentIds.push(buildAdminAlertDeliveryOperationId("NEW_SUPPORT_MESSAGE", result.id, member.email));
+      expect(await dispatchAdminAlertsForEvent(dispatchInput, { providerOverride: provider })).toMatchObject({ acceptedCount: 2 });
+      expect(await dispatchAdminAlertsForEvent(dispatchInput, { providerOverride: provider })).toMatchObject({ acceptedCount: 0, deduplicatedCount: 2 });
+      expect(send.mock.calls.map(([message]) => message.destination).sort()).toEqual(supportEmails.slice().sort());
+      expect(JSON.stringify(send.mock.calls)).not.toContain(operation.body);
+    } finally {
+      if (previous) await prisma.systemSetting.update({ where: { key }, data: { value: previous.value as Prisma.InputJsonValue } });
+      else await prisma.systemSetting.deleteMany({ where: { key } });
+    }
+
+    await prisma.platformConversationMember.create({ data: { conversationId: conversation.id, userId: support.id } });
+    const assigned = await sendConversationMessage(customer, conversation.id, "personal", { ...operation, operationId: randomUUID() });
+    const assignedAlert = buildAdminAlertEventOperationId("NEW_SUPPORT_MESSAGE", assigned.id);
+    supportAlertOps.push(assignedAlert); conversationIntentIds.push(assignedAlert);
+    expect(await prisma.notificationEventIntent.findUnique({ where: { operationId: assignedAlert } })).not.toBeNull();
+    expect(await prisma.notificationEventIntent.findUnique({ where: { operationId: `conversation-message-notification:${assigned.id}:${support.id}` } })).toBeNull();
+    const reply = await sendConversationMessage({ ...support }, conversation.id, "admin", { body: "Private support reply", operationId: randomUUID() });
+    const directOp = `conversation-message-notification:${reply.id}:${userId}`;
+    conversationIntentIds.push(directOp);
+    const direct = await prisma.notificationEventIntent.findUniqueOrThrow({ where: { operationId: directOp } });
+    expect(direct.safePayload).toEqual({ sourceEventId: reply.id, recipientUserId: userId });
+    expect(JSON.stringify(direct.safePayload)).not.toContain("Private support reply");
+    expect(await resolveRequiredDomainPayload(prisma, direct)).toEqual({ actorUserId: userId });
+    await prisma.platformConversationMember.delete({ where: { conversationId_userId: { conversationId: conversation.id, userId } } });
+    await expect(resolveRequiredDomainPayload(prisma, direct)).rejects.toMatchObject({ code: "CLIENT_NOTIFICATION_SOURCE_EVIDENCE_INVALID" });
   });
   it("does not backfill history preceding the first approved route activation", async () => {
     const old = await history(new Date("2020-01-01")); await activate(); const fresh = await history();

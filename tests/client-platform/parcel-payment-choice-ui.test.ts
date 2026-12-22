@@ -24,7 +24,7 @@ describe("parcel payment choice UX", () => {
       cod: { eligible: true, amountDueAtDelivery: "102.92" },
       authorizedMethods: [{ mode: "DEPOSIT_PLUS_COD", digitalRequired: "102.93", cashRequired: "102.92" }],
     }));
-    expect(html).toContain("Card / online payment");
+    expect(html).toContain("Pay in full online");
     expect(html).toContain("50% online deposit + 50% cash on delivery");
     expect(html).not.toContain('value="FULL_COD"');
     expect(html).not.toContain('value="DEPOSIT_PLUS_COD" disabled');

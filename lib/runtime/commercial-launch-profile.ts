@@ -8,6 +8,7 @@ import type { EnvironmentRecord } from "@/lib/runtime/commerce-switch";
 
 export type CommercialLaunchProfile = "CORE_PLATFORM" | "PARCEL_DIGITAL_V1" | "MARKETPLACE_DIGITAL_V1" | "INVALID";
 export type CommercialOperation =
+  | "PARCEL_DIGITAL_BOOKING"
   | "PARCEL_CARD_CHECKOUT"
   | "PARCEL_WALLET_CHECKOUT"
   | "FUNDED_LIABILITY_RECOVERY"
@@ -32,6 +33,12 @@ export function isCommercialOperationIncluded(
   operation: CommercialOperation,
   source: EnvironmentRecord = process.env,
 ): boolean {
+  // Booking does not authorize any particular payment channel. Each funding operation
+  // remains separately scoped and verified at payment preparation.
+  if (operation === "PARCEL_DIGITAL_BOOKING") {
+    return (["PARCEL_CARD_CHECKOUT", "PARCEL_WALLET_CHECKOUT", "PARCEL_EFT_CHECKOUT"] as const)
+      .some(channel => isCommercialOperationIncluded(channel, source));
+  }
   // Existing funded obligations are recovered by their own verified financial
   // authorities, even while fresh checkout is paused, revoked or reconfigured.
   if (operation === "FUNDED_LIABILITY_RECOVERY") return true;

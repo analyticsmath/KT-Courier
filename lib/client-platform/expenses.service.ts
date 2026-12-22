@@ -1,3 +1,4 @@
+import { johannesburgDateKey, johannesburgDateRange } from "@/lib/dashboard-insights/dashboard-period";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/db/prisma";
@@ -49,18 +50,13 @@ export function expenseDates(
   input: z.infer<typeof ExpenseQuerySchema>,
   now = new Date(),
 ) {
-  const from = input.from ?? `${now.toISOString().slice(0, 7)}-01`,
-    to = input.to ?? now.toISOString().slice(0, 10),
-    start = new Date(`${from}T00:00:00Z`),
-    end = new Date(`${to}T00:00:00Z`);
-  end.setUTCDate(end.getUTCDate() + 1);
-  if (start >= end || end.getTime() - start.getTime() > 366 * 86400000)
-    throw new PlatformError(
-      "EXPENSE_DATE_RANGE",
-      "Choose a valid range of up to 366 days.",
-      422,
-    );
-  return { from, to, start, end };
+  const today = johannesburgDateKey(now);
+  const from = input.from ?? `${today.slice(0, 7)}-01`;
+  const to = input.to ?? today;
+  try { return { from, to, ...johannesburgDateRange(from, to) }; }
+  catch {
+    throw new PlatformError("EXPENSE_DATE_RANGE", "Choose a valid range of up to 366 days.", 422);
+  }
 }
 const ZERO = new Prisma.Decimal(0);
 const moneyStatus = (paid: Prisma.Decimal, amount: Prisma.Decimal) =>
@@ -279,7 +275,7 @@ export function expenseCsv(rows: ExpenseRow[]) {
     "\ufeff" +
     [
       [
-        "Date",
+        "Date (SAST)",
         "Type",
         "Description",
         "Reference",
@@ -288,7 +284,7 @@ export function expenseCsv(rows: ExpenseRow[]) {
         "Status",
       ],
       ...rows.map((r) => [
-        r.date,
+        johannesburgDateKey(new Date(r.date)),
         r.type,
         r.description,
         r.reference,

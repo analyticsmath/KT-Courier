@@ -19,7 +19,11 @@ export const qualificationRuleLabels: Record<(typeof qualificationRuleTypes)[num
 const code = z.string().regex(/^[A-Z][A-Z0-9_]{1,63}$/);
 export const qualificationRuleSchema = z.object({
   code, type: z.enum(qualificationRuleTypes),
-  configuration: z.object({ minimum: z.number().finite().nonnegative().max(1_000_000_000) }).strict(),
+  configuration: z.object({
+    minimum: z.number().finite().nonnegative().max(1_000_000_000),
+    requiredDescendantRankCode: code.optional(),
+    maxTeamDepth: z.number().int().min(1).max(12).optional(),
+  }).strict(),
   required: z.boolean().optional(),
 }).strict();
 export const rankDefinitionSchema = z.object({
@@ -45,6 +49,12 @@ export function validateRankConfiguration(input: unknown): RankConfiguration {
   }
   const rules = new Set(qualificationRules.map(rule => rule.code));
   for (const rule of qualificationRules) {
+    const { requiredDescendantRankCode, maxTeamDepth } = rule.configuration;
+    if ((requiredDescendantRankCode || maxTeamDepth !== undefined) &&
+        (rule.type !== "TEAM_QUALIFIED_COUNT" || !requiredDescendantRankCode || maxTeamDepth === undefined ||
+         !rankDefinitions.some(rank => rank.code === requiredDescendantRankCode))) {
+      throw new PromoterError("PROMOTER_INVALID_COMMAND", "A named team rank requires an existing rank code and team depth from 1 to 12.");
+    }
     const amount = rule.configuration.minimum;
     if (rule.type === "QUALIFYING_REVENUE_AMOUNT" ? Math.abs(amount * 100 - Math.round(amount * 100)) > 0.00001 : !Number.isInteger(amount)) {
       throw new PromoterError("PROMOTER_INVALID_COMMAND", "Count thresholds must be integers and revenue thresholds must use at most two decimal places.");
@@ -52,6 +62,12 @@ export function validateRankConfiguration(input: unknown): RankConfiguration {
   }
   const ordered = [...rankDefinitions].sort((a, b) => a.rankOrder - b.rankOrder);
   for (const [index, rank] of ordered.entries()) {
+    for (const rule of qualificationRules.filter(rule => rank.qualificationRuleCodes.includes(rule.code))) {
+      const target = rankDefinitions.find(item => item.code === rule.configuration.requiredDescendantRankCode);
+      if (target && target.rankOrder >= rank.rankOrder) {
+        throw new PromoterError("PROMOTER_INVALID_COMMAND", "A rank must require a strictly lower descendant rank to avoid circular qualification.");
+      }
+    }
     if (!unique(rank.qualificationRuleCodes) || rank.qualificationRuleCodes.some(item => !rules.has(item)) || (index > 0 && rank.qualificationRuleCodes.length === 0)) {
       throw new PromoterError("PROMOTER_INVALID_COMMAND", "Ranks must reference distinct existing rules; only the first rank may have no requirements.");
     }

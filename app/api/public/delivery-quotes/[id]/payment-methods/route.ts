@@ -1,4 +1,7 @@
 import type { NextRequest } from "next/server";
+import { prisma } from "@/lib/db/prisma";
+import { getWalletSpendableBalance } from "@/lib/services/wallet-spending.service";
+import { isCommercialOperationIncluded } from "@/lib/runtime/commercial-launch-profile";
 import { getCurrentUser } from "@/lib/auth/current-user";
 import { readPublicQuote } from "@/lib/client-platform/delivery.service";
 import { storeAccess } from "@/lib/client-platform/store-access";
@@ -37,6 +40,8 @@ export async function GET(
     if (q.storeId && !["CUSTOMER", "STORE"].includes(u.role)) {
       throw new PlatformError("STORE_ACCESS_DENIED", "An authorized business account is required.", 403);
     }
+    let walletOwnerId = u.id;
+    let walletOwnerType: "CUSTOMER" | "STORE" = "CUSTOMER";
     const methods = [
       {
         mode: "DIGITAL_ONLY",
@@ -56,6 +61,7 @@ export async function GET(
         ? (await storeAccess(u.id, "deliveries", resolveExplicitStoreContextId(req))).store
         : null;
       assertQuoteStoreScope(q.storeId, store?.id ?? null);
+      if (store) { walletOwnerId = store.id; walletOwnerType = "STORE"; }
       const rule = q.ruleSnapshot as {
           serviceKey?: string;
           configurationId?: string;
@@ -209,7 +215,13 @@ export async function GET(
           ? "Instant EFT is not currently available for this delivery. Choose card or wallet."
           : "Instant EFT is unavailable until the Paystack EFT channel is enabled on this merchant account.",
     };
+    const walletBalance = !qaCtx && ["CUSTOMER", "STORE"].includes(u.role) &&
+      (activation.customerCheckoutAllowed ?? activation.publicCheckoutExposed) &&
+      isCommercialOperationIncluded("PARCEL_WALLET_CHECKOUT")
+      ? await getWalletSpendableBalance(prisma, { ownerType: walletOwnerType, ownerId: walletOwnerId }).catch(() => null) : null;
+    const walletAvailable = walletBalance?.availableAmount ?? "0.00";
     return json({
+      wallet: { eligible: Boolean(walletBalance), available: walletAvailable },
       methods,
       cod,
       card,

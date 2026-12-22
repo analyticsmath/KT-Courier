@@ -183,9 +183,13 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
     isReadyCapability(caps, "notification_recipient_policy") &&
     isReadyCapability(caps, "notification_routes") &&
     isReadyCapability(caps, "notification_domain_engineering");
-  const totalRegisteredCheck =
-    new Set([...productionProcessors, ...Object.keys(DELEGATED_COMPOSITE_PROCESSORS)]).size ===
-    Object.keys(PROCESSOR_REGISTRY).length;
+  const registered = Object.keys(PROCESSOR_REGISTRY);
+  const scheduled = [...productionProcessors];
+  const delegated = Object.keys(DELEGATED_COMPOSITE_PROCESSORS);
+  const covered = new Set([...scheduled, ...delegated]);
+  const totalRegisteredCheck = covered.size === scheduled.length + delegated.length &&
+    covered.size === registered.length && registered.every(name => covered.has(name)) &&
+    Object.values(DELEGATED_COMPOSITE_PROCESSORS).every(name => scheduled.includes(name));
 
   const coreLoopHealthy = isHeartbeatHealthy(inputs.heartbeat, inputs.now, [
     "apply-paystack-webhook-events",
@@ -439,7 +443,7 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
     }),
     buildRow({
       key: "PROCESSOR_LOOP",
-      label: "30-Processor Worker Loop",
+      label: `${registered.length}-Processor Worker Loop (${scheduled.length} scheduled, ${delegated.length} delegated)`,
       sourceImplemented: totalRegisteredCheck,
       isolatedTestPassSha: isolatedSha,
       runtimeConfigured: totalRegisteredCheck,

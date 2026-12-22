@@ -44,11 +44,47 @@ export async function readPromoterPeriodMetrics(tx: Prisma.TransactionClient, pr
 }
 
 type Rule = { code: string; type: PromoterQualificationRuleType; required: boolean; configuration: Prisma.JsonValue };
-export function evaluatePromoterRules(rules: readonly Rule[], metrics: PromoterPeriodMetrics) {
+type NamedRankRequirement = { rankCode: string; maxTeamDepth: number; periodKey: string; asOf: string; count: number; evaluationReferences: string[] };
+
+/** A named descendant rank uses the immediately preceding completed month,
+ * not a raw team transaction count or a rank computed later in this batch. */
+export async function readNamedDescendantRankRequirements(
+  tx: Prisma.TransactionClient, programVersionId: string, accountId: string,
+  rules: readonly Rule[], range: PeriodRange,
+): Promise<Record<string, NamedRankRequirement>> {
+  const previous = new Date(Date.UTC(range.start.getUTCFullYear(), range.start.getUTCMonth() - 1, 1));
+  const periodKey = previous.toISOString().slice(0, 7);
+  const entries: [string, NamedRankRequirement][] = [];
+  for (const rule of rules) {
+    const configuration = rule.configuration as { requiredDescendantRankCode?: string; maxTeamDepth?: number } | null;
+    const rankCode = configuration?.requiredDescendantRankCode;
+    if (!rankCode) continue;
+    const maxTeamDepth = configuration.maxTeamDepth;
+    if (rule.type !== "TEAM_QUALIFIED_COUNT" || !maxTeamDepth || maxTeamDepth < 1 || maxTeamDepth > 12 || !Number.isInteger(maxTeamDepth)) {
+      throw new PromoterError("PROMOTER_INVALID_COMMAND", "Invalid named descendant rank requirement.");
+    }
+    const ids = await descendants(tx, programVersionId, accountId, maxTeamDepth, range.end);
+    const evaluations = ids.length ? await tx.promoterQualificationEvaluation.findMany({
+      where: { programVersionId, promoterAccountId: { in: ids }, periodKey,
+        status: "COMPLETED", qualified: true, evaluatedAt: { lt: range.end },
+        rankDefinition: { code: rankCode } },
+      select: { publicReference: true },
+      orderBy: { publicReference: "asc" },
+    }) : [];
+    entries.push([rule.code, { rankCode, maxTeamDepth, periodKey, asOf: range.end.toISOString(),
+      count: evaluations.length, evaluationReferences: evaluations.map(row => row.publicReference) }]);
+  }
+  return Object.fromEntries(entries);
+}
+
+export function evaluatePromoterRules(rules: readonly Rule[], metrics: PromoterPeriodMetrics, namedRanks: Record<string, NamedRankRequirement> = {}) {
   return rules.map(rule => {
     const threshold = minimum(rule.configuration);
-    const actual = metrics[rule.type];
-    return { code: rule.code, type: rule.type, required: rule.required, actual, minimum: threshold, passed: actual >= threshold, remaining: Math.max(0, Math.round((threshold - actual) * 100) / 100) };
+    const configuredRank = (rule.configuration as { requiredDescendantRankCode?: string } | null)?.requiredDescendantRankCode;
+    const evidence = configuredRank ? namedRanks[rule.code] : undefined;
+    // Missing named-rank proof must never fall back to unrelated team activity.
+    const actual = configuredRank ? evidence?.count ?? 0 : metrics[rule.type];
+    return { ...(evidence ? { namedRankEvidence: evidence } : {}), code: rule.code, type: rule.type, required: rule.required, actual, minimum: threshold, passed: (!configuredRank || Boolean(evidence)) && actual >= threshold, remaining: Math.max(0, Math.round((threshold - actual) * 100) / 100) };
   });
 }
 
@@ -80,7 +116,9 @@ export async function getPromoterProgrammeProgress(db: PrismaClient, accountId: 
     try {
       if (version.rankDefinitions.length && version.qualificationRules.length) {
         validateStoredRankConfiguration(version);
-        results = evaluatePromoterRules(version.qualificationRules, metrics);
+        const range = { start: period.start, end: now };
+        const namedRanks = await readNamedDescendantRankRequirements(db, version.id, accountId, version.qualificationRules, range);
+        results = evaluatePromoterRules(version.qualificationRules, metrics, namedRanks);
         nextRank = projectRankProgress(version.rankDefinitions, results, evaluation?.rankDefinition?.rankOrder ?? null);
         configured = true;
       }
@@ -135,7 +173,8 @@ export class PromoterTeamQualificationService {
       const effectiveEnd = new Date(Math.min(range.end.getTime(), version.endsAt?.getTime() ?? Infinity, version.endedAt?.getTime() ?? Infinity));
       if (effectiveStart >= effectiveEnd) throw new PromoterError("PROMOTER_NOT_ELIGIBLE", "The enrolment and programme were not effective in this period.");
       const metrics = await readPromoterPeriodMetrics(tx, version.id, input.promoterAccountId, { start: effectiveStart, end: effectiveEnd });
-      const ruleResults = evaluatePromoterRules(version.qualificationRules, metrics);
+      const namedRanks = await readNamedDescendantRankRequirements(tx, version.id, input.promoterAccountId, version.qualificationRules, { start: range.start, end: effectiveEnd });
+      const ruleResults = evaluatePromoterRules(version.qualificationRules, metrics, namedRanks);
       const resultsByCode = new Map(ruleResults.map((item: any) => [item.code, item]));
       const qualifiedAll = ruleResults.filter((item: any) => item.required).every((item: any) => item.passed);
       const rank = version.rankDefinitions.filter((item: any) => Array.isArray(item.qualificationRuleCodes) && item.qualificationRuleCodes.every((ruleCode: string) => (resultsByCode.get(ruleCode) as any)?.passed)).at(-1) ?? null;

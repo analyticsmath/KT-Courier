@@ -69,8 +69,8 @@ function CinemaPanel({ store, index, count, storeFloat, preload }: {
   </motion.article>;
 }
 
-export function StoreCinema({ stores, mode, query = "" }: {
-  stores: readonly MarketplaceStore[]; mode: "featured" | "directory"; query?: string;
+export function StoreCinema({ stores, mode, query = "", directoryPage = 1 }: {
+  stores: readonly MarketplaceStore[]; mode: "featured" | "directory"; query?: string; directoryPage?: number;
 }) {
   const featured = selectCinemaStores(stores, mode);
   const sceneRef = useRef<HTMLElement>(null);
@@ -122,9 +122,9 @@ export function StoreCinema({ stores, mode, query = "" }: {
 
   if (!featured.length) return <section className={styles.emptyScene} ref={sceneRef} aria-labelledby="store-empty-title">
     <div className={styles.emptyTop}><span>{mode === "directory" ? "STORES" : "INDEPENDENT STOREFRONTS"}</span>{mode === "directory" && <div className={styles.cinemaSearch}><CommerceSearchCommand action={marketplaceStoresHref()} appearance="cinema" placeholder="Search storefronts" query={query} /></div>}</div>
-    <h1 id="store-empty-title">{mode === "directory" ? "No matching storefronts" : "No featured storefronts currently available"}</h1>
-    <p>{mode === "directory" ? "Try another search or browse all storefronts." : "Discover products and independent stores across the marketplace."}</p>
-    <Link href={mode === "directory" ? marketplaceStoresHref() : "/shop/search"}>{mode === "directory" ? "Clear search →" : "Explore products →"}</Link>
+    <h1 id="store-empty-title">{mode === "directory" ? (directoryPage > 1 ? "No storefronts on this page" : query.trim() ? "No matching storefronts" : "No stores are published yet") : "No featured storefronts currently available"}</h1>
+    <p>{mode === "directory" ? (directoryPage > 1 ? "Return to the first page or previous page." : query.trim() ? "Try another search or browse all storefronts." : "Stores appear here once their products and checkout have been independently reviewed. Please check back later.") : "Discover products and independent stores across the marketplace."}</p>
+    <Link href={mode === "directory" ? marketplaceStoresHref() : "/shop/search"}>{mode === "directory" ? (directoryPage > 1 ? "First page →" : query.trim() ? "Clear search →" : "Check again →") : "Explore products →"}</Link>
   </section>;
 
   return <section className={styles.scene} ref={sceneRef} style={{ "--scene-scroll-height": `${sceneVh}svh` } as React.CSSProperties} aria-label={mode === "featured" ? "Featured storefronts" : "Store directory"} onKeyDown={(event) => {

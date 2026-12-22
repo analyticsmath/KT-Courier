@@ -122,3 +122,12 @@ describe("business expense history", () => {
     expect(db.order.findMany).not.toHaveBeenCalled();
   });
 });
+
+it("uses Johannesburg midnight for date filtering and exported dates", () => {
+  const range = expenseDates(ExpenseQuerySchema.parse({ from: "2026-10-02", to: "2026-10-02" }));
+  expect(range.start.toISOString()).toBe("2026-10-01T22:00:00.000Z");
+  expect(range.end.toISOString()).toBe("2026-10-02T22:00:00.000Z");
+  const csv = expenseCsv([{ id: "1", date: "2026-10-01T22:01:00.000Z", type: "DELIVERY", description: "Courier", reference: "O-1", amount: "10.00", paidAmount: "10.00", status: "PAID" }]);
+  expect(csv).toContain("Date (SAST)");
+  expect(csv).toContain('"2026-10-02"');
+});

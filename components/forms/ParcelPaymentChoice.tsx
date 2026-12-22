@@ -1,6 +1,7 @@
 "use client";
 
 import { useId } from "react";
+import { parcelWalletPreview } from "@/lib/payments/parcel-wallet-preview";
 
 export type ParcelCodAvailability = {
   eligible: boolean;
@@ -10,28 +11,38 @@ export type ParcelCodAvailability = {
 };
 export type ParcelPaymentMethod = "DIGITAL_ONLY" | "DEPOSIT_PLUS_COD";
 export type ParcelCardAvailability = { eligible: boolean; message?: string };
+export type ParcelWalletAvailability = { eligible: boolean; available: string };
+export function parcelOnlineFundingAvailable(
+  due: string, card?: ParcelCardAvailability | null, eft?: ParcelCardAvailability | null, wallet?: ParcelWalletAvailability | null,
+): boolean {
+  return card?.eligible === true || eft?.eligible === true ||
+    (wallet?.eligible === true && parcelWalletPreview(due, wallet.available, due)?.external === "0.00");
+}
 
 /** Explicitly show approved payment choices under the 100% online or 50/50 deposit+cash policy. */
-export function ParcelPaymentChoice({ total, value, onChange, cod, card, authorizedMethods = [], loading = false, error }: {
+export function ParcelPaymentChoice({ total, value, onChange, cod, card, eft, wallet, authorizedMethods = [], loading = false, error }: {
   total: string;
   value: ParcelPaymentMethod;
   onChange: (method: ParcelPaymentMethod) => void;
   cod?: ParcelCodAvailability | null;
   card?: ParcelCardAvailability | null;
+  eft?: ParcelCardAvailability | null;
+  wallet?: ParcelWalletAvailability | null;
   authorizedMethods?: readonly { mode: string; digitalRequired: string; cashRequired: string }[];
   loading?: boolean;
   error?: string;
 }) {
   const legendId = useId();
-  const cardReady = card?.eligible === true && !loading && !error;
+  const cardReady = parcelOnlineFundingAvailable(total, card, eft, wallet) && !loading && !error;
   const codEnabled = cod?.eligible === true && !loading && !error;
   const depositMethod = authorizedMethods.find(method => method.mode === "DEPOSIT_PLUS_COD");
-  const depositEligible = cardReady && codEnabled && !!depositMethod;
+  const depositEligible = codEnabled && !!depositMethod && parcelOnlineFundingAvailable(depositMethod.digitalRequired, card, eft, wallet);
+  const channels = [card?.eligible ? "card" : null, eft?.eligible ? "Instant EFT" : null, wallet?.eligible && wallet.available !== "0.00" ? "wallet" : null].filter(Boolean).join(", ");
   const methods = [
     {
       id: "DIGITAL_ONLY" as const,
-      label: "Card / online payment",
-      summary: card?.eligible === false ? (card.message ?? "Card checkout is temporarily unavailable.") : "Pay securely by card through Paystack after booking",
+      label: "Pay in full online",
+      summary: cardReady ? "Available at payment: " + channels + ". Choose how to fund the booking on the next screen." : "No eligible payment method is currently available.",
       amount: `R ${total}`,
       badge: cardReady ? "Pay now" : "Not available yet",
       disabled: !cardReady,
@@ -97,7 +108,7 @@ export function ParcelPaymentChoice({ total, value, onChange, cod, card, authori
       <p className="mt-3 text-sm leading-6 text-[var(--kt-text-soft)]" role="status" aria-live="polite">
         {loading ? "Checking cash availability for this address and service…"
           : error ? "Payment availability could not be checked. " + error
-          : !cardReady ? "Online checkout is unavailable. A cash split also requires an online deposit."
+          : !cardReady ? "No eligible full-payment method is available. A cash split requires an eligible deposit method."
           : depositEligible && value === "DEPOSIT_PLUS_COD" ? "Pay R " + depositMethod!.digitalRequired + " securely before dispatch, then R " + depositMethod!.cashRequired + " to your assigned driver on delivery."
           : depositEligible ? "Choose the approved 50/50 deposit + cash option or pay fully online."
           : cod?.message ?? "Cash on delivery is unavailable for this booking. Online payment remains available."}

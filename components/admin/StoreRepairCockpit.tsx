@@ -17,6 +17,10 @@ export type StoreRepairCockpitProps = {
   storeName: string;
   isPubliclyVisible: boolean;
   blockers: string[];
+  eligibility?: boolean;
+  payableScope?: boolean | null;
+  projectionStatus?: string;
+  projectionIndexedAt?: string;
   gates: StoreRepairGateItem[];
 };
 
@@ -25,6 +29,10 @@ export function StoreRepairCockpit({
   isPubliclyVisible,
   blockers,
   gates,
+  eligibility,
+  payableScope,
+  projectionStatus,
+  projectionIndexedAt,
 }: StoreRepairCockpitProps) {
   const readyCount = gates.filter((g) => g.ready).length;
   const totalCount = gates.length;
@@ -32,7 +40,7 @@ export function StoreRepairCockpit({
   return (
     <OperationalPanel
       title="Store Publication & Checkout Repair Cockpit"
-      description="Real-time SQL publication diagnosis. Public storefront listing and customer checkout require all 6 operational records to be genuinely configured and independently certified. Software enforcement requires complete per-store data."
+      description="Real-time SQL publication diagnosis. Public discoverability, store eligibility and authorized checkout are separate decisions."
       action={
         <div className="flex items-center gap-2">
           <ProtectedStatus
@@ -63,6 +71,12 @@ export function StoreRepairCockpit({
           </div>
         </div>
 
+        {eligibility !== undefined && <dl className="grid gap-3 rounded-lg border p-4 text-sm sm:grid-cols-2">
+          <div><dt>Store eligibility</dt><dd className="font-semibold">{eligibility ? "Eligible records" : "Repair required"}</dd></div>
+          <div><dt>Public query</dt><dd className="font-semibold">{projectionStatus === "Unknown" ? "Unknown" : isPubliclyVisible ? "Discoverable" : "Not discoverable"}</dd></div>
+          <div><dt>Projection</dt><dd className="font-semibold">{projectionStatus ?? "Unknown"}{projectionIndexedAt ? " · " + projectionIndexedAt : ""}</dd></div>
+          <div><dt>Marketplace payment scope</dt><dd className="font-semibold">{payableScope === null || payableScope === undefined ? "Unknown" : payableScope ? "Authorized scope; individual checkout still rechecks" : "Not currently authorized"}</dd></div>
+        </dl>}
         {blockers.length > 0 && (
           <div className="rounded-lg border border-amber-300 bg-amber-50/40 p-4">
             <h3 className="text-sm font-semibold text-amber-900 mb-2">

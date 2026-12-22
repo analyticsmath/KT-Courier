@@ -1,4 +1,8 @@
 import Link from "next/link";
+import { Prisma } from "@prisma/client";
+import { activePublicStoreDocumentSql } from "@/lib/storefront/sql-store-publication";
+import { evaluateLiveCommerceActivation } from "@/lib/runtime/commercial-release-authority.server";
+import { pickupCertificationFingerprint } from "@/lib/admin/store-checkout-certification.service";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db/prisma";
@@ -54,13 +58,13 @@ export default async function AdminStoreDossier({ params }: { params: Promise<{ 
   const canOperateCertification = canApprove && canReadOrders;
   const isCertifiableStatus = store.status === "PENDING" || store.status === "ACTIVE";
   const now = new Date();
-  const [storefront, publishedOfferCount, catalogOfferCount, legalSeller, negotiatedRateCount, commissionReadiness, certification, pickupState, globalPolicyRevision, activeOperationalPolicy, qaStoreFlag, offerDiagnostics] = await Promise.all([
+  const [storefront, publishedOfferCount, catalogOfferCount, legalSeller, negotiatedRateCount, commissionReadiness, certification, pickupState, globalPolicyRevision, activeOperationalPolicy, qaStoreFlag, offerDiagnostics, publicRows, activation, sellerStatus] = await Promise.all([
     prisma.storefrontStoreDocument.findUnique({ where: { storeId: id }, select: { publicStatus: true, publishedOfferCount: true, indexedAt: true } }),
     prisma.storefrontProductDocument.count({ where: { storeId: id, status: "ACTIVE", searchable: true } }),
     prisma.storeCatalogOffer.count({ where: { storeId: id } }),
     canReviewSeller ? prisma.storeSellerLegalIdentity.findFirst({ where: { storeId: id, status: "APPROVED", effectiveFrom: { lte: now }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: now } }] }, orderBy: { effectiveFrom: "desc" }, select: { legalName: true, tradingName: true, registrationReference: true, vatRegistrationStatus: true, identityVersion: true } }) : Promise.resolve(null),
     canManagePricing ? prisma.personalizedDeliveryRate.count({ where: { ownerType: "STORE", ownerId: id, status: "ACTIVE" } }) : Promise.resolve(0),
-    canReadCommission ? getStoreCommissionReadiness(id, prisma, now) : Promise.resolve(null),
+    getStoreCommissionReadiness(id, prisma, now),
     prisma.storeCheckoutCertification.findUnique({
       where: { storeId: id }, select: {
         status: true, revision: true, preparedAt: true, approvedAt: true, expiresAt: true,
@@ -86,12 +90,15 @@ export default async function AdminStoreDossier({ params }: { params: Promise<{ 
     }),
     prisma.store.findUnique({ where: { id }, select: { isQaAcceptance: true } }),
     diagnoseStoreOffersSellability(id),
+    prisma.$queryRaw<Array<{ present: boolean }>>(Prisma.sql`SELECT EXISTS (SELECT 1 FROM "StorefrontStoreDocument" WHERE "storeId" = ${id} AND "publicStatus" = 'ACTIVE' AND ${activePublicStoreDocumentSql}) AS present`).catch(() => null),
+    evaluateLiveCommerceActivation(process.env).catch(() => null),
+    prisma.storeSellerLegalIdentity.findFirst({ where: { storeId: id, status: "APPROVED", effectiveFrom: { lte: now }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: now } }] }, select: { id: true } }),
   ]);
   const owner = store.ownerUser;
   const pickupCandidate = pickupState?.pickupAddress ?? null;
   const hasActiveOperationalPolicy = Boolean(activeOperationalPolicy);
   const hasActiveCommissionPlan = commissionReadiness?.status === "READY";
-  const hasApprovedSellerIdentity = Boolean(legalSeller);
+  const hasApprovedSellerIdentity = Boolean(sellerStatus);
 
   const blockers = describeStoreCheckoutBlockers({
     status: store.status,
@@ -108,7 +115,25 @@ export default async function AdminStoreDossier({ params }: { params: Promise<{ 
     now,
   });
 
-  const isPubliclyVisible = !qaStoreFlag?.isQaAcceptance && blockers.length === 0;
+  const projectedVisible = publicRows ? publicRows[0]?.present === true : null;
+  const isPubliclyVisible = projectedVisible === true;
+  const eligible = !qaStoreFlag?.isQaAcceptance && blockers.length === 0;
+  const payableScope = activation ? Boolean(activation.publicCheckoutExposed && activation.storeCardAllowed) : null;
+  let pickupFingerprintMatches = false;
+  if (pickupCandidate && certification) {
+    try { pickupFingerprintMatches = certification.pickupAddressId === pickupCandidate.id && certification.pickupFingerprint === pickupCertificationFingerprint(pickupCandidate); } catch { /* Incomplete pickup. */ }
+  }
+  const certificationReady = Boolean(certification?.status === "APPROVED" && certification.approvedAt && certification.approvedAt <= now &&
+        certification.expiresAt > now && certification.approvedByUserId && certification.approvedByUserId !== certification.preparedByUserId &&
+        certification.evidenceType === REAL_CHECKOUT_PROOF_EVIDENCE_TYPE &&
+        /^[a-f0-9]{64}$/.test(certification.routeEvidenceDigest ?? "") &&
+        /^[a-f0-9]{64}$/.test(certification.checkoutEvidenceDigest ?? "") &&
+        /^[a-f0-9]{64}$/.test(certification.engineProofDigest ?? "") &&
+        certification.proofOfferReference && certification.proofPriceVersionReference && pickupFingerprintMatches &&
+        certification.sourceCommerceReadinessRevision === (store.commerceReadinessRevision ?? 1) &&
+        certification.globalPolicyRevision === globalPolicyRevision);
+  if (eligible && projectedVisible === false) blockers.push("Eligible records are not currently discoverable in the public storefront projection. Reconcile the projection before opening checkout.");
+  if (projectedVisible === null) blockers.push("Public storefront query unavailable; discoverability could not be checked.");
   const sellerRegistrationSummary = classifySellerRegistration(legalSeller);
 
   const gates: StoreRepairGateItem[] = [
@@ -117,8 +142,8 @@ export default async function AdminStoreDossier({ params }: { params: Promise<{ 
       category: "IDENTITY",
       title: "Seller Legal Identity",
       ready: hasApprovedSellerIdentity,
-      explanation: sellerRegistrationSummary.explanation,
-      actionHref: `/admin/stores/${encodeURIComponent(id)}/seller-identity`,
+      explanation: canReviewSeller ? sellerRegistrationSummary.explanation : hasApprovedSellerIdentity ? "Current approved identity recorded. Seller details require review permission." : "No effective approved legal identity.",
+      actionHref: canReviewSeller ? `/admin/stores/${encodeURIComponent(id)}/seller-identity` : undefined,
       actionLabel: "Review Seller Identity",
     },
     {
@@ -138,9 +163,9 @@ export default async function AdminStoreDossier({ params }: { params: Promise<{ 
       title: "Commission Settlement Plan",
       ready: hasActiveCommissionPlan,
       explanation: hasActiveCommissionPlan
-        ? `Active approved commission policy (${commissionReadiness?.planReference ?? "standard"})`
+        ? `Active approved commission policy (${canReadCommission ? commissionReadiness?.planReference ?? "standard" : "details restricted"})`
         : "No active approved commission plan. Marketplace settlement cannot compute platform share.",
-      actionHref: commissionReadiness?.planId
+      actionHref: !canReadCommission ? undefined : commissionReadiness?.planId
         ? `/admin/commission-plans/${encodeURIComponent(commissionReadiness.planId)}`
         : `/admin/commission-plans?storeId=${encodeURIComponent(id)}`,
       actionLabel: "Configure Commission",
@@ -164,29 +189,19 @@ export default async function AdminStoreDossier({ params }: { params: Promise<{ 
       explanation: hasActiveOperationalPolicy
         ? "Active platform operational policy recorded and in effect."
         : "No active StoreOrderOperationalPolicy found for current timestamp.",
-      actionHref: "/admin/policies",
+      actionHref: "/admin/store-order-policies",
       actionLabel: "Operational Policies",
     },
     {
       key: "certification",
       category: "CERTIFICATION",
       title: "Independent Certification",
-      ready: Boolean(
-        certification?.status === "APPROVED" &&
-        certification.expiresAt > now &&
-        certification.approvedByUserId &&
-        certification.approvedByUserId !== certification.preparedByUserId &&
-        certification.evidenceType === REAL_CHECKOUT_PROOF_EVIDENCE_TYPE &&
-        certification.sourceCommerceReadinessRevision === (store.commerceReadinessRevision ?? 1) &&
-        certification.globalPolicyRevision === globalPolicyRevision
-      ),
+      ready: certificationReady,
       explanation: !isCertifiableStatus
         ? `Unavailable while store status is ${store.status}.`
-        : !canOperateCertification
-          ? "View current certification evidence; mutating requires stores.approve and orders.read."
-          : certification?.status === "APPROVED" && certification.expiresAt > now
-            ? "Two-reviewer certification approved matching pickup fingerprint and policy revision."
-            : "Pending dual-control review or expired certification.",
+        : certificationReady
+          ? "Independent certification matches the current collection fingerprint, approved evidence and policy revisions."
+          : "Current certification is incomplete, stale, expired or mismatched. Inspect the recorded evidence and request fresh review.",
       actionHref: "#checkout-certification",
       actionLabel: !canOperateCertification || !isCertifiableStatus ? "Inspect Certification" : "Certify Checkout",
     },
@@ -198,7 +213,7 @@ export default async function AdminStoreDossier({ params }: { params: Promise<{ 
     ownerEmailVerified: Boolean(owner?.emailVerifiedAt),
     hasBusinessContact: Boolean(store.contactEmail || store.contactPhone || owner?.storeProfile?.businessEmail || owner?.storeProfile?.businessPhone),
     hasPickupAddress: store.pickupReadiness.checkoutPickupConfigured && store.pickupReadiness.missing.length === 0,
-    hasApprovedSellerIdentity: Boolean(legalSeller),
+    hasApprovedSellerIdentity,
     publishedOfferCount,
     storefrontActive: storefront?.publicStatus === "ACTIVE",
   });
@@ -217,7 +232,7 @@ export default async function AdminStoreDossier({ params }: { params: Promise<{ 
     {canRecommend && !qaStoreFlag?.isQaAcceptance && <OperationalPanel title="Recommended store" description="Set organic placement order. This does not activate checkout or purchase advertising. Only independently certified stores appear publicly.">
       <StoreRecommendationEditor storeId={store.id} initialRank={store.recommendedRank} active={store.status === "ACTIVE"} />
     </OperationalPanel>}
-    <StoreRepairCockpit storeId={store.id} storeName={store.name} isPubliclyVisible={isPubliclyVisible} blockers={blockers} gates={gates} />
+    <StoreRepairCockpit storeId={store.id} storeName={store.name} isPubliclyVisible={isPubliclyVisible} eligibility={eligible} payableScope={payableScope} projectionStatus={projectedVisible === null ? "Unknown" : storefront?.publicStatus ?? "Not projected"} projectionIndexedAt={storefront?.indexedAt?.toISOString()} blockers={blockers} gates={gates} />
     <OperationalPanel title="Review before business account approval" description="Business account approval verifies owner registration, verified email, and reachable business contact so the vendor can prepare onboarding. Public shop listing stays closed until seller identity, collection readiness, catalog moderation, and real-source checkout capability certification pass.">
       <div className="grid gap-3 sm:grid-cols-2">
         {summary.map(item => <div key={item.key} className="rounded-lg border p-4">
