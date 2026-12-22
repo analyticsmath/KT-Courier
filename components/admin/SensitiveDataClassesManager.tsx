@@ -5,17 +5,17 @@ const governanceLabels: Record<typeof CLASS_GOVERNANCE_FIELDS[number], string> =
   sourceReference: "Source or collection reference", lawfulBasisReference: "Applicable basis reference", permittedRecipients: "Permitted recipient categories", accessRule: "Access and confidentiality rule", storageProviderReference: "Storage or provider reference", processingRegion: "Processing and hosting region", transferDecision: "Transfer assessment", transferReference: "Transfer assessment reference", disposalRule: "Disposal or preservation rule",
 };
 
-type ClassItem = { id: string; code: string; classificationLevel: string; storageRequirement: string; loggingRule: string; retentionDataClass: string | null; accessAuditRequired: boolean; exportable: boolean; status: string; allowedPurposes: string[]; governanceMetadata: ClassGovernanceMetadata; missingGovernanceEvidence: string[]; resourceMappings: { id: string; resourceType: string; resourceField: string | null; purpose: string }[] };
+type ClassItem = { id: string; code: string; updatedAt: string; classificationLevel: string; storageRequirement: string; loggingRule: string; retentionDataClass: string | null; accessAuditRequired: boolean; exportable: boolean; status: string; allowedPurposes: string[]; governanceMetadata: ClassGovernanceMetadata; missingGovernanceEvidence: string[]; resourceMappings: { id: string; resourceType: string; resourceField: string | null; purpose: string }[] };
 const field = "w-full rounded-lg border border-[--kt-border] bg-[--kt-surface] px-3 py-2 text-sm";
 const panel = "rounded-xl border border-[--kt-border] bg-[--kt-surface] p-5";
 const label = (value: string) => value.replaceAll("_", " ");
-const empty = () => ({ code: "", classificationLevel: "", storageRequirement: "PRIVATE_MEDIA", loggingRule: "", retentionDataClass: "", accessAuditRequired: true, exportable: false, purposes: "", governanceMetadata: { transferDecision: "REVIEW_REQUIRED" } as ClassGovernanceMetadata });
+const empty = () => ({ code: "", classificationLevel: "", storageRequirement: "PRIVATE_MEDIA", loggingRule: "", retentionDataClass: "", accessAuditRequired: true, exportable: false, purposes: "", governanceMetadata: { transferDecision: "REVIEW_REQUIRED" } as ClassGovernanceMetadata, expectedUpdatedAt: "" });
 const emptyMapping = () => ({ sensitiveDataClassId: "", resourceType: "", resourceField: "", purpose: "" });
 
 async function json(path: string, input?: unknown) {
   const response = await fetch(path, input ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) } : { cache: "no-store" });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok || result.error) throw new Error(result.error ?? "Unable to save data.");
+  if (!response.ok || result.error) throw new Error(result.error === "SENSITIVE_POLICY_STALE_VERSION" ? "This classification changed after you opened it. Reload and review the current version before saving." : result.error ?? "Unable to save data.");
   return result;
 }
 
@@ -34,14 +34,14 @@ export function SensitiveDataClassesManager({ initialRows, initialLoadFailed, ca
   }
   function edit(code: string) {
     const old = rows.find(item => item.code === code);
-    setDraft(old ? { code, classificationLevel: old.classificationLevel, storageRequirement: old.storageRequirement, loggingRule: old.loggingRule, retentionDataClass: old.retentionDataClass ?? "", accessAuditRequired: old.accessAuditRequired, exportable: old.exportable, purposes: old.allowedPurposes.join("\n"), governanceMetadata: old.governanceMetadata } : { ...empty(), code });
+    setDraft(old ? { code, classificationLevel: old.classificationLevel, storageRequirement: old.storageRequirement, loggingRule: old.loggingRule, retentionDataClass: old.retentionDataClass ?? "", accessAuditRequired: old.accessAuditRequired, exportable: old.exportable, purposes: old.allowedPurposes.join("\n"), governanceMetadata: old.governanceMetadata, expectedUpdatedAt: old.updatedAt } : { ...empty(), code });
   }
   async function save(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError(""); setNotice("");
     try {
-      const { purposes, retentionDataClass, ...fields } = draft;
-      await json("/api/admin/sensitive-data-classes", { ...fields, ...(retentionDataClass ? { retentionDataClass } : {}), allowedPurposes: purposes.split("\n").map(s => s.trim()).filter(Boolean) });
-      setNotice("Classification saved. Linked provider review evidence will be re-evaluated."); await refresh();
+      const { purposes, retentionDataClass, expectedUpdatedAt, ...fields } = draft;
+      await json("/api/admin/sensitive-data-classes", { ...fields, ...(expectedUpdatedAt ? { expectedUpdatedAt } : {}), ...(retentionDataClass ? { retentionDataClass } : {}), allowedPurposes: purposes.split("\n").map(s => s.trim()).filter(Boolean) });
+      setNotice("Classification saved. Linked provider review evidence will be re-evaluated."); setDraft(empty()); await refresh();
     } catch (e) { setError(e instanceof Error ? e.message : "Classification save failed."); } finally { setBusy(false); }
   }
   async function saveMapping(event: FormEvent) {

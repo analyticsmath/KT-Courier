@@ -22,7 +22,7 @@ const safeRead = (value: string) => isSafeGovernanceReference(value) ? value : "
 export async function listSensitiveDataClasses() {
   const records = await prisma.sensitiveDataClass.findMany({ orderBy: { code: "asc" }, take: 100, include: { resourceMappings: { orderBy: [{ resourceType: "asc" }, { resourceField: "asc" }], take: 200 } } });
   return records.map(record => ({
-    id: record.id, code: record.code, classificationLevel: safeRead(record.classificationLevel), storageRequirement: safeRead(record.storageRequirement),
+    id: record.id, code: record.code, updatedAt: record.updatedAt.toISOString(), classificationLevel: safeRead(record.classificationLevel), storageRequirement: safeRead(record.storageRequirement),
     loggingRule: safeRead(record.loggingRule), retentionDataClass: record.retentionDataClass && retentionPolicyOption(record.retentionDataClass) ? record.retentionDataClass : null,
     accessAuditRequired: record.accessAuditRequired, exportable: record.exportable, status: record.status,
     allowedPurposes: Array.isArray(record.allowedPurposes) ? record.allowedPurposes.filter((v): v is string => typeof v === "string" && isSafeGovernanceReference(v)) : [],
@@ -30,7 +30,7 @@ export async function listSensitiveDataClasses() {
     resourceMappings: record.resourceMappings.map(row => ({ id: row.id, resourceType: safeRead(row.resourceType), resourceField: row.resourceField ? safeRead(row.resourceField) : null, purpose: safeRead(row.purpose) })),
   }));
 }
-export async function registerSensitiveDataClass(input: { actorUserId: string; code: typeof SENSITIVE_DATA_CODES[number]; classificationLevel: string; storageRequirement: "PRIVATE_MEDIA" | "DATABASE_RESTRICTED" | "REDACTED_LOG_ONLY"; loggingRule: string; retentionDataClass?: string; accessAuditRequired?: boolean; exportable?: boolean; allowedPurposes: string[]; governanceMetadata?: Record<string, unknown> }) {
+export async function registerSensitiveDataClass(input: { actorUserId: string; code: typeof SENSITIVE_DATA_CODES[number]; classificationLevel: string; storageRequirement: "PRIVATE_MEDIA" | "DATABASE_RESTRICTED" | "REDACTED_LOG_ONLY"; loggingRule: string; retentionDataClass?: string; accessAuditRequired?: boolean; exportable?: boolean; allowedPurposes: string[]; governanceMetadata?: Record<string, unknown>; expectedUpdatedAt?: string }) {
   if (!SENSITIVE_DATA_CODES.includes(input.code) || !["PRIVATE_MEDIA", "DATABASE_RESTRICTED", "REDACTED_LOG_ONLY"].includes(input.storageRequirement)) throw new SensitiveDataPolicyError("SENSITIVE_POLICY_CLASS_INVALID");
   if (input.retentionDataClass && !retentionPolicyOption(input.retentionDataClass)) throw new SensitiveDataPolicyError("SENSITIVE_POLICY_RETENTION_CLASS_INVALID");
   if (!input.allowedPurposes.length || input.allowedPurposes.length > 20) throw new SensitiveDataPolicyError("SENSITIVE_POLICY_PURPOSE_REQUIRED");
@@ -52,6 +52,8 @@ export async function registerSensitiveDataClass(input: { actorUserId: string; c
       existing.accessAuditRequired === data.accessAuditRequired && existing.exportable === data.exportable &&
       (reviewedMetadata === undefined || JSON.stringify(publicClassGovernanceMetadata(existing.governanceMetadata)) === JSON.stringify(reviewedMetadata)) &&
       Array.isArray(existing.allowedPurposes) && JSON.stringify([...existing.allowedPurposes].sort()) === JSON.stringify([...data.allowedPurposes].sort())) return existing;
+    if (existing && existing.updatedAt.toISOString() !== input.expectedUpdatedAt) throw new SensitiveDataPolicyError("SENSITIVE_POLICY_STALE_VERSION");
+    if (!existing && input.expectedUpdatedAt) throw new SensitiveDataPolicyError("SENSITIVE_POLICY_STALE_VERSION");
     const record = await tx.sensitiveDataClass.upsert({ where: { code: input.code }, update: data, create: { code: input.code, ...data } });
     await tx.adminActivityLog.create({ data: { actorUserId: input.actorUserId, action: existing ? "UPDATE" : "CREATE", entityType: "SensitiveDataClass", entityId: record.id, message: "Recorded sensitive-data policy metadata", metadata: { code: record.code, retentionDataClass: record.retentionDataClass } } });
     return record;

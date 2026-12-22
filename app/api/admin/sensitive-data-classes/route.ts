@@ -12,6 +12,7 @@ const schema = z.object({
   storageRequirement: z.enum(["PRIVATE_MEDIA", "DATABASE_RESTRICTED", "REDACTED_LOG_ONLY"]),
   loggingRule: z.string().trim().min(2).max(80), retentionDataClass: z.enum(RETENTION_DATA_CLASSES).optional(),
   accessAuditRequired: z.boolean().optional(), exportable: z.boolean().optional(),
+  expectedUpdatedAt: z.string().datetime().optional(),
   governanceMetadata: z.record(z.string(), z.string().max(160)).optional(),
   allowedPurposes: z.array(z.string().trim().min(2).max(80)).min(1).max(20),
 }).strict();

@@ -92,13 +92,14 @@ function metadataUpdate(input: MetadataInput) {
   };
 }
 
-export async function updateProviderGovernance(input: MetadataInput & { actorUserId: string; publicReference: string }) {
+export async function updateProviderGovernance(input: MetadataInput & { actorUserId: string; publicReference: string; expectedUpdatedAt: string }) {
   return runSerializableTransaction(async tx => {
     const initial = await tx.providerPrivacyGovernance.findUnique({ where: { publicReference: input.publicReference } });
     if (!initial) throw new ProviderGovernanceError("PROVIDER_GOVERNANCE_NOT_FOUND");
     await lockProvider(tx, initial.providerCode);
     const record = await tx.providerPrivacyGovernance.findUniqueOrThrow({ where: { id: initial.id } });
     if (record.createdByUserId !== input.actorUserId || record.governanceStatus !== "PENDING_REVIEW" || record.reviewedAt) throw new ProviderGovernanceError("PROVIDER_NEW_VERSION_REQUIRED");
+    if (record.updatedAt.toISOString() !== input.expectedUpdatedAt) throw new ProviderGovernanceError("PROVIDER_REVIEW_STALE_VERSION");
     const updated = await tx.providerPrivacyGovernance.update({ where: { id: record.id }, data: metadataUpdate(input), include: includeClasses });
     await tx.adminActivityLog.create({ data: { actorUserId: input.actorUserId, action: "UPDATE", entityType: "ProviderPrivacyGovernance", entityId: record.id, message: "Updated pending provider governance draft" } });
     return present(updated);
@@ -138,12 +139,18 @@ export async function transitionProviderReview(input: { actorUserId: string; pub
     await lockProvider(tx, initial.providerCode);
     const record = await tx.providerPrivacyGovernance.findUniqueOrThrow({ where: { id: initial.id }, include: includeClasses });
     const note = safeText(input.safeNote ?? "", 512);
+    const requestHash = createHash("sha256").update(JSON.stringify({
+      actor: input.actorUserId, reference: input.publicReference, status: input.nextStatus, note,
+      expectedUpdatedAt: input.expectedUpdatedAt, expectedClassRevision: input.expectedClassRevision, attested: input.attested === true,
+    })).digest("hex");
+    const usedOperation = await tx.adminActivityLog.findFirst({ where: { entityType: "ProviderPrivacyGovernance", entityId: record.id, action: "STATUS_CHANGE", metadata: { path: ["operationId"], equals: input.operationId } }, select: { metadata: true } });
     if (record.reviewOperationId === input.operationId) {
-      if (record.reviewedByUserId !== input.actorUserId || record.governanceStatus !== input.nextStatus || (record.reviewNote ?? "") !== note) throw new ProviderGovernanceError("PROVIDER_REVIEW_CONFLICT");
+      const receipt = usedOperation?.metadata;
+      if (!receipt || typeof receipt !== "object" || Array.isArray(receipt) || receipt.requestHash !== requestHash ||
+          record.reviewedByUserId !== input.actorUserId || record.governanceStatus !== input.nextStatus || (record.reviewNote ?? "") !== note) throw new ProviderGovernanceError("PROVIDER_REVIEW_CONFLICT");
       return present(record);
     }
     if (record.updatedAt.toISOString() !== input.expectedUpdatedAt || linkedClassRevision(record) !== input.expectedClassRevision) throw new ProviderGovernanceError("PROVIDER_REVIEW_STALE_VERSION");
-    const usedOperation = await tx.adminActivityLog.findFirst({ where: { entityType: "ProviderPrivacyGovernance", entityId: record.id, action: "STATUS_CHANGE", metadata: { path: ["operationId"], equals: input.operationId } }, select: { id: true } });
     if (usedOperation) throw new ProviderGovernanceError("PROVIDER_REVIEW_CONFLICT");
     if (!PROVIDER_REVIEW_TRANSITIONS[record.governanceStatus]?.includes(input.nextStatus)) throw new ProviderGovernanceError("PROVIDER_REVIEW_REQUIRED");
     if (note.length < 20) throw new ProviderGovernanceError("PROVIDER_REVIEW_REASON_REQUIRED");
@@ -159,7 +166,7 @@ export async function transitionProviderReview(input: { actorUserId: string; pub
       governanceStatus: input.nextStatus, reviewedAt: new Date(), reviewedByUserId: input.actorUserId,
       reviewOperationId: input.operationId, reviewClassRevision: input.nextStatus === "ACTIVE" ? input.expectedClassRevision : null, reviewNote: note,
     }, include: includeClasses });
-    await tx.adminActivityLog.create({ data: { actorUserId: input.actorUserId, action: "STATUS_CHANGE", entityType: "ProviderPrivacyGovernance", entityId: record.id, message: "Recorded provider governance review", metadata: { operationId: input.operationId, nextStatus: input.nextStatus, version: record.effectiveVersion, classRevision: input.expectedClassRevision } } });
+    await tx.adminActivityLog.create({ data: { actorUserId: input.actorUserId, action: "STATUS_CHANGE", entityType: "ProviderPrivacyGovernance", entityId: record.id, message: "Recorded provider governance review", metadata: { operationId: input.operationId, nextStatus: input.nextStatus, version: record.effectiveVersion, classRevision: input.expectedClassRevision, requestHash } } });
     return present(updated);
   });
 }

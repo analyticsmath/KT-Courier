@@ -18,7 +18,9 @@ beforeAll(async () => {
 describe("Phase B privacy policy PostgreSQL production-service proof", () => {
   it("links safe evidence, excludes self-review, preserves exact versions and invalidates changed classifications", async () => {
     const input = { actorUserId: admin, code: "PAYMENT_METADATA" as const, classificationLevel: "HIGH", storageRequirement: "DATABASE_RESTRICTED" as const, loggingRule: "REDACT", allowedPurposes: ["PAYMENTS"], retentionDataClass: "PAYMENT_METADATA", governanceMetadata: { sourceReference: "TEST-source", lawfulBasisReference: "TEST-basis", permittedRecipients: "TEST-recipient category", accessRule: "TEST-access rule", storageProviderReference: "TEST-provider", processingRegion: "ZA", transferDecision: "LOCAL_ONLY_CONFIRMED", transferReference: "TEST-transfer assessment", disposalRule: "TEST-disposal rule" } };
-    const cls = await registerSensitiveDataClass(input);
+    const existingClass = await prisma.sensitiveDataClass.findUnique({ where: { code: input.code } });
+    const cls = await registerSensitiveDataClass({ ...input, expectedUpdatedAt: existingClass?.updatedAt.toISOString() });
+    await expect(registerSensitiveDataClass({ ...input, classificationLevel: "REVISED", expectedUpdatedAt: new Date(0).toISOString() })).rejects.toMatchObject({ code: "SENSITIVE_POLICY_STALE_VERSION" });
     const metadata = { region: "ZA", transferDecision: "LOCAL_ONLY_CONFIRMED", transferReference: "TEST-TRANSFER-DECISION", lawfulBasisReference: "TEST-BASIS", retentionReference: "TEST-RETENTION", accessRule: "Restricted staff only", permittedRecipients: "Payment processor", unrelatedMetadata: "synthetic-unknown-field" };
     const base = { actorUserId: admin, providerCode: `${marker}-PAYMENTS`, providerCategory: "PAYMENTS", servicePurpose: "PAYMENTS", processingRole: "PROCESSOR", sensitiveDataClassIds: [cls.id] };
     const provider = await registerProviderGovernance({ ...base, documentationReference: "TEST-CONTRACT", regionMetadata: metadata });
@@ -27,12 +29,15 @@ describe("Phase B privacy policy PostgreSQL production-service proof", () => {
     const approve = { publicReference: provider.publicReference, nextStatus: "ACTIVE", operationId: `PPGOP-${marker}-ACTIVE`, expectedUpdatedAt: provider.updatedAt.toISOString(), expectedClassRevision: provider.classRevision, safeNote: "Independent review of the disposable supporting policy.", attested: true };
     await expect(transitionProviderReview({ ...approve, actorUserId: admin })).rejects.toMatchObject({ code: "PROVIDER_INDEPENDENT_REVIEW_REQUIRED" });
     await expect(transitionProviderReview({ ...approve, actorUserId: reviewer, attested: false })).rejects.toMatchObject({ code: "PROVIDER_REVIEW_ATTESTATION_REQUIRED" });
-    const amended = await updateProviderGovernance({ actorUserId: admin, publicReference: provider.publicReference, documentationReference: "TEST-CONTRACT-REVISED" });
+    await expect(updateProviderGovernance({ actorUserId: admin, publicReference: provider.publicReference, expectedUpdatedAt: new Date(0).toISOString(), documentationReference: "STALE" })).rejects.toMatchObject({ code: "PROVIDER_REVIEW_STALE_VERSION" });
+    const amended = await updateProviderGovernance({ actorUserId: admin, publicReference: provider.publicReference, expectedUpdatedAt: provider.updatedAt.toISOString(), documentationReference: "TEST-CONTRACT-REVISED" });
     await expect(transitionProviderReview({ ...approve, actorUserId: reviewer, expectedUpdatedAt: new Date(0).toISOString() })).rejects.toMatchObject({ code: "PROVIDER_REVIEW_STALE_VERSION" });
     const reviewed = await transitionProviderReview({ ...approve, actorUserId: reviewer, expectedUpdatedAt: amended.updatedAt.toISOString() });
     expect(reviewed).toMatchObject({ governanceStatus: "ACTIVE", independentlyReviewed: true });
     expect(await transitionProviderReview({ ...approve, actorUserId: reviewer, expectedUpdatedAt: amended.updatedAt.toISOString() })).toMatchObject({ id: reviewed.id, independentlyReviewed: true });
-    await expect(updateProviderGovernance({ actorUserId: admin, publicReference: provider.publicReference, documentationReference: "OTHER" })).rejects.toMatchObject({ code: "PROVIDER_NEW_VERSION_REQUIRED" });
+    await expect(transitionProviderReview({ ...approve, actorUserId: reviewer, expectedUpdatedAt: amended.updatedAt.toISOString(), attested: false })).rejects.toMatchObject({ code: "PROVIDER_REVIEW_CONFLICT" });
+    await expect(transitionProviderReview({ ...approve, actorUserId: reviewer, expectedUpdatedAt: amended.updatedAt.toISOString(), expectedClassRevision: "0".repeat(64) })).rejects.toMatchObject({ code: "PROVIDER_REVIEW_CONFLICT" });
+    await expect(updateProviderGovernance({ actorUserId: admin, publicReference: provider.publicReference, expectedUpdatedAt: reviewed.updatedAt.toISOString(), documentationReference: "OTHER" })).rejects.toMatchObject({ code: "PROVIDER_NEW_VERSION_REQUIRED" });
     // Documented classification updates and resource-wide mappings are atomic and idempotent.
     const resourceType = `PaymentEvidence_${marker.slice(0, 12)}`;
     const mapping = { actorUserId: admin, resourceType, sensitiveDataClassId: cls.id, purpose: "PAYMENTS" };
