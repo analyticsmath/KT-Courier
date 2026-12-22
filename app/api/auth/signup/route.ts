@@ -226,8 +226,8 @@ export async function POST(req: NextRequest) {
         adminAlertEvent = {
           eventType: "NEW_STORE_APPLICATION",
           aggregateReference: `store:${store.id}`,
-          title: `New store application: ${store.name}`,
-          summary: `Store ${store.name} (${store.slug}) submitted an onboarding application.`,
+          title: `New store draft: ${store.name}`,
+          summary: `Store ${store.name} (${store.slug}) created an onboarding draft. Verify the owner and review current setup before approval.`,
           adminPath: `/admin/stores/${store.id}`,
           metadata: { storeId: store.id, storeSlug: store.slug },
         };

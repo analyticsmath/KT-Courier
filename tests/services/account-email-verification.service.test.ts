@@ -44,6 +44,11 @@ describe("email verification eligibility and atomic session boundary (T1 doubles
     expect(await verifyAccountEmail("owned@example.test", "123456")).toMatchObject({ ok: true, role: "STORE", requiresPasswordSetup: true });
     expect(f.update.mock.calls[0][0].data).not.toHaveProperty("passwordHash");
   });
+  it("queues onboarding instructions once, instead of a customer welcome, for a newly verified store", async () => {
+    f.user.mockResolvedValue({ id: "account", role: "STORE", status: "PENDING_VERIFICATION", emailVerifiedAt: null, passwordHash: "existing-hash" });
+    expect(await verifyAccountEmail("owned@example.test", "123456")).toMatchObject({ ok: true, role: "STORE" });
+    expect(f.welcome).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ where: { operationId: "account-welcome:account" }, create: expect.objectContaining({ sourceAuthority: "ACCOUNT", eventType: "STORE_EMAIL_VERIFIED", aggregateReference: "account", safePayload: {} }) }));
+  });
   it("does not ask an account with a password to set one again", async () => {
     expect(await verifyAccountEmail("owned@example.test", "123456")).toMatchObject({ ok: true, requiresPasswordSetup: false });
   });

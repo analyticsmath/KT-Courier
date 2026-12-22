@@ -42,7 +42,7 @@ export async function verifyAccountEmail(email: string, code: string) {
         update: {},
         create: {
           sourceAuthority: "ACCOUNT",
-          eventType: "ACCOUNT_EMAIL_VERIFIED",
+          eventType: user.role === "STORE" ? "STORE_EMAIL_VERIFIED" : "ACCOUNT_EMAIL_VERIFIED",
           aggregateReference: user.id,
           operationId: `account-welcome:${user.id}`,
           safePayload: {},

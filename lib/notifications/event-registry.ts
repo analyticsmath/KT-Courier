@@ -5,6 +5,7 @@
  */
 export const PHASE27_EVENT_REGISTRY = [
   { sourceAuthority: "ACCOUNT", eventType: "ACCOUNT_EMAIL_VERIFIED", categoryKey: "ACCOUNT_WELCOME", purpose: "TRANSACTIONAL" },
+  { sourceAuthority: "ACCOUNT", eventType: "STORE_EMAIL_VERIFIED", categoryKey: "ACCOUNT_WELCOME", purpose: "TRANSACTIONAL" },
   { sourceAuthority: "LEGACY_ORDER", eventType: "ORDER_CONFIRMED", categoryKey: "ORDER_CONFIRMATION", purpose: "TRANSACTIONAL" },
   { sourceAuthority: "LEGACY_ORDER", eventType: "ORDER_STATUS_CHANGED", categoryKey: "ORDER_STATUS", purpose: "TRANSACTIONAL" },
   { sourceAuthority: "COURIER_ORDER", eventType: "COURIER_BOOKING_PENDING_PAYMENT", categoryKey: "ORDER_CONFIRMATION", purpose: "TRANSACTIONAL" },

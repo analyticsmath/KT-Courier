@@ -34,13 +34,14 @@ export async function resolveRequiredDomainPayload(db: Prisma.TransactionClient,
     return { actorUserId: raw.recipientUserId };
   }
   if (intent.sourceAuthority === "ACCOUNT") {
-    if (intent.eventType !== "ACCOUNT_EMAIL_VERIFIED") return unsupported();
+    if (intent.eventType !== "ACCOUNT_EMAIL_VERIFIED" && intent.eventType !== "STORE_EMAIL_VERIFIED") return unsupported();
     requireOperation(intent, `account-welcome:${intent.aggregateReference}`);
     const user = await db.user.findUnique({
       where: { id: intent.aggregateReference },
-      select: { id: true, status: true, emailVerifiedAt: true },
+      select: { id: true, status: true, emailVerifiedAt: true, role: true },
     });
     if (!user || user.status !== "ACTIVE" || !user.emailVerifiedAt) return invalid();
+    if (intent.eventType === "STORE_EMAIL_VERIFIED" && user.role !== "STORE") return invalid();
     return { actorUserId: user.id };
   }
   if (intent.sourceAuthority === "LEGACY_ORDER") {
