@@ -25,6 +25,12 @@ docs/*
 docs/production-closure/*
 !docs/production-closure/phase2-required-checks.json
 tests
+# Test-only native runners must not be shipped in the production image.
+scripts/gate4-fixture-bootstrap.mjs
+scripts/run-gate4-integration.mjs
+scripts/verify-critical-skip-closure.mjs
+scripts/raw-insert-payment.mjs
+scripts/test-payment-create.mjs
 .vscode
 .idea
 .claude

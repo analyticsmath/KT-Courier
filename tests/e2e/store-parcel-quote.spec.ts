@@ -5,7 +5,7 @@ import { prisma } from "@/lib/db/prisma";
 import { INITIAL_DELIVERY } from "@/lib/client-platform/initial-delivery";
 import { assertDisposablePaystackAcceptance } from "@/lib/testing/disposable-paystack-policy";
 import { johannesburgDateKey } from "@/lib/dashboard-insights/dashboard-period";
-import { DISPOSABLE_COLLECTION_SCHEDULE } from "./fixtures/scheduled-collection-policy";
+import { DISPOSABLE_COLLECTION_SCHEDULE } from "../../scripts/fixtures/scheduled-collection-policy";
 import { login } from "./fixtures/auth";
 
 for (const width of [1440, 390]) test(`store saved pin to parcel booking at ${width}px`, async ({ page, browser }, info) => {

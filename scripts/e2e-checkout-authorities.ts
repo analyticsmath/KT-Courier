@@ -10,7 +10,7 @@ import { REAL_CHECKOUT_PROOF_EVIDENCE_TYPE } from "@/lib/admin/store-checkout-pr
 import { STORE_CHECKOUT_ENGINE_PROOF_SUITE_SHA } from "@/lib/admin/store-checkout-engine-proof.service";
 import { getGlobalCommercePolicyRevision } from "@/lib/admin/commerce-readiness-revision";
 import { saveDeliveryConfiguration } from "@/lib/client-platform/delivery.service";
-import { DISPOSABLE_COLLECTION_SCHEDULE } from "../tests/e2e/fixtures/scheduled-collection-policy";
+import { DISPOSABLE_COLLECTION_SCHEDULE } from "./fixtures/scheduled-collection-policy";
 import { INITIAL_DELIVERY } from "@/lib/client-platform/initial-delivery";
 import { saveParcelProfile } from "@/lib/commercial/parcel-profiles";
 import { saveDeliveryMatrix, actOnDeliveryMatrix, listDeliveryMatrices } from "@/lib/marketplace-checkout/delivery-policy-configuration";
