@@ -13,7 +13,7 @@ export default async function Page() {
       <ProtectedPageHeader
         eyebrow="Cash operations"
         title="Payment policies"
-        description="Set up 100% parcel cash on delivery, eligible areas, limits and independent cash collection approval."
+        description="Configure online payment and approved 50/50 cash policies for parcel and marketplace orders, with area limits and independent review."
       />
       <OperationalPanel title="Payment configuration">
         <PaymentPolicyConfiguration data={data} />

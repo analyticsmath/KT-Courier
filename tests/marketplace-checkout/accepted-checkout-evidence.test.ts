@@ -402,7 +402,7 @@ describe("assertAcceptedCheckoutEvidence", () => {
     };
 
     await expect(assertAcceptedCheckoutEvidence("chk-cod", new Date(), mockDb)).resolves.toBeUndefined();
-    expect(mockResolvePaymentPlan).toHaveBeenCalledWith(expect.objectContaining({ deliveryServiceKey: "CLIENT_EXPRESS", deliveryServiceId: "express-v2", originRegionId: "origin-region", destinationRegionId: "region-1", originLocality: { city: "Johannesburg", suburb: "Sandton", province: "Gauteng" }, destinationLocality: { city: "Pretoria", suburb: "Hatfield", province: "Gauteng" } }), mockDb);
+    expect(mockResolvePaymentPlan).toHaveBeenCalledWith(expect.objectContaining({ orderType: "STORE_MARKETPLACE", deliveryServiceKey: "CLIENT_EXPRESS", deliveryServiceId: "express-v2", originRegionId: "origin-region", destinationRegionId: "region-1", originLocality: { city: "Johannesburg", suburb: "Sandton", province: "Gauteng" }, destinationLocality: { city: "Pretoria", suburb: "Hatfield", province: "Gauteng" } }), mockDb);
     mockDb.store.findUnique.mockResolvedValue({ id: "store-1", defaultPickupAddress: { ...pickup, suburb: "Hillbrow", line1: "New collection address" }, savedAddresses: [] });
     await expect(assertAcceptedCheckoutEvidence("chk-cod", new Date(), mockDb)).rejects.toMatchObject({ code: "CHECKOUT_REVIEW_REQUIRED" });
   });

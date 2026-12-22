@@ -7,11 +7,13 @@ import type { AuthenticatedUser } from "@/types/domain";
 import { PROVINCES, PlatformError } from "./contracts";
 import { regionBoundaryIssues } from "@/lib/maps/region-boundaries";
 import {
+  normalizePaymentPolicyOrderType,
   paymentPolicyScope,
   resolvePaymentBreakdown,
 } from "@/lib/payments/payment-policy.service";
 import { createCashOnDeliveryObligationWithinTransaction } from "@/lib/services/cash-on-delivery.service";
 import { BankInstructionsSchema } from "./driver-cash.service";
+import { resolveStorePickupSuburb } from "@/lib/marketplace-checkout/store-pickup-selection";
 export const PaymentApprovalSchema = z.object({ policyId: z.string().cuid(), expectedVersion: z.number().int().positive(), remittanceVerified: z.literal(true), settlementTiming: z.string().trim().min(5).max(150), reason: z.string().trim().min(10).max(500) }).strict();
 const amount = z
   .string()
@@ -34,7 +36,7 @@ export const PaymentConfigurationSchema = z
       .nullable(),
     regionId: z.string().cuid().nullable(),
     orderId: z.string().cuid().nullable(),
-    orderType: z.literal("PARCEL_DOCUMENT").nullable().optional(),
+    orderType: z.enum(["PARCEL_DOCUMENT", "STORE_MARKETPLACE"]).nullable().optional(),
     mode: z.enum(["DIGITAL", "DEPOSIT_PLUS_COD"]),
     depositPercent: z
       .string()
@@ -70,6 +72,8 @@ export const PaymentConfigurationSchema = z
         code: "custom",
         message: "A deposit percentage applies only to deposit-plus-cash.",
       });
+    if (v.orderId && v.orderType === "STORE_MARKETPLACE")
+      c.addIssue({ code: "custom", path: ["orderId"], message: "Marketplace payment policies apply to new checkouts, not individual delivery orders." });
     if (v.orderId && !v.storeId)
       c.addIssue({
         code: "custom",
@@ -131,7 +135,7 @@ export async function listPaymentConfigurations(u: AuthenticatedUser) {
     policies: policies.map((p) => ({
       id: p.id,
       storeId: p.storeId,
-      orderType: p.orderType,
+      orderType: normalizePaymentPolicyOrderType(p.orderType),
       deliveryServiceId: p.deliveryServiceId,
       provinces: Array.isArray(p.provinceScope)
         ? (p.provinceScope as string[])
@@ -368,6 +372,7 @@ async function saveReviewedPaymentConfiguration(
             pricingQuote: true,
             pickupAddress: true,
             dropoffAddress: true,
+            marketplaceStoreOrderBridge: { select: { id: true } },
           },
         });
         if (!o || o.storeId !== input.storeId)
@@ -377,6 +382,7 @@ async function saveReviewedPaymentConfiguration(
             404,
           );
         if (
+          o.marketplaceStoreOrderBridge || o.isQaAcceptance || o.custodyEstablishedAt || o.transitStartedAt ||
           !["PENDING", "CONFIRMED", "PICKUP_SCHEDULED"].includes(o.status) ||
           o.payments.length ||
           (o.cashOnDelivery && !o.cashOnDelivery.cashCollected.isZero()) ||
@@ -404,11 +410,21 @@ async function saveReviewedPaymentConfiguration(
               o.dropoffAddress?.province,
             ].filter((v): v is string => !!v),
             regionId: o.pricingQuote.destinationRegionId,
+            originRegionId: o.pricingQuote.originRegionId,
+            destinationRegionId: o.pricingQuote.destinationRegionId,
+            originLocality: { city: o.pickupAddress?.city, suburb: resolveStorePickupSuburb(o.pickupAddress), province: o.pickupAddress?.province },
+            destinationLocality: { city: o.dropoffAddress?.city, suburb: resolveStorePickupSuburb(o.dropoffAddress), province: o.dropoffAddress?.province },
             orderId: o.id,
             authoritativeTotal: o.pricingQuote.total.toFixed(2),
           },
           tx,
         );
+        if (b.policyId !== row.id)
+          throw new PlatformError(
+            "PAYMENT_ORDER_SCOPE_MISMATCH",
+            "The new policy does not match this order's service, area or order type.",
+            422,
+          );
         const snapshot = o.pricingSnapshot;
         if (
           !snapshot ||
@@ -512,9 +528,13 @@ export async function approvePaymentConfiguration(u: AuthenticatedUser, input: z
   if (draft.mode === "DEPOSIT_PLUS_COD" && data.settlementTiming !== DRIVER_CASH_SETTLEMENT_TIMING) {
     throw new PlatformError("COD_SETTLEMENT_TIMING_MISMATCH", "Review the collection-day midnight SAST deadline before approval.", 422);
   }
+  const orderType = normalizePaymentPolicyOrderType(draft.orderType);
+  if (orderType !== null && orderType !== "PARCEL_DOCUMENT" && orderType !== "STORE_MARKETPLACE") {
+    throw new PlatformError("PAYMENT_POLICY_SCOPE_INVALID", "Review and replace the unsupported historical order scope before activation.", 422);
+  }
   return saveReviewedPaymentConfiguration(u, {
     storeId: draft.storeId, deliveryServiceId: draft.deliveryServiceId, provinces: Array.isArray(draft.provinceScope) ? draft.provinceScope as z.infer<typeof PaymentConfigurationSchema>["provinces"] : null,
-    regionId: draft.regionId, orderId: draft.orderId, orderType: draft.orderType === "PARCEL_DOCUMENT" ? "PARCEL_DOCUMENT" : null, mode: draft.mode,
+    regionId: draft.regionId, orderId: draft.orderId, orderType, mode: draft.mode,
     depositPercent: draft.depositPercent?.toString() ?? null, maximumCodAmount: draft.maximumCodAmount?.toFixed(2) ?? null,
     active: true, expectedVersion: data.expectedVersion, reason: data.reason,
     effectiveFrom: draft.effectiveFrom.toISOString(), effectiveTo: draft.effectiveTo?.toISOString() ?? null,

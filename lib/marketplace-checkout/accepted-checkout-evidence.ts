@@ -122,7 +122,7 @@ export async function assertAcceptedCheckoutEvidence(checkoutId: string, at = ne
       } else {
         current = await resolveMarketplacePaymentPlan({
           storeId: group.storeId,
-          orderType: "STORE",
+          orderType: "STORE_MARKETPLACE",
           ...frozenCourierServiceScope(quote),
           regionId: quote.destinationRegionId,
           originRegionId: quote.originRegionId,

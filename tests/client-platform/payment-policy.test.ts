@@ -248,6 +248,50 @@ describe("scoped cash payment policies", () => {
       "new",
     );
   });
+  it("resolves canonical and historical marketplace scopes as one versioned authority", async () => {
+    const historical = { ...base, id: "historical", orderType: "STORE" };
+    const canonical = { ...base, id: "canonical", orderType: "STORE_MARKETPLACE", versionNumber: 2 };
+    db.paymentMethodPolicy.findMany.mockResolvedValue([base, historical, canonical]);
+    for (const orderType of ["STORE", "STORE_MARKETPLACE"]) {
+      expect((await resolvePaymentPolicy({ storeId: base.storeId, orderType })).id).toBe("canonical");
+    }
+    expect((await resolvePaymentPolicy({ storeId: base.storeId, orderType: "PARCEL_DOCUMENT" })).id).toBe(base.id);
+    db.paymentMethodPolicy.findMany.mockResolvedValue([historical, { ...canonical, versionNumber: 1 }]);
+    await expect(resolvePaymentPolicy({ storeId: base.storeId, orderType: "STORE_MARKETPLACE" }))
+      .rejects.toMatchObject({ code: "PAYMENT_POLICY_CONFLICT" });
+  });
+  it("allows marketplace checkout scope without allowing personal or per-order marketplace cash policies", () => {
+    const marketplace = { ...input, orderType: "STORE_MARKETPLACE" };
+    expect(PaymentConfigurationSchema.safeParse(marketplace).success).toBe(true);
+    expect(PaymentConfigurationSchema.safeParse({ ...marketplace, storeId: null }).success).toBe(false);
+    expect(PaymentConfigurationSchema.safeParse({ ...marketplace, orderId: "corder22345678901234567890" }).success).toBe(false);
+    expect(PaymentConfigurationSchema.safeParse({ ...marketplace, storeId: null, mode: "DIGITAL", depositPercent: null }).success).toBe(true);
+  });
+  it("saves and independently approves marketplace scope without broadening it to parcels", async () => {
+    db.paymentMethodPolicy.findMany.mockResolvedValue([]);
+    await savePaymentConfiguration(actor, { ...input, orderType: "STORE_MARKETPLACE", expectedVersion: 0 });
+    expect(db.paymentMethodPolicy.create.mock.calls[0][0].data).toMatchObject({
+      orderType: "STORE_MARKETPLACE", status: "INACTIVE",
+    });
+
+    const draft = { ...base, id: "cm00000000000000000000001", status: "INACTIVE",
+      createdByUserId: "different-author", orderType: "STORE", deliveryServiceId: "CLIENT_STANDARD",
+      provinceScope: ["Gauteng"], depositPercent: new Prisma.Decimal("0.5") };
+    db.paymentMethodPolicy.findUnique.mockResolvedValue(draft);
+    db.paymentMethodPolicy.findMany.mockResolvedValue([draft]);
+    db.systemSetting.findUnique.mockResolvedValue({
+      value: { bankName: "Test bank", accountName: "KT Couriers", accountNumber: "1234567890", branchCode: "123456", referenceHint: "Use order reference", expectedVersion: 1 },
+      updatedAt: new Date("2026-10-15T10:00:00.000Z"),
+    });
+    db.adminActivityLog.findFirst.mockResolvedValue({ actorUserId: "bank-author" });
+    await approvePaymentConfiguration(actor, {
+      policyId: draft.id, expectedVersion: 1, remittanceVerified: true,
+      settlementTiming: "Before midnight SAST on the day of collection", reason: "Verify marketplace cash operations",
+    });
+    expect(db.paymentMethodPolicy.create.mock.calls[1][0].data).toMatchObject({
+      orderType: "STORE_MARKETPLACE", status: "ACTIVE", versionNumber: 2,
+    });
+  });
   it("gives order overrides priority", async () => {
     db.paymentMethodPolicy.findMany.mockResolvedValue([
       {
@@ -313,6 +357,20 @@ describe("scoped cash payment policies", () => {
         orderId: "corder22345678901234567890",
       }),
     ).rejects.toMatchObject({ code: "PAYMENT_ORDER_LOCKED" });
+    expect(db.order.update).not.toHaveBeenCalled();
+  });
+  it("cannot override a marketplace courier bridge even without a direct parcel payment", async () => {
+    db.paymentMethodPolicy.findMany.mockResolvedValue([]);
+    db.order.findUnique.mockResolvedValue({
+      storeId: base.storeId, status: "PENDING", payments: [],
+      marketplaceStoreOrderBridge: { id: "committed-marketplace-order" },
+      pricingQuote: { total: new Prisma.Decimal(100) },
+      priceEstimate: new Prisma.Decimal(100),
+    });
+    await expect(savePaymentConfiguration(actor, {
+      ...input, mode: "DIGITAL", depositPercent: null, expectedVersion: 0,
+      orderId: "corder22345678901234567890",
+    })).rejects.toMatchObject({ code: "PAYMENT_ORDER_LOCKED" });
     expect(db.order.update).not.toHaveBeenCalled();
   });
   it("denies unauthorized admins before reading the policy", async () => {

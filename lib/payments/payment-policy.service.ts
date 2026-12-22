@@ -34,6 +34,11 @@ export class PaymentPolicyError extends Error {
   }
 }
 type PolicyDb = Pick<Prisma.TransactionClient, "paymentMethodPolicy" | "store"> & Partial<Pick<Prisma.TransactionClient, "systemSetting">>;
+/** Historical marketplace policies used STORE. Keep one versioned scope so
+ * old rows are neither orphaned nor allowed to conflict silently. */
+export function normalizePaymentPolicyOrderType(orderType: string | null | undefined): string | null {
+  return orderType === "STORE" ? "STORE_MARKETPLACE" : orderType ?? null;
+}
 export function paymentPolicyScope(
   p: Pick<
     PaymentMethodPolicy,
@@ -50,7 +55,7 @@ export function paymentPolicyScope(
     p.businessModuleId ?? null,
     p.storeId ?? null,
     p.deliveryServiceId ?? null,
-    p.orderType ?? null,
+    normalizePaymentPolicyOrderType(p.orderType),
     Array.isArray(p.provinceScope)
       ? [...p.provinceScope].sort()
       : (p.provinceScope ?? null),
@@ -87,7 +92,7 @@ function compatible(p: PaymentMethodPolicy, c: PaymentPolicyContext) {
       [c.deliveryServiceId, c.deliveryServiceKey].includes(
         p.deliveryServiceId,
       )) &&
-    (!p.orderType || p.orderType === c.orderType) &&
+    (!p.orderType || normalizePaymentPolicyOrderType(p.orderType) === normalizePaymentPolicyOrderType(c.orderType)) &&
     (!p.regionId || p.regionId === c.regionId) &&
     (!p.orderId || p.orderId === c.orderId)
   );

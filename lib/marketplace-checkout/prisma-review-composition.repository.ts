@@ -244,7 +244,7 @@ export function createPrismaMarketplaceReviewRepository(database: any = prisma):
         } else {
           plan = await resolveMarketplacePaymentPlan({
             storeId: stored.storeId,
-            orderType: "STORE",
+            orderType: "STORE_MARKETPLACE",
             ...frozenCourierServiceScope(quote),
             regionId: quote?.destinationRegionId,
             originRegionId: quote?.originRegionId,

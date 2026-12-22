@@ -14,9 +14,12 @@ export function PaymentPolicyConfiguration({ data }: { data: Data }) {
   const [editing, setEditing] = useState<Policy | null>(null),
     [mode, setMode] = useState("DEPOSIT_PLUS_COD"),
     [selectedStoreId, setSelectedStoreId] = useState(""),
+    [selectedOrderType, setSelectedOrderType] = useState(""),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [notice, setNotice] = useState("");
+  const personalCash = !editing && mode === "DEPOSIT_PLUS_COD" && !selectedStoreId;
+  const orderType = editing ? (editing.orderType ?? "") : personalCash ? "PARCEL_DOCUMENT" : selectedOrderType;
   async function save(form: HTMLFormElement) {
     const f = new FormData(form);
     setBusy(true);
@@ -68,8 +71,7 @@ export function PaymentPolicyConfiguration({ data }: { data: Data }) {
   return (
     <div className="space-y-8">
       <p className="text-sm">
-        Full COD collects 100% of the parcel delivery charge at handover (R0 upfront). Cash policies require an independent administrator to approve the service, area, maximum amount and verified remittance instructions. For personal parcels, leave the business field empty. Existing bookings retain their committed terms. An order override can
-        change an unpaid order before payment is prepared or pickup begins.
+        New cash bookings use the approved 50% online deposit and 50% driver cash split. An independent administrator must approve the service, area, cash limit and remittance instructions. Choose a marketplace or parcel scope, or leave the business field empty for personal parcel cash. Existing paid bookings and marketplace orders retain their committed terms.
       </p>
       <form
         key={editing?.id ?? "new"}
@@ -89,7 +91,7 @@ export function PaymentPolicyConfiguration({ data }: { data: Data }) {
             disabled={busy || !!editing}
             className="w-full min-h-12 border-b"
           >
-            <option value="">Individual parcel customers (full or 50% deposit COD) / online-only policy</option>
+            <option value="">Individual parcel customers (50% deposit COD) / online-only policy</option>
             {data.stores.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name}
@@ -114,15 +116,19 @@ export function PaymentPolicyConfiguration({ data }: { data: Data }) {
             </option>
           </select>
         </div>
-        <input
-          type="hidden"
-          name="orderType"
-          value={
-            mode === "DEPOSIT_PLUS_COD" && !(editing ? editing.storeId : selectedStoreId)
-              ? "PARCEL_DOCUMENT"
-              : (editing?.orderType ?? "")
-          }
-        />
+        <div>
+          <Label htmlFor="policy-order-type">Order scope</Label>
+          <select id="policy-order-type" name="orderType" value={orderType}
+            onChange={(e) => setSelectedOrderType(e.target.value)} disabled={!!editing || personalCash}
+            className="w-full min-h-12 border-b">
+            <option value="">All eligible order types</option>
+            <option value="PARCEL_DOCUMENT">Parcel bookings</option>
+            <option value="STORE_MARKETPLACE">Marketplace purchases</option>
+            {editing?.orderType && !["PARCEL_DOCUMENT", "STORE_MARKETPLACE"].includes(editing.orderType) &&
+              <option value={editing.orderType}>{editing.orderType} (historical)</option>}
+          </select>
+          {(editing || personalCash) && <input type="hidden" name="orderType" value={orderType} />}
+        </div>
         <div>
           <Label htmlFor="policy-service">Service</Label>
           <select
@@ -230,6 +236,7 @@ export function PaymentPolicyConfiguration({ data }: { data: Data }) {
             name="orderId"
             defaultValue={editing?.orderId ?? ""}
             readOnly={!!editing}
+            disabled={orderType === "STORE_MARKETPLACE"}
             maxLength={40}
           />
         </div>
@@ -269,6 +276,7 @@ export function PaymentPolicyConfiguration({ data }: { data: Data }) {
               onClick={() => {
                 setEditing(null);
                 setSelectedStoreId("");
+                setSelectedOrderType("");
                 setMode("DEPOSIT_PLUS_COD");
               }}
             >
@@ -297,7 +305,7 @@ export function PaymentPolicyConfiguration({ data }: { data: Data }) {
                 <p className="text-sm">
                   {p.mode.replaceAll("_", " ")} ·{" "}
                   {p.active ? "Active" : p.scheduled ? "Scheduled" : "Inactive"} ·{" "}
-                  {p.provinces?.join(", ") ?? "All provinces"}
+                  {p.provinces?.join(", ") ?? "All provinces"} · {p.orderType === "STORE_MARKETPLACE" ? "Marketplace purchases" : p.orderType === "PARCEL_DOCUMENT" ? "Parcel bookings" : p.orderType ?? "All eligible order types"}
                 </p>
                 {p.orderId && <p className="text-sm">Delivery: {p.orderId}</p>}
                 <p className="text-sm">Effective {p.effectiveFrom}{p.effectiveTo ? ` until ${p.effectiveTo}` : " with no end date"}. Independent approval retains this window.</p>
