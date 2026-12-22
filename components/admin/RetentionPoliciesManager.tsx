@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { RETENTION_POLICY_OPTIONS as supportedOptions, evaluateRetentionPolicyCoverage } from "@/lib/retention/retention-policy-coverage";
 
 export interface RetentionPolicyItem {
   id: string;
@@ -26,11 +27,7 @@ type Props = Readonly<{ initialPolicies: RetentionPolicyItem[]; canManage: boole
 type Decision = "APPROVE" | "REJECT";
 
 const inputClass = "w-full rounded-lg border border-[--kt-border] bg-[--kt-surface] px-3 py-2 text-sm text-[--kt-text]";
-const supportedOptions = [
-  { dataClass: "PRIVATE_MEDIA", action: "DELETE", label: "Unattached account media — delete" },
-  { dataClass: "ACCOUNT_PROFILE", action: "ANONYMIZE", label: "Account profile — anonymize" },
-  { dataClass: "LOCATION_DATA", action: "DELETE", label: "Eligible pre-custody GPS — delete (minimum 90 days)" },
-] as const;
+
 
 export function RetentionPoliciesManager({ initialPolicies, canManage, canReview, actorUserId, evaluatedAt: initialEvaluationTime, initialLoadFailed }: Props) {
   const [preview, setPreview] = useState<{ dataClass: string; status: string; examined: number; eligible: number; held: number; unknown: number; limit: number; note?: string; policyReference?: string | null } | null>(null);
@@ -132,10 +129,16 @@ export function RetentionPoliciesManager({ initialPolicies, canManage, canReview
       <section className="rounded-xl border border-[--kt-border] bg-[--kt-surface] p-5">
         <h2 className="text-base font-semibold text-[--kt-text]">Controlled policy versions</h2>
         <p className="mt-2 text-sm text-[--kt-text-muted]">
-          This screen only configures the two policy actions with implemented executors. No retention period is pre-approved. A separate reviewer must cite the governing source and attest before an operator can activate a version.
+          Every data class has a distinct reviewed policy. Only implemented deletion or anonymization paths may dispose of data. Reviewed preservation requires a manual lawful-disposal decision at the end of its period; existing access expiries are unchanged. No retention period is pre-approved.
         </p>
       </section>
 
+      {!loadFailed && <section className="rounded-xl border border-[--kt-border] bg-[--kt-surface] p-5">
+        <h3 className="font-semibold">Current policy coverage</h3>
+        <ul className="mt-3 grid gap-2 sm:grid-cols-2 text-sm">
+          {evaluateRetentionPolicyCoverage(policies, new Date(evaluatedAt)).coverage.map(row => <li key={row.dataClass} className="border-b pb-2">{row.label}: <strong>{row.effective ? "Reviewed and effective" : "Review required"}</strong></li>)}
+        </ul>
+      </section>}
       {canManage && <form onSubmit={createDraft} className="grid gap-4 rounded-xl border border-[--kt-border] bg-[--kt-surface] p-5 md:grid-cols-4">
         <label className="space-y-1 text-sm text-[--kt-text-muted]">
           <span>Policy action</span>
@@ -145,7 +148,7 @@ export function RetentionPoliciesManager({ initialPolicies, canManage, canReview
         </label>
         <label className="space-y-1 text-sm text-[--kt-text-muted]">
           <span>Retention period (days)</span>
-          <input className={inputClass} type="number" min={0} max={36500} step={1} value={retentionDays} onChange={(event) => setRetentionDays(event.target.value)} required />
+          <input className={inputClass} type="number" min={selected.minimumDays} max={36500} step={1} value={retentionDays} onChange={(event) => setRetentionDays(event.target.value)} required />
         </label>
         <label className="space-y-1 text-sm text-[--kt-text-muted]">
           <span>Future effective date (optional)</span>

@@ -1,3 +1,4 @@
+import { RETENTION_POLICY_OPTIONS } from "@/lib/retention/retention-policy-coverage";
 import { isCommercialOperationIncluded } from "@/lib/runtime/commercial-launch-profile";
 import { evidenceIsCurrent, type AcceptanceRecord } from "./evidence";
 import type { Capability } from "./contracts";
@@ -72,6 +73,8 @@ export interface CapabilityMatrixInputs {
     processors?: Array<{ name: string; status: string; itemsRetried?: number; activationState?: string; blockerCode?: string | null }>;
   } | null;
   readonly storeOrderPolicyActive?: boolean;
+  readonly activePrivacyPolicyClasses?: readonly string[];
+  /** Legacy count alone cannot establish distinct class coverage. */
   readonly activePrivacyPolicyCount?: number;
   readonly referralRewardIssuingEnabled?: boolean;
   readonly reportingActivation?: GovernedModuleActivationState | null;
@@ -527,17 +530,17 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
     }),
     buildRow({
       key: "PRIVACY_AND_RETENTION",
-      label: "POPIA Privacy & Retention Legal Holds",
+      label: `Privacy & retention policy review (${RETENTION_POLICY_OPTIONS.filter(option => inputs.activePrivacyPolicyClasses?.includes(option.dataClass)).length}/${RETENTION_POLICY_OPTIONS.length} classes)`,
       sourceImplemented: true,
       isolatedTestPassSha: isolatedSha,
       runtimeConfigured: isReadyCapability(caps, "private_media_storage"),
       externalEntitlementApproved: true,
-      adminPolicyEffective: (inputs.activePrivacyPolicyCount ?? 0) > 0,
+      adminPolicyEffective: RETENTION_POLICY_OPTIONS.every(option => inputs.activePrivacyPolicyClasses?.includes(option.dataClass)),
       schedulerRegisteredAndHealthy: isHeartbeatHealthy(inputs.heartbeat, inputs.now, ["process-privacy-requests", "process-data-retention"]),
       lastBlockerCode: !isReadyCapability(caps, "private_media_storage")
         ? "PRIVATE_MEDIA_STORAGE_UNCONFIGURED"
-        : (inputs.activePrivacyPolicyCount ?? 0) === 0
-          ? "ACTIVE_INDEPENDENTLY_REVIEWED_PRIVATE_MEDIA_RETENTION_POLICY_REQUIRED"
+        : !RETENTION_POLICY_OPTIONS.every(option => inputs.activePrivacyPolicyClasses?.includes(option.dataClass))
+          ? "INDEPENDENTLY_REVIEWED_RETENTION_CLASS_COVERAGE_REQUIRED"
           : !isHeartbeatHealthy(inputs.heartbeat, inputs.now, ["process-privacy-requests", "process-data-retention"])
             ? "PRIVACY_RETENTION_WORKERS_UNHEALTHY"
             : null,

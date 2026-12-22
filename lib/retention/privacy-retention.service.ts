@@ -6,17 +6,13 @@ import { phase5Reference, phase5Repository, safeOperationalText } from "@/lib/op
 import { PrivateMediaPolicyError, PrivateMediaService } from "@/lib/private-media/private-media.service";
 import { PrivateMediaStorageError } from "@/lib/private-media/private-media-storage";
 import { evaluateRetentionHolds } from "./hold-evaluator";
+import { isReviewedEffectiveRetentionPolicy, retentionPolicyOption } from "./retention-policy-coverage";
 import { isGeneralPrivacyDeletionScope } from "@/lib/privacy/request-workflow";
 
 export const RETENTION_DATA_CLASSES = ["ACCOUNT_PROFILE", "CUSTOMER_ADDRESS", "MARKETING_PREFERENCE_HISTORY", "COOKIE_PREFERENCE_HISTORY", "LEGAL_ACCEPTANCE_EVIDENCE", "LOCATION_DATA", "PRIVATE_MEDIA", "CLAIM_EVIDENCE", "POD_EVIDENCE", "PAYMENT_METADATA", "FINANCIAL_LEDGER", "SECURITY_AUDIT", "DSAR_EXPORT"] as const;
 export type RetentionAction = "DELETE" | "ANONYMIZE" | "PSEUDONYMIZE" | "RETAIN" | "ARCHIVE";
 export class RetentionError extends Error { constructor(readonly code: string, message = code) { super(message); this.name = "RetentionError"; } }
 
-const SUPPORTED_POLICY_ACTIONS: Readonly<Record<string, readonly RetentionAction[]>> = {
-  ACCOUNT_PROFILE: ["ANONYMIZE"],
-  PRIVATE_MEDIA: ["DELETE"],
-  LOCATION_DATA: ["DELETE"],
-};
 
 function isValidRetentionDays(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 36500;
@@ -26,8 +22,8 @@ function assertSupportedRetentionPolicy(dataClass: string, action: RetentionActi
   if (!Object.values(RETENTION_DATA_CLASSES).includes(dataClass as (typeof RETENTION_DATA_CLASSES)[number])) {
     throw new RetentionError("RETENTION_POLICY_DATA_CLASS_INVALID");
   }
-  if (!SUPPORTED_POLICY_ACTIONS[dataClass]?.includes(action)) {
-    throw new RetentionError("RETENTION_POLICY_EXECUTOR_UNAVAILABLE", "This data class and action do not have a production retention executor.");
+  if (retentionPolicyOption(dataClass)?.action !== action) {
+    throw new RetentionError("RETENTION_POLICY_EXECUTOR_UNAVAILABLE", "This action does not have an authorized executor or preservation path for this data class.");
   }
 }
 
@@ -38,10 +34,7 @@ async function lockRetentionDataClass(tx: Prisma.TransactionClient, dataClass: s
 }
 
 export async function listRetentionPolicyVersions() {
-  return prisma.retentionPolicyVersion.findMany({
-    orderBy: [{ dataClass: "asc" }, { version: "desc" }],
-    take: 200,
-    select: {
+  const select = {
       id: true,
       publicReference: true,
       dataClass: true,
@@ -60,8 +53,17 @@ export async function listRetentionPolicyVersions() {
       activatedByUserId: true,
       createdAt: true,
       updatedAt: true,
-    },
-  });
+    } as const;
+  const now = new Date();
+  const [history, current] = await Promise.all([
+    prisma.retentionPolicyVersion.findMany({ orderBy: [{ dataClass: "asc" }, { version: "desc" }], take: 200, select }),
+    Promise.all(RETENTION_DATA_CLASSES.map(dataClass => prisma.retentionPolicyVersion.findFirst({
+      where: { dataClass, status: "ACTIVE", effectiveAt: { lte: now } },
+      orderBy: [{ effectiveAt: "desc" }, { version: "desc" }], select,
+    }))),
+  ]);
+  return [...new Map([...history, ...current.filter(row => row !== null)].map(row => [row.id, row])).values()]
+    .sort((a,b) => a.dataClass.localeCompare(b.dataClass) || b.version-a.version);
 }
 
 export async function createRetentionPolicyVersion(input: { dataClass: string; action: RetentionAction; retentionDays?: number; effectiveAt?: Date; actorUserId: string; draftRationale: string }) {
@@ -73,6 +75,7 @@ export async function createRetentionPolicyVersion(input: { dataClass: string; a
     throw new RetentionError("RETENTION_POLICY_DURATION_INVALID");
   }
   if (input.retentionDays === undefined) throw new RetentionError("RETENTION_POLICY_DURATION_REQUIRED");
+  if (input.retentionDays < (retentionPolicyOption(input.dataClass)?.minimumDays ?? 0)) throw new RetentionError("RETENTION_POLICY_DURATION_INVALID", "The requested duration is below the supported minimum for this policy.");
   const now = new Date();
   if (input.effectiveAt && (!Number.isFinite(input.effectiveAt.valueOf()) || input.effectiveAt <= now)) {
     throw new RetentionError("RETENTION_POLICY_EFFECTIVE_DATE_INVALID", "Use an empty effective date to apply the policy when it is activated, or choose a future date.");
@@ -162,8 +165,8 @@ export async function activateRetentionPolicy(input: { publicReference: string; 
     const policy = await tx.retentionPolicyVersion.findUnique({ where: { id: initial.id } });
     if (!policy) throw new RetentionError("RETENTION_POLICY_NOT_FOUND");
     assertSupportedRetentionPolicy(policy.dataClass, policy.action as RetentionAction);
-    if (!isValidRetentionDays(policy.retentionDays)) throw new RetentionError("RETENTION_POLICY_DURATION_REQUIRED");
-    if (policy.legalReviewStatus !== "APPROVED" || !policy.createdByUserId || !policy.legalReviewedByUserId || policy.legalReviewedByUserId === policy.createdByUserId || !policy.legalReviewReference || !policy.legalReviewReason || !policy.legalReviewedAt) {
+    if (!isValidRetentionDays(policy.retentionDays) || Number(policy.retentionDays) < (retentionPolicyOption(policy.dataClass)?.minimumDays ?? 0)) throw new RetentionError("RETENTION_POLICY_DURATION_REQUIRED");
+    if (policy.legalReviewStatus !== "APPROVED" || !policy.createdByUserId || !policy.legalReviewedByUserId || policy.legalReviewedByUserId === policy.createdByUserId || !policy.legalReviewReference?.trim() || !policy.legalReviewReason?.trim() || !policy.legalReviewedAt) {
       throw new RetentionError("RETENTION_POLICY_INDEPENDENT_LEGAL_REVIEW_REQUIRED");
     }
     if (input.actorUserId === policy.legalReviewedByUserId) throw new RetentionError("RETENTION_POLICY_ACTIVATOR_MUST_BE_INDEPENDENT");
@@ -202,23 +205,14 @@ export async function activateRetentionPolicy(input: { publicReference: string; 
 }
 
 export async function resolveRetentionPolicy(dataClass: string, at = new Date()) {
-  if (!SUPPORTED_POLICY_ACTIONS[dataClass]) throw new RetentionError("RETENTION_POLICY_EXECUTOR_UNAVAILABLE");
-  const policies = await phase5Repository.retentionPolicyVersion.findMany({
-    where: { dataClass, action: SUPPORTED_POLICY_ACTIONS[dataClass][0], status: "ACTIVE", legalReviewStatus: "APPROVED", retentionDays: { not: null }, effectiveAt: { lte: at }, legalReviewReference: { not: null }, legalReviewReason: { not: null }, legalReviewedByUserId: { not: null }, legalReviewedAt: { not: null }, activatedByUserId: { not: null } },
+  const option = retentionPolicyOption(dataClass);
+  if (!option) throw new RetentionError("RETENTION_POLICY_EXECUTOR_UNAVAILABLE");
+  const [policy] = await phase5Repository.retentionPolicyVersion.findMany({
+    where: { dataClass, status: "ACTIVE", effectiveAt: { lte: at } },
     orderBy: [{ effectiveAt: "desc" }, { version: "desc" }],
-    take: 200,
+    take: 1,
   });
-  const policy = policies.find((candidate) =>
-    isValidRetentionDays(candidate.retentionDays)
-    &&
-    typeof candidate.createdByUserId === "string"
-    && typeof candidate.legalReviewedByUserId === "string"
-    && typeof candidate.activatedByUserId === "string"
-    && candidate.createdByUserId !== candidate.legalReviewedByUserId
-    && candidate.activatedByUserId !== candidate.legalReviewedByUserId
-  );
-  if (!policy) throw new RetentionError("RETENTION_POLICY_NOT_FOUND");
-  assertSupportedRetentionPolicy(dataClass, String(policy.action) as RetentionAction);
+  if (!policy || !isReviewedEffectiveRetentionPolicy(policy, dataClass, at)) throw new RetentionError("RETENTION_POLICY_NOT_FOUND");
   return policy;
 }
 export function eligibleAt(policy: Record<string, unknown>, resourceCreatedAt: Date) { const days = policy.retentionDays; return isValidRetentionDays(days) ? new Date(resourceCreatedAt.getTime() + days * 86400000) : null; }
@@ -248,11 +242,11 @@ export async function executeAccountAnonymisation(input: { userId: string; polic
     }
 
     const now = new Date();
-    const effective = (await tx.retentionPolicyVersion.findMany({
-      where: { dataClass: "ACCOUNT_PROFILE", action: "ANONYMIZE", status: "ACTIVE", legalReviewStatus: "APPROVED", effectiveAt: { lte: now }, retentionDays: { not: null }, legalReviewReference: { not: null }, legalReviewReason: { not: null }, legalReviewedByUserId: { not: null }, legalReviewedAt: { not: null }, activatedByUserId: { not: null } },
+    const effective = await tx.retentionPolicyVersion.findFirst({
+      where: { dataClass: "ACCOUNT_PROFILE", status: "ACTIVE", effectiveAt: { lte: now } },
       orderBy: [{ effectiveAt: "desc" }, { version: "desc" }],
-    })).find(candidate => isValidRetentionDays(candidate.retentionDays) && candidate.createdByUserId && candidate.legalReviewedByUserId && candidate.activatedByUserId && candidate.createdByUserId !== candidate.legalReviewedByUserId && candidate.activatedByUserId !== candidate.legalReviewedByUserId);
-    if (!effective || effective.id !== input.policyVersionId) throw new RetentionError("RETENTION_POLICY_NOT_CURRENT");
+    });
+    if (!effective || !isReviewedEffectiveRetentionPolicy(effective, "ACCOUNT_PROFILE", now) || effective.id !== input.policyVersionId) throw new RetentionError("RETENTION_POLICY_NOT_CURRENT");
     const user = await tx.user.findUnique({ where: { id: input.userId }, select: { email: true, role: true, createdAt: true } });
     if (!user) throw new RetentionError("RETENTION_RESOURCE_NOT_FOUND");
     const currentEligible = eligibleAt(effective, user.createdAt);
@@ -395,5 +389,5 @@ export async function executeRetentionTarget(input: { dataClass: string; resourc
       throw new RetentionError("RETENTION_EXECUTION_CONFLICT");
     }
   }
-  try { return await phase5Repository.retentionExecution.create({ data: { executionKey: key, policyVersionId: String(policy.id), dataClass: input.dataClass, resourceType: input.resourceType, resourceReference: input.resourceReference, action: String(policy.action), status: ["FINANCIAL_LEDGER", "PAYMENT_METADATA", "CLAIM_EVIDENCE"].includes(input.dataClass) ? "RETAINED" : "DEFERRED", safeReasonCode: safeOperationalText("POLICY_EXECUTOR_REQUIRED", 80), actorReference: input.actorReference } }); } catch { const existing = await phase5Repository.retentionExecution.findUnique({ where: { executionKey: key } }); if (existing) return existing; throw new RetentionError("RETENTION_EXECUTION_CONFLICT"); }
+  try { return await phase5Repository.retentionExecution.create({ data: { executionKey: key, policyVersionId: String(policy.id), dataClass: input.dataClass, resourceType: input.resourceType, resourceReference: input.resourceReference, action: String(policy.action), status: String(policy.action) === "RETAIN" || ["FINANCIAL_LEDGER", "PAYMENT_METADATA", "CLAIM_EVIDENCE"].includes(input.dataClass) ? "RETAINED" : "DEFERRED", safeReasonCode: safeOperationalText(String(policy.action) === "RETAIN" ? "REVIEWED_PRESERVATION_MANUAL_DISPOSAL_REVIEW" : "POLICY_EXECUTOR_REQUIRED", 80), actorReference: input.actorReference } }); } catch { const existing = await phase5Repository.retentionExecution.findUnique({ where: { executionKey: key } }); if (existing) return existing; throw new RetentionError("RETENTION_EXECUTION_CONFLICT"); }
 }

@@ -1,3 +1,4 @@
+import { evaluateRetentionPolicyCoverage, RETENTION_POLICY_OPTIONS } from "@/lib/retention/retention-policy-coverage";
 import { isScopedDigitalProfile } from "@/services/release-authority/src/launch-profiles.mjs";
 import { prisma } from "@/lib/db/prisma";
 import { resolveCommercialLaunchProfile } from "@/lib/runtime/commercial-launch-profile";
@@ -517,36 +518,16 @@ export async function getProductionReadiness() {
     }).catch(() => null) ?? null,
     prisma.retentionPolicyVersion.findMany({
       where: {
-        dataClass: "PRIVATE_MEDIA",
+        dataClass: { in: RETENTION_POLICY_OPTIONS.map(option => option.dataClass) },
         status: "ACTIVE",
-        action: "DELETE",
-        legalReviewStatus: "APPROVED",
-        retentionDays: { not: null },
         effectiveAt: { lte: now },
-        legalReviewReference: { not: null },
-        legalReviewReason: { not: null },
-        legalReviewedByUserId: { not: null },
-        legalReviewedAt: { not: null },
-        activatedByUserId: { not: null },
       },
-      select: { createdByUserId: true, legalReviewedByUserId: true, activatedByUserId: true, retentionDays: true },
+      select: { dataClass: true, action: true, status: true, legalReviewStatus: true, version: true, effectiveAt: true, publicReference: true, createdByUserId: true, legalReviewedByUserId: true, activatedByUserId: true, retentionDays: true, legalReviewReference: true, legalReviewReason: true, legalReviewedAt: true },
     }).catch(() => []),
     import("@/lib/reporting/activation").then((m) => m.resolveReportingActivationState({ db: prisma, now })).catch(() => null),
     import("@/lib/developer-api/activation").then((m) => m.resolveDeveloperApiActivationState({ db: prisma, now })).catch(() => null),
   ]);
-  const activePrivacyPolicyCount = Array.isArray(activePrivacyPolicyRows)
-    ? activePrivacyPolicyRows.filter((policy) =>
-      typeof policy.createdByUserId === "string"
-      && typeof policy.legalReviewedByUserId === "string"
-      && typeof policy.activatedByUserId === "string"
-      && typeof policy.retentionDays === "number"
-      && Number.isInteger(policy.retentionDays)
-      && policy.retentionDays >= 0
-      && policy.retentionDays <= 36500
-      && policy.createdByUserId !== policy.legalReviewedByUserId
-      && policy.activatedByUserId !== policy.legalReviewedByUserId
-    ).length
-    : 0;
+  const privacyPolicyCoverage = evaluateRetentionPolicyCoverage(Array.isArray(activePrivacyPolicyRows) ? activePrivacyPolicyRows : [], now);
 
   const commercialEntries = await applyReleaseAndParityGuardsToEntries(entries, { now });
   const { capabilities: guardedEntries, liveAcceptanceChecks } = projectWorkflowEngineeringReadiness(commercialEntries, parcelEngineering, releaseSha ?? null);
@@ -568,7 +549,7 @@ export async function getProductionReadiness() {
     storefrontCertificationReady: storefrontEligibility !== null && storefrontEligibility.publiclyCertifiedActiveStores > 0,
     heartbeat: (heartbeatRow?.value as Parameters<typeof buildCapabilityMatrix>[0]["heartbeat"]) ?? null,
     storeOrderPolicyActive: Boolean(storeOrderPolicyRow),
-    activePrivacyPolicyCount: typeof activePrivacyPolicyCount === "number" ? activePrivacyPolicyCount : 0,
+    activePrivacyPolicyClasses: privacyPolicyCoverage.effectiveClasses,
     referralRewardIssuingEnabled: referralSettingRow?.type === "BOOLEAN" && referralSettingRow.value === true,
     reportingActivation,
     developerApiActivation,

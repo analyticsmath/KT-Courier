@@ -14,6 +14,18 @@ const marker = `DSAR${randomUUID().replaceAll("-", "").toUpperCase()}`; let user
 beforeAll(async () => { await assertPrivacyDisposableDatabase(); const rows = await Promise.all(["a", "b", "admin", "legal-reviewer"].map((suffix) => prisma.user.create({ data: { email: `${marker.toLowerCase()}-${suffix}@example.test`, name: `DSAR ${suffix}`, passwordHash: "proof-only", role: suffix === "admin" || suffix === "legal-reviewer" ? UserRole.ADMIN : UserRole.CUSTOMER, status: UserStatus.ACTIVE } }))); [userA, userB, admin, legalReviewer] = rows.map((row) => row.id); });
 
 describe("Phase B DSAR/retention PostgreSQL production-service proof", () => {
+  it("requires independent review for preservation and never authorizes ledger deletion", async () => {
+    const rationale = "Disposable PostgreSQL proof of reviewed preservation for financial evidence.";
+    await expect(createRetentionPolicyVersion({ dataClass: "FINANCIAL_LEDGER", action: "DELETE", retentionDays: 90, actorUserId: admin, draftRationale: rationale })).rejects.toMatchObject({ code: "RETENTION_POLICY_EXECUTOR_UNAVAILABLE" });
+    const draft = await createRetentionPolicyVersion({ dataClass: "FINANCIAL_LEDGER", action: "RETAIN", retentionDays: 90, actorUserId: admin, draftRationale: rationale });
+    const publicReference = String(draft.publicReference);
+    await expect(activateRetentionPolicy({ publicReference, actorUserId: admin })).rejects.toMatchObject({ code: "RETENTION_POLICY_INDEPENDENT_LEGAL_REVIEW_REQUIRED" });
+    await reviewRetentionPolicyVersion({ publicReference, actorUserId: legalReviewer, decision: "APPROVE", reason: "Synthetic independent review of the preservation path.", sourceReference: "DISPOSABLE-PRESERVATION-REVIEW", attested: true });
+    await activateRetentionPolicy({ publicReference, actorUserId: admin });
+    expect(await resolveRetentionPolicy("FINANCIAL_LEDGER")).toMatchObject({ publicReference, action: "RETAIN" });
+    await expect(createRetentionPolicyVersion({ dataClass: "LOCATION_DATA", action: "DELETE", retentionDays: 89, actorUserId: admin, draftRationale: rationale })).rejects.toMatchObject({ code: "RETENTION_POLICY_DURATION_INVALID" });
+  });
+
   it("recovers authenticated consent withdrawals without advancing an administrator's review", async () => {
     const [owner, reviewedOwner] = await Promise.all(["batch", "manual"].map(suffix => prisma.user.create({ data: { email: `${marker.toLowerCase()}-${suffix}@example.test`, role: UserRole.CUSTOMER, status: UserStatus.ACTIVE } })));
     const recovering = await createPrivacyRequest({ requesterUserId: owner.id, requestType: "CONSENT_WITHDRAWAL", operationId: `${marker}-RECOVERY` });
