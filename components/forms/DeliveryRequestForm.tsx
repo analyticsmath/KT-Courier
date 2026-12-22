@@ -1,4 +1,5 @@
 "use client";
+import { ParcelHandlingFields, useParcelHandling } from "@/components/forms/ParcelHandlingFields";
 
 import { useState, useCallback, useRef } from "react";
 import { Textarea } from "@/components/ui/Textarea";
@@ -296,6 +297,7 @@ export function DeliveryRequestForm({
   ordersHref = "/account/orders",
 }: DeliveryRequestFormProps) {
   const [step, setStep] = useState(0);
+  const handling = useParcelHandling();
   const [deliveryType, setDeliveryType] = useState(repeatPrefill?.deliveryType ?? "");
 
   const [pickupAddress, setPickupAddress] = useState<AddressAutocompleteValue | null>(
@@ -450,10 +452,12 @@ export function DeliveryRequestForm({
         recipientPhone.trim().length >= 7 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail.trim())
       );
     }
+    if (step === 3 && deliveryType === "PARCEL_DOCUMENT") return handling.ready;
     return true;
   }
 
   async function handleSubmit() {
+    if (deliveryType === "PARCEL_DOCUMENT" && !handling.ready) { setFormError("Complete the package handling declaration before booking."); return; }
     if (!quote) {
       setFormError("Please wait for a valid delivery quote before submitting.");
       return;
@@ -501,6 +505,7 @@ export function DeliveryRequestForm({
         recipientEmail: recipientEmail.trim().toLowerCase(),
         parcelCount: 1,
         parcelDescription: parcel.parcelDescription.trim() || undefined,
+        handlingDeclaration: deliveryType === "PARCEL_DOCUMENT" ? handling.declaration : undefined,
         scheduledFor: parcel.scheduledFor
           ? new Date(parcel.scheduledFor).toISOString()
           : undefined,
@@ -731,6 +736,7 @@ export function DeliveryRequestForm({
                 onChange={(e) => setParcel((p) => ({ ...p, parcelDescription: e.target.value }))}
               />
             </div>
+            {deliveryType === "PARCEL_DOCUMENT" && <ParcelHandlingFields handling={handling} />}
             {deliveryType === "SCHEDULED" && (
               <div>
                 <Label htmlFor="scheduled_for" required>Scheduled date</Label>
@@ -774,6 +780,14 @@ export function DeliveryRequestForm({
               />
               <ReviewRow label="Parcels" value={parcel.parcelCount} />
               <ReviewRow label="Description" value={parcel.parcelDescription} />
+              {deliveryType === "PARCEL_DOCUMENT" && handling.declaration && <>
+                <ReviewRow label="Contents" value={handling.declaration.classification} />
+                <ReviewRow label="Fragile" value={handling.declaration.fragile ? "Yes" : "No"} />
+                <ReviewRow label="High-value" value={handling.declaration.highValue ? "Yes" : "No"} />
+                <ReviewRow label="Declared value" value={handling.declaration.declaredValue ? "R" + handling.declaration.declaredValue : "Not declared"} />
+                <ReviewRow label="Insurance review requested" value={handling.declaration.insuranceRequested ? "Yes" : "No"} />
+                <ReviewRow label="Packaging declaration" value={"Confirmed under policy version " + handling.declaration.policyVersion} />
+              </>}
               {deliveryType === "SCHEDULED" && parcel.scheduledFor && (
                 <ReviewRow
                   label="Scheduled"
@@ -845,7 +859,7 @@ export function DeliveryRequestForm({
               variant="primary"
               size="md"
               onClick={handleSubmit}
-              disabled={submitting || !quote}
+              disabled={submitting || !quote || (deliveryType === "PARCEL_DOCUMENT" && !handling.ready)}
             >
               {submitting ? "Submitting…" : "Submit request"}
             </Button>

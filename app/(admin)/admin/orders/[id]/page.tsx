@@ -52,7 +52,7 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
   const canViewTracking = await hasPermission({ userId: user.id, role: user.role, permissionKey: PERMISSIONS.DISPATCH_READ });
   // This page already requires ORDERS_READ. Restrict gallery reads to
   // order-owned delivery-proof objects at the private-media boundary.
-  const [deliveryEvidence, handoverEmails, paymentReadiness, codReadiness, documentAvailability, grantsResult, orderQa, deliveryReview, driverReview] = await Promise.all([
+  const [deliveryEvidence, handoverEmails, paymentReadiness, codReadiness, documentAvailability, grantsResult, orderQa, deliveryReview, driverReview, packageDeclaration] = await Promise.all([
     listAdminDeliveryEvidence(id),
     listAdminHandoverEmailEvidence(id),
     getCourierPaymentReadiness(id),
@@ -62,6 +62,7 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
     prisma.order.findUnique({ where: { id }, select: { isQaAcceptance: true, qaAcceptanceRunId: true } }),
     prisma.deliveryReview.findUnique({ where: { orderId: id }, select: { rating: true, body: true, createdAt: true, response: true } }),
     prisma.driverReview.findUnique({ where: { orderId: id }, select: { rating: true, body: true, createdAt: true, driver: { select: { displayName: true, driverCode: true } } } }),
+    prisma.shipmentPackagePolicyDeclaration.findUnique({ where: { orderId: id }, select: { classification: true, fragile: true, highValue: true, declaredValue: true, currency: true, packagingConfirmed: true, insuranceRequested: true, acceptedAt: true, policyVersion: { select: { stableKey: true, versionNumber: true } } } }),
   ]);
   const eligible = canAssign || canReassign
     ? await listEligibleDrivers(order.deliveryRegionId ?? null, {
@@ -141,6 +142,18 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
           {order.adminNote ? <p className="eo-internal-note"><strong>Internal note:</strong> {order.adminNote}</p> : null}
         </OperationalPanel>
 
+        {packageDeclaration && <OperationalPanel title="Package handling declaration" description="Accepted policy evidence recorded when the parcel was booked. Insurance requests are not confirmed insurance coverage.">
+          <dl className="eo-detail-grid">
+            <div><dt>Contents</dt><dd>{packageDeclaration.classification ?? "Not declared"}</dd></div>
+            <div><dt>Fragile</dt><dd>{packageDeclaration.fragile ? "Yes — handle with care" : "No"}</dd></div>
+            <div><dt>High value</dt><dd>{packageDeclaration.highValue ? "Yes" : "No"}</dd></div>
+            <div><dt>Declared value</dt><dd>{packageDeclaration.declaredValue ? (packageDeclaration.currency ?? "ZAR") + " " + packageDeclaration.declaredValue.toFixed(2) : "Not declared"}</dd></div>
+            <div><dt>Packaging confirmed</dt><dd>{packageDeclaration.packagingConfirmed ? "Yes" : "No"}</dd></div>
+            <div><dt>Insurance review</dt><dd>{packageDeclaration.insuranceRequested ? "Requested" : "Not requested"}</dd></div>
+            <div><dt>Policy version</dt><dd>{packageDeclaration.policyVersion.stableKey} · {packageDeclaration.policyVersion.versionNumber}</dd></div>
+            <div><dt>Accepted at</dt><dd>{formatDateTime(packageDeclaration.acceptedAt)}</dd></div>
+          </dl>
+        </OperationalPanel>}
         <OrderShipmentDocumentsPanel
           orderId={id}
           orderNumber={order.orderNumber}

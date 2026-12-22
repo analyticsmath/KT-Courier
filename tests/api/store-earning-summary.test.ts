@@ -15,7 +15,7 @@ describe("store earning summary API", () => {
   it("requires active store authentication and delegates ownership to the summary service", () => {
     expect(route).toContain("requireBusinessApi");
     expect(route).toMatch(/getStoreEarningSummaryForOwner\(user\.id\)/);
-    expect(service).toMatch(/storeAccess\(userId,"finance"\)/);
+    expect(service).toMatch(/storeAccess\(userId,"finance\.earnings"\)/);
   });
   it("returns formatted money strings without account IDs or customer PII", () => {
     expect(service).toMatch(/formatStoreEarningMoney/);

@@ -1,3 +1,5 @@
+import { Prisma } from "@prisma/client";
+import { safeOperationalText } from "@/lib/operations/phase5-repository";
 import { prisma } from "@/lib/db/prisma";
 import { toOrderDetailDto, type OrderDetailDto } from "@/lib/dto/order.dto";
 import { PlatformError, type QuoteBookingInput } from "@/lib/client-platform/contracts";
@@ -44,6 +46,7 @@ export async function recoverCommittedParcelBooking(
       customer: true,
       store: true,
       cashOnDelivery: { select: { policyMode: true } },
+      packagePolicyDeclaration: true,
     },
   });
   if (!order) return null;
@@ -58,6 +61,16 @@ export async function recoverCommittedParcelBooking(
   const actualPaymentMode = order.cashOnDelivery?.policyMode ?? "DIGITAL_ONLY";
   const requestedPaymentMode = input.booking.paymentMethod ?? "DIGITAL_ONLY";
 
+  const declared = input.booking.handlingDeclaration;
+  const saved = order.packagePolicyDeclaration;
+  const sameDeclaration = !declared && !saved || !!declared && !!saved &&
+    saved.acceptedByUserId === input.userId &&
+    (saved.policySnapshot as {versionNumber?: number} | null)?.versionNumber === declared.policyVersion &&
+    saved.classification === safeOperationalText(declared.classification, 80) &&
+    saved.fragile === declared.fragile && saved.highValue === declared.highValue &&
+    saved.packagingConfirmed === declared.packagingConfirmed && saved.insuranceRequested === declared.insuranceRequested &&
+    (declared.declaredValue === undefined ? saved.declaredValue === null : !!saved.declaredValue && new Prisma.Decimal(declared.declaredValue).equals(saved.declaredValue));
+
   // A quote is single-use. Do not let a changed request silently inherit the
   // original recipient, cash obligation, sender's OTP or payment destination.
   if (
@@ -69,7 +82,7 @@ export async function recoverCommittedParcelBooking(
     order.recipientEmail !== input.booking.recipientEmail ||
     (order.parcelDescription ?? "") !== (input.booking.parcelDescription ?? "") ||
     storedSchedule !== requestedSchedule ||
-    actualPaymentMode !== requestedPaymentMode
+    actualPaymentMode !== requestedPaymentMode || !sameDeclaration
   ) {
     throw new PlatformError(
       "BOOKING_REPLAY_MISMATCH",

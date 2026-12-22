@@ -1,3 +1,4 @@
+import { prepareParcelHandlingDeclaration, persistParcelHandlingDeclaration } from "@/lib/services/parcel-handling.service";
 import { assertCollectionSlotAvailable } from "@/lib/client-platform/collection-schedule.server";
 import { getParcelCouponSnapshot, reserveParcelCouponInTx } from "@/lib/promotions/parcel-coupon.service";
 import { storeAccess } from "@/lib/client-platform/store-access";
@@ -152,6 +153,8 @@ export async function createOrder(
       quoteInputHash,
       storeId,
     );
+    const handlingDeclaration = input.deliveryType === "PARCEL_DOCUMENT"
+      ? await prepareParcelHandlingDeclaration(tx, input.handlingDeclaration) : null;
     if (input.scheduledFor) await assertCollectionSlotAvailable(tx, quote, new Date(input.scheduledFor), Boolean(qaAcceptance?.isQaAcceptance));
     const parcelCoupon = getParcelCouponSnapshot(quote.metadata);
     const ruleSnapshot = quote.ruleSnapshot as {
@@ -328,6 +331,7 @@ export async function createOrder(
       throw new Error("ORDER_REFERENCE_EXHAUSTED");
     }
 
+    if (handlingDeclaration) await persistParcelHandlingDeclaration(tx, handlingDeclaration, order.id, user.id);
     if (parcelCoupon) await reserveParcelCouponInTx(tx, { orderId: order.id, customerUserId: customerId, paymentDueAt, qa: Boolean(qaAcceptance?.isQaAcceptance), quote });
     await tx.orderStatusHistory.create({
       data: {

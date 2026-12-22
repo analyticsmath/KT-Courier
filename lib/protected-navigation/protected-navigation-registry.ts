@@ -113,6 +113,7 @@ export const PROTECTED_NAVIGATION_REGISTRY: readonly ProtectedNavigationItem[] =
   { id: "admin-pickup-exceptions", label: "Pickup exceptions", href: "/admin/pickup-exceptions", icon: "activity", group: "Operations", requiredPermissions: [PERMISSIONS.DISPATCH_READ], contexts: C.ADMIN },
   { id: "admin-regions", label: "Regions", href: "/admin/regions", icon: "map", group: "Operations", requiredPermissions: [PERMISSIONS.REGIONS_READ], contexts: C.ADMIN },
   { id: "admin-production-readiness", label: "Production readiness", href: "/admin/production-readiness", icon: "activity", group: "Command centre", requiredPermissions: [PERMISSIONS.SYSTEM_READINESS_READ], contexts: C.ADMIN },
+  { id: "admin-shipping-package-policies", label: "Package handling policies", href: "/admin/shipping-package-policies", icon: "clipboard", group: "Operations", requiredPermissions: [PERMISSIONS.SHIPPING_PACKAGE_POLICIES_READ], contexts: C.ADMIN },
   { id: "admin-parcel-profiles", label: "Parcel profiles", href: "/admin/parcel-profiles", icon: "clipboard", group: "Operations", requiredPermissions: [PERMISSIONS.COMMERCIAL_CONFIGURATION_READ], contexts: C.ADMIN },
   { id: "admin-marketplace-delivery-policy", label: "Marketplace delivery", href: "/admin/marketplace-delivery-policy", icon: "card", group: "Operations", requiredPermissions: [PERMISSIONS.COMMERCIAL_CONFIGURATION_READ], contexts: C.ADMIN },
   { id: "admin-pricing", label: "Pricing", href: "/admin/pricing", icon: "card", group: "Operations", requiredPermissions: [PERMISSIONS.PRICING_READ], contexts: C.ADMIN },

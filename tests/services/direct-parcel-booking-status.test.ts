@@ -10,7 +10,10 @@ const mocks = vi.hoisted(() => ({
   bookingPending: vi.fn(),
   accepted: vi.fn(),
   storeAccess: vi.fn(),
+  prepareHandling: vi.fn(),
+  persistHandling: vi.fn(),
 }));
+vi.mock("@/lib/services/parcel-handling.service", () => ({ prepareParcelHandlingDeclaration: mocks.prepareHandling, persistParcelHandlingDeclaration: mocks.persistHandling }));
 vi.mock("@/lib/services/pricing-quote.service", () => ({
   ownedActiveQuoteForOrder: mocks.quote,
 }));
@@ -106,9 +109,30 @@ describe("source-bound direct parcel booking status in the same transaction", ()
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.quote.mockResolvedValue(quoted);
+    mocks.prepareHandling.mockReset().mockResolvedValue(null);
+    mocks.persistHandling.mockResolvedValue({});
     mocks.storeAccess.mockResolvedValue({ store: { id: "store-1" } });
     mocks.cash.mockResolvedValue({});
     mocks.confirmed.mockResolvedValue({});
+  });
+
+  it("rejects a missing effective package declaration before creating any order", async () => {
+    mocks.prepareHandling.mockRejectedValueOnce(Object.assign(new Error("Review current policy"), { code: "PARCEL_HANDLING_POLICY_CHANGED" }));
+    const tx = transaction();
+    await expect(createOrder(customer as never, input as never, false, tx as never)).rejects.toMatchObject({ code: "PARCEL_HANDLING_POLICY_CHANGED" });
+    expect(tx.order.create).not.toHaveBeenCalled();
+    expect(mocks.persistHandling).not.toHaveBeenCalled();
+  });
+
+  it("records the accepted handling snapshot with the canonical order in its own booking transaction", async () => {
+    const tx = transaction();
+    const submitted = { policyVersion: 1, classification: "Documents", fragile: false, highValue: false, packagingConfirmed: true, insuranceRequested: false };
+    const prepared = { policyVersionId: "approved-policy", classification: "Documents", policySnapshot: { versionNumber: 1 } };
+    mocks.prepareHandling.mockResolvedValueOnce(prepared);
+    await createOrder(customer as never, { ...input, handlingDeclaration: submitted } as never, false, tx as never);
+    expect(mocks.prepareHandling).toHaveBeenCalledWith(tx, submitted);
+    expect(mocks.persistHandling).toHaveBeenCalledWith(tx, prepared, "order-1", customer.id);
+    expect(mocks.persistHandling.mock.invocationCallOrder[0]).toBeGreaterThan(tx.order.create.mock.invocationCallOrder[0]);
   });
 
   it("rejects new FULL_COD requests under the retired full-cash policy for both customers and stores", async () => {

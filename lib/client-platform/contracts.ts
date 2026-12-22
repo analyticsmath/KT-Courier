@@ -1,3 +1,4 @@
+import { ParcelHandlingDeclarationSchema } from "@/lib/commercial/parcel-handling-contract";
 import { z } from "zod";
 import { CollectionScheduleSchema } from "./collection-schedule";
 export class PlatformError extends Error {
@@ -120,6 +121,7 @@ export const QuoteBookingSchema = z
     recipientEmail: z.string().trim().toLowerCase().email("Enter a valid recipient email.").max(254),
     // Deposit plus COD is offered only when a scoped, independently approved policy permits it.
     paymentMethod: z.enum(["DIGITAL_ONLY", "DEPOSIT_PLUS_COD"]).optional(),
+    handlingDeclaration: ParcelHandlingDeclarationSchema.optional(),
     parcelDescription: z.string().trim().max(500).optional(),
     scheduledFor: z.iso
       .datetime()

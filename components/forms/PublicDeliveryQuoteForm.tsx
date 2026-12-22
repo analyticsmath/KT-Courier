@@ -1,4 +1,5 @@
 "use client";
+import { ParcelHandlingFields, useParcelHandling } from "@/components/forms/ParcelHandlingFields";
 import { collectionSlot, type CollectionSchedule } from "@/lib/client-platform/collection-schedule";
 import { parseJohannesburgLocalTime } from "@/lib/dashboard-insights/dashboard-period";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -83,6 +84,7 @@ export function PublicDeliveryQuoteForm({
   } | null>(null);
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<ParcelPaymentMethod>("DIGITAL_ONLY");
   const [methodError, setMethodError] = useState("");
+  const handling = useParcelHandling();
   const [methodRevision, setMethodRevision] = useState(0);
   // The canonical quote may be consumed even if the browser navigation fails.
   // Retain the confirmed next step and never silently submit it again.
@@ -541,6 +543,7 @@ export function PublicDeliveryQuoteForm({
               className="grid gap-4 sm:grid-cols-2"
               onSubmit={async (e) => {
                 e.preventDefault();
+                if (!handling.ready) { setError("Complete the package handling declaration before booking."); return; }
                 if (bookingInFlight.current || bookedNextStep || methods?.quoteId !== quote.id || !(selectedPaymentMethod === "DIGITAL_ONLY" ? digitalReady : depositReady)) return;
                 const f = new FormData(e.currentTarget);
                 // Server revalidates the COD policy at booking; guard against stale client options too.
@@ -573,6 +576,7 @@ export function PublicDeliveryQuoteForm({
                         recipientPhone: f.get("recipientPhone"),
                         recipientEmail: f.get("recipientEmail"),
                         parcelDescription: f.get("parcelDescription"),
+                        handlingDeclaration: handling.declaration,
                         paymentMethod: selectedPaymentMethod,
                         ...(scheduled
                           ? {
@@ -661,6 +665,7 @@ export function PublicDeliveryQuoteForm({
                   </p>
                 ) : <p className="text-sm">Advance collection slots are not configured for this service. Leave the time blank to continue with the normal service turnaround.</p>}
               </div>
+              <ParcelHandlingFields handling={handling} />
               <ParcelPaymentChoice
                 total={quote.total}
                 value={selectedPaymentMethod}
@@ -677,7 +682,7 @@ export function PublicDeliveryQuoteForm({
                   Retry payment methods
                 </Button>
               </div>}
-              <Button type="submit" loading={busy} disabled={busy || Boolean(bookedNextStep) ||
+              <Button type="submit" loading={busy} disabled={busy || !handling.ready || Boolean(bookedNextStep) ||
                   methods?.quoteId !== quote.id ||
                   (selectedPaymentMethod === "DIGITAL_ONLY"
                     ? !digitalReady

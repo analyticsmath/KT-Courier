@@ -1,3 +1,4 @@
+import { ParcelHandlingDeclarationSchema } from "@/lib/commercial/parcel-handling-contract";
 import { z } from "zod";
 import { DeliveryType, OrderStatus, VehicleType } from "@/types/db";
 import { AddressInputSchema } from "./address";
@@ -46,6 +47,7 @@ export const CreateOrderSchema = z
     recipientPhone: z.string().min(7, "Recipient phone is required").max(30).trim(),
     recipientEmail: z.string().trim().toLowerCase().email("Enter a valid recipient email.").max(254).optional(),
     parcelDescription: z.string().trim().max(500).optional(),
+    handlingDeclaration: ParcelHandlingDeclarationSchema.optional(),
     parcelCount: z
       .number({ error: "Parcel count must be a number" })
       .int("Parcel count must be a whole number")

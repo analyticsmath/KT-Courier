@@ -58,11 +58,14 @@ export async function createPackagePolicyVersion(input: {
 }
 
 export async function activatePackagePolicyVersion(input: { actorUserId: string; stableKey: string; versionNumber: number }) {
-  const client = prisma as any;
-  const policy = await client.shippingPackagePolicyVersion.findUnique({ where: { stableKey_versionNumber: { stableKey: input.stableKey, versionNumber: input.versionNumber } } });
-  if (!policy) throw new ShippingObligationError("PACKAGE_POLICY_NOT_FOUND");
-  const activated = await client.shippingPackagePolicyVersion.update({ where: { id: policy.id }, data: { status: "ACTIVE" } });
-  await recordAdminActivity({ actorUserId: input.actorUserId, action: "STATUS_CHANGE" as any, entityType: "ShippingPackagePolicyVersion", entityId: policy.id, message: "Activated shipping package policy version", metadata: { stableKey: policy.stableKey, versionNumber: policy.versionNumber } });
+  const activated = await prisma.$transaction(async tx => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"shipping-package-policy:" + input.stableKey}))`;
+    const policy = await tx.shippingPackagePolicyVersion.findUnique({ where: { stableKey_versionNumber: { stableKey: input.stableKey, versionNumber: input.versionNumber } } });
+    if (!policy) throw new ShippingObligationError("PACKAGE_POLICY_NOT_FOUND");
+    if (policy.effectiveTo && policy.effectiveTo <= new Date()) throw new ShippingObligationError("PACKAGE_POLICY_ALREADY_EXPIRED");
+    return tx.shippingPackagePolicyVersion.update({ where: { id: policy.id }, data: { status: "ACTIVE" } });
+  });
+  await recordAdminActivity({ actorUserId: input.actorUserId, action: "STATUS_CHANGE" as any, entityType: "ShippingPackagePolicyVersion", entityId: activated.id, message: "Activated shipping package policy version", metadata: { stableKey: activated.stableKey, versionNumber: activated.versionNumber } });
   return activated;
 }
 
