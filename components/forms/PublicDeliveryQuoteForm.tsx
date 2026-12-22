@@ -72,7 +72,7 @@ export function PublicDeliveryQuoteForm({
   const [quote, rawSetQuote] = useState<Quote | null>(null);
   const [methods, setMethods] = useState<{
     quoteId: string;
-    items: { mode: string; digitalRequired: string; cashRequired: string }[];
+    items: { mode: string; digitalRequired: string; cashRequired: string; depositPercent?: string | null }[];
     cod: ParcelCodAvailability;
     card: ParcelCardAvailability;
     eft?: ParcelCardAvailability;

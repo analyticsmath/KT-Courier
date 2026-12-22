@@ -188,7 +188,7 @@ describe("owner-approved 50/50 personal parcel COD production readiness", () => 
     const entry = (await getProductionReadiness()).capabilities.find(c => c.key === "cod_policy");
     expect(entry).toMatchObject({ status: "READY", reasonCode: "COD_SCOPED_APPROVAL_CURRENT", evidence: { scopedPolicyCount: 1 } });
   });
-  it("does not treat full cash or a non-50% personal cash policy as the approved launch model", async () => {
+  it("does not treat full cash or an unreviewed non-50% personal cash policy as approved", async () => {
     db.paymentMethodPolicy.findMany.mockResolvedValue([{ ...valid, mode: "FULL_COD", depositPercent: null }]);
     const fullCash = (await getProductionReadiness()).capabilities.find(c => c.key === "cod_policy");
     expect(fullCash).toMatchObject({ status: "BLOCKED_EXTERNAL_INPUT", reasonCode: "COD_APPROVED_SCOPE_MISSING" });
@@ -196,6 +196,14 @@ describe("owner-approved 50/50 personal parcel COD production readiness", () => 
     db.paymentMethodPolicy.findMany.mockResolvedValue([{ ...valid, depositPercent: { toString: () => "0.6" } }]);
     const nonFiftyFifty = (await getProductionReadiness()).capabilities.find(c => c.key === "cod_policy");
     expect(nonFiftyFifty).toMatchObject({ status: "BLOCKED_EXTERNAL_INPUT", reasonCode: "COD_APPROVED_SCOPE_MISSING" });
+  });
+  it("recognizes a later policy only when the exact different share is independently reviewed", async () => {
+    db.paymentMethodPolicy.findMany.mockResolvedValue([{ ...valid, depositPercent: { toString: () => "0.4" }, policyEvidence: { ...approval, approvedDepositPercent: "0.4" } }]);
+    const eligible = (await getProductionReadiness()).capabilities.find(c => c.key === "cod_policy");
+    expect(eligible).toMatchObject({ status: "READY", reasonCode: "COD_SCOPED_APPROVAL_CURRENT" });
+    db.paymentMethodPolicy.findMany.mockResolvedValue([{ ...valid, depositPercent: { toString: () => "0.4" }, policyEvidence: { ...approval, approvedDepositPercent: "0.5" } }]);
+    const mismatch = (await getProductionReadiness()).capabilities.find(c => c.key === "cod_policy");
+    expect(mismatch).toMatchObject({ status: "BLOCKED_EXTERNAL_INPUT" });
   });
   it("does not mistake a store-scoped 50/50 business policy for personal parcel COD", async () => {
     db.paymentMethodPolicy.findMany.mockResolvedValue([{ ...valid, mode: "DEPOSIT_PLUS_COD", storeId: "store-1", depositPercent: { toString: () => "0.5" } }]);

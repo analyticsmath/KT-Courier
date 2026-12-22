@@ -250,8 +250,8 @@ export async function describeCourierOrderPaymentSplitFromDb(
       acceptanceTitle: `KT Couriers: order ${order.orderNumber} accepted (${cash.label})`,
       acceptanceBody,
       adminPaidTitle: `Parcel deposit verified (${order.orderNumber}: R${depositPaidZar} paid, ${cash.label})`,
-      adminPaidSummary: `50/50 COD deposit R${depositPaidZar} verified${breakdownNote} (ref ${payment.publicReference}). ${cash.message}`,
-      adminAcceptedSummary: `50/50 COD parcel ${order.orderNumber} accepted after R${depositPaidZar} deposit (${payment.publicReference}). ${cash.message}`,
+      adminPaidSummary: `COD deposit R${depositPaidZar} verified${breakdownNote} (ref ${payment.publicReference}). ${cash.message}`,
+      adminAcceptedSummary: `COD parcel ${order.orderNumber} accepted after R${depositPaidZar} deposit (${payment.publicReference}). ${cash.message}`,
     });
   }
 

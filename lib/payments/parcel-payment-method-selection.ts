@@ -7,7 +7,7 @@ export function assertParcelPaymentChoice(deliveryType: string, requested: strin
     throw new PaymentPolicyError(
       "PAYMENT_METHOD_NOT_ALLOWED",
       requested === "FULL_COD"
-        ? "100% cash on delivery is discontinued. Select online payment or the approved 50% online deposit + 50% driver cash option."
+        ? "100% cash on delivery is discontinued. Select online payment or the approved online deposit + driver cash option."
         : "Select an authorized parcel payment method.",
     );
   }
@@ -19,7 +19,7 @@ export function assertSelectedPaymentMode(requested: string | null | undefined, 
   if (requested === "FULL_COD") {
     throw new PaymentPolicyError(
       "PAYMENT_METHOD_NOT_ALLOWED",
-      "100% cash on delivery is discontinued for new bookings. Select online payment or the approved 50% online deposit + 50% driver cash method.",
+      "100% cash on delivery is discontinued for new bookings. Select online payment or the approved online deposit + driver cash method.",
     );
   }
   if (requested && requested !== "DIGITAL_ONLY" && requested !== authorized) {

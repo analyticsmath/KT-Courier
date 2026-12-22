@@ -1,3 +1,4 @@
+import { reviewedCodDepositShare } from "@/lib/payments/cod-deposit-share";
 import { DRIVER_CASH_SETTLEMENT_TIMING } from "@/lib/services/driver-cash-overdue-policy";
 import { Prisma, type PaymentMethodPolicy } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
@@ -203,8 +204,8 @@ export async function resolvePaymentBreakdown(
   }
   if (mode !== "DIGITAL_ONLY") {
     // A personal courier booking has no store. Approved store-less cash
-    // policies are strictly scoped parcel policies (100% FULL_COD or 50/50
-    // DEPOSIT_PLUS_COD). Never treat an unscoped marketplace rule as cash authority.
+    // policies are strictly scoped parcel deposit policies. Never treat an
+    // unscoped marketplace rule as cash authority.
     const personalParcelCod =
       input.orderType === "PARCEL_DOCUMENT" &&
       p.orderType === "PARCEL_DOCUMENT" &&
@@ -213,15 +214,15 @@ export async function resolvePaymentBreakdown(
       !!p.deliveryServiceId &&
       (!!p.regionId || (Array.isArray(p.provinceScope) && p.provinceScope.length > 0)) &&
       (mode === "FULL_COD" ||
-        (mode === "DEPOSIT_PLUS_COD" && Boolean(p.depositPercent?.equals("0.5"))));
+        (mode === "DEPOSIT_PLUS_COD" && reviewedCodDepositShare(p.depositPercent, p.policyEvidence)));
     const production = process.env.NODE_ENV === "production" && process.env.KT_RUNTIME_ENV !== "e2e";
     if (production) {
       const evidence = p.policyEvidence as { approvedByUserId?: string; approvedAt?: string; remittanceApproved?: boolean; remittanceUpdatedAt?: string; settlementTiming?: string } | null;
       const approvedCashMode = mode === "DEPOSIT_PLUS_COD"
-        ? Boolean(p.depositPercent?.equals("0.5")) && (!p.storeId ? input.orderType === "PARCEL_DOCUMENT" && p.orderType === "PARCEL_DOCUMENT" : true)
+        ? reviewedCodDepositShare(p.depositPercent, p.policyEvidence) && (!p.storeId ? input.orderType === "PARCEL_DOCUMENT" && p.orderType === "PARCEL_DOCUMENT" : true)
         : mode === "FULL_COD" && input.orderType === "PARCEL_DOCUMENT" && p.orderType === "PARCEL_DOCUMENT" && !p.depositPercent && !p.depositAmount;
       if (!p.deliveryServiceId || (!p.regionId && (!Array.isArray(p.provinceScope) || !p.provinceScope.length)) || !approvedCashMode || !evidence?.approvedByUserId || evidence.approvedByUserId === p.createdByUserId || !evidence.approvedAt || !evidence.remittanceApproved) {
-        throw new PaymentPolicyError("COD_PRODUCTION_APPROVAL_REQUIRED", "Cash requires an independently approved full parcel COD or approved deposit policy with specific service, area and remittance controls.");
+        throw new PaymentPolicyError("COD_PRODUCTION_APPROVAL_REQUIRED", "Cash requires an independently approved deposit policy with specific service, area and remittance controls.");
       }
       const bank = await db.systemSetting?.findUnique({ where: { key: "client_cash_deposit_bank" }, select: { value: true, updatedAt: true } });
       if (!bank || !BankInstructionsSchema.safeParse(bank.value).success || bank.updatedAt.toISOString() !== evidence.remittanceUpdatedAt || evidence.settlementTiming !== DRIVER_CASH_SETTLEMENT_TIMING) throw new PaymentPolicyError("COD_REMITTANCE_NOT_CONFIGURED", "Approved secure remittance instructions are required before cash checkout. Changed instructions or a different settlement deadline require renewed policy approval.");
@@ -247,7 +248,7 @@ export async function resolvePaymentBreakdown(
   if (mode === "FULL_COD") {
     throw new PaymentPolicyError(
       "PAYMENT_METHOD_NOT_ALLOWED",
-      "100% cash on delivery is retired. Select online payment or the approved 50% online deposit + 50% driver cash method.",
+      "100% cash on delivery is retired. Select online payment or the approved online deposit + driver cash method.",
     );
   }
   if (mode === "DEPOSIT_PLUS_COD") {

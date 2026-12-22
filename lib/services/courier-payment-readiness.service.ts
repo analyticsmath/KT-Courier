@@ -80,7 +80,7 @@ const READINESS_REASON_MESSAGES: Readonly<Record<CourierPaymentReasonCode, strin
   COD_POLICY_NOT_ACTIVE:
     "Cash-on-delivery authorization is not active for this parcel order.",
   COD_DEPOSIT_PENDING:
-    "Approved 50% digital deposit payment is not verified in the financial ledger. Parcel cannot be accepted or dispatched until the deposit is confirmed.",
+    "Approved digital deposit payment is not verified in the financial ledger. Parcel cannot be accepted or dispatched until the deposit is confirmed.",
   CASH_RISK_RESTRICTED:
     "Cash payment is excluded for a high-risk pickup or drop-off locality.",
   UNKNOWN:
@@ -270,9 +270,9 @@ export function classifyCourierPayment(evidence: CourierOrderPaymentEvidence): C
         reasonCode: null,
         reasonMessage: isCashCollectedOrReconciled
           ? cod.status === "RECONCILED"
-            ? "Approved 50% digital deposit verified and driver cash collection reconciled."
-            : "Approved 50% digital deposit verified and driver cash collected; bank remittance reconciliation pending."
-          : "Approved 50% digital deposit verified in ledger; remaining cash balance due on delivery.",
+            ? "Approved digital deposit verified and driver cash collection reconciled."
+            : "Approved digital deposit verified and driver cash collected; bank remittance reconciliation pending."
+          : "Approved digital deposit verified in ledger; remaining cash balance due on delivery.",
       });
     }
     return Object.freeze({

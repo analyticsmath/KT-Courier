@@ -364,7 +364,7 @@ export async function getProductionReadiness() {
       },
       now,
     });
-    return capability("cod_policy", eligible.length ? "READY" : "BLOCKED_EXTERNAL_INPUT", eligible.length ? "COD_SCOPED_APPROVAL_CURRENT" : "COD_APPROVED_SCOPE_MISSING", "Eligible personal parcel cash requires the owner-approved 50% digital deposit and 50% driver cash, an independently approved service, area, cash limit and unchanged remittance instructions. Full COD and store-specific policies do not satisfy this launch gate.", "FINANCE", { scopedPolicyCount: eligible.length, rejectedPolicyCount: rejectedReasons.length, rejectedPolicyReasons: rejectedReasons.map((r) => r.reason) });
+    return capability("cod_policy", eligible.length ? "READY" : "BLOCKED_EXTERNAL_INPUT", eligible.length ? "COD_SCOPED_APPROVAL_CURRENT" : "COD_APPROVED_SCOPE_MISSING", "Eligible personal parcel cash requires an independently reviewed online deposit and driver cash split, initially 50/50, an approved service, area, cash limit and unchanged remittance instructions. Full COD and store-specific policies do not satisfy this launch gate.", "FINANCE", { scopedPolicyCount: eligible.length, rejectedPolicyCount: rejectedReasons.length, rejectedPolicyReasons: rejectedReasons.map((r) => r.reason) });
   });
   await probe("cod_remittance", async () => {
     const configured = !!await readBankInstructions(); const approved = entries.find((e) => e.key === "cod_policy")?.status === "READY";

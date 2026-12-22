@@ -1,3 +1,4 @@
+import { reviewedCodDepositShare } from "@/lib/payments/cod-deposit-share";
 import { DRIVER_CASH_SETTLEMENT_TIMING } from "@/lib/services/driver-cash-overdue-policy";
 import type { Prisma } from "@prisma/client";
 import { PROVINCES } from "@/lib/client-platform/contracts";
@@ -45,13 +46,6 @@ function isUsableRegion(region: CodRegionSnapshot | undefined): region is CodReg
   return Boolean(region && region.active && region.pricingEnabled !== false && regionBoundaryIssues(region).length === 0);
 }
 
-function isCanonicalDepositHalf(value: Prisma.Decimal | null): boolean {
-  if (!value) return false;
-  const text = value.toString().trim();
-  const numeric = Number(text);
-  return Number.isFinite(numeric) && numeric === 0.5 && /^0\.50*$/.test(text);
-}
-
 export function evaluateCodPolicyReadiness<T extends CodPolicyRowCandidate>(
   rows: readonly T[],
   context: {
@@ -78,8 +72,8 @@ export function evaluateCodPolicyReadiness<T extends CodPolicyRowCandidate>(
     }
 
     const maxCod = r.maximumCodAmount == null ? Number.NaN : Number(r.maximumCodAmount.toString());
-    if (!isCanonicalDepositHalf(r.depositPercent) || r.depositAmount != null || !Number.isFinite(maxCod) || maxCod <= 0) {
-      rejectedReasons.push({ policyId: r.id, reason: "INVALID_FIFTY_FIFTY_SPLIT_OR_LIMIT" });
+    if (!reviewedCodDepositShare(r.depositPercent, r.policyEvidence) || r.depositAmount != null || !Number.isFinite(maxCod) || maxCod <= 0) {
+      rejectedReasons.push({ policyId: r.id, reason: "INVALID_OR_UNREVIEWED_SPLIT_OR_LIMIT" });
       continue;
     }
 

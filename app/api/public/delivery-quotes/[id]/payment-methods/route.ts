@@ -42,7 +42,7 @@ export async function GET(
     }
     let walletOwnerId = u.id;
     let walletOwnerType: "CUSTOMER" | "STORE" = "CUSTOMER";
-    const methods = [
+    const methods: { mode: string; digitalRequired: string; cashRequired: string; depositPercent?: string | null }[] = [
       {
         mode: "DIGITAL_ONLY",
         digitalRequired: q.total.toFixed(2),
@@ -107,6 +107,7 @@ export async function GET(
             mode: b.mode,
             digitalRequired: b.digitalRequired,
             cashRequired: b.cashRequired,
+            ...(b.policyEvidence?.depositPercent ? { depositPercent: b.policyEvidence.depositPercent } : {}),
           });
           cod = { eligible: true, amountDueAtDelivery: b.cashRequired };
         }

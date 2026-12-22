@@ -19,7 +19,7 @@ export function parcelOnlineFundingAvailable(
     (wallet?.eligible === true && parcelWalletPreview(due, wallet.available, due)?.external === "0.00");
 }
 
-/** Explicitly show approved payment choices under the 100% online or 50/50 deposit+cash policy. */
+/** Explicitly show approved payment choices under the full online or approved deposit+cash policy. */
 export function ParcelPaymentChoice({ total, value, onChange, cod, card, eft, wallet, authorizedMethods = [], loading = false, error }: {
   total: string;
   value: ParcelPaymentMethod;
@@ -28,7 +28,7 @@ export function ParcelPaymentChoice({ total, value, onChange, cod, card, eft, wa
   card?: ParcelCardAvailability | null;
   eft?: ParcelCardAvailability | null;
   wallet?: ParcelWalletAvailability | null;
-  authorizedMethods?: readonly { mode: string; digitalRequired: string; cashRequired: string }[];
+  authorizedMethods?: readonly { mode: string; digitalRequired: string; cashRequired: string; depositPercent?: string | null }[];
   loading?: boolean;
   error?: string;
 }) {
@@ -36,6 +36,10 @@ export function ParcelPaymentChoice({ total, value, onChange, cod, card, eft, wa
   const cardReady = parcelOnlineFundingAvailable(total, card, eft, wallet) && !loading && !error;
   const codEnabled = cod?.eligible === true && !loading && !error;
   const depositMethod = authorizedMethods.find(method => method.mode === "DEPOSIT_PLUS_COD");
+  // Legacy method responses and unapproved previews used the initial 50/50 proposal.
+  const share = depositMethod?.depositPercent != null ? Number(depositMethod.depositPercent) : 0.5;
+  const onlinePercent = Number((share * 100).toFixed(2));
+  const cashPercent = Number(((1 - share) * 100).toFixed(2));
   const depositEligible = codEnabled && !!depositMethod && parcelOnlineFundingAvailable(depositMethod.digitalRequired, card, eft, wallet);
   const channels = [card?.eligible ? "card" : null, eft?.eligible ? "Instant EFT" : null, wallet?.eligible && wallet.available !== "0.00" ? "wallet" : null].filter(Boolean).join(", ");
   const methods = [
@@ -49,10 +53,10 @@ export function ParcelPaymentChoice({ total, value, onChange, cod, card, eft, wa
     },
     {
       id: "DEPOSIT_PLUS_COD" as const,
-      label: "50% online deposit + 50% cash on delivery",
-      summary: "Pay 50% securely online now, then settle the remaining 50% in cash with your assigned driver on delivery",
+      label: `${onlinePercent}% online deposit + ${cashPercent}% cash on delivery`,
+      summary: `Pay ${onlinePercent}% securely online now, then settle the remaining ${cashPercent}% in cash with your assigned driver on delivery`,
       amount: depositEligible ? "R " + depositMethod!.digitalRequired + " now + R " + depositMethod!.cashRequired + " cash" : "Requires route & service eligibility",
-      badge: depositEligible ? "Approved 50/50 split" : "Not available yet",
+      badge: depositEligible ? `Approved ${onlinePercent}/${cashPercent} split` : "Not available yet",
       disabled: !depositEligible,
     },
   ];
@@ -110,7 +114,7 @@ export function ParcelPaymentChoice({ total, value, onChange, cod, card, eft, wa
           : error ? "Payment availability could not be checked. " + error
           : !cardReady ? "No eligible full-payment method is available. A cash split requires an eligible deposit method."
           : depositEligible && value === "DEPOSIT_PLUS_COD" ? "Pay R " + depositMethod!.digitalRequired + " securely before dispatch, then R " + depositMethod!.cashRequired + " to your assigned driver on delivery."
-          : depositEligible ? "Choose the approved 50/50 deposit + cash option or pay fully online."
+          : depositEligible ? "Choose the approved deposit + cash option or pay fully online."
           : cod?.message ?? "Cash on delivery is unavailable for this booking. Online payment remains available."}
       </p>
     </fieldset>

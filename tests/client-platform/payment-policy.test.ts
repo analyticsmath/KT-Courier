@@ -264,7 +264,7 @@ describe("scoped cash payment policies", () => {
     const marketplace = { ...input, orderType: "STORE_MARKETPLACE" };
     expect(PaymentConfigurationSchema.safeParse(marketplace).success).toBe(true);
     expect(PaymentConfigurationSchema.safeParse({ ...marketplace, depositPercent: "0.500" }).success).toBe(true);
-    expect(PaymentConfigurationSchema.safeParse({ ...marketplace, depositPercent: "0.3" }).success).toBe(false);
+    expect(PaymentConfigurationSchema.safeParse({ ...marketplace, depositPercent: "0.3" }).success).toBe(true);
     expect(PaymentConfigurationSchema.safeParse({ ...marketplace, depositPercent: "invalid" }).success).toBe(false);
     expect(PaymentConfigurationSchema.safeParse({ ...marketplace, storeId: null }).success).toBe(false);
     expect(PaymentConfigurationSchema.safeParse({ ...marketplace, orderId: "corder22345678901234567890" }).success).toBe(false);
@@ -524,15 +524,26 @@ describe("scoped cash payment policies", () => {
       storeId: null, createdByUserId: "different-author",
       policyEvidence: { approvedByUserId: "admin", remittanceApproved: true },
     });
+    const later = { ...draft, depositPercent: new Prisma.Decimal("0.4") };
+    db.paymentMethodPolicy.findUnique.mockResolvedValue(later);
+    db.paymentMethodPolicy.findMany.mockResolvedValue([later]);
+    const review = { policyId: later.id, expectedVersion: 1, remittanceVerified: true as const, settlementTiming: "Before midnight SAST on the day of collection", reason: "Independently approve prospective deposit share" };
+    await expect(approvePaymentConfiguration(actor, review)).rejects.toMatchObject({ code: "COD_DEPOSIT_REVIEW_REQUIRED" });
+    await expect(approvePaymentConfiguration(actor, { ...review, approvedDepositPercent: "0.5" })).rejects.toMatchObject({ code: "COD_DEPOSIT_REVIEW_REQUIRED" });
+    await approvePaymentConfiguration(actor, { ...review, approvedDepositPercent: "0.4" });
+    expect(db.paymentMethodPolicy.create.mock.calls.at(-1)?.[0].data).toMatchObject({
+      status: "ACTIVE", depositPercent: new Prisma.Decimal("0.4"),
+      policyEvidence: { approvedByUserId: "admin", approvedDepositPercent: "0.4" },
+    });
   });
 
-  it("supports scoped 50/50 personal-parcel DEPOSIT_PLUS_COD while rejecting unscoped or non-50% store-less drafts", async () => {
+  it("supports scoped 50/50 personal-parcel DEPOSIT_PLUS_COD while allowing reviewed prospective share drafts and rejecting unscoped drafts", async () => {
     expect(PaymentConfigurationSchema.safeParse({
       ...input, storeId: null, mode: "DEPOSIT_PLUS_COD", orderType: "PARCEL_DOCUMENT", depositPercent: "0.5",
     }).success).toBe(true);
     expect(PaymentConfigurationSchema.safeParse({
       ...input, storeId: null, mode: "DEPOSIT_PLUS_COD", orderType: "PARCEL_DOCUMENT", depositPercent: "0.3",
-    }).success).toBe(false);
+    }).success).toBe(true);
     expect(PaymentConfigurationSchema.safeParse({
       ...input, storeId: null, mode: "DEPOSIT_PLUS_COD", orderType: "PARCEL_DOCUMENT", deliveryServiceId: null,
     }).success).toBe(false);
@@ -559,6 +570,12 @@ describe("scoped cash payment policies", () => {
       })).toMatchObject({
         mode: "DEPOSIT_PLUS_COD", digitalRequired: "200.00", cashRequired: "200.00", cashOutstanding: "200.00",
       });
+      const later = { ...base, storeId: null, orderType: "PARCEL_DOCUMENT", mode: "DEPOSIT_PLUS_COD", deliveryServiceId: "CLIENT_STANDARD", provinceScope: ["Gauteng"], depositPercent: new Prisma.Decimal("0.4"), maximumCodAmount: new Prisma.Decimal("1000.00"), policyEvidence: { approvedByUserId: "reviewer", approvedAt: date.toISOString(), remittanceApproved: true, remittanceUpdatedAt: date.toISOString(), settlementTiming: "Before midnight SAST on the day of collection" } };
+      db.paymentMethodPolicy.findMany.mockResolvedValue([later]);
+      const args = { orderType: "PARCEL_DOCUMENT", deliveryServiceKey: "CLIENT_STANDARD", provinces: ["Gauteng"], authoritativeTotal: "249.01", ...safeLocalities };
+      await expect(resolvePaymentBreakdown(args)).rejects.toMatchObject({ code: "COD_PRODUCTION_APPROVAL_REQUIRED" });
+      db.paymentMethodPolicy.findMany.mockResolvedValue([{ ...later, policyEvidence: { ...later.policyEvidence, approvedDepositPercent: "0.4" } }]);
+      expect(await resolvePaymentBreakdown(args)).toMatchObject({ mode: "DEPOSIT_PLUS_COD", digitalRequired: "99.60", cashRequired: "149.41", policyEvidence: { depositPercent: "0.4" } });
     } finally {
       vi.unstubAllEnvs();
     }

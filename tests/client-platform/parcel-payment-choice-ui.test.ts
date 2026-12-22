@@ -69,6 +69,14 @@ describe("parcel payment choice UX", () => {
     expect(denied).toMatch(/<input[^>]*disabled[^>]*value="DEPOSIT_PLUS_COD"/);
   });
 
+  it("shows the exact independently authorized replacement share, rather than promising 50/50", () => {
+    const html = renderToStaticMarkup(createElement(ParcelPaymentChoice, {
+      ...base, total: "249.00", cod: { eligible: true, amountDueAtDelivery: "149.40" },
+      authorizedMethods: [{ mode: "DEPOSIT_PLUS_COD", digitalRequired: "99.60", cashRequired: "149.40", depositPercent: "0.4" }],
+    }));
+    expect(html).toContain("40% online deposit + 60% cash on delivery");
+    expect(html).toContain("R 99.60 now + R 149.40 cash");
+  });
   it("never treats cash as available while the authoritative method lookup is loading", () => {
     const html = renderToStaticMarkup(createElement(ParcelPaymentChoice, { ...base, loading: true }));
     expect(html).toContain("Checking cash availability");

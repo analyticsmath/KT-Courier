@@ -366,7 +366,7 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
     }),
     buildRow({
       key: "COD_DEPOSIT_AND_CASH",
-      label: "COD 50/50 & Driver Cash Custody",
+      label: "COD Deposit & Driver Cash Custody",
       sourceImplemented: true,
       isolatedTestPassSha: isolatedSha,
       runtimeConfigured: databaseReady && codRemittanceReady,

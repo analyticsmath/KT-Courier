@@ -63,7 +63,7 @@ export function PaymentPolicyConfiguration({ data }: { data: Data }) {
   async function approve(p: Policy, form: HTMLFormElement) {
     const f = new FormData(form); setBusy(true); setError(""); setNotice("");
     try {
-      const response = await fetch("/api/admin/payment-policies", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ policyId: p.id, expectedVersion: p.expectedVersion, remittanceVerified: f.get("remittanceVerified") === "on", settlementTiming: f.get("settlementTiming"), reason: f.get("reason") }) });
+      const response = await fetch("/api/admin/payment-policies", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ policyId: p.id, expectedVersion: p.expectedVersion, remittanceVerified: f.get("remittanceVerified") === "on", settlementTiming: f.get("settlementTiming"), approvedDepositPercent: (Number(f.get("approvedDepositPercent")) / 100).toFixed(4), reason: f.get("reason") }) });
       const body = await response.json(); if (!response.ok) throw new Error(body.error ?? "Approval failed.");
       setNotice(`Approved policy version ${body.version}.`); router.refresh();
     } catch (e) { setError(e instanceof Error ? e.message : "Approval failed."); } finally { setBusy(false); }
@@ -71,7 +71,7 @@ export function PaymentPolicyConfiguration({ data }: { data: Data }) {
   return (
     <div className="space-y-8">
       <p className="text-sm">
-        New cash bookings use the approved 50% online deposit and 50% driver cash split. An independent administrator must approve the service, area, cash limit and remittance instructions. Choose a marketplace or parcel scope, or leave the business field empty for personal parcel cash. Existing paid bookings and marketplace orders retain their committed terms.
+        The initial split is 50% online and 50% driver cash. Future versions may change the percentage only after independent approval. An independent administrator must approve the service, area, cash limit and remittance instructions. Choose a marketplace or parcel scope, or leave the business field empty for personal parcel cash. Existing paid bookings and marketplace orders retain their committed terms.
       </p>
       <form
         key={editing?.id ?? "new"}
@@ -91,7 +91,7 @@ export function PaymentPolicyConfiguration({ data }: { data: Data }) {
             disabled={busy || !!editing}
             className="w-full min-h-12 border-b"
           >
-            <option value="">Individual parcel customers (50% deposit COD) / online-only policy</option>
+            <option value="">Individual parcel customers (deposit COD) / online-only policy</option>
             {data.stores.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name}
@@ -112,7 +112,7 @@ export function PaymentPolicyConfiguration({ data }: { data: Data }) {
           >
             <option value="DIGITAL">Full online payment</option>
             <option value="DEPOSIT_PLUS_COD">
-              50% online deposit + 50% cash on delivery
+              Online deposit + cash on delivery
             </option>
           </select>
         </div>
@@ -202,8 +202,10 @@ export function PaymentPolicyConfiguration({ data }: { data: Data }) {
               id="policy-percent"
               name="percent"
               type="number"
-              value={50}
-              readOnly
+              min={0.01}
+              max={99.99}
+              step={0.01}
+              defaultValue={editing?.depositPercent == null ? 50 : Number(editing.depositPercent) * 100}
               required
             />
           </div>
@@ -297,7 +299,7 @@ export function PaymentPolicyConfiguration({ data }: { data: Data }) {
                   · v{p.expectedVersion}
                 </p>
                 <p className="text-sm">
-                  {p.mode.replaceAll("_", " ")} ·{" "}
+                  {p.mode.replaceAll("_", " ")} {p.depositPercent ? `· ${Number(p.depositPercent) * 100}% online` : ""} ·{" "}
                   {p.active ? "Active" : p.scheduled ? "Scheduled" : "Inactive"} ·{" "}
                   {p.provinces?.join(", ") ?? "All provinces"} · {p.orderType === "STORE_MARKETPLACE" ? "Marketplace purchases" : p.orderType === "PARCEL_DOCUMENT" ? "Parcel bookings" : p.orderType ?? "All eligible order types"}
                 </p>
@@ -322,13 +324,14 @@ export function PaymentPolicyConfiguration({ data }: { data: Data }) {
               )}
               {p.editable && p.approvalRequired && p.mode !== "FULL_COD" && <form className="w-full space-y-3" onSubmit={(e) => { e.preventDefault(); void approve(p, e.currentTarget); }}>
                 <Label htmlFor={`settlement-${p.id}`}>Approved settlement timing</Label><Input id={`settlement-${p.id}`} name="settlementTiming" readOnly value={DRIVER_CASH_SETTLEMENT_TIMING} />
+                <Label htmlFor={`deposit-${p.id}`}>Confirm online deposit (%) for this version</Label><Input id={`deposit-${p.id}`} name="approvedDepositPercent" type="number" min={0.01} max={99.99} step={0.01} required />
                 <label className="flex gap-3"><input name="remittanceVerified" type="checkbox" required />I reviewed the secure remittance instructions and operating procedure.</label>
                 <Label htmlFor={`approval-${p.id}`}>Approval reason</Label><Input id={`approval-${p.id}`} name="reason" required minLength={10} maxLength={500} />
-                <Button type="submit" loading={busy}>Approve and activate 50% deposit + COD</Button>
+                <Button type="submit" loading={busy}>Approve and activate deposit + COD</Button>
               </form>}
               {p.editable && p.approvalRequired && p.mode === "FULL_COD" && (
                 <p className="w-full text-sm text-amber-800">
-                  Legacy 100% Full COD policy retired under the 50% online + 50% driver cash mandate and cannot be activated.
+                  Legacy 100% Full COD policy retired and cannot be activated.
                 </p>
               )}
             </article>
