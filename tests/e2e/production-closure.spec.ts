@@ -14,6 +14,7 @@ test("anonymous quote copy and form semantics work on desktop and mobile", async
     await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
     await expect(page.getByLabel("Parcel size", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Calculate delivery price", exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Request an individual capacity and quotation review", exact: true })).toHaveAttribute("href", "/contact?enquiry=specialist_delivery#contact-form");
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1); expect(overflow).toBe(false);
   }
   for (const path of ["/services/pricing", "/faq"]) {
