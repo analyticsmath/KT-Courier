@@ -1,5 +1,6 @@
 import { assertPrivacyDisposableDatabase } from "./privacy-disposable-guard";
 import { randomUUID } from "node:crypto";
+import { getOperationsBacklogSnapshot } from "@/lib/services/operations-backlog.service";
 import { beforeAll, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/db/prisma";
 import { UserRole, UserStatus } from "@/types/db";
@@ -53,6 +54,27 @@ describe("Phase B privacy policy PostgreSQL production-service proof", () => {
     const draft = await registerProviderGovernance({ actorUserId: admin, providerCode: `${marker}-INCOMPLETE`, providerCategory: "STORAGE", servicePurpose: "STORAGE", processingRole: "PROCESSOR", sensitiveDataClassIds: [] });
     expect(draft.missingEvidence.length).toBeGreaterThan(0);
     await expect(transitionProviderReview({ actorUserId: reviewer, publicReference: draft.publicReference, nextStatus: "ACTIVE", operationId: `PPGOP-${marker}-MISSING`, expectedUpdatedAt: draft.updatedAt.toISOString(), expectedClassRevision: draft.classRevision, safeNote: "Synthetic assessment requires missing evidence.", attested: true })).rejects.toMatchObject({ code: "PROVIDER_REVIEW_EVIDENCE_INCOMPLETE" });
+  });
+  it("reads actual source-backed operations backlog aggregates in the disposable database", async () => {
+    const now = new Date();
+    const deadlineAt = new Date(now.getTime() - 3_600_000);
+    const baseline = await getOperationsBacklogSnapshot(now);
+    const prior = baseline.rows.find(row => row.id === "privacy");
+    expect(prior?.count).not.toBeNull();
+    expect(baseline.rows.filter(row => row.state === "UNAVAILABLE")).toEqual([]);
+    const request = await prisma.privacyRequest.create({ data: { publicReference: `${marker}-BACKLOG`, requesterUserId: admin,
+      requestType: "ACCESS", status: "UNDER_REVIEW", deadlineAt, operationId: `${marker}-BACKLOG-OP` } });
+    try {
+      const observed = await getOperationsBacklogSnapshot(now);
+      const row = observed.rows.find(item => item.id === "privacy");
+      expect(row?.count).toBeGreaterThanOrEqual((prior?.count ?? 0) + 1);
+      expect(row?.state).toBe("ATTENTION");
+      expect(row?.oldestAgeSeconds).toBeGreaterThanOrEqual(3600);
+      expect(observed.rows.filter(item => item.state === "UNAVAILABLE")).toEqual([]);
+    } finally {
+      // The beforeAll guard verifies this is a disposable integration database.
+      await prisma.privacyRequest.delete({ where: { id: request.id } });
+    }
   });
   it("publishes effective immutable refund policy separately from runtime text", async () => { const doc = await createLegalDocumentDraft({ actorUserId: admin, documentType: "REFUND_POLICY", version: "1", jurisdiction: "ZA", content: "Refund policy text is not executable configuration." }); await publishLegalDocumentVersion({ actorUserId: admin, publicReference: String(doc.publicReference), operationId: `${marker}-PUBLISH` }); expect((await getCurrentPolicy("REFUND_POLICY", { jurisdiction: "ZA" }))?.version).toBe("1"); });
 });
