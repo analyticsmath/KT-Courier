@@ -12,6 +12,7 @@ import { isValidAssignmentTransition, ACTIVE_ASSIGNMENT_STATUSES } from "@/lib/c
 import { checkOrderDriverQaScope } from "@/lib/qa-acceptance/access";
 import { resolveQaAcceptanceLaneConfig } from "@/lib/qa-acceptance/config";
 import type { DriverAcceptAssignmentInput, DriverRejectAssignmentInput } from "@/lib/validation/assignment";
+import { readAssignedPackageHandling } from "./driver-package-handling.service";
 
 // ─── List driver's own assignments ───────────────────────────────────────────
 
@@ -46,16 +47,18 @@ export async function getDriverAssignmentDetail(
 ): Promise<DriverAssignmentDto | null> {
   const assignment = await getAssignmentOwnedByDriver(assignmentId, driverProfileId);
   if (!assignment) return null;
-  const [bridge, qaScope] = await Promise.all([
+  const [bridge, qaScope, packageHandling] = await Promise.all([
     prisma.marketplaceStoreOrderDeliveryBridge.findUnique({ where: { courierOrderId: assignment.orderId }, select: { storeOrder: { select: { publicReference: true } } } }),
     assignment.order.isQaAcceptance && resolveQaAcceptanceLaneConfig().eligible
       ? checkOrderDriverQaScope(prisma, { orderId: assignment.orderId, driverProfileId })
       : Promise.resolve({ ok: false as const, reason: "Commercial or QA lane inactive." }),
+    readAssignedPackageHandling(assignment.orderId, assignmentId, driverProfileId),
   ]);
   return {
     ...toDriverAssignmentDto(assignment),
     marketplaceStoreOrderReference: bridge?.storeOrder.publicReference ?? null,
     qaSimulationAllowed: Boolean(assignment.order.isQaAcceptance && qaScope.ok),
+    packageHandling,
   };
 }
 

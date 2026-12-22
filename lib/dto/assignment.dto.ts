@@ -179,6 +179,7 @@ export function toAdminAssignmentDto(
 export interface DriverAssignmentDto {
   marketplaceStoreOrderReference?: string | null;
   qaSimulationAllowed?: boolean;
+  packageHandling?: { fragile: boolean; extraCare: boolean; packagingConfirmed: boolean } | null;
   id: string;
   orderId: string;
   orderNumber: string;

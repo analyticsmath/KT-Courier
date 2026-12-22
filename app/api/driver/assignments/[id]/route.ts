@@ -20,7 +20,9 @@ export async function GET(
   try {
     const assignment = await getDriverAssignmentDetail(id, driverProfileId);
     if (!assignment) return notFound("Assignment not found.");
-    return ok(assignment);
+    const response = ok(assignment);
+    response.headers.set("Cache-Control", "private, no-store");
+    return response;
   } catch (err) {
     console.error("[driver/assignments/[id] GET]", err);
     return serverError();

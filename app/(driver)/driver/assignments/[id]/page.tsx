@@ -1365,6 +1365,16 @@ export default function DriverAssignmentDetailPage() {
         </dl>
       </Card>
 
+      {assignment.packageHandling && <Card>
+        <h2 className="text-sm font-extrabold text-[var(--kt-ink-navy)] mb-2">Package handling</h2>
+        <ul className="list-disc pl-5 space-y-1 text-sm text-[var(--kt-text-muted)]">
+          {assignment.packageHandling.fragile && <li>Fragile: handle carefully and keep the parcel secure during transport.</li>}
+          {assignment.packageHandling.extraCare && !assignment.packageHandling.fragile && <li>Additional care required: keep the parcel secure throughout custody.</li>}
+          <li>{assignment.packageHandling.packagingConfirmed ? "Sender confirmed secure packaging. Check its condition before collection." : "Packaging confirmation is unavailable. Check its condition and report a problem before collection."}</li>
+          <li>Report damaged, leaking or unsafe packaging using the pickup exception workflow.</li>
+        </ul>
+      </Card>}
+
       {/* Operational events (pickup history) */}
       {workbench && workbench.operationalEvents.length > 0 && (
         <Card>
