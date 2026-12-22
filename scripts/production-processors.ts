@@ -307,10 +307,10 @@ async function main() {
       return hasEnabledCommercialProcessorWork({
         enabled: process.env.KT_PROMOTER_QUALIFICATION_WORKER_ENABLED !== "false",
         approved: await resolvePromotersGovernedReady({ db: prisma }),
-        hasPending: async () => !!await prisma.promoterQualification.findFirst({
-          where: { status: "EVIDENCE_OBSERVED" },
-          select: { id: true },
-        }),
+        // Qualification discovery, held revenue release/reversal and month-end
+        // evaluation all advance durable cursors, including on empty passes.
+        // The existing five-minute cadence limits scanning.
+        hasPending: async () => true,
       });
     }
     if (name === "process-valid-click-charges") {

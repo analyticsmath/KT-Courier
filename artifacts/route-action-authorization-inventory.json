@@ -1,13 +1,13 @@
 {
   "summary": {
-    "totalRoutes": 822,
+    "totalRoutes": 823,
     "totalServerActions": 0,
     "publicRoutes": 76,
-    "authenticatedRoutes": 741,
-    "permissionGatedRoutes": 588,
+    "authenticatedRoutes": 742,
+    "permissionGatedRoutes": 589,
     "webhookSignatureRoutes": 5,
-    "rateLimitedRoutes": 315,
-    "generatedAt": "2026-12-21T13:27:59.592Z"
+    "rateLimitedRoutes": 316,
+    "generatedAt": "2026-12-22T05:18:24.824Z"
   },
   "serverActions": [],
   "routes": [
@@ -5458,6 +5458,28 @@
       ],
       "rateLimitingApplied": true,
       "idempotencyEnforced": false,
+      "bolaOwnershipValidated": true,
+      "originProtection": "DELEGATED_TO_GUARD_HELPER",
+      "remediationStatus": "COMPLIANT",
+      "authorizationEvidence": "Static route inventory; service authority and runtime behavior require separate verification."
+    },
+    {
+      "routePath": "app/api/admin/promoter-programs/[reference]/team/route.ts",
+      "httpMethods": [
+        "GET",
+        "POST"
+      ],
+      "authorizationMechanism": "ADMIN_SESSION_PERMISSION",
+      "requiredRoles": [
+        "ADMIN",
+        "SUPER_ADMIN"
+      ],
+      "requiredPermissions": [
+        "promoter_programs.review",
+        "promoter_programs.manage"
+      ],
+      "rateLimitingApplied": true,
+      "idempotencyEnforced": true,
       "bolaOwnershipValidated": true,
       "originProtection": "DELEGATED_TO_GUARD_HELPER",
       "remediationStatus": "COMPLIANT",

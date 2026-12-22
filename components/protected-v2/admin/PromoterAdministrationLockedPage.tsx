@@ -2,6 +2,9 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { PromoterTeamEditor } from "./PromoterTeamEditor";
+import { PromoterRankEditor, PromoterRankReview, rankEditorPayload, useRankEditor } from "./PromoterRankEditor";
+import { validateRankConfiguration } from "@/lib/promoters/rank-configuration";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ProtectedPageFrame } from "@/components/protected-v2/surfaces/ProtectedPageFrame";
 import { ProtectedPageHeader } from "@/components/protected-v2/surfaces/ProtectedPageHeader";
@@ -28,7 +31,9 @@ const control = "w-full rounded border border-slate-300 bg-white px-3 py-2 text-
 const button = "rounded border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-50";
 const primary = "rounded bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50";
 
-function ProgrammeForm({ onSave, busy, initial }: { onSave: (body: RecordRow) => Promise<void>; busy: boolean; initial?: RecordRow }) {
+function ProgrammeForm({ onSave, busy, initial, replacement = false }: { onSave: (body: RecordRow) => Promise<void>; busy: boolean; initial?: RecordRow; replacement?: boolean }) {
+  const [rankConfig, setRankConfig] = useRankEditor(initial);
+  const [formError, setFormError] = useState("");
   const [target, setTarget] = useState<keyof typeof targets>((initial?.targetType as keyof typeof targets) ?? "CUSTOMER");
   const value = (key: string) => initial?.[key] == null ? "" : String(initial[key]);
   const [programmeCode, setProgrammeCode] = useState(() => String(initial?.code ?? ""));
@@ -47,21 +52,25 @@ function ProgrammeForm({ onSave, busy, initial }: { onSave: (body: RecordRow) =>
   const dateValue = (key: string) => { if (!value(key)) return ""; const d = new Date(value(key)); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0,16); };
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    setFormError("");
+    const configuration = rankEditorPayload(rankConfig);
+    try { validateRankConfiguration(configuration); } catch (error) { setFormError(error instanceof Error ? error.message : "Check the rank and rule definitions."); return; }
     const form = new FormData(event.currentTarget);
     const get = (name: string) => String(form.get(name) ?? "").trim();
     const date = (name: string) => new Date(get(name)).toISOString();
     const optionalInt = (name: string) => get(name) ? { [name]: Number(get(name)) } : {};
-    void onSave({ name: get("name"), code: get("code"), targetType: target, versionTerms: {
+    const versionTerms = {
       qualifyingEventType: get("qualifyingEventType"), attributionWindowDays: Number(get("attributionWindowDays")), qualificationHoldDays: Number(get("qualificationHoldDays")),
       commissionPlanVersionId: get("commissionPlanVersionId"), geographicPolicyVersion: get("geographicPolicyVersion"), fraudPolicyVersion: get("fraudPolicyVersion"), disclosurePolicyVersion: get("disclosurePolicyVersion"),
       reversalPolicyVersion: get("reversalPolicyVersion"), legalTermsVersion: get("legalTermsVersion"), startsAt: date("startsAt"), ...(get("endsAt") ? { endsAt: date("endsAt") } : {}),
       ...optionalInt("maximumQualificationsPerPromoter"), ...optionalInt("maximumQualificationsPerDay"), ...optionalInt("maximumQualificationsPerSubject"),
-    } });
+    };
+    void onSave(replacement ? { ...versionTerms, ...configuration } : { name: get("name"), code: get("code"), targetType: target, versionTerms, ...configuration });
   };
   return <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2">
-    <label>Programme name<input className={control} required name="name" defaultValue={value("name")} minLength={3} maxLength={160}/></label>
-    <label>Programme code<input className={control} required name="code" value={programmeCode} onChange={e => { setProgrammeCode(e.target.value); setPlans([]); setPlanStatus(""); }} pattern="[A-Za-z0-9_-]{3,48}"/></label>
-    <label>Acquisition target<select className={control} value={target} onChange={e => setTarget(e.target.value as keyof typeof targets)}>{Object.keys(targets).map(key => <option key={key} value={key}>{label(key)}</option>)}</select></label>
+    <label>Programme name<input className={control} required name="name" readOnly={replacement} defaultValue={value("name")} minLength={3} maxLength={160}/></label>
+    <label>Programme code<input className={control} required name="code" readOnly={replacement} value={programmeCode} onChange={e => { setProgrammeCode(e.target.value); setPlans([]); setPlanStatus(""); }} pattern="[A-Za-z0-9_-]{3,48}"/></label>
+    <label>Acquisition target<select className={control} disabled={replacement} value={target} onChange={e => setTarget(e.target.value as keyof typeof targets)}>{Object.keys(targets).map(key => <option key={key} value={key}>{label(key)}</option>)}</select></label>
     <label>Qualifying event<select key={target} className={control} name="qualifyingEventType" defaultValue={value("qualifyingEventType")}>{targets[target].map(event => <option key={event} value={event}>{label(event)}</option>)}</select></label>
     {[
       ["attributionWindowDays", "Attribution period (days)", 1], ["qualificationHoldDays", "Earnings hold (days)", 0],
@@ -74,8 +83,10 @@ function ProgrammeForm({ onSave, busy, initial }: { onSave: (body: RecordRow) =>
       ["geographicPolicyVersion", "Coverage policy reference"], ["fraudPolicyVersion", "Fraud policy reference"],
       ["disclosurePolicyVersion", "Disclosure policy reference"], ["reversalPolicyVersion", "Reversal policy reference"], ["legalTermsVersion", "Agreement terms reference"],
     ].map(([name, title]) => <label key={name}>{title}<input required className={control} name={name} defaultValue={value(name)} maxLength={120}/></label>)}
-    <label>Effective from<input required type="datetime-local" name="startsAt" defaultValue={dateValue("startsAt")} className={control}/></label>
-    <label>Effective until (optional)<input type="datetime-local" name="endsAt" defaultValue={dateValue("endsAt")} className={control}/></label>
+    <label>Effective from<input required type="datetime-local" name="startsAt" defaultValue={replacement ? "" : dateValue("startsAt")} className={control}/></label>
+    <label>Effective until (optional)<input type="datetime-local" name="endsAt" defaultValue={replacement ? "" : dateValue("endsAt")} className={control}/></label>
+    <PromoterRankEditor value={rankConfig} onChange={setRankConfig} busy={busy}/>
+    {formError && <p role="alert" className="sm:col-span-2 text-red-700">{formError}</p>}
     <div className="sm:col-span-2"><button type="submit" className={primary} disabled={busy}>Save programme draft</button></div>
   </form>;
 }
@@ -109,12 +120,13 @@ function SupportingDraftForm({ resource, busy, onSave }: { resource: string; bus
 export function PromoterAdministrationLockedPage({ title }: { title: string; detail?: boolean }) {
   const pathname = usePathname();
   const resource = pathname.split("/")[2];
-  const endpoint = "/api" + pathname;
+  const isNew = pathname === "/admin/promoter-programs/new";
+  const endpoint = isNew ? "/api/admin/promoter-programs" : "/api" + pathname;
   const [rows, setRows] = useState<RecordRow[]>([]);
   const [state, setState] = useState("loading");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const [showDraft, setShowDraft] = useState(false);
+  const [showDraft, setShowDraft] = useState(isNew);
   const [editing, setEditing] = useState("");
   const load = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -133,7 +145,7 @@ export function PromoterAdministrationLockedPage({ title }: { title: string; det
     try {
       const response = await fetch(path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, operationId: "admin-promoter:" + crypto.randomUUID() }) });
       const result = await response.json().catch(() => ({}));
-      if (!response.ok) { setMessage(typeof result.error === "string" ? result.error : "The operation was rejected. Check permissions and the record's current state."); return; }
+      if (!response.ok) { setMessage(typeof result.message === "string" ? result.message : typeof result.error === "string" ? result.error : "The operation was rejected. Check permissions and the record's current state."); return; }
       setMessage("Action recorded. The current status is shown below."); setShowDraft(false); setEditing(""); await load();
     } catch { setMessage("The request could not be completed. Refresh before trying again."); }
     finally { setBusy(false); }
@@ -162,10 +174,15 @@ export function PromoterAdministrationLockedPage({ title }: { title: string; det
               {([["identityStatus", "Identity", "VERIFIED"], ["taxProfileStatus", "Tax profile", "READY"], ["payoutReadinessStatus", "Payout destination", "READY"]] as const).map(([field, label, ready]) => <label key={field}>{label}<select className={control} name={field} defaultValue={String(row[field] ?? "PENDING")}><option value="PENDING">Pending</option><option value={ready}>Verified / ready</option></select></label>)}
               <label>Verification record reference<input className={control} name="evidenceReference" required minLength={6} maxLength={160} pattern="[A-Za-z0-9._:\-]{6,160}"/></label><button className={primary} disabled={busy} type="submit">Save reviewed compliance</button>
             </form></details>}
-            {version && <details className="mt-3 rounded border p-3"><summary className="cursor-pointer font-medium">Review programme terms · v{String(version.versionNumber)}</summary><dl className="mt-3 grid gap-2 sm:grid-cols-3">{termsFields.filter(key => version[key] != null).map(key => <div key={key}><dt className="text-sm text-slate-600">{key.replace(/([a-z])([A-Z])/g, "$1 $2")}</dt><dd className="break-words">{String(version[key])}</dd></div>)}</dl></details>}
+            {version && <details className="mt-3 rounded border p-3"><summary className="cursor-pointer font-medium">Review programme terms · v{String(version.versionNumber)}</summary><dl className="mt-3 grid gap-2 sm:grid-cols-3">{termsFields.filter(key => version[key] != null).map(key => <div key={key}><dt className="text-sm text-slate-600">{key.replace(/([a-z])([A-Z])/g, "$1 $2")}</dt><dd className="break-words">{String(version[key])}</dd></div>)}</dl><PromoterRankReview version={version}/></details>}
+            {reference && resource === "promoter-programs" && status === "ACTIVE" && <PromoterTeamEditor reference={reference}/>}
             {reference && resource === "promoter-programs" && status === "DRAFT" && version && <div className="mt-3">
               <button className={button} disabled={busy} onClick={() => setEditing(editing === reference ? "" : reference)}>{editing === reference ? "Cancel edit" : "Edit draft"}</button>
               {editing === reference && <div className="mt-4"><ProgrammeForm initial={{ ...row, ...version }} busy={busy} onSave={body => mutate("/api/admin/" + resource + "/" + encodeURIComponent(reference), body, "PATCH")}/></div>}
+            </div>}
+            {reference && resource === "promoter-programs" && ["ENDED", "REJECTED"].includes(status) && version && <div className="mt-3">
+              <button className={button} disabled={busy} onClick={() => setEditing(editing === reference ? "" : reference)}>{editing === reference ? "Cancel replacement" : "Draft replacement version"}</button>
+              {editing === reference && <div className="mt-4"><ProgrammeForm initial={{ ...row, ...version }} replacement busy={busy} onSave={body => mutate("/api/admin/" + resource + "/" + encodeURIComponent(reference) + "/versions", body)}/></div>}
             </div>}
             {["promoter-assets", "promoter-agreements"].includes(resource) && <details className="mt-3 rounded border p-3"><summary className="cursor-pointer font-medium">Review draft content</summary>{["trustedAssetReference", "requiredDisclosure", "approvedClaims", "prohibitedAlterations", "termsContent", "disclosureRequirements", "prohibitedConduct", "privacyTerms", "taxNotice", "terminationPolicy", "effectiveFrom", "effectiveUntil"].filter(key => row[key] != null).map(key => <div className="mt-3" key={key}><h3 className="font-medium">{key.replace(/([a-z])([A-Z])/g, "$1 $2")}</h3><p className="whitespace-pre-wrap break-words">{String(row[key])}</p></div>)}</details>}
             {reference && actions.length > 0 && <div className="mt-4 flex flex-wrap gap-2">{actions.map(action => <button className={button} disabled={busy} key={action} onClick={() => { if (window.confirm("Confirm " + label(action.replaceAll("-", " ")) + " for " + reference + "?")) void mutate("/api/admin/" + resource + "/" + encodeURIComponent(reference) + "/" + action); }}>{label(action.replaceAll("-", " "))}</button>)}</div>}

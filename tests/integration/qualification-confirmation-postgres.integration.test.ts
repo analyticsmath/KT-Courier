@@ -44,3 +44,28 @@ it("refuses a locked CLI apply without reporting success", () => {
   expect(result.status).not.toBe(0);
   expect(result.stderr).toContain("production lock CONSOLIDATED_VALIDATION_NOT_APPROVED prevented mutation");
 });
+
+it("automatically freezes a closed-month rank and leaves the current month provisional", async () => {
+  const tag = `rank-period-${randomUUID()}`;
+  const now = new Date();
+  const prior = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
+  const periodKey = prior.toISOString().slice(0, 7);
+  const user = await prisma.user.create({ data: { email: `${tag}@example.test`, role: "PROMOTER", status: "ACTIVE" } });
+  const account = await prisma.promoterAccount.create({ data: { publicReference: `${tag}-account`, userId: user.id, legalName: "Disposable monthly promoter", status: "ACTIVE" } });
+  const programme = await prisma.promoterProgram.create({ data: { publicReference: `${tag}-programme`, code: tag, name: "Monthly proof", targetType: "CUSTOMER", status: "ACTIVE" } });
+  const version = await prisma.promoterProgramVersion.create({ data: { publicReference: `${tag}-version`, programId: programme.id, versionNumber: 1, attributionWindowDays: 30, qualifyingEventType: "CUSTOMER_FIRST_COMPLETED_SETTLED_COURIER_ORDER", qualificationHoldDays: 7, commissionPlanVersionId: "disposable", geographicPolicyVersion: "test", fraudPolicyVersion: "test", disclosurePolicyVersion: "test", reversalPolicyVersion: "test", legalTermsVersion: "test", startsAt: prior } });
+  const { writeDraftRankConfiguration } = await import("@/lib/promoters/rank-configuration-persistence");
+  await prisma.$transaction(tx => writeDraftRankConfiguration(tx, version.id, { rankDefinitions: [{ code: "STARTER", displayName: "Starter", rankOrder: 0, qualificationRuleCodes: ["DIRECT"] }], qualificationRules: [{ code: "DIRECT", type: "DIRECT_REFERRAL_COUNT", configuration: { minimum: 0 }, required: true }] }));
+  await prisma.promoterProgramVersion.update({ where: { id: version.id }, data: { status: "ACTIVE", activatedAt: prior } });
+  await prisma.promoterEnrollment.create({ data: { publicReference: `${tag}-enrolment`, promoterAccountId: account.id, programVersionId: version.id, status: "ACTIVE", enrolledAt: prior, operationId: `${tag}-enrol`, requestHash: tag } });
+  const { runPromoterPeriodEvaluationBatch } = await import("@/lib/promoters/period-evaluation-batch");
+  const { getPromoterProgrammeProgress } = await import("@/lib/promoters/team-qualification.service");
+  const key = "operations.promoter_period_evaluation_cursor";
+  await prisma.systemSetting.upsert({ where: { key }, create: { key, type: "STRING", label: "Disposable period cursor", value: "" }, update: { value: "" } });
+  await runPromoterPeriodEvaluationBatch(50, now);
+  const where = { promoterAccountId: account.id, programVersionId: version.id };
+  expect(await prisma.promoterQualificationEvaluation.findMany({ where, select: { periodKey: true, qualified: true, rankDefinition: { select: { code: true } } } })).toEqual([{ periodKey, qualified: true, rankDefinition: { code: "STARTER" } }]);
+  await runPromoterPeriodEvaluationBatch(50, now);
+  expect(await prisma.promoterQualificationEvaluation.count({ where })).toBe(1);
+  expect(await getPromoterProgrammeProgress(prisma, account.id, now)).toMatchObject([{ currentRank: "Starter", evaluatedPeriod: periodKey, nextRank: null }]);
+});

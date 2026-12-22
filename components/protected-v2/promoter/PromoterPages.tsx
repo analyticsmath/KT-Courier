@@ -1,3 +1,5 @@
+import { qualificationRuleLabels } from "@/lib/promoters/rank-configuration";
+import type { getPromoterProgrammeProgress } from "@/lib/promoters/team-qualification.service";
 import { ProgrammeEnroll, PromoterCodeForm, ArchivePromoterCode, PromoterProfileForm, PromoterAgreementForm, PromoterDisputeForm } from "./PromoterActions";
 import { WithdrawalRequestForm } from "@/components/withdrawals/WithdrawalRequestForm";
 import { IllustrationFrame } from "@/components/protected-v2/illustrations/IllustrationFrame";
@@ -153,8 +155,25 @@ export function PromoterAssetsPage({ assets }: { assets: readonly { id: string; 
   return <PromoterPage title="Approved marketing assets" description="Approved asset records and required disclosure only. This route does not expose trusted storage references or create downloadable URLs."><OperationalPanel title="Available assets">{assets.length ? <ul className={styles.recordList} aria-label="Approved marketing assets">{assets.map((asset) => <li className={styles.record} key={asset.id}><div className={styles.recordHead}><div><h2 className={styles.recordTitle}>{asset.title}</h2><p className={styles.recordMeta}>{asset.approvedAt ? `Approved ${formatPromoterDate(asset.approvedAt)}` : "Approval date unavailable"}</p></div><ProtectedStatus label={asset.status.replaceAll("_", " ")} tone="success" /></div>{asset.description ? <p className={styles.recordCopy}>{asset.description}</p> : null}<p className={styles.recordCopy}><strong>Required disclosure:</strong> {asset.requiredDisclosure}</p></li>)}</ul> : <ProtectedState kind="empty" title="No approved assets" description="A marketing asset appears here only when the canonical asset authority makes it available." />}</OperationalPanel></PromoterPage>;
 }
 
-export function PromoterPerformancePage({ performance }: { performance?: { visits: number; validTouches: number; attributed: number; qualified: number; pending: number } }) {
-  if (performance) return <PromoterPage title="Performance reporting" description="Recorded attribution and qualification activity."><div className={styles.metricGrid}>{([["Visits", performance.visits], ["Valid visits", performance.validTouches], ["Attributed referrals", performance.attributed], ["Qualified conversions", performance.qualified], ["Pending qualifications", performance.pending]] as const).map(([label, value]) => <MetricTile key={label} label={label} value={String(value)}/>)}</div></PromoterPage>;
+type ProgrammeProgress = Awaited<ReturnType<typeof getPromoterProgrammeProgress>>[number];
+function ProgrammePerformance({ programme }: { programme: ProgrammeProgress }) {
+  const showValue = (type: keyof typeof qualificationRuleLabels, value: number) => type === "QUALIFYING_REVENUE_AMOUNT" ? new Intl.NumberFormat("en-ZA", { style: "currency", currency: "ZAR" }).format(value) : String(value);
+  return <OperationalPanel title={programme.name} description={`Programme activity for ${programme.periodKey} (UTC); progress is provisional until the month closes.`}>
+    <dl className={styles.facts}>
+      <div><dt>My rank</dt><dd>{programme.currentRank ?? "Not yet ranked"}</dd></div>
+      <div><dt>Last evaluation</dt><dd>{programme.evaluatedPeriod ?? "No completed month yet"}</dd></div>
+      <div><dt>Next rank</dt><dd>{!programme.configured ? "Not configured" : programme.nextRank?.name ?? "Highest configured rank"}</dd></div>
+      <div><dt>My team</dt><dd>{programme.metrics.TEAM_MEMBER_COUNT}</dd></div>
+      <div><dt>Monthly qualification</dt><dd>{programme.qualified === null ? "Awaiting evaluation" : programme.qualified ? "Qualified" : "Not qualified"}</dd></div>
+    </dl>
+    <div className={styles.metricGrid}>{Object.entries(programme.metrics).map(([key, value]) => <MetricTile key={key} label={qualificationRuleLabels[key as keyof typeof qualificationRuleLabels]} value={showValue(key as keyof typeof qualificationRuleLabels, value)} />)}</div>
+    {!programme.configured && <p className={styles.notice}>This programme does not have complete rank criteria. Contact the programme administrator.</p>}
+    {[{ title: "Next rank requirements", rules: programme.nextRank?.requirements ?? [] }, { title: "Mandatory monthly requirements", rules: programme.mandatoryRequirements }].map(group => group.rules.length ? <div key={group.title} className="mt-4"><h3 className="font-semibold">{group.title}</h3><ul className={styles.recordList}>{group.rules.map(rule => <li className={styles.record} key={rule.code}><strong>{qualificationRuleLabels[rule.type]} ({rule.code})</strong><p className={styles.recordCopy}>{showValue(rule.type, rule.actual)} of {showValue(rule.type, rule.minimum)} · {rule.passed ? "Met" : showValue(rule.type, rule.remaining) + " remaining"}</p></li>)}</ul></div> : null)}
+  </OperationalPanel>;
+}
+
+export function PromoterPerformancePage({ performance }: { performance?: { visits: number; validTouches: number; attributed: number; qualified: number; pending: number; programmes?: ProgrammeProgress[] } }) {
+  if (performance) return <PromoterPage title="Performance reporting" description="Recorded attribution and qualification activity."><div className={styles.metricGrid}>{([["Visits", performance.visits], ["Valid visits", performance.validTouches], ["Attributed referrals", performance.attributed], ["Qualified conversions", performance.qualified], ["Pending qualifications", performance.pending]] as const).map(([label, value]) => <MetricTile key={label} label={label} value={String(value)}/>)}</div>{performance.programmes?.length ? performance.programmes.map(programme => <ProgrammePerformance key={programme.reference} programme={programme}/>) : <OperationalPanel title="Programme progress"><p>No effective active programme enrolment.</p><PromoterAction href="/promoter/programs">Browse programmes</PromoterAction></OperationalPanel>}</PromoterPage>;
   return <PromoterPage title="Performance reporting" description="Promoter performance reporting is not presented without a dedicated promoter-safe reporting projection."><ProtectedState kind="unavailable" title="Reporting is not available" description="This route intentionally does not show visits, impressions, click counts, conversion rates, growth, rankings, forecasts, or campaign metrics. Those values are not a promoter-safe reporting projection for this experience." illustration={<RouteQueueIllustration className="h-24 w-32" />} action={<PromoterAction href="/promoter/referrals">View attributed referrals</PromoterAction>} /></PromoterPage>;
 }
 

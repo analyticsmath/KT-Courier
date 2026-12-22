@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- the generated promoter delegates are intentionally deferred in this repository. */
 import { prisma } from "@/lib/db/prisma";
+import { getPromoterProgrammeProgress } from "@/lib/promoters/team-qualification.service";
 import { hasPermission } from "@/lib/auth/permissions";
 import type { UserRole } from "@/types/db";
 
@@ -223,7 +224,7 @@ export async function getPromoterReferralCodes(accountId: string): Promise<Array
 
 export async function getPromoterProgramRecords(accountId: string): Promise<Array<{ id: string; publicReference: string; name: string; targetType: string; status: string; enrollmentStatus: string | null; startsAt: Date; endsAt: Date | null }>> {
   const rows = await (prisma as any).promoterProgramVersion.findMany({
-    where: { status: "ACTIVE", program: { status: "ACTIVE" } },
+    where: { status: "ACTIVE", program: { status: "ACTIVE" }, startsAt: { lte: new Date() }, OR: [{ endsAt: null }, { endsAt: { gt: new Date() } }] },
     select: { publicReference: true, status: true, startsAt: true, endsAt: true, program: { select: { name: true, targetType: true } }, enrollments: { where: { promoterAccountId: accountId }, select: { status: true }, take: 1 } },
     orderBy: [{ createdAt: "desc" }, { id: "asc" }],
   });
@@ -283,7 +284,7 @@ export async function canMutatePromoter(user: { id: string; role: UserRole }, pe
 }
 
 export async function getPromoterActiveEnrollments(accountId: string) {
-  const rows = await prisma.promoterEnrollment.findMany({ where: { promoterAccountId: accountId, status: "ACTIVE", programVersion: { status: "ACTIVE", program: { status: "ACTIVE" } } }, select: { publicReference: true, programVersion: { select: { program: { select: { name: true } } } } } });
+  const rows = await prisma.promoterEnrollment.findMany({ where: { promoterAccountId: accountId, status: "ACTIVE", programVersion: { status: "ACTIVE", program: { status: "ACTIVE" }, startsAt: { lte: new Date() }, OR: [{ endsAt: null }, { endsAt: { gt: new Date() } }] } }, select: { publicReference: true, programVersion: { select: { program: { select: { name: true } } } } } });
   return rows.map(row => ({ publicReference: row.publicReference, name: row.programVersion.program.name }));
 }
 
@@ -293,12 +294,13 @@ export async function getCurrentPromoterAgreement(accountId: string) {
 }
 
 export async function getPromoterPerformance(accountId: string) {
-  const [visits, validTouches, attributed, qualified, pending] = await Promise.all([
+  const [visits, validTouches, attributed, qualified, pending, programmes] = await Promise.all([
     prisma.promoterTouch.count({ where: { promoterAccountId: accountId } }),
     prisma.promoterTouch.count({ where: { promoterAccountId: accountId, validityStatus: "VALID" } }),
-    prisma.promoterAttribution.count({ where: { promoterAccountId: accountId, status: { not: "INVALIDATED" } } }),
+    prisma.promoterAttribution.count({ where: { promoterAccountId: accountId, status: { in: ["ATTRIBUTED", "PENDING_QUALIFICATION", "QUALIFIED"] } } }),
     prisma.promoterQualification.count({ where: { attribution: { promoterAccountId: accountId }, status: { in: ["QUALIFIED_HELD", "RELEASABLE", "RELEASED"] } } }),
     prisma.promoterQualification.count({ where: { attribution: { promoterAccountId: accountId }, status: { in: ["PENDING", "EVIDENCE_OBSERVED"] } } }),
+    getPromoterProgrammeProgress(prisma, accountId),
   ]);
-  return { visits, validTouches, attributed, qualified, pending };
+  return { visits, validTouches, attributed, qualified, pending, programmes };
 }
