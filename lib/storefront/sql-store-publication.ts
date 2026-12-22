@@ -1,5 +1,32 @@
 import { Prisma } from "@prisma/client";
 
+/** Match parseStoreOperatingHours for historic JSON as well as newly validated
+ * writes. Missing timezone defaults to SAST; explicit JSON null is invalid. */
+export const storeOperatingHoursConfiguredSql = Prisma.sql`
+  jsonb_typeof(store."operatingHours") = 'object'
+  AND (store."operatingHours"->'timezone' IS NULL OR store."operatingHours"->>'timezone' = 'Africa/Johannesburg')
+  AND (store."operatingHours"->'collectionWindowNote' IS NULL OR (
+    jsonb_typeof(store."operatingHours"->'collectionWindowNote') = 'string'
+    AND char_length(regexp_replace(store."operatingHours"->>'collectionWindowNote', '^[[:space:]]+|[[:space:]]+$', '', 'g')) <= 240
+  ))
+  AND jsonb_typeof(store."operatingHours"->'days') = 'object'
+  AND NOT EXISTS (
+    SELECT 1 FROM (VALUES ('monday'), ('tuesday'), ('wednesday'), ('thursday'), ('friday'), ('saturday'), ('sunday')) expected(day)
+    CROSS JOIN LATERAL (SELECT store."operatingHours"->'days'->expected.day AS slot) hours
+    WHERE jsonb_typeof(hours.slot) IS DISTINCT FROM 'object'
+      OR jsonb_typeof(hours.slot->'closed') IS DISTINCT FROM 'boolean'
+      OR (hours.slot->'open' IS NOT NULL AND (jsonb_typeof(hours.slot->'open') IS DISTINCT FROM 'string' OR hours.slot->>'open' !~ '^(0[0-9]|1[0-9]|2[0-3]):[0-5][0-9]$'))
+      OR (hours.slot->'close' IS NOT NULL AND (jsonb_typeof(hours.slot->'close') IS DISTINCT FROM 'string' OR hours.slot->>'close' !~ '^(0[0-9]|1[0-9]|2[0-3]):[0-5][0-9]$'))
+      OR (hours.slot->>'closed' = 'false' AND (
+        hours.slot->>'open' IS NULL OR hours.slot->>'close' IS NULL OR hours.slot->>'open' = hours.slot->>'close'
+      ))
+  )
+  AND EXISTS (
+    SELECT 1 FROM (VALUES ('monday'), ('tuesday'), ('wednesday'), ('thursday'), ('friday'), ('saturday'), ('sunday')) expected(day)
+    WHERE store."operatingHours"->'days'->expected.day->>'closed' = 'false'
+  )
+`;
+
 /** A stored ACTIVE projection may be stale after a certificate expires.
  * Re-check the real Store and independently approved operational receipt
  * on every public query. Never infer spendability from cached catalogue rows.
@@ -8,22 +35,7 @@ import { Prisma } from "@prisma/client";
 const approvedCheckoutEvidence = Prisma.sql`
   BTRIM(store."name") <> ''
   AND (BTRIM(COALESCE(store."contactEmail", '')) <> '' OR BTRIM(COALESCE(store."contactPhone", '')) <> '')
-  AND COALESCE(store."operatingHours"->>'timezone', 'Africa/Johannesburg') = 'Africa/Johannesburg'
-  AND jsonb_typeof(store."operatingHours"->'days') = 'object'
-  AND NOT EXISTS (
-    SELECT 1 FROM (VALUES ('monday'), ('tuesday'), ('wednesday'), ('thursday'), ('friday'), ('saturday'), ('sunday')) expected(day)
-    CROSS JOIN LATERAL (SELECT store."operatingHours"->'days'->expected.day AS slot) hours
-    WHERE jsonb_typeof(hours.slot->'closed') IS DISTINCT FROM 'boolean'
-      OR (hours.slot->>'closed' = 'false' AND (
-        COALESCE(hours.slot->>'open', '') !~ '^(0[0-9]|1[0-9]|2[0-3]):[0-5][0-9]$'
-        OR COALESCE(hours.slot->>'close', '') !~ '^(0[0-9]|1[0-9]|2[0-3]):[0-5][0-9]$'
-        OR hours.slot->>'open' = hours.slot->>'close'
-      ))
-  )
-  AND EXISTS (
-    SELECT 1 FROM (VALUES ('monday'), ('tuesday'), ('wednesday'), ('thursday'), ('friday'), ('saturday'), ('sunday')) expected(day)
-    WHERE store."operatingHours"->'days'->expected.day->>'closed' = 'false'
-  )
+  AND (${storeOperatingHoursConfiguredSql})
   AND cert."status" = 'APPROVED'
   AND cert."expiresAt" > CURRENT_TIMESTAMP
   AND cert."approvedAt" IS NOT NULL

@@ -24,6 +24,9 @@ import { listStores } from "@/lib/services/admin-stores.service";
 import { submitProductReview } from "@/lib/client-platform/product-reviews.service";
 import { AdvertisingProductionLockedError } from "@/lib/advertising/production-lock";
 
+import { storeOperatingHoursConfiguredSql } from "@/lib/storefront/sql-store-publication";
+import { DEFAULT_STORE_OPERATING_HOURS, parseStoreOperatingHours } from "@/lib/qa-acceptance/operating-hours";
+
 const tag = randomUUID().slice(0, 8);
 const marker = `gaps-${tag}`;
 const localRoot = path.join(os.tmpdir(), `kt-gaps-private-media-${tag}`);
@@ -38,6 +41,26 @@ describe("Section 4 functional gaps verified against isolated PostgreSQL", () =>
   afterAll(async () => {
     await rm(localRoot, { recursive: true, force: true });
     await prisma.$disconnect();
+  });
+
+  it("uses the same trading-hours validity decision in the storefront SQL and server validator", async () => {
+    const defaults = DEFAULT_STORE_OPERATING_HOURS;
+    const cases: unknown[] = [
+      null, [], {}, defaults, { ...defaults, timezone: undefined }, { ...defaults, timezone: null },
+      { ...defaults, timezone: "UTC" }, { ...defaults, collectionWindowNote: null },
+      { ...defaults, collectionWindowNote: "x".repeat(241) },
+      { ...defaults, days: { ...defaults.days, monday: { closed: false, open: "23:00", close: "04:00" } } },
+      { ...defaults, days: { ...defaults.days, monday: { closed: false, open: "08:00", close: "08:00" } } },
+      { ...defaults, days: { ...defaults.days, monday: { closed: false, open: "08:00" } } },
+      { ...defaults, days: { ...defaults.days, sunday: { closed: true, open: null } } },
+      { ...defaults, days: { ...defaults.days, sunday: { closed: true, open: "invalid" } } },
+      { ...defaults, days: { ...defaults.days, sunday: { closed: "true" } } },
+      { ...defaults, days: Object.fromEntries(Object.keys(defaults.days).map(day => [day, { closed: true }])) },
+    ];
+    for (const value of cases) {
+      const [{ configured }] = await prisma.$queryRaw<{ configured: boolean }[]>`SELECT COALESCE((${storeOperatingHoursConfiguredSql}), false) AS configured FROM (SELECT ${JSON.stringify(value)}::jsonb AS "operatingHours") store`;
+      expect(configured, JSON.stringify(value)).toBe(Boolean(parseStoreOperatingHours(value)));
+    }
   });
 
   it("executes PRIVATE_MEDIA retention deletion while protecting deposit proof financial holds and active legal holds", async () => {
