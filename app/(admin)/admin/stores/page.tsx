@@ -12,6 +12,7 @@ import { requireAdminPagePermission } from "@/lib/auth/guards";
 import { hasPermission } from "@/lib/auth/permissions";
 import { PERMISSIONS } from "@/lib/auth/permission-keys";
 import { getStoreStatusConfig } from "@/lib/constants/statuses";
+import { readStoreApplicationFollowUpSummaries } from "@/lib/admin/store-application-follow-up";
 import { listStores } from "@/lib/services/admin-stores.service";
 import { StoreCheckoutBatchPreparation } from "@/components/admin/StoreCheckoutBatchPreparation";
 import { StoreAccountStatusActions } from "@/components/admin/StoreAccountStatusActions";
@@ -55,6 +56,7 @@ export default async function AdminStoresPage({ searchParams }: { searchParams: 
   const metrics = canReadOrderReports ? await getStoreOperationsSnapshot(user, parseDashboardPeriod(filters.period), now, customRange, { bucket: filters.bucket, page: filters.orderPage, sellerReview: filters.sellerReview, productReview: filters.productReview }) : null;
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
   if (page > pageCount) redirect(filterHref(selectedFilter, pageCount));
+  const followUps = await readStoreApplicationFollowUpSummaries(stores.map(store => store.id));
   return <ProtectedPageFrame className="eo-store-directory">
     <ProtectedPageHeader title="Stores" description={`${total} ${selectedFilter === "PENDING" ? "vendor account" : "store account"}${total === 1 ? "" : "s"}${selectedFilter === "PENDING" ? " awaiting review" : selectedFilter === "NO_DEFAULT_PICKUP" ? " without a complete collection address" : selectedFilter === "CHECKOUT_BLOCKED" ? " requiring checkout setup" : " in this view"}.`}
       actions={<div className="flex flex-wrap gap-3"><Link href="/admin/stores/readiness-census" className="eo-table-action">Readiness census</Link>{user.role === "SUPER_ADMIN" && <Link href="/admin/super-admin" className="eo-table-action">Add or manage stores</Link>}</div>} />
@@ -79,6 +81,7 @@ export default async function AdminStoresPage({ searchParams }: { searchParams: 
     { id: "state", header: "Account status", priority: "primary", cell: (store) => { const state = getStoreStatusConfig(store.status); return <ProtectedStatus label={state.label} tone={tone(state.variant)} />; } },
     { id: "pickup", header: "Collection setup", priority: "secondary", cell: (store) => <div className="flex flex-col items-start gap-1"><ProtectedStatus label={store.pickupReadiness.checkoutPickupConfigured ? "Saved pickup recorded" : "Pickup setup required"} tone={store.pickupReadiness.checkoutPickupConfigured && store.pickupReadiness.missing.length === 0 ? "success" : "warning"} />{store.pickupReadiness.missing.length > 0 ? <small className="text-xs">{store.pickupReadiness.missing.join(" · ")}</small> : <small className="text-xs">Address evidence recorded; serviceability not yet verified</small>}{store.checkoutBlockers.length > 0 ? <small className="text-xs">Checkout blocked: {store.checkoutBlockers.join(" · ")}</small> : <small className="text-xs">Current publication evidence recorded; final customer route checked at checkout</small>}</div> },
     { id: "marketplace", header: "Marketplace", priority: "secondary", cell: (store) => <div className="text-sm"><p>{store.productCount} products · {store.marketplaceOrderCount} orders</p><small>{store.sellerRatingAverage === null ? "No verified seller ratings" : `${store.sellerRatingAverage.toFixed(1)}/5 · ${store.sellerRatingCount} reviews`}</small></div> },
+    { id: "followup", header: "Follow-up", priority: "secondary", cell: (store) => { const followUp = followUps.get(store.id); return <div className="text-sm"><p>{followUp?.assigned ? "Assigned" : "Unassigned"}</p><small>{(followUp?.contactStatus ?? "NOT_CONTACTED").replaceAll("_", " ").toLowerCase()}</small></div>; } },
     { id: "review", header: "Review", priority: "primary", cell: (store) => <Link href={`/admin/stores/${encodeURIComponent(store.id)}`} className="eo-table-action">{store.status === "PENDING" ? "Review application" : "View store"}</Link> },
     { id: "management", header: "Management", priority: "secondary", cell: (store) => <details className="eo-store-management"><summary>Manage store</summary><div>
       {user.role === "SUPER_ADMIN" ? <Link href={`/admin/business-support/${store.id}`}>Business support</Link> : null}

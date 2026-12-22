@@ -34,10 +34,12 @@ describe("fleet-wide store readiness census", () => {
     expect(parseCensusFilter("unknown")).toBe("EXCEPTIONS");
   });
   it("protects spreadsheet exports and keeps the timestamp on each row", () => {
-    const row = classifyCensusStore(createStore("s1", { slug: '=HYPERLINK("example")' }), facts);
+    const row = classifyCensusStore(createStore("s1", { slug: '=HYPERLINK("example")' }), { ...facts, followUp: { assigned: true, contactStatus: "AWAITING_OWNER" } });
     const csv = storeReadinessCensusCsv([row], now.toISOString());
     expect(csv).toContain("'=HYPERLINK");
     expect(csv).toContain(now.toISOString());
+    expect(csv).toContain('"outreach_status","follow_up_assigned"');
+    expect(csv).toContain('"AWAITING_OWNER","true"');
     expect(csv).not.toContain("private-fixture");
   });
   it("scans beyond the first 100 records and retains only the requested page with exact overlapping counts", async () => {

@@ -8,10 +8,12 @@ import {
 import { recordAdminActivity } from "@/lib/services/admin-activity.service";
 import {
   ok,
+  conflict,
   notFound,
   unprocessable,
   serverError,
 } from "@/lib/api/response";
+import { saveStoreApplicationFollowUp, StoreApplicationFollowUpError, StoreApplicationFollowUpSchema } from "@/lib/admin/store-application-follow-up";
 import { AdminStoreUpdateSchema } from "@/lib/validation/admin";
 import { formatZodErrors } from "@/lib/validation/auth";
 import { getStorePickupSaveFeedback } from "@/lib/admin/store-pickup-preflight.service";
@@ -55,6 +57,19 @@ export async function PATCH(
     body = await req.json();
   } catch {
     return unprocessable("Invalid request body.");
+  }
+
+  if (body && typeof body === "object" && "onboardingFollowUp" in body) {
+    const command = StoreApplicationFollowUpSchema.safeParse(body);
+    if (!command.success) return unprocessable("Invalid follow-up action.", formatZodErrors(command.error.issues));
+    try {
+      return ok(await saveStoreApplicationFollowUp(id, session, command.data.onboardingFollowUp));
+    } catch (error) {
+      if (error instanceof StoreApplicationFollowUpError) {
+        return error.code === "STORE_MISSING" ? notFound(error.message) : conflict(error.message);
+      }
+      return serverError();
+    }
   }
 
   const parsed = AdminStoreUpdateSchema.safeParse(body);

@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { getGlobalCommercePolicyRevision } from "./commerce-readiness-revision";
+import { readStoreApplicationFollowUpSummaries } from "./store-application-follow-up";
 import { describeStoreCheckoutBlockers } from "./store-checkout-blockers";
 import { describeStoreCollectionEvidence } from "./store-pickup-readiness";
 import { selectStorePickupCandidate } from "@/lib/marketplace-checkout/store-pickup-selection";
@@ -22,9 +23,9 @@ export type CensusFilter = "ALL" | "EXCEPTIONS" | "PUBLIC" | "QA" | "DISABLED";
 export type CensusRow = {
   storeId: string; reference: string; slug: string; status: string; isQa: boolean;
   publicDiscoverable: boolean; certificationAt: string | null; projectionAt: string | null;
-  contactStatus: string; blockers: string[]; repairHref: string;
+  contactStatus: string; outreachStatus: string; followUpAssigned: boolean; blockers: string[]; repairHref: string;
 };
-type Facts = { identity: boolean; operationalPolicy: boolean; commission: boolean; globalRevision: number; documentCount: number; discoverable: boolean; now: Date };
+type Facts = { identity: boolean; operationalPolicy: boolean; commission: boolean; globalRevision: number; documentCount: number; discoverable: boolean; now: Date; followUp?: { assigned: boolean; contactStatus: string } };
 
 /** Same collection selection and readiness reasons used by the operator cockpit.
  * Public discoverability is separately read from the exact SQL authority, not
@@ -58,6 +59,7 @@ export function classifyCensusStore(store: CensusStore, facts: Facts): CensusRow
     certificationAt: store.checkoutCertification?.approvedAt?.toISOString() ?? store.checkoutCertification?.preparedAt.toISOString() ?? null,
     projectionAt: store.storefrontDocument?.indexedAt.toISOString() ?? null,
     contactStatus: !contactReady ? "BUSINESS_CONTACT_MISSING" : !store.ownerUser ? "OWNER_NOT_LINKED" : store.ownerUser.emailVerifiedAt ? "OWNER_EMAIL_VERIFIED" : "OWNER_EMAIL_NOT_VERIFIED",
+    outreachStatus: facts.followUp?.contactStatus ?? "NOT_CONTACTED", followUpAssigned: facts.followUp?.assigned ?? false,
     blockers: [...new Set(blockers)], repairHref: `/admin/stores/${encodeURIComponent(store.id)}`,
   };
 }
@@ -97,11 +99,12 @@ export async function readStoreReadinessCensus(input: { filter: CensusFilter; pa
       if (!stores.length) break;
       cursor = stores.at(-1)!.id;
       const ids = stores.map(store => store.id);
-      const [identities, commissionPlans, products, publicRows] = await Promise.all([
+      const [identities, commissionPlans, products, publicRows, followUps] = await Promise.all([
         tx.storeSellerLegalIdentity.findMany({ where: { storeId: { in: ids }, status: "APPROVED", effectiveFrom: { lte: now }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: now } }] }, select: { storeId: true } }),
         tx.commissionPlan.findMany({ where: { subjectType: "MARKETPLACE_STORE_ORDER", scopeKey: { in: ids.map(id => `STORE:${id}`) }, currency: "ZAR", basisType: "ORDER_SUBTOTAL", status: "ACTIVE", approvedAt: { lte: now }, approvedByUserId: { not: null }, effectiveFrom: { lte: now }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: now } }] }, select: { scopeKey: true, approvedByUserId: true, createdByUserId: true, calculationVersion: true, _count: { select: { rules: true } } } }),
         tx.storefrontProductDocument.groupBy({ by: ["storeId"], where: { storeId: { in: ids }, status: "ACTIVE", searchable: true }, _count: { _all: true } }),
         tx.$queryRaw<{ storeId: string }[]>(Prisma.sql`SELECT "storeId" FROM "StorefrontStoreDocument" WHERE "storeId" IN (${Prisma.join(ids)}) AND "publicStatus" = 'ACTIVE' AND "publishedOfferCount" > 0 AND ${activePublicStoreDocumentSql}`),
+        readStoreApplicationFollowUpSummaries(ids, tx),
       ]);
       const identityIds = new Set(identities.map(row => row.storeId));
       const commissionCounts = new Map<string, number>();
@@ -109,7 +112,7 @@ export async function readStoreReadinessCensus(input: { filter: CensusFilter; pa
       const productsById = new Map(products.map(row => [row.storeId, row._count._all]));
       const publicIds = new Set(publicRows.map(row => row.storeId));
       for (const store of stores) {
-        const row = classifyCensusStore(store, { identity: identityIds.has(store.id), operationalPolicy: Boolean(operationalPolicy), commission: commissionCounts.get(`STORE:${store.id}`) === 1, globalRevision, documentCount: productsById.get(store.id) ?? 0, discoverable: publicIds.has(store.id), now });
+        const row = classifyCensusStore(store, { identity: identityIds.has(store.id), operationalPolicy: Boolean(operationalPolicy), commission: commissionCounts.get(`STORE:${store.id}`) === 1, globalRevision, documentCount: productsById.get(store.id) ?? 0, discoverable: publicIds.has(store.id), now, followUp: followUps.get(store.id) });
         counts.total++;
         if (row.isQa) counts.qa++;
         else if (row.status === "DISABLED") counts.disabled++;
@@ -140,7 +143,7 @@ export function storeReadinessCensusCsv(rows: readonly CensusRow[], asOf: string
     const raw = String(value ?? "");
     return '"' + (/^[\s]*[=+@-]/.test(raw) || /^[\t\r\n]/.test(raw) ? "'" + raw : raw).replaceAll('"','""') + '"';
   };
-  const header = ["checked_at","store_reference","store_id","slug","account_status","qa","public_discoverable","contact_status","last_certification","last_projection","blockers","repair_path"];
-  const values = rows.map(row => [asOf,row.reference,row.storeId,row.slug,row.status,row.isQa,row.publicDiscoverable,row.contactStatus,row.certificationAt,row.projectionAt,row.blockers.join("; "),row.repairHref]);
+  const header = ["checked_at","store_reference","store_id","slug","account_status","qa","public_discoverable","contact_status","outreach_status","follow_up_assigned","last_certification","last_projection","blockers","repair_path"];
+  const values = rows.map(row => [asOf,row.reference,row.storeId,row.slug,row.status,row.isQa,row.publicDiscoverable,row.contactStatus,row.outreachStatus,row.followUpAssigned,row.certificationAt,row.projectionAt,row.blockers.join("; "),row.repairHref]);
   return [header,...values].map(row => row.map(cell).join(",")).join("\r\n") + "\r\n";
 }

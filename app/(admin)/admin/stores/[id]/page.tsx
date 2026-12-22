@@ -13,6 +13,8 @@ import { getStoreDetail } from "@/lib/services/admin-stores.service";
 import { getStorePickupAddressForStore } from "@/lib/services/store-addresses.service";
 import { vendorReviewChecklist } from "@/lib/admin/vendor-review-checklist";
 import { getStoreCommissionReadiness } from "@/lib/admin/store-commission-readiness";
+import { readStoreApplicationFollowUp } from "@/lib/admin/store-application-follow-up";
+import { StoreApplicationFollowUpPanel } from "@/components/admin/StoreApplicationFollowUpPanel";
 import { StoreOperatingHoursEditor } from "@/components/admin/StoreOperatingHoursEditor";
 import { formatStoreOperatingHoursSummary } from "@/lib/qa-acceptance/operating-hours";
 import { StoreAccountApproval } from "@/components/admin/StoreAccountApproval";
@@ -55,6 +57,7 @@ export default async function AdminStoreDossier({ params }: { params: Promise<{ 
     hasPermission({ userId: admin.id, role: admin.role, permissionKey: PERMISSIONS.STORES_FEATURE }),
   ]);
   if (!store) notFound();
+  const followUp = await readStoreApplicationFollowUp(id);
   const canOperateCertification = canApprove && canReadOrders;
   const isCertifiableStatus = store.status === "PENDING" || store.status === "ACTIVE";
   const now = new Date();
@@ -235,6 +238,9 @@ export default async function AdminStoreDossier({ params }: { params: Promise<{ 
       <StoreRecommendationEditor storeId={store.id} initialRank={store.recommendedRank} active={store.status === "ACTIVE"} />
     </OperationalPanel>}
     <StoreRepairCockpit storeId={store.id} storeName={store.name} isPubliclyVisible={isPubliclyVisible} eligibility={eligible} payableScope={payableScope} projectionStatus={projectedVisible === null ? "Unknown" : storefront?.publicStatus ?? "Not projected"} projectionIndexedAt={storefront?.indexedAt?.toISOString()} blockers={blockers} gates={gates} />
+    <OperationalPanel title="Application follow-up" description="Assign an administrator and privately record owner contact and next steps.">
+      <StoreApplicationFollowUpPanel key={followUp.lastEventId ?? "initial"} storeId={id} current={followUp} canUpdate={canUpdate} actorId={admin.id} isSuperAdmin={admin.role === "SUPER_ADMIN"} />
+    </OperationalPanel>
     <OperationalPanel title="Review before business account approval" description="Business account approval verifies owner registration, verified email, and reachable business contact so the vendor can prepare onboarding. Public shop listing stays closed until seller identity, collection readiness, catalog moderation, and real-source checkout capability certification pass.">
       <div className="grid gap-3 sm:grid-cols-2">
         {summary.map(item => <div key={item.key} className="rounded-lg border p-4">
@@ -277,7 +283,7 @@ export default async function AdminStoreDossier({ params }: { params: Promise<{ 
     </OperationalPanel>
     {canUpdate && pickupState ? (
       <div id="manage-pickup-address">
-        <OperationalPanel title="Manage collection address" description="Enter the store's confirmed collection address. Changing a live collection point requires fresh route and checkout review.">
+      <OperationalPanel title="Manage collection address" description="Enter the store's confirmed collection address. Changing a live collection point requires fresh route and checkout review.">
           <StorePickupAddressManager pickupAddress={pickupState.pickupAddress}
             endpoint={`/api/admin/stores/${encodeURIComponent(id)}/pickup-address`}
             legacyAddress={{ storeName: store.name, contactName: store.contactName, contactPhone: store.contactPhone,

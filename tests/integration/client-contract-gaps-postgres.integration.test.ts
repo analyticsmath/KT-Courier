@@ -24,6 +24,7 @@ import { listStores } from "@/lib/services/admin-stores.service";
 import { submitProductReview } from "@/lib/client-platform/product-reviews.service";
 import { AdvertisingProductionLockedError } from "@/lib/advertising/production-lock";
 
+import { readStoreApplicationFollowUp, readStoreApplicationFollowUpSummaries, saveStoreApplicationFollowUp } from "@/lib/admin/store-application-follow-up";
 import { readStoreReadinessCensus } from "@/lib/admin/store-readiness-census";
 import { activePublicStoreDocumentSql, storeOperatingHoursConfiguredSql } from "@/lib/storefront/sql-store-publication";
 import { DEFAULT_STORE_OPERATING_HOURS, parseStoreOperatingHours } from "@/lib/qa-acceptance/operating-hours";
@@ -54,6 +55,29 @@ describe("Section 4 functional gaps verified against isolated PostgreSQL", () =>
     expect(census.counts.public).toBe(count);
     expect(census.total).toBe(total);
     expect(census.rows.length).toBe(Math.min(total, 25));
+  });
+
+  it("serializes real store application claims and preserves a contact history without granting activation", async () => {
+    const owner = await prisma.user.create({ data: { email: `${marker}-followup-owner@example.test`, role: "STORE", status: "ACTIVE" } });
+    const first = await prisma.user.create({ data: { email: `${marker}-followup-admin-a@example.test`, role: "ADMIN", status: "ACTIVE", name: "Reviewer A" } });
+    const second = await prisma.user.create({ data: { email: `${marker}-followup-admin-b@example.test`, role: "ADMIN", status: "ACTIVE", name: "Reviewer B" } });
+    const store = await prisma.store.create({ data: { name: "Follow-up store", slug: `followup-${tag}`, ownerUserId: owner.id, status: "PENDING" } });
+    try {
+      const claims = await Promise.allSettled([first, second].map(actor => saveStoreApplicationFollowUp(store.id, actor, { action: "CLAIM", expectedEventId: null })));
+      expect(claims.filter(result => result.status === "fulfilled")).toHaveLength(1);
+      expect(claims.filter(result => result.status === "rejected")).toHaveLength(1);
+      const initial = await readStoreApplicationFollowUp(store.id);
+      const current = await saveStoreApplicationFollowUp(store.id, first, { action: "CONTACT", expectedEventId: initial.lastEventId, status: "AWAITING_OWNER", channel: "EMAIL", note: "Awaiting verified collection address" });
+      const saved = await readStoreApplicationFollowUp(store.id);
+      expect(saved).toMatchObject({ lastEventId: current.lastEventId, assignedToUserId: initial.assignedToUserId, contactStatus: "AWAITING_OWNER" });
+      expect(saved.history).toHaveLength(2);
+      expect((await readStoreApplicationFollowUpSummaries([store.id])).get(store.id)).toEqual({ assigned: true, contactStatus: "AWAITING_OWNER" });
+      expect((await prisma.store.findUniqueOrThrow({ where: { id: store.id } })).status).toBe("PENDING");
+    } finally {
+      await prisma.adminActivityLog.deleteMany({ where: { entityType: "StoreApplicationFollowUp", entityId: store.id } });
+      await prisma.store.delete({ where: { id: store.id } });
+      await prisma.user.deleteMany({ where: { id: { in: [owner.id, first.id, second.id] } } });
+    }
   });
 
   it("uses the same trading-hours validity decision in the storefront SQL and server validator", async () => {
