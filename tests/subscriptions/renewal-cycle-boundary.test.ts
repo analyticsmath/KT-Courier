@@ -17,7 +17,7 @@ function renewalFixture() {
   const paidInvoice = { id: "paid-invoice", status: "PAID", payerUserId: "payer", currency: "ZAR", subtotal: "9.00", taxAmount: "1.00", total: "10.00", planSnapshot: { price: "10.00" }, benefitSnapshot: [], supplierSnapshot: {}, legalDocumentVersion: "v1" };
   const paid = { cycleNumber: 1, status: "PAID", periodStart: new Date("2030-01-01"), periodEnd: periodStart, invoice: paidInvoice, settlement: { status: "SETTLED", invoiceId: paidInvoice.id } };
   const contract = { id: "contract", status: "ACTIVE", payerUserId: "payer", contractedPrice: "10.00", billingCycles: [prior] };
-  const tx = { $queryRaw: vi.fn(), subscriptionContract: { findUnique: vi.fn(async () => contract) }, subscriptionBillingCycle: { findUnique: vi.fn(async () => paid), create: vi.fn() }, subscriptionInvoice: { create: vi.fn(), upsert: vi.fn(async () => ({ publicReference: "recovered" })) } };
+  const tx = { $queryRaw: vi.fn(), subscriptionContract: { findUnique: vi.fn(async () => contract) }, subscriptionContractChange: { findMany: vi.fn().mockResolvedValue([]) }, subscriptionBillingCycle: { findUnique: vi.fn(async () => paid), create: vi.fn() }, subscriptionInvoice: { create: vi.fn(), upsert: vi.fn(async () => ({ publicReference: "recovered" })) } };
   const database = { $transaction: async (fn: (client: unknown) => Promise<unknown>) => fn(tx) };
   const repository = createPrismaSubscriptionRenewalLifecycleRepository(database);
   return { repository, tx, contract, prior, paid, input: { contractReference: "contract", operationId: "op", at: new Date("2030-01-20") } };

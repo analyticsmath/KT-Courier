@@ -26,7 +26,7 @@ function fixture() {
     subscriptionInvoiceSettlement: { findUnique: vi.fn(async () => settlement) },
     subscriptionPaymentAuthority: writes(), subscriptionRenewalApplication: writes(),
     subscriptionBillingCycle: { ...writes(), upsert: vi.fn(async () => nextCycle) },
-    subscriptionContract: writes(), subscriptionBenefitDefinition: { findMany: vi.fn(async () => []) },
+    subscriptionContract: writes(), subscriptionContractChange: { findMany: vi.fn().mockResolvedValue([]), update: vi.fn() }, subscriptionBenefitDefinition: { findMany: vi.fn(async () => []) },
     subscriptionRevenueRecognitionSchedule: writes(), subscriptionRenewalJob: writes(), subscriptionContractStatusHistory: writes(), subscriptionEventIntent: writes(),
     ledgerAccount: { findMany: vi.fn(async () => []) },
   };
@@ -107,4 +107,22 @@ it("rejects a signed but unrelated subscription receipt before applying any enti
   payment.successLedgerJournal.correlationId = "some-other-payment";
   expect(await repository.settleAndActivatePaidInvoice(input)).toEqual({ outcome: "RECONCILIATION_REQUIRED" });
   expect(tx.subscriptionRenewalApplication.upsert).not.toHaveBeenCalled();
+});
+
+it("creates the scheduled replacement invoice without changing the already-paid contract", async () => {
+  const { repository, tx, input, nextCycle } = fixture();
+  const { createHash } = await import("node:crypto");
+  const plan = { id: "replacement", publicReference: "replacement-ref", displayName: "Replacement", fullDescription: "Replacement terms", status: "ACTIVE", priceAmount: new Prisma.Decimal(75), currency: "ZAR", billingInterval: "MONTH", billingIntervalCount: 1, contractTermType: "ROLLING_MONTH_TO_MONTH", taxTreatment: "NONE", includedTaxAmount: null, benefits: [], cancellationPolicyVersion: "c", renewalPolicyVersion: "r", dunningPolicyVersion: "d", entitlementPolicyVersion: "e", legalDocumentVersion: "l" };
+  const terms = { plan: { reference: plan.publicReference, displayName: plan.displayName, description: plan.fullDescription, priceAmount: "75.00", currency: "ZAR", taxTreatment: "NONE", includedTaxAmount: null, billingInterval: "MONTH", billingIntervalCount: 1, contractTermType: "ROLLING_MONTH_TO_MONTH" }, benefits: [], policies: { cancellation: "c", renewal: "r", dunning: "d", entitlement: "e", legal: "l" }, total: "75.00", taxAmount: "0.00", subtotal: "75.00" };
+  const change = { effectiveAt: nextCycle.periodStart, targetPlanVersion: plan, customerAcknowledgedAt: new Date(), commercialFingerprint: createHash("sha256").update(JSON.stringify(["contract", plan.id, nextCycle.periodStart.toISOString(), terms])).digest("hex") };
+  nextCycle.amountDue = new Prisma.Decimal("75");
+  tx.subscriptionContractChange.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([change]);
+  tx.subscriptionInvoice.upsert.mockImplementation(async ({ create }) => {
+    const invoice = create as { total: string; subtotal: string; taxAmount: string };
+    return { ...invoice, total: new Prisma.Decimal(invoice.total), taxAmount: new Prisma.Decimal(invoice.taxAmount), subtotal: new Prisma.Decimal(invoice.subtotal) };
+  });
+  expect(await repository.settleAndActivatePaidInvoice(input)).toEqual({ outcome: "ACTIVATED" });
+  expect(tx.subscriptionInvoice.upsert).toHaveBeenCalledWith(expect.objectContaining({ create: expect.objectContaining({ total: "75.00", planSnapshot: terms.plan, benefitSnapshot: [] }) }));
+  expect(tx.subscriptionContract.update.mock.calls[0][0].data).not.toHaveProperty("planVersionId");
+  expect(tx.subscriptionContractChange.update).not.toHaveBeenCalled();
 });

@@ -12,6 +12,7 @@ export async function businessMembershipView(userId: string) {
       select: {
         publicReference: true,
         version: true,
+        billingCycles: { where: { status: "SCHEDULED", billingDate: { gt: now } }, select: { amountDue: true }, orderBy: { billingDate: "asc" }, take: 1 },
         payerUserId: true,
         paymentAuthority: { select: { mode: true, status: true } },
         status: true,
@@ -100,9 +101,10 @@ export async function businessMembershipView(userId: string) {
   return {
     storeId,
     canStartMembership: await canStartSubscriptionCheckout(),
-    contracts: contracts.map(({ payerUserId, ...c }) => ({
+    contracts: contracts.map(({ payerUserId, billingCycles, ...c }) => ({
       ...c,
       isPayer: payerUserId === userId,
+      nextRenewalPrice: billingCycles[0]?.amountDue.toFixed(2) ?? c.contractedPrice.toFixed(2),
       contractedPrice: c.contractedPrice.toFixed(2),
       currentPeriodStart: c.currentPeriodStart?.toISOString() ?? null,
       currentPeriodEnd: c.currentPeriodEnd?.toISOString() ?? null,

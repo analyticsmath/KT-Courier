@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { SubscriptionPlanChange } from "@/components/public-v2/membership/SubscriptionPlanChange";
 import { SubscriptionRenewalControl } from "@/components/public-v2/membership/SubscriptionRenewalControl";
 import { SubscriptionCancelButton } from "@/components/public-v2/membership/SubscriptionCancelButton";
 import { SubscriptionCheckoutForm } from "@/components/public-v2/membership/SubscriptionCheckoutForm";
@@ -81,7 +82,8 @@ export async function BusinessMembershipView({
                   </p>
                 )}
                 <p className="text-sm">{c.publicReference}</p>
-                {c.isPayer && (c.status === "ACTIVE" || c.status === "PAUSED") && c.paymentAuthority?.mode === "PLATFORM_SCHEDULED_TOKEN" && c.paidThroughAt && <SubscriptionRenewalControl key={c.version} reference={c.publicReference} storeId={data.storeId} version={c.version} status={c.status} paidThrough={c.paidThroughAt} price={c.contractedPrice} canResume={data.canStartMembership && new Date(c.paidThroughAt) > new Date()} />}
+                {c.isPayer && (c.status === "ACTIVE" || c.status === "PAUSED") && c.paymentAuthority?.mode === "PLATFORM_SCHEDULED_TOKEN" && c.paidThroughAt && <SubscriptionRenewalControl key={c.version} reference={c.publicReference} storeId={data.storeId} version={c.version} status={c.status} paidThrough={c.paidThroughAt} price={c.nextRenewalPrice} canResume={data.canStartMembership && new Date(c.paidThroughAt) > new Date()} />}
+                {data.canStartMembership && c.isPayer && c.status === "ACTIVE" && c.paymentAuthority?.mode === "PLATFORM_SCHEDULED_TOKEN" && <SubscriptionPlanChange reference={c.publicReference} storeId={data.storeId} />}
                 {c.isPayer && ["ACTIVE", "PAUSED", "GRACE", "PAST_DUE", "SUSPENDED"].includes(c.status) && <SubscriptionCancelButton reference={c.publicReference} storeId={data.storeId}/>}
               </article>
             ))

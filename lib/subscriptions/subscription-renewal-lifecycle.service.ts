@@ -1,5 +1,6 @@
 import { subscriptionPaystackAttemptIdentity } from "./paystack-attempt-identity";
 import { nextMonthlyBillingBoundary } from "./billing-calendar";
+import { scheduledPlanForPeriod, invoiceMatchesScheduledPlan } from "./subscription-plan-change.service";
 import { assertSubscriptionsProductionReady, resolveSubscriptionsGovernedReady } from "@/lib/subscriptions/production-lock";
 import type { RecurringPaymentProvider } from "@/lib/subscriptions/providers/recurring-payment-provider";
 import { Prisma } from "@prisma/client";
@@ -63,6 +64,7 @@ export function createPrismaSubscriptionRenewalLifecycleRepository(database: any
           if (!paid?.invoice || paid.status !== "PAID" || paid.invoice.status !== "PAID" || paid.settlement?.status !== "SETTLED" || paid.settlement.invoiceId !== paid.invoice.id || paid.periodEnd.getTime() !== prior.periodStart.getTime() || prior.billingDate.getTime() !== prior.periodStart.getTime() || paid.invoice.payerUserId !== contract.payerUserId || paid.invoice.currency !== prior.currency || !new Prisma.Decimal(prior.amountDue).equals(paid.invoice.total) || !new Prisma.Decimal(contract.contractedPrice).equals(paid.invoice.total)) return { outcome: "RECONCILIATION_REQUIRED" as const };
           const first = paid.cycleNumber === 1 ? paid : await tx.subscriptionBillingCycle.findUnique({ where: { contractId_cycleNumber: { contractId: contract.id, cycleNumber: 1 } }, select: { periodStart: true } });
           if (!first || prior.periodEnd.getTime() !== nextMonthlyBillingBoundary(prior.periodStart, first.periodStart.getUTCDate()).getTime()) return { outcome: "RECONCILIATION_REQUIRED" as const };
+          if (await scheduledPlanForPeriod(tx, contract.id, prior.periodStart)) return { outcome: "RECONCILIATION_REQUIRED" as const };
           const invoice = await tx.subscriptionInvoice.upsert({ where: { billingCycleId: prior.id }, create: { publicReference: ref("subinv"), invoiceNumber: ref("INV"), contractId: contract.id, billingCycleId: prior.id, payerUserId: contract.payerUserId, status: "ISSUED", currency: prior.currency, subtotal: paid.invoice.subtotal, taxAmount: paid.invoice.taxAmount, total: paid.invoice.total, planSnapshot: paid.invoice.planSnapshot, benefitSnapshot: paid.invoice.benefitSnapshot, supplierSnapshot: paid.invoice.supplierSnapshot, legalDocumentVersion: paid.invoice.legalDocumentVersion, issuedAt: input.at, dueAt: prior.billingDate }, update: {} });
           return { outcome: "CREATED" as const, billingCycleReference: prior.publicReference, invoiceReference: invoice.publicReference };
         }
@@ -74,6 +76,7 @@ export function createPrismaSubscriptionRenewalLifecycleRepository(database: any
         const firstCycle = prior.cycleNumber === 1 ? prior : await tx.subscriptionBillingCycle.findUnique({ where: { contractId_cycleNumber: { contractId: contract.id, cycleNumber: 1 } }, select: { periodStart: true } });
         if (!firstCycle) return { outcome: "RECONCILIATION_REQUIRED" as const };
         const periodStart = prior.periodEnd; const periodEnd = nextMonthlyBillingBoundary(periodStart, firstCycle.periodStart.getUTCDate());
+        if (await scheduledPlanForPeriod(tx, contract.id, periodStart)) return { outcome: "RECONCILIATION_REQUIRED" as const };
         const cycle = await tx.subscriptionBillingCycle.create({ data: { publicReference: ref("subcyc"), contractId: contract.id, cycleNumber: prior.cycleNumber + 1, periodStart, periodEnd, billingDate: periodStart, status: "SCHEDULED", currency: "ZAR", amountDue: contract.contractedPrice, amountPaid: "0.00" } });
         const invoice = await tx.subscriptionInvoice.create({ data: { publicReference: ref("subinv"), invoiceNumber: ref("INV"), contractId: contract.id, billingCycleId: cycle.id, payerUserId: contract.payerUserId, status: "ISSUED", currency: "ZAR", subtotal: prior.invoice.subtotal, taxAmount: prior.invoice.taxAmount, total: prior.invoice.total, planSnapshot: prior.invoice.planSnapshot, benefitSnapshot: prior.invoice.benefitSnapshot, supplierSnapshot: prior.invoice.supplierSnapshot, legalDocumentVersion: prior.invoice.legalDocumentVersion, dueAt: periodStart } });
         return { outcome: "CREATED" as const, billingCycleReference: cycle.publicReference, invoiceReference: invoice.publicReference };
@@ -89,6 +92,10 @@ export function createPrismaSubscriptionRenewalLifecycleRepository(database: any
         if (authority.status !== "ACTIVE" || !authority.authorisedAt || authority.provider !== "PAYSTACK" || (authority.mode !== "PROVIDER_MANAGED_SUBSCRIPTION" && (authority.mode !== "PLATFORM_SCHEDULED_TOKEN" || !authority.providerTokenReferenceEncrypted || !authority.providerTokenFingerprint))) return { outcome: "RECONCILIATION_REQUIRED" as const };
         if (!["ACTIVE", "GRACE", "PAST_DUE"].includes(cycle.contract.status) || !["SCHEDULED", "INVOICE_CREATED", "PAYMENT_PENDING"].includes(cycle.status)) return { outcome: "RECONCILIATION_REQUIRED" as const };
         if (authority.mode === "PLATFORM_SCHEDULED_TOKEN" && (cycle.billingDate > new Date() || cycle.cycleNumber < 2)) return { outcome: "RECONCILIATION_REQUIRED" as const };
+        try {
+          const replacement = await scheduledPlanForPeriod(tx, cycle.contractId, cycle.periodStart);
+          if (replacement ? !invoiceMatchesScheduledPlan(cycle.invoice, replacement) : !new Prisma.Decimal(cycle.invoice.total).equals(cycle.contract.contractedPrice)) return { outcome: "RECONCILIATION_REQUIRED" as const };
+        } catch { return { outcome: "RECONCILIATION_REQUIRED" as const }; }
         const priorPayment = await tx.payment.findUnique({ where: { subscriptionInvoiceId: cycle.invoice.id } });
         if (priorPayment) return { outcome: "REPLAY" as const, authorityMode: authority.mode, authorityReference: cycle.contract.paymentAuthority.publicReference, invoiceReference: cycle.invoice.publicReference, paymentReference: priorPayment.publicReference, amount: priorPayment.amount.toFixed(2) };
         // Resolve before writing any new payment. Missing/mismatched runtime

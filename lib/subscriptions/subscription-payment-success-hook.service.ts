@@ -3,6 +3,7 @@ import { resolvePaystackConfiguration } from "@/lib/payments/providers/paystack/
 import { openSubscriptionAuthorization, sealSubscriptionAuthorization, subscriptionAuthorizationFingerprint, verifiedSubscriptionAuthorization } from "./providers/paystack-authorization-vault";
 import { subscriptionPaystackMerchantReference } from "./paystack-attempt-identity";
 import { nextMonthlyBillingBoundary } from "./billing-calendar";
+import { scheduledPlanForPeriod, invoiceMatchesScheduledPlan } from "./subscription-plan-change.service";
 import { assertPaymentSubjectIntegrity } from "@/lib/payments/payment-subject-policy";
 import { SubscriptionError } from "@/lib/subscriptions/errors";
 import { prisma } from "@/lib/db/prisma";
@@ -194,6 +195,8 @@ export function createPrismaSubscriptionPaymentSuccessHookRepository(database: a
         if (!authority || authority.provider !== "PAYSTACK" || !["PENDING", "ACTIVE"].includes(authority.status)) return { outcome: "RECONCILIATION_REQUIRED" as const };
         if (authority.mode === "PLATFORM_SCHEDULED_TOKEN" && (!verifiedAuthority || verifiedAuthority.authorityId !== authority.id || verifiedAuthority.priorSealed !== authority.providerTokenReferenceEncrypted ||
           (authority.providerTokenFingerprint && authority.providerTokenFingerprint !== verifiedAuthority.fingerprint))) return { outcome: "RECONCILIATION_REQUIRED" as const };
+        const replacement = await scheduledPlanForPeriod(tx, invoice.contractId, invoice.billingCycle.periodStart);
+        if (replacement && !invoiceMatchesScheduledPlan(invoice, replacement)) return { outcome: "RECONCILIATION_REQUIRED" as const };
         if (!existingSettlement) {
           const accounts = await tx.ledgerAccount.findMany({ where: { wallet: { ownerType: "PLATFORM", ownerId: "platform", currency: "ZAR", status: "ACTIVE" }, code: { in: ["PLATFORM-CUSTOMER-FUNDS-HELD-ZAR", "PLATFORM-SUBSCRIPTION-DEFERRED-REVENUE-ZAR", "PLATFORM-SUBSCRIPTION-TAX-PAYABLE-ZAR"] }, currency: "ZAR", status: "ACTIVE" }, select: { id: true, code: true, purpose: true, category: true } });
           const held = accounts.find((account: any) => account.code === "PLATFORM-CUSTOMER-FUNDS-HELD-ZAR" && account.purpose === "HELD" && account.category === "LIABILITY");
@@ -215,8 +218,13 @@ export function createPrismaSubscriptionPaymentSuccessHookRepository(database: a
         const now = new Date();
         await tx.subscriptionInvoice.update({ where: { id: invoice.id }, data: { status: "PAID", paidAt: now } });
         await tx.subscriptionBillingCycle.update({ where: { id: invoice.billingCycleId }, data: { status: "PAID", amountPaid: invoice.total, paidAt: now, completedAt: now } });
-        await tx.subscriptionContract.update({ where: { id: invoice.contractId }, data: { status: "ACTIVE", startedAt: invoice.contract.startedAt ?? now, currentPeriodStart: invoice.billingCycle.periodStart, currentPeriodEnd: invoice.billingCycle.periodEnd, paidThroughAt: invoice.billingCycle.periodEnd, version: { increment: 1 } } });
-        const benefits = await tx.subscriptionBenefitDefinition.findMany({ where: { planVersionId: invoice.contract.planVersionId } });
+        await tx.subscriptionContract.update({ where: { id: invoice.contractId }, data: { status: "ACTIVE", startedAt: invoice.contract.startedAt ?? now, currentPeriodStart: invoice.billingCycle.periodStart, currentPeriodEnd: invoice.billingCycle.periodEnd, paidThroughAt: invoice.billingCycle.periodEnd, version: { increment: 1 }, ...(replacement ? {
+          planVersionId: replacement.plan.id, contractedPrice: replacement.terms.total, taxTreatment: replacement.plan.taxTreatment, includedTaxAmount: replacement.plan.includedTaxAmount,
+          commercialFingerprint: replacement.change.commercialFingerprint,
+          termSnapshot: { ...invoice.contract.termSnapshot, plan: replacement.terms.plan, benefits: replacement.terms.benefits, policies: { ...invoice.contract.termSnapshot?.policies, ...replacement.terms.policies } },
+        } : {}) } });
+        if (replacement) await tx.subscriptionContractChange.update({ where: { id: replacement.change.id }, data: { status: "APPLIED", appliedAt: now } });
+        const benefits = await tx.subscriptionBenefitDefinition.findMany({ where: { planVersionId: replacement?.plan.id ?? invoice.contract.planVersionId } });
         for (const benefit of benefits) {
           await tx.subscriptionEntitlementGrant.upsert({ where: { billingCycleId_benefitDefinitionId: { billingCycleId: invoice.billingCycleId, benefitDefinitionId: benefit.id } }, create: { publicReference: safeReference("subgrant", `${invoice.id}_${benefit.id}`), contractId: invoice.contractId, billingCycleId: invoice.billingCycleId, benefitDefinitionId: benefit.id, subjectType: invoice.contract.subjectType, customerUserId: invoice.contract.customerUserId, storeId: invoice.contract.storeId, status: "ACTIVE", valueType: benefit.valueType, originalAmount: benefit.amount, remainingAmount: benefit.amount, originalQuantity: benefit.quantity, remainingQuantity: benefit.quantity, effectiveFrom: invoice.billingCycle.periodStart, effectiveUntil: invoice.billingCycle.periodEnd, sourceVersion: benefit.sourceVersion }, update: {} });
         }
@@ -224,11 +232,15 @@ export function createPrismaSubscriptionPaymentSuccessHookRepository(database: a
         const firstCycle = invoice.billingCycle.cycleNumber === 1 ? invoice.billingCycle : await tx.subscriptionBillingCycle.findUniqueOrThrow({ where: { contractId_cycleNumber: { contractId: invoice.contractId, cycleNumber: 1 } }, select: { periodStart: true } });
         const nextStart = invoice.billingCycle.periodEnd;
         const nextEnd = nextMonthlyBillingBoundary(nextStart, firstCycle.periodStart.getUTCDate());
-        const nextCycle = await tx.subscriptionBillingCycle.upsert({ where: { contractId_cycleNumber: { contractId: invoice.contractId, cycleNumber: invoice.billingCycle.cycleNumber + 1 } }, create: { publicReference: safeReference("subcyc", `${invoice.contractId}_${invoice.billingCycle.cycleNumber + 1}`), contractId: invoice.contractId, cycleNumber: invoice.billingCycle.cycleNumber + 1, periodStart: nextStart, periodEnd: nextEnd, billingDate: nextStart, status: "SCHEDULED", currency: "ZAR", amountDue: invoice.contract.contractedPrice, amountPaid: "0.00" }, update: {} });
+        const nextReplacement = await scheduledPlanForPeriod(tx, invoice.contractId, nextStart);
+        const nextTerms = nextReplacement?.terms;
+        const nextTotal = nextTerms?.total ?? invoice.total;
+        const nextTax = nextTerms?.taxAmount ?? invoice.taxAmount;
+        const nextCycle = await tx.subscriptionBillingCycle.upsert({ where: { contractId_cycleNumber: { contractId: invoice.contractId, cycleNumber: invoice.billingCycle.cycleNumber + 1 } }, create: { publicReference: safeReference("subcyc", `${invoice.contractId}_${invoice.billingCycle.cycleNumber + 1}`), contractId: invoice.contractId, cycleNumber: invoice.billingCycle.cycleNumber + 1, periodStart: nextStart, periodEnd: nextEnd, billingDate: nextStart, status: "SCHEDULED", currency: "ZAR", amountDue: nextTotal, amountPaid: "0.00" }, update: {} });
         // Reserve the invoice from the immutable paid invoice, not today's
         // editable plan. The renewal worker must never invent a fee or create
         // a second invoice for the same cycle; the unique cycle key is the fence.
-        if (nextCycle.status !== "SCHEDULED" || nextCycle.periodStart.getTime() !== nextStart.getTime() || nextCycle.periodEnd.getTime() !== nextEnd.getTime() || !new Prisma.Decimal(nextCycle.amountDue).equals(invoice.total)) {
+        if (nextCycle.status !== "SCHEDULED" || nextCycle.periodStart.getTime() !== nextStart.getTime() || nextCycle.periodEnd.getTime() !== nextEnd.getTime() || !new Prisma.Decimal(nextCycle.amountDue).equals(nextTotal)) {
           throw new SubscriptionError("SUBSCRIPTION_RECONCILIATION_REQUIRED", "The existing next billing cycle differs from the paid contract.");
         }
         const nextInvoice = await tx.subscriptionInvoice.upsert({
@@ -241,19 +253,19 @@ export function createPrismaSubscriptionPaymentSuccessHookRepository(database: a
             payerUserId: invoice.payerUserId,
             status: "ISSUED",
             currency: invoice.currency,
-            subtotal: invoice.subtotal,
-            taxAmount: invoice.taxAmount,
-            total: invoice.total,
-            planSnapshot: invoice.planSnapshot,
-            benefitSnapshot: invoice.benefitSnapshot,
+            subtotal: nextTerms?.subtotal ?? invoice.subtotal,
+            taxAmount: nextTax,
+            total: nextTotal,
+            planSnapshot: nextTerms?.plan ?? invoice.planSnapshot,
+            benefitSnapshot: nextTerms?.benefits ?? invoice.benefitSnapshot,
             supplierSnapshot: invoice.supplierSnapshot,
-            legalDocumentVersion: invoice.legalDocumentVersion,
+            legalDocumentVersion: nextTerms?.policies.legal ?? invoice.legalDocumentVersion,
             issuedAt: now,
             dueAt: nextCycle.billingDate,
           },
           update: {},
         });
-        if (nextInvoice.status !== "ISSUED" || nextInvoice.payerUserId !== invoice.payerUserId || nextInvoice.currency !== invoice.currency || !new Prisma.Decimal(nextInvoice.total).equals(invoice.total) || !new Prisma.Decimal(nextInvoice.taxAmount).equals(invoice.taxAmount) || nextInvoice.dueAt.getTime() !== nextCycle.billingDate.getTime()) {
+        if (nextInvoice.status !== "ISSUED" || nextInvoice.payerUserId !== invoice.payerUserId || nextInvoice.currency !== invoice.currency || !new Prisma.Decimal(nextInvoice.total).equals(nextTotal) || !new Prisma.Decimal(nextInvoice.taxAmount).equals(nextTax) || (nextReplacement && !invoiceMatchesScheduledPlan(nextInvoice, nextReplacement)) || nextInvoice.dueAt.getTime() !== nextCycle.billingDate.getTime()) {
           throw new SubscriptionError("SUBSCRIPTION_RECONCILIATION_REQUIRED", "The existing next invoice differs from the paid contract.");
         }
         await tx.subscriptionRenewalJob.upsert({ where: { billingCycleId: nextCycle.id }, create: { publicReference: safeReference("subrenew", nextCycle.id), contractId: invoice.contractId, billingCycleId: nextCycle.id, status: "PENDING", operationId: `subscription-renewal:${nextCycle.id}`, requestHash: `cycle:${nextCycle.id}`, attemptCount: 0, nextAttemptAt: nextStart }, update: {} });
