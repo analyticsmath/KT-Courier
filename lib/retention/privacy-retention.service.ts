@@ -1,12 +1,12 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
-import { db } from "@/lib/db";
+import { runSerializableTransaction } from "@/lib/db";
 import { prisma } from "@/lib/db/prisma";
 import { phase5Reference, phase5Repository, safeOperationalText } from "@/lib/operations/phase5-repository";
 import { PrivateMediaPolicyError, PrivateMediaService } from "@/lib/private-media/private-media.service";
 import { PrivateMediaStorageError } from "@/lib/private-media/private-media-storage";
 import { evaluateRetentionHolds } from "./hold-evaluator";
+import { isGeneralPrivacyDeletionScope } from "@/lib/privacy/request-workflow";
 
 export const RETENTION_DATA_CLASSES = ["ACCOUNT_PROFILE", "CUSTOMER_ADDRESS", "MARKETING_PREFERENCE_HISTORY", "COOKIE_PREFERENCE_HISTORY", "LEGAL_ACCEPTANCE_EVIDENCE", "LOCATION_DATA", "PRIVATE_MEDIA", "CLAIM_EVIDENCE", "POD_EVIDENCE", "PAYMENT_METADATA", "FINANCIAL_LEDGER", "SECURITY_AUDIT", "DSAR_EXPORT"] as const;
 export type RetentionAction = "DELETE" | "ANONYMIZE" | "PSEUDONYMIZE" | "RETAIN" | "ARCHIVE";
@@ -223,7 +223,13 @@ export async function resolveRetentionPolicy(dataClass: string, at = new Date())
 }
 export function eligibleAt(policy: Record<string, unknown>, resourceCreatedAt: Date) { const days = policy.retentionDays; return isValidRetentionDays(days) ? new Date(resourceCreatedAt.getTime() + days * 86400000) : null; }
 
-export async function executeAccountAnonymisation(input: { userId: string; policyVersionId?: string; operationId: string; actorReference: string }) {
+/**
+ * Account-profile anonymisation is an explicit, narrow operation. It must
+ * never rewrite financial records or historical shipment addresses. A
+ * customer with commercial history or another operating role requires
+ * individual evidence review, not automatic account closure.
+ */
+export async function executeAccountAnonymisation(input: { userId: string; policyVersionId?: string; operationId: string; actorReference: string; privacyRequestReference?: string }) {
   if (!input.policyVersionId) throw new RetentionError("RETENTION_POLICY_REQUIRED");
   const policy = await resolveRetentionPolicy("ACCOUNT_PROFILE");
   if (String(policy.id) !== input.policyVersionId || policy.action !== "ANONYMIZE") throw new RetentionError("RETENTION_POLICY_NOT_CURRENT");
@@ -231,16 +237,100 @@ export async function executeAccountAnonymisation(input: { userId: string; polic
   if (!retentionResource) throw new RetentionError("RETENTION_RESOURCE_NOT_FOUND");
   const eligible = eligibleAt(policy, retentionResource.createdAt);
   if (!eligible || eligible > new Date()) throw new RetentionError("RETENTION_NOT_ELIGIBLE");
-  const executionKey = `ACCOUNT:${input.userId}:${input.operationId}`; const replay = await phase5Repository.retentionExecution.findUnique({ where: { executionKey } }); if (replay) return replay;
-  const hold = await evaluateRetentionHolds({ subjectType: "User", subjectReference: input.userId });
-  if (hold.hasHold) return phase5Repository.retentionExecution.create({ data: { executionKey, policyVersionId: input.policyVersionId ?? null, dataClass: "ACCOUNT_PROFILE", resourceType: "User", resourceReference: input.userId, action: "ANONYMIZE", status: "HELD", safeReasonCode: hold.activeHoldReason ?? "LEGAL_HOLD", actorReference: input.actorReference } });
-  let claimed: Record<string, unknown>;
-  try { claimed = await phase5Repository.retentionExecution.create({ data: { executionKey, policyVersionId: input.policyVersionId ?? null, dataClass: "ACCOUNT_PROFILE", resourceType: "User", resourceReference: input.userId, action: "ANONYMIZE", status: "PROCESSING", actorReference: input.actorReference } }); }
-  catch { const existing = await phase5Repository.retentionExecution.findUnique({ where: { executionKey } }); if (existing) return existing; throw new RetentionError("RETENTION_EXECUTION_CONFLICT"); }
-  const client = db as any; const user = await client.user.findUnique({ where: { id: input.userId } }); if (!user) throw new RetentionError("RETENTION_RESOURCE_NOT_FOUND");
-  const token = createHash("sha256").update(`${input.userId}:${input.operationId}`).digest("hex").slice(0, 28);
-  await client.$transaction(async (tx: any) => { await tx.user.update({ where: { id: input.userId }, data: { email: `deleted-${token}@anonymized.invalid`, name: "Deleted account", phone: null, passwordHash: null, status: "DISABLED" } }); await tx.session.deleteMany({ where: { userId: input.userId } }); if (tx.address) await tx.address.updateMany({ where: { userId: input.userId }, data: { line1: "Anonymized", line2: null, suburb: null, contactName: null, contactPhone: null, city: "Anonymized", postalCode: null, formattedAddress: null } }); });
-  return phase5Repository.retentionExecution.update({ where: { id: String(claimed.id) }, data: { status: "COMPLETED", safeReasonCode: "IDENTITY_REMOVED_FINANCIAL_RELATIONSHIPS_RETAINED" } });
+  const executionKey = `ACCOUNT:${input.userId}:${input.privacyRequestReference ?? "INTERNAL"}:${input.operationId}`;
+  return runSerializableTransaction(async tx => {
+    await lockRetentionDataClass(tx, "ACCOUNT_PROFILE");
+    await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${input.userId} FOR UPDATE`;
+    const replay = await tx.retentionExecution.findUnique({ where: { executionKey } });
+    if (replay) {
+      if (replay.actorReference !== input.actorReference || replay.policyVersionId !== input.policyVersionId) throw new RetentionError("RETENTION_EXECUTION_CONFLICT");
+      return replay;
+    }
+
+    const now = new Date();
+    const effective = (await tx.retentionPolicyVersion.findMany({
+      where: { dataClass: "ACCOUNT_PROFILE", action: "ANONYMIZE", status: "ACTIVE", legalReviewStatus: "APPROVED", effectiveAt: { lte: now }, retentionDays: { not: null }, legalReviewReference: { not: null }, legalReviewReason: { not: null }, legalReviewedByUserId: { not: null }, legalReviewedAt: { not: null }, activatedByUserId: { not: null } },
+      orderBy: [{ effectiveAt: "desc" }, { version: "desc" }],
+    })).find(candidate => isValidRetentionDays(candidate.retentionDays) && candidate.createdByUserId && candidate.legalReviewedByUserId && candidate.activatedByUserId && candidate.createdByUserId !== candidate.legalReviewedByUserId && candidate.activatedByUserId !== candidate.legalReviewedByUserId);
+    if (!effective || effective.id !== input.policyVersionId) throw new RetentionError("RETENTION_POLICY_NOT_CURRENT");
+    const user = await tx.user.findUnique({ where: { id: input.userId }, select: { email: true, role: true, createdAt: true } });
+    if (!user) throw new RetentionError("RETENTION_RESOURCE_NOT_FOUND");
+    const currentEligible = eligibleAt(effective, user.createdAt);
+    if (!currentEligible || currentEligible > now) throw new RetentionError("RETENTION_NOT_ELIGIBLE");
+
+    const request = input.privacyRequestReference ? await tx.privacyRequest.findUnique({ where: { publicReference: input.privacyRequestReference } }) : null;
+    if (input.privacyRequestReference) {
+      if (!request || request.requesterUserId !== input.userId ||
+          !["DELETION", "DELETION_OR_ANONYMISATION"].includes(request.requestType) || request.status !== "PROCESSING" ||
+          request.identityVerificationStatus !== "VERIFIED" || request.decision !== "APPROVED") {
+        throw new RetentionError("RETENTION_VERIFIED_PRIVACY_CASE_REQUIRED");
+      }
+      if (!isGeneralPrivacyDeletionScope(request.scope)) throw new RetentionError("RETENTION_ACCOUNT_SCOPE_MANUAL_REVIEW_REQUIRED");
+      const approval = await tx.privacyRequestEvent.findFirst({
+        where: { privacyRequestId: request.id, eventType: request.decision! }, orderBy: { createdAt: "desc" },
+        select: { actorUserId: true },
+      });
+      if (!approval?.actorUserId || (approval.actorUserId === input.actorReference || approval.actorUserId === input.userId)) throw new RetentionError("RETENTION_INDEPENDENT_CASE_APPROVAL_REQUIRED");
+      const plan = await tx.privacyRequestExecutionPlan.findUnique({ where: { privacyRequestId: request.id } });
+      if (!plan || plan.executionState !== "PLANNED") throw new RetentionError("RETENTION_CASE_EXECUTION_NOT_AVAILABLE");
+    }
+
+    const receipt = { executionKey, policyVersionId: effective.id, dataClass: "ACCOUNT_PROFILE", resourceType: "User", resourceReference: input.userId, action: "ANONYMIZE", actorReference: input.actorReference };
+    const hold = await tx.retentionHold.findFirst({
+      where: { subjectType: { in: ["User", "USER"] }, subjectReference: input.userId, releasedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+      select: { reasonCode: true },
+    });
+    if (hold) return tx.retentionExecution.create({ data: { ...receipt, status: "HELD", safeReasonCode: hold.reasonCode } });
+
+    // Only an account without outstanding or historical commercial duties
+    // is eligible for this automated identity-only action.
+    const commercialRecords = await Promise.all([
+      tx.order.count({ where: { customerId: input.userId } }),
+      tx.payment.count({ where: { userId: input.userId } }),
+      tx.marketplaceOrder.count({ where: { customerUserId: input.userId } }),
+      tx.marketplaceCheckout.count({ where: { customerUserId: input.userId } }),
+      tx.subscriptionContract.count({ where: { OR: [{ customerUserId: input.userId }, { payerUserId: input.userId }] } }),
+      tx.claim.count({ where: { claimantUserId: input.userId } }),
+      tx.wallet.count({ where: { ownerType: "CUSTOMER", ownerId: input.userId, OR: [{ availableBalance: { not: 0 } }, { pendingBalance: { not: 0 } }, { lockedBalance: { not: 0 } }, { transactions: { some: {} } }] } }),
+      tx.store.count({ where: { ownerUserId: input.userId } }),
+      tx.storeEmployeeMembership.count({ where: { OR: [{ userId: input.userId }, { email: user.email }] } }),
+      tx.driverProfile.count({ where: { userId: input.userId } }),
+      tx.promoterAccount.count({ where: { userId: input.userId } }),
+      tx.promoterProfile.count({ where: { userId: input.userId } }),
+      tx.referralEvent.count({ where: { OR: [{ targetUserId: input.userId }, { referralCode: { ownerType: "CUSTOMER", ownerId: input.userId } }] } }),
+      tx.customerLoyaltyAccount.count({ where: { userId: input.userId, OR: [{ availablePoints: { not: 0 } }, { debtPoints: { not: 0 } }, { lifetimeEarnedPoints: { not: 0 } }] } }),
+    ]);
+    if (user.role !== "CUSTOMER" || commercialRecords.some(count => count > 0)) {
+      return tx.retentionExecution.create({ data: { ...receipt, status: "HELD", safeReasonCode: "ACCOUNT_COMMERCIAL_OR_OPERATING_RELATIONSHIP_REVIEW_REQUIRED" } });
+    }
+
+    if (user.email.endsWith("@anonymized.invalid")) throw new RetentionError("RETENTION_ACCOUNT_PROFILE_ALREADY_ANONYMIZED");
+    const token = createHash("sha256").update(input.userId).digest("hex").slice(0, 28);
+    await tx.user.update({ where: { id: input.userId }, data: { email: `deleted-${token}@anonymized.invalid`, name: "Deleted account", phone: null, passwordHash: null, avatarMediaReference: null, emailVerifiedAt: null, lastLoginAt: null, status: "DISABLED" } });
+    await tx.customerProfile.updateMany({ where: { userId: input.userId }, data: { displayName: null, defaultPhone: null, businessName: null } });
+    await tx.session.deleteMany({ where: { userId: input.userId } });
+    await tx.passwordResetToken.updateMany({ where: { userId: input.userId, usedAt: null }, data: { usedAt: now } });
+    await tx.otpCode.updateMany({ where: { userId: input.userId, consumedAt: null }, data: { consumedAt: now } });
+    await tx.referralCode.updateMany({ where: { ownerType: "CUSTOMER", ownerId: input.userId }, data: { isActive: false } });
+    await tx.address.updateMany({
+      where: { userId: input.userId, pickupOrders: { none: {} }, dropoffOrders: { none: {} }, defaultForStores: { none: {} } },
+      data: { label: null, line1: "Anonymized", line2: null, suburb: null, contactName: null, contactPhone: null, city: "Anonymized", province: null, postalCode: null, formattedAddress: null, latitude: null, longitude: null, placeId: null, accessNotes: null, isDefault: false },
+    });
+    if (request) {
+      await tx.privacyRequestExecutionPlan.update({ where: { privacyRequestId: request.id }, data: { executionState: "ACCOUNT_PROFILE_COMPLETED" } });
+      await tx.privacyRequestEvent.create({ data: { privacyRequestId: request.id, operationId: `${input.operationId}:ACCOUNT_PROFILE`, eventType: "ACCOUNT_PROFILE_ANONYMIZED", safeReasonCode: "CURRENT_PROFILE_AND_UNLINKED_ADDRESSES_REMOVED", actorUserId: input.actorReference } });
+      await tx.adminActivityLog.create({ data: { actorUserId: input.actorReference, action: "STATUS_CHANGE", entityType: "PrivacyRequest", entityId: request.id, message: "Anonymized the approved current customer account profile. Other data domains require separate review.", metadata: { publicReference: request.publicReference, policyReference: effective.publicReference } } });
+    }
+    return tx.retentionExecution.create({ data: { ...receipt, status: "COMPLETED", safeReasonCode: "CURRENT_PROFILE_ANONYMIZED_OTHER_EVIDENCE_RETAINED" } });
+  }, { operationName: "account_profile_anonymisation" });
+}
+
+export async function anonymiseVerifiedPrivacyAccount(input: { requestReference: string; policyReference: string; actorUserId: string; operationId: string }) {
+  const request = await prisma.privacyRequest.findUnique({ where: { publicReference: input.requestReference }, select: { requesterUserId: true } });
+  if (!request?.requesterUserId) throw new RetentionError("RETENTION_VERIFIED_PRIVACY_CASE_REQUIRED");
+  const policy = await resolveRetentionPolicy("ACCOUNT_PROFILE");
+  if (policy.publicReference !== input.policyReference) throw new RetentionError("RETENTION_POLICY_NOT_CURRENT");
+  return executeAccountAnonymisation({ userId: request.requesterUserId, policyVersionId: String(policy.id), operationId: input.operationId, actorReference: input.actorUserId, privacyRequestReference: input.requestReference });
 }
 export async function executeRetentionTarget(input: { dataClass: string; resourceType: string; resourceReference: string; resourceCreatedAt: Date; subjectType: string; subjectReference: string; operationId: string; actorReference: string }) {
   const policy = await resolveRetentionPolicy(input.dataClass);

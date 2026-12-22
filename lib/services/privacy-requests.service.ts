@@ -131,24 +131,38 @@ export async function cancelOwnPrivacyRequest(input: { userId: string; publicRef
   return transitionPrivacyRequest({ actorUserId: input.userId, publicReference: input.publicReference, nextStatus: "CANCELLED", reasonCode: "REQUESTER_CANCELLED", operationId: input.operationId, requesterCancellation: true });
 }
 
-export async function transitionPrivacyRequest(input: { actorUserId: string; publicReference: string; nextStatus: PrivacyRequestStatus; reasonCode: string; identityVerified?: boolean; operationId: string; requesterCancellation?: boolean }) {
+export async function transitionPrivacyRequest(input: { actorUserId: string; publicReference: string; nextStatus: PrivacyRequestStatus; reasonCode: string; identityVerified?: boolean; operationId: string; requesterCancellation?: boolean; closureEvidenceReference?: string; closureAttested?: boolean }) {
   const result = await withPrivacyWriteTransaction("privacy_request_transition", async repository => {
     const rawRequest = await repository.privacyRequest.findUnique({ where: { publicReference: input.publicReference } });
     if (!rawRequest) throw new PrivacyRequestError("PRIVACY_REQUEST_NOT_FOUND");
     const request = readPrivacyRequestAuthority(rawRequest);
     if (input.requesterCancellation && request.requesterUserId !== input.actorUserId) throw new PrivacyRequestError("PRIVACY_REQUEST_NOT_OWNER");
+    const isDeletionClosure = input.nextStatus === "COMPLETED" && normalizedType(request.requestType) === "DELETION_OR_ANONYMISATION";
+    const evidenceReference = input.closureEvidenceReference?.trim();
+    if (isDeletionClosure && (!input.closureAttested || !evidenceReference || !/^[A-Za-z0-9][A-Za-z0-9._:/#-]{2,159}$/.test(evidenceReference))) {
+      throw new PrivacyRequestError("PRIVACY_DELETION_OUTCOME_EVIDENCE_REQUIRED");
+    }
+    const outcome = isDeletionClosure ? `REVIEWED_OUTCOME:${evidenceReference}` : safeOperationalText(input.reasonCode, 160);
     const replay = await repository.privacyRequestEvent.findUnique({ where: { operationId: input.operationId } });
     if (replay) {
       if (replay.privacyRequestId !== request.id || replay.actorUserId !== input.actorUserId ||
-          replay.eventType !== input.nextStatus || replay.safeReasonCode !== safeOperationalText(input.reasonCode, 80)) {
+          replay.eventType !== input.nextStatus || replay.safeReasonCode !== safeOperationalText(input.reasonCode, 80) || (isDeletionClosure && request.safeOutcome !== outcome)) {
         throw new PrivacyRequestError("PRIVACY_REQUEST_OPERATION_CONFLICT");
       }
       return { request, changed: false };
     }
     if (!allowedPrivacyTransitions(request.status).includes(input.nextStatus)) throw new PrivacyRequestError("PRIVACY_REQUEST_INVALID_TRANSITION");
     if (["UNDER_REVIEW", "APPROVED", "PARTIALLY_APPROVED", "PROCESSING", "COMPLETED"].includes(input.nextStatus) && needsVerification(normalizedType(String(request.requestType))) && request.identityVerificationStatus !== "VERIFIED" && !(input.nextStatus === "UNDER_REVIEW" && input.identityVerified)) throw new PrivacyRequestError("PRIVACY_IDENTITY_VERIFICATION_REQUIRED");
-    const decision = ["APPROVED", "PARTIALLY_APPROVED", "REJECTED"].includes(input.nextStatus) ? input.nextStatus : request.decision;
-    const updated = await repository.privacyRequest.update({ where: { id: String(request.id) }, data: { status: input.nextStatus, ...(input.identityVerified && needsVerification(normalizedType(String(request.requestType))) && input.nextStatus === "UNDER_REVIEW" ? { identityVerificationStatus: "VERIFIED" } : {}), ...(decision ? { decision, decisionReason: safeOperationalText(input.reasonCode, 160), reviewedAt: new Date() } : {}), ...(input.nextStatus === "COMPLETED" ? { completedAt: new Date(), safeOutcome: safeOperationalText(input.reasonCode, 160) } : {}) } });
+    if (isDeletionClosure) {
+      if (!request.requesterUserId || !["APPROVED", "PARTIALLY_APPROVED"].includes(request.decision ?? "")) throw new PrivacyRequestError("PRIVACY_DELETION_DECISION_REQUIRED");
+      const hold = await evaluateRetentionHolds({ subjectType: "User", subjectReference: request.requesterUserId });
+      if (hold.activeHoldReason === "RETENTION_HOLD_LOOKUP_UNAVAILABLE" || (hold.hasHold && request.decision !== "PARTIALLY_APPROVED")) throw new PrivacyRequestError("PRIVACY_DELETION_HOLD_REVIEW_REQUIRED");
+      const plan = await repository.privacyRequestExecutionPlan.findUnique({ where: { privacyRequestId: request.id } });
+      if (!plan) throw new PrivacyRequestError("PRIVACY_DELETION_PLAN_REQUIRED");
+      await repository.privacyRequestExecutionPlan.update({ where: { privacyRequestId: request.id }, data: { executionState: "REVIEWED_OUTCOME_RECORDED" } });
+    }
+    const decision = ["APPROVED", "PARTIALLY_APPROVED", "REJECTED"].includes(input.nextStatus) ? input.nextStatus : null;
+    const updated = await repository.privacyRequest.update({ where: { id: String(request.id) }, data: { status: input.nextStatus, ...(input.identityVerified && needsVerification(normalizedType(String(request.requestType))) && input.nextStatus === "UNDER_REVIEW" ? { identityVerificationStatus: "VERIFIED" } : {}), ...(decision ? { decision, decisionReason: safeOperationalText(input.reasonCode, 160), reviewedAt: new Date() } : {}), ...(input.nextStatus === "COMPLETED" ? { completedAt: new Date(), safeOutcome: outcome } : {}) } });
     await repository.privacyRequestEvent.create({ data: { privacyRequestId: String(request.id), operationId: input.operationId, eventType: input.nextStatus, safeReasonCode: safeOperationalText(input.reasonCode, 80), actorUserId: input.actorUserId } });
     return { request: updated, changed: true };
   });

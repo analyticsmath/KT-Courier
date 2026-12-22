@@ -40,7 +40,7 @@ export default async function PrivacyRequestsPage() {
         description="Manage identity-verified Subject Access & Erasure requests with hold evaluation safeguards."
       />
 
-      <PrivacyRequestsManager initialRequests={initialRequests} initialLoadFailed={result.failed} canTransition={manage || resolve} />
+      <PrivacyRequestsManager initialRequests={initialRequests} initialLoadFailed={result.failed} canTransition={manage || resolve} canResolve={resolve} />
     </ProtectedPageFrame>
   );
 }

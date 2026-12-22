@@ -24,6 +24,14 @@ export function requiresPrivacyIdentityVerification(requestType: string): boolea
   return ["ACCESS", "PORTABILITY", "DELETION", "DELETION_OR_ANONYMISATION"].includes(requestType);
 }
 
+/** Free-text or domain-specific requests need individual scope review.
+ * A general deletion request with an empty scope can use the narrow profile
+ * operation; never interpret arbitrary customer text as whole-account consent.
+ */
+export function isGeneralPrivacyDeletionScope(scope: unknown): boolean {
+  return Array.isArray(scope) && scope.length === 0;
+}
+
 // Exports are generated on demand from a narrow customer-owned projection.
 // An approval is not indefinite permission to retrieve newly changed data.
 export const PRIVACY_EXPORT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;

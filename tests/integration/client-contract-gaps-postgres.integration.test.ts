@@ -179,10 +179,11 @@ describe("Section 4 functional gaps verified against isolated PostgreSQL", () =>
     expect((await prisma.privateMediaObject.findUniqueOrThrow({ where: { id: receiptMedia.id } })).status).toBe("READY");
 
     // Account anonymisation also clears Address.suburb and formattedAddress
+    const erasureCustomer = await prisma.user.create({ data: { email: `erasure-${tag}@example.test`, role: "CUSTOMER", status: "ACTIVE" } });
     const savedAddress = await prisma.address.create({
       data: {
         type: "CUSTOMER",
-        userId: customer.id,
+        userId: erasureCustomer.id,
         line1: "12 Oxford Rd",
         line2: "Unit 4B",
         suburb: "Rosebank",
@@ -201,8 +202,11 @@ describe("Section 4 functional gaps verified against isolated PostgreSQL", () =>
     });
     await reviewRetentionPolicyVersion({ publicReference: String(accountPolicyDraft.publicReference), actorUserId: reviewer.id, decision: "APPROVE", reason: "Verified the account anonymisation action against the disposable test policy.", sourceReference: `TEST-ACCOUNT-${tag}`, attested: true });
     const accountPolicy = await activateRetentionPolicy({ publicReference: String(accountPolicyDraft.publicReference), actorUserId: admin.id });
+    const retained = await executeAccountAnonymisation({ userId: customer.id, policyVersionId: String(accountPolicy.id), operationId: `anon-held-${tag}`, actorReference: admin.id });
+    expect(retained).toMatchObject({ status: "HELD", safeReasonCode: "ACCOUNT_COMMERCIAL_OR_OPERATING_RELATIONSHIP_REVIEW_REQUIRED" });
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: customer.id } })).status).toBe("ACTIVE");
     await executeAccountAnonymisation({
-      userId: customer.id,
+      userId: erasureCustomer.id,
       policyVersionId: String(accountPolicy.id),
       operationId: `anon-${tag}`,
       actorReference: admin.id,

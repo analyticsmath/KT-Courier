@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Button } from "@/components/ui/Button";
-import { allowedPrivacyTransitions, requiresPrivacyIdentityVerification } from "@/lib/privacy/request-workflow";
+import { allowedPrivacyTransitions, requiresPrivacyIdentityVerification, isGeneralPrivacyDeletionScope } from "@/lib/privacy/request-workflow";
 
 export interface PrivacyRequestItem {
   id: string;
@@ -10,6 +10,9 @@ export interface PrivacyRequestItem {
   requesterUserId?: string | null;
   requestType: string;
   status: string;
+  decision?: string | null;
+  accountRetentionPolicyReference?: string | null;
+  executionPlan?: { executionState?: string } | null;
   identityVerificationStatus: string;
   scope?: string[] | null;
   deadlineAt?: string | null;
@@ -25,9 +28,10 @@ interface PrivacyRequestsManagerProps {
   initialRequests: PrivacyRequestItem[];
   initialLoadFailed: boolean;
   canTransition: boolean;
+  canResolve: boolean;
 }
 
-export function PrivacyRequestsManager({ initialRequests, initialLoadFailed, canTransition }: PrivacyRequestsManagerProps) {
+export function PrivacyRequestsManager({ initialRequests, initialLoadFailed, canTransition, canResolve }: PrivacyRequestsManagerProps) {
   const [requests, setRequests] = useState<PrivacyRequestItem[]>(initialRequests);
   const [loading, setLoading] = useState(false);
   const [listFailed, setListFailed] = useState(initialLoadFailed);
@@ -36,6 +40,10 @@ export function PrivacyRequestsManager({ initialRequests, initialLoadFailed, can
   const [reasonCode, setReasonCode] = useState("");
   const [confirmStatus, setConfirmStatus] = useState("");
   const [identityVerified, setIdentityVerified] = useState(false);
+  const [closureEvidenceReference, setClosureEvidenceReference] = useState("");
+  const [closureAttested, setClosureAttested] = useState(false);
+  const [confirmAnonymisation, setConfirmAnonymisation] = useState(false);
+  const [executionNotice, setExecutionNotice] = useState("");
   const [transitioning, setTransitioning] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -56,7 +64,7 @@ export function PrivacyRequestsManager({ initialRequests, initialLoadFailed, can
 
   async function viewDetail(reference: string) {
     setActiveRequest(null);
-    setNextStatus(""); setReasonCode(""); setConfirmStatus(""); setIdentityVerified(false); setError(null);
+    setNextStatus(""); setReasonCode(""); setConfirmStatus(""); setIdentityVerified(false); setError(null); setConfirmAnonymisation(false); setClosureEvidenceReference(""); setClosureAttested(false); setExecutionNotice("");
     try {
       const res = await fetch(`/api/admin/privacy-requests/${reference}`);
       const json = await res.json();
@@ -84,6 +92,7 @@ export function PrivacyRequestsManager({ initialRequests, initialLoadFailed, can
           identityVerified: nextStatus === "UNDER_REVIEW" && identityVerified,
           operationId,
           confirmStatus,
+          ...(nextStatus === "COMPLETED" && ["DELETION", "DELETION_OR_ANONYMISATION"].includes(activeRequest.requestType) ? { closureEvidenceReference: closureEvidenceReference.trim(), closureAttested } : {}),
         }),
       });
 
@@ -105,6 +114,22 @@ export function PrivacyRequestsManager({ initialRequests, initialLoadFailed, can
     }
   }
 
+  async function executeAccountProfile() {
+    if (!activeRequest?.accountRetentionPolicyReference || !confirmAnonymisation || !canResolve) return;
+    setTransitioning(true); setError(null); setExecutionNotice("");
+    try {
+      const operationId = `PRIVOP-${Date.now()}-${crypto.randomUUID().replaceAll("-", "").toUpperCase()}`;
+      const response = await fetch(`/api/admin/privacy-requests/${encodeURIComponent(activeRequest.publicReference)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "ANONYMIZE_ACCOUNT_PROFILE", policyReference: activeRequest.accountRetentionPolicyReference, operationId, confirmAnonymisation: true }) });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error ?? "Account operation failed.");
+      await viewDetail(activeRequest.publicReference);
+      setExecutionNotice(body.data.status === "COMPLETED" ? "Current account profile and unlinked saved addresses anonymized. Other data remains subject to review; this case is not closed." : `No account data was changed: ${body.data.reasonCode}`);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Account operation failed.");
+    } finally { setTransitioning(false); }
+  }
+  const allowedTransitions = activeRequest ? allowedPrivacyTransitions(activeRequest.status).filter(status => canResolve || !["APPROVED", "PARTIALLY_APPROVED", "REJECTED", "COMPLETED"].includes(status)) : [];
+  const deletionClosure = activeRequest && nextStatus === "COMPLETED" && ["DELETION", "DELETION_OR_ANONYMISATION"].includes(activeRequest.requestType);
   return (
     <div className="space-y-6">
       <div className="flex justify-between items-center bg-[--kt-surface] border border-[--kt-border] rounded-xl p-4">
@@ -214,7 +239,18 @@ export function PrivacyRequestsManager({ initialRequests, initialLoadFailed, can
             {/* Transition controls */}
             {!activeRequest.holdEvaluationSummary && <p className="text-xs text-[--kt-text-muted]">Hold status is not established for this record.</p>}
             {activeRequest.scope?.length ? <p className="text-xs text-[--kt-text-muted]">Requested scope: {activeRequest.scope.join(", ")}</p> : null}
-            {canTransition && allowedPrivacyTransitions(activeRequest.status).length > 0 ? <div className="border border-[--kt-border] p-4 rounded-xl space-y-3">
+            {executionNotice && <p role="status" className="rounded-lg border border-[--kt-border] p-3 text-xs">{executionNotice}</p>}
+            {canResolve && ["DELETION", "DELETION_OR_ANONYMISATION"].includes(activeRequest.requestType) && activeRequest.status === "PROCESSING" && <section className="rounded-xl border border-[--kt-border] p-4 space-y-3">
+              <h4 className="text-sm font-semibold">Account-profile execution</h4>
+              <p className="text-xs text-[--kt-text-muted]">The automated action is limited to independently approved, verified general deletion requests for customers without commercial or other operating relationships. Specific or free-text scope requests require manual review. It removes profile identity and current saved addresses, disables sign-in, and preserves historical evidence. Other domains require individual review.</p>
+              <p className="text-xs">Execution plan: {activeRequest.executionPlan?.executionState ?? "Not established"}</p>
+              {activeRequest.accountRetentionPolicyReference && isGeneralPrivacyDeletionScope(activeRequest.scope) && activeRequest.decision === "APPROVED" && activeRequest.executionPlan?.executionState === "PLANNED" && activeRequest.holdEvaluationSummary?.hasHold === false ? <>
+                <p className="text-xs">Effective policy: {activeRequest.accountRetentionPolicyReference}</p>
+                <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={confirmAnonymisation} onChange={e => setConfirmAnonymisation(e.target.checked)} /><span>I confirm this irreversible, limited action matches the independently approved privacy case.</span></label>
+                <Button size="sm" disabled={!confirmAnonymisation || transitioning} onClick={executeAccountProfile}>Anonymize eligible account profile</Button>
+              </> : <p className="text-xs text-[--kt-text-muted]">Execution unavailable until the policy, plan and hold review permit it.</p>}
+            </section>}
+            {canTransition && allowedTransitions.length > 0 ? <div className="border border-[--kt-border] p-4 rounded-xl space-y-3">
               <h4 className="font-bold text-xs uppercase text-[--kt-text-muted]">Transition Request State</h4>
 
               {nextStatus === "UNDER_REVIEW" && requiresPrivacyIdentityVerification(activeRequest.requestType) && activeRequest.identityVerificationStatus !== "VERIFIED" && <div className="flex items-start gap-2">
@@ -230,7 +266,7 @@ export function PrivacyRequestsManager({ initialRequests, initialLoadFailed, can
                   className="w-full text-sm border border-[--kt-border] rounded-lg p-2 bg-[--kt-surface]"
                 >
                   <option value="">Select Target Status</option>
-                  {allowedPrivacyTransitions(activeRequest.status).map(status => <option key={status} value={status}>{status.replaceAll("_", " ")}</option>)}
+                  {allowedTransitions.map(status => <option key={status} value={status}>{status.replaceAll("_", " ")}</option>)}
                 </select>
               </div>
 
@@ -257,19 +293,23 @@ export function PrivacyRequestsManager({ initialRequests, initialLoadFailed, can
                 />
               </div>
 
+              {deletionClosure && <div className="space-y-2">
+                <label className="block text-xs font-semibold">Reviewed outcome evidence reference<input className="w-full text-sm border border-[--kt-border] rounded-lg p-2 bg-[--kt-surface]" maxLength={160} value={closureEvidenceReference} onChange={e => setClosureEvidenceReference(e.target.value)} placeholder="Decision or secure evidence reference" /></label>
+                <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={closureAttested} onChange={e => setClosureAttested(e.target.checked)} /><span>I verified the recorded outcome, fulfilled permitted actions, and documented which data was retained and why. This does not itself delete data.</span></label>
+              </div>}
               {error && <p className="text-xs text-red-600 font-semibold">{error}</p>}
 
               <div className="flex justify-end">
                 <Button
                   variant="primary"
                   size="sm"
-                  disabled={!nextStatus || !reasonCode.trim() || confirmStatus !== nextStatus || transitioning || (nextStatus === "UNDER_REVIEW" && requiresPrivacyIdentityVerification(activeRequest.requestType) && activeRequest.identityVerificationStatus !== "VERIFIED" && !identityVerified)}
+                  disabled={!nextStatus || !reasonCode.trim() || confirmStatus !== nextStatus || transitioning || (Boolean(deletionClosure) && (!closureAttested || closureEvidenceReference.trim().length < 3)) || (nextStatus === "UNDER_REVIEW" && requiresPrivacyIdentityVerification(activeRequest.requestType) && activeRequest.identityVerificationStatus !== "VERIFIED" && !identityVerified)}
                   onClick={handleTransition}
                 >
                   {transitioning ? "Executing..." : "Transition Privacy Request"}
                 </Button>
               </div>
-            </div> : <p className="text-xs text-[--kt-text-muted]">{canTransition ? "This request has reached a terminal state." : "You have read-only access to privacy requests."}</p>}
+            </div> : <p className="text-xs text-[--kt-text-muted]">{canTransition ? "No further transition is available with your current permissions and request state." : "You have read-only access to privacy requests."}</p>}
           </div>
         </div>
       )}

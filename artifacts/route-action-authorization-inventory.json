@@ -4587,7 +4587,9 @@
         "SUPER_ADMIN"
       ],
       "requiredPermissions": [
-        "privacy_requests.read"
+        "privacy_requests.read",
+        "privacy_requests.manage",
+        "privacy_requests.resolve"
       ],
       "rateLimitingApplied": false,
       "idempotencyEnforced": true,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { allowedPrivacyTransitions, canDownloadPrivacyExport, ownPrivacyRequestDto, privacyExportExpiry, PRIVACY_EXPORT_WINDOW_MS, requiresPrivacyIdentityVerification } from "@/lib/privacy/request-workflow";
+import { allowedPrivacyTransitions, canDownloadPrivacyExport, ownPrivacyRequestDto, privacyExportExpiry, PRIVACY_EXPORT_WINDOW_MS, requiresPrivacyIdentityVerification, isGeneralPrivacyDeletionScope } from "@/lib/privacy/request-workflow";
 describe("shared privacy workflow", () => {
   it("uses the same approval graph for current and historical states", () => {
     expect(allowedPrivacyTransitions("IDENTITY_VERIFICATION_REQUIRED")).toEqual(["UNDER_REVIEW", "REJECTED", "CANCELLED"]);
@@ -11,6 +11,12 @@ describe("shared privacy workflow", () => {
     expect(requiresPrivacyIdentityVerification("DELETION_OR_ANONYMISATION")).toBe(true);
     expect(requiresPrivacyIdentityVerification("ACCESS")).toBe(true);
     expect(requiresPrivacyIdentityVerification("CONSENT_WITHDRAWAL")).toBe(false);
+  });
+  it("does not treat free-text or limited deletion scope as general account consent", () => {
+    expect(isGeneralPrivacyDeletionScope([])).toBe(true);
+    for (const scope of [null, undefined, ["address"], ["delete all except my profile"], ["account_profile"], ""]) {
+      expect(isGeneralPrivacyDeletionScope(scope)).toBe(false);
+    }
   });
   it("only allows a verified fully approved access/portability export for seven days", () => {
     const completedAt = new Date("2026-12-10T10:00:00Z");

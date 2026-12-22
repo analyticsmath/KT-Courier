@@ -7,7 +7,7 @@ import { registerFaultInjectionHook } from "@/lib/db";
 import { UserRole, UserStatus } from "@/types/db";
 import { buildPrivacyExport, createPrivacyRequest, getPrivacyRequest, processConsentWithdrawal, transitionPrivacyRequest } from "@/lib/services/privacy-requests.service";
 import { createRetentionHold, releaseRetentionHold } from "@/lib/retention/hold-evaluator";
-import { activateRetentionPolicy, createRetentionPolicyVersion, executeAccountAnonymisation, executeRetentionTarget, reviewRetentionPolicyVersion } from "@/lib/retention/privacy-retention.service";
+import { activateRetentionPolicy, anonymiseVerifiedPrivacyAccount, createRetentionPolicyVersion, executeAccountAnonymisation, executeRetentionTarget, reviewRetentionPolicyVersion, resolveRetentionPolicy } from "@/lib/retention/privacy-retention.service";
 import { runConsentWithdrawalBatch } from "@/lib/privacy/consent-withdrawal-batch";
 
 const marker = `DSAR${randomUUID().replaceAll("-", "").toUpperCase()}`; let userA = ""; let userB = ""; let admin = ""; let legalReviewer = "";
@@ -107,4 +107,38 @@ describe("Phase B DSAR/retention PostgreSQL production-service proof", () => {
     expect(anonymized?.email).toMatch(/@anonymized\.invalid$/);
     expect(executionCount).toBe(1);
   });
+  it("executes only a verified, independently approved profile case and records an evidence-backed outcome", async () => {
+    const owner = await prisma.user.create({ data: { email: `${marker.toLowerCase()}-profile-closure@example.test`, role: UserRole.CUSTOMER, status: UserStatus.ACTIVE, name: "Synthetic profile", phone: "0101000000" } });
+    await prisma.customerProfile.create({ data: { userId: owner.id, displayName: "Synthetic display", defaultPhone: "0101000000", businessName: "Synthetic business" } });
+    const address = await prisma.address.create({ data: { userId: owner.id, type: "DROPOFF", line1: "Synthetic fixture", city: "Johannesburg", latitude: -26.1, longitude: 28.1, accessNotes: "Synthetic access note", placeId: "fixture-reference" } });
+    const request = await createPrivacyRequest({ requesterUserId: owner.id, requestType: "DELETION_OR_ANONYMISATION", operationId: `${marker}-PROFILE-REQUEST` });
+    const requestReference = String(request.publicReference);
+    const policy = await resolveRetentionPolicy("ACCOUNT_PROFILE");
+    const input = { requestReference, policyReference: String(policy.publicReference), actorUserId: legalReviewer, operationId: `${marker}-PROFILE-EXECUTION` };
+    await expect(anonymiseVerifiedPrivacyAccount(input)).rejects.toHaveProperty("code", "RETENTION_VERIFIED_PRIVACY_CASE_REQUIRED");
+    for (const nextStatus of ["UNDER_REVIEW", "APPROVED", "PROCESSING"] as const) {
+      await transitionPrivacyRequest({ actorUserId: admin, publicReference: requestReference, nextStatus, reasonCode: "DISPOSABLE_PROOF", identityVerified: nextStatus === "UNDER_REVIEW", operationId: `${marker}-PROFILE-${nextStatus}` });
+    }
+    await expect(anonymiseVerifiedPrivacyAccount({ ...input, actorUserId: admin })).rejects.toHaveProperty("code", "RETENTION_INDEPENDENT_CASE_APPROVAL_REQUIRED");
+    await createRetentionHold({ subjectType: "USER", subjectReference: owner.id, reasonCode: "DISPUTE", actorUserId: admin });
+    expect(await anonymiseVerifiedPrivacyAccount({ ...input, operationId: `${input.operationId}-HELD` })).toMatchObject({ status: "HELD" });
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: owner.id } })).status).toBe("ACTIVE");
+    await releaseRetentionHold({ subjectType: "USER", subjectReference: owner.id, actorUserId: admin });
+    const completed = await anonymiseVerifiedPrivacyAccount(input);
+    expect(completed.status).toBe("COMPLETED");
+    expect((await anonymiseVerifiedPrivacyAccount(input)).id).toBe(completed.id);
+    const identity = await prisma.user.findUniqueOrThrow({ where: { id: owner.id } });
+    expect(identity).toMatchObject({ status: "DISABLED", phone: null, passwordHash: null, avatarMediaReference: null });
+    expect(identity.email).toMatch(/@anonymized\.invalid$/);
+    expect(await prisma.customerProfile.findUniqueOrThrow({ where: { userId: owner.id } })).toMatchObject({ displayName: null, defaultPhone: null, businessName: null });
+    expect(await prisma.address.findUniqueOrThrow({ where: { id: address.id } })).toMatchObject({ line1: "Anonymized", latitude: null, longitude: null, accessNotes: null, placeId: null });
+    expect((await getPrivacyRequest(requestReference))?.status).toBe("PROCESSING");
+    const plan = await prisma.privacyRequestExecutionPlan.findUniqueOrThrow({ where: { privacyRequestId: String(request.id) } });
+    expect(plan.executionState).toBe("ACCOUNT_PROFILE_COMPLETED");
+    const closure = { actorUserId: legalReviewer, publicReference: requestReference, nextStatus: "COMPLETED" as const, reasonCode: "REVIEWED_PROFILE_AND_RETAINED_EVIDENCE", operationId: `${marker}-PROFILE-CLOSE` };
+    await expect(transitionPrivacyRequest(closure)).rejects.toHaveProperty("code", "PRIVACY_DELETION_OUTCOME_EVIDENCE_REQUIRED");
+    expect((await transitionPrivacyRequest({ ...closure, closureEvidenceReference: "DISPOSABLE-DECISION", closureAttested: true })).status).toBe("COMPLETED");
+    expect((await prisma.privacyRequestExecutionPlan.findUniqueOrThrow({ where: { privacyRequestId: String(request.id) } })).executionState).toBe("REVIEWED_OUTCOME_RECORDED");
+  });
+
 });
