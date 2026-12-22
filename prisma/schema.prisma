@@ -13996,6 +13996,7 @@ model SensitiveDataClass {
   accessAuditRequired Boolean                        @default(false)
   exportable          Boolean                        @default(false)
   allowedPurposes     Json
+  governanceMetadata  Json?
   status              String                         @default("ACTIVE")
   createdAt           DateTime                       @default(now())
   updatedAt           DateTime                       @updatedAt
@@ -14028,6 +14029,10 @@ model ProviderPrivacyGovernance {
   regionMetadata         Json?
   documentationReference String?
   safeNotes              String?
+  createdByUserId        String?
+  reviewOperationId      String?
+  reviewClassRevision    String?
+  reviewNote             String?
   reviewedAt             DateTime?
   reviewedByUserId       String?
   nextReviewAt           DateTime?
