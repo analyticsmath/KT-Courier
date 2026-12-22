@@ -17,10 +17,11 @@ function isUniqueConstraint(error: unknown) { return error instanceof Prisma.Pri
 
 export function assertPackageDeclarationCompliesWithPolicy(policy: Record<string, any>, input: { classification: string | null; fragile?: boolean; highValue?: boolean; packagingConfirmed: boolean; declaredValue?: string; insuranceRequested?: boolean }) {
   const prohibited = Array.isArray(policy.prohibitedClassifications) ? policy.prohibitedClassifications : [];
-  if (input.classification && prohibited.includes(input.classification)) throw new ShippingObligationError("PACKAGE_CLASSIFICATION_PROHIBITED");
+  const canonicalClassification = (value: string) => value.normalize("NFKC").trim().toLowerCase();
+  if (input.classification && prohibited.some((value: unknown) => typeof value === "string" && canonicalClassification(value) === canonicalClassification(input.classification!))) throw new ShippingObligationError("PACKAGE_CLASSIFICATION_PROHIBITED");
   if ((policy.fragileHandlingRequired && input.fragile && !input.packagingConfirmed) || (!input.packagingConfirmed && policy.acceptanceRequired)) throw new ShippingObligationError("PACKAGE_PACKAGING_CONFIRMATION_REQUIRED");
   const declaredValue = decimal(input.declaredValue);
-  if (declaredValue?.lt(0) || (policy.highValueDeclarationRequired && input.highValue && !declaredValue)) throw new ShippingObligationError("PACKAGE_DECLARED_VALUE_REQUIRED");
+  if (declaredValue?.lt(0) || (policy.highValueDeclarationRequired && input.highValue && (!declaredValue || declaredValue.lte(0)))) throw new ShippingObligationError("PACKAGE_DECLARED_VALUE_REQUIRED");
   if (policy.declaredValueMinimum && (!declaredValue || declaredValue.lt(policy.declaredValueMinimum))) throw new ShippingObligationError("PACKAGE_DECLARED_VALUE_BELOW_POLICY");
   if (policy.declaredValueMaximum && declaredValue && declaredValue.gt(policy.declaredValueMaximum)) throw new ShippingObligationError("PACKAGE_DECLARED_VALUE_ABOVE_POLICY");
   if (input.insuranceRequested && policy.insuranceMode === "UNAVAILABLE") throw new ShippingObligationError("PACKAGE_INSURANCE_UNAVAILABLE");
@@ -65,15 +66,30 @@ export async function activatePackagePolicyVersion(input: { actorUserId: string;
   return activated;
 }
 
-export async function acceptShipmentPackagePolicy(input: {
+type PackageDeclarationInput = {
   orderId: string; actorUserId: string; policyStableKey: string; operationId: string; declaredValue?: string; currency?: string;
   classification?: string; fragile?: boolean; highValue?: boolean; packagingConfirmed: boolean; insuranceRequested?: boolean;
-}) {
+};
+function assertDeclarationReplay(replay: any, input: PackageDeclarationInput) {
+  const amount = decimal(input.declaredValue);
+  const classification = input.classification ? safeOperationalText(input.classification, 80) : null;
+  const currency = input.currency ? safeOperationalText(input.currency, 3).toUpperCase() : null;
+  if (replay.orderId !== input.orderId || replay.acceptedByUserId !== input.actorUserId ||
+      replay.policySnapshot?.stableKey !== input.policyStableKey ||
+      replay.classification !== classification || replay.currency !== currency ||
+      replay.fragile !== Boolean(input.fragile) || replay.highValue !== Boolean(input.highValue) ||
+      replay.packagingConfirmed !== input.packagingConfirmed || replay.insuranceRequested !== Boolean(input.insuranceRequested) ||
+      (amount === null ? replay.declaredValue !== null : replay.declaredValue === null || !amount.equals(replay.declaredValue))) {
+    throw new ShippingObligationError("PACKAGE_DECLARATION_OPERATION_CONFLICT");
+  }
+  return replay;
+}
+export async function acceptShipmentPackagePolicy(input: PackageDeclarationInput) {
   const client = prisma as any;
-  const replay = await client.shipmentPackagePolicyDeclaration.findUnique({ where: { operationId: input.operationId } });
-  if (replay) return replay;
   const order = await client.order.findUnique({ where: { id: input.orderId }, select: { id: true, customerId: true, store: { select: { ownerUserId: true } } } });
   if (!order || (order.customerId !== input.actorUserId && order.store?.ownerUserId !== input.actorUserId)) throw new ShippingObligationError("PACKAGE_DECLARATION_FORBIDDEN");
+  const replay = await client.shipmentPackagePolicyDeclaration.findUnique({ where: { operationId: input.operationId } });
+  if (replay) return assertDeclarationReplay(replay, input);
   const now = new Date();
   const policy = await client.shippingPackagePolicyVersion.findFirst({ where: { stableKey: input.policyStableKey, status: "ACTIVE", effectiveFrom: { lte: now }, OR: [{ effectiveTo: null }, { effectiveTo: { gt: now } }] }, orderBy: { versionNumber: "desc" } });
   if (!policy) throw new ShippingObligationError("PACKAGE_POLICY_NOT_ACTIVE");
@@ -87,21 +103,32 @@ export async function acceptShipmentPackagePolicy(input: {
   } }); } catch (error) {
     if (isUniqueConstraint(error)) {
       const concurrentReplay = await client.shipmentPackagePolicyDeclaration.findUnique({ where: { operationId: input.operationId } });
-      if (concurrentReplay) return concurrentReplay;
+      if (concurrentReplay) return assertDeclarationReplay(concurrentReplay, input);
       throw new ShippingObligationError("PACKAGE_DECLARATION_ALREADY_ACCEPTED");
     }
     throw error;
   }
 }
 
-export async function recordVendorPreparation(input: { orderId: string; actorUserId: string; eventType: "PACKAGING_CONFIRMED" | "LAWFUL_LISTING_CONFIRMED" | "HANDOFF_READY"; operationId: string; safeNote?: string; preparationDueAt?: Date }) {
+type VendorPreparationInput = { orderId: string; actorUserId: string; eventType: "PACKAGING_CONFIRMED" | "LAWFUL_LISTING_CONFIRMED" | "HANDOFF_READY"; operationId: string; safeNote?: string; preparationDueAt?: Date };
+function assertPreparationReplay(replay: any, input: VendorPreparationInput) {
+  if (replay.obligation?.orderId !== input.orderId || replay.actorUserId !== input.actorUserId ||
+      replay.eventType !== input.eventType || replay.safeNote !== (input.safeNote ? safeOperationalText(input.safeNote, 500) : null) ||
+      (input.preparationDueAt && replay.obligation.preparationDueAt?.getTime() !== input.preparationDueAt.getTime())) {
+    throw new ShippingObligationError("PREPARATION_OPERATION_CONFLICT");
+  }
+  return replay;
+}
+export async function recordVendorPreparation(input: VendorPreparationInput) {
   if (!PREPARATION_EVENTS.has(input.eventType)) throw new ShippingObligationError("PREPARATION_EVENT_INVALID");
   const client = prisma as any;
-  const replay = await client.shipmentPreparationEvent.findUnique({ where: { operationId: input.operationId } }); if (replay) return replay;
   const order = await client.order.findUnique({ where: { id: input.orderId }, select: { id: true, store: { select: { ownerUserId: true } } } });
   if (!order?.store?.ownerUserId || order.store.ownerUserId !== input.actorUserId) throw new ShippingObligationError("PREPARATION_FORBIDDEN");
+  const replay = await client.shipmentPreparationEvent.findUnique({ where: { operationId: input.operationId }, include: { obligation: true } });
+  if (replay) return assertPreparationReplay(replay, input);
   try { return await prisma.$transaction(async (tx) => {
     const obligation = await (tx as any).shipmentPreparationObligation.upsert({ where: { orderId: input.orderId }, create: { publicReference: phase5Reference("PREP"), orderId: input.orderId, preparationDueAt: input.preparationDueAt ?? null, updatedByUserId: input.actorUserId }, update: {} });
+    if (input.preparationDueAt && obligation.preparationDueAt?.getTime() !== input.preparationDueAt.getTime()) throw new ShippingObligationError("PREPARATION_DUE_DATE_CONFLICT");
     if (input.eventType === "HANDOFF_READY" && (!obligation.packagingConfirmedAt || !obligation.lawfulListingConfirmedAt)) throw new ShippingObligationError("PREPARATION_HANDOFF_PREREQUISITES_REQUIRED");
     const now = new Date();
     const update: Record<string, unknown> = { updatedByUserId: input.actorUserId };
@@ -113,7 +140,7 @@ export async function recordVendorPreparation(input: { orderId: string; actorUse
     await (tx as any).orderOperationalEvent.create({ data: { orderId: input.orderId, actorUserId: input.actorUserId, actorRole: "STORE", eventType: `VENDOR_${input.eventType}`, internalNote: input.safeNote ? safeOperationalText(input.safeNote, 500) : null } });
     return { ...event, obligation: updated };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }); } catch (error) {
-    if (isUniqueConstraint(error)) { const concurrentReplay = await client.shipmentPreparationEvent.findUnique({ where: { operationId: input.operationId } }); if (concurrentReplay) return concurrentReplay; }
+    if (isUniqueConstraint(error)) { const concurrentReplay = await client.shipmentPreparationEvent.findUnique({ where: { operationId: input.operationId }, include: { obligation: true } }); if (concurrentReplay) return assertPreparationReplay(concurrentReplay, input); }
     throw error;
   }
 }
