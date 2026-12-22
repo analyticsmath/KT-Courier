@@ -396,7 +396,7 @@ export async function listCourierPaymentReadiness(
       ? payment?.subjectType === "COURIER_ORDER" && payment.orderId === order.id && directOwnerId
         ? { id: order.id, reference: order.orderNumber, ownerType: order.storeId ? "STORE" as const : "CUSTOMER" as const, ownerId: directOwnerId }
         : null
-      : checkout?.customerUserId && payment?.subjectType === "MARKETPLACE_CHECKOUT" && payment.marketplaceCheckoutId === checkout.id && payment.marketplaceOrderId === parent.id
+      : parent && checkout?.customerUserId && payment?.subjectType === "MARKETPLACE_CHECKOUT" && payment.marketplaceCheckoutId === checkout.id && payment.marketplaceOrderId === parent.id
         ? { id: checkout.id, reference: checkout.publicReference, ownerType: "CUSTOMER" as const, ownerId: checkout.customerUserId }
         : null;
     let fullWalletReceiptVerified = false;
