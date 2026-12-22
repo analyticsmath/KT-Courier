@@ -1,13 +1,13 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-const f = vi.hoisted(() => ({ create: vi.fn(), submit: vi.fn(), approve: vi.fn(), activate: vi.fn(), certify: vi.fn() }));
+const f = vi.hoisted(() => ({ create: vi.fn(), submit: vi.fn(), approve: vi.fn(), activate: vi.fn(), certify: vi.fn(), contact: vi.fn() }));
 vi.mock("@/lib/db/prisma", () => ({ prisma: {
   $queryRaw: async () => [{ database: "kt_phase75_e2e", role: "kt_phase75_e2e" }],
   user: { findUniqueOrThrow: async () => ({ id: "maker" }), create: async () => ({ id: "checker" }) },
   deliveryRegion: { findUniqueOrThrow: async () => ({ id: "region" }) },
   deliveryServiceDefinition: { findFirst: async () => null }, parcelProfileVersion: { findFirst: async () => null },
   systemSetting: { findUniqueOrThrow: async () => ({ updatedAt: new Date("2026-01-01") }) },
-  store: { findUniqueOrThrow: async ({ where }: { where: { slug: string } }) => ({ id: where.slug, slug: where.slug, defaultPickupAddressId: `${where.slug}-pickup` }) },
+  store: { update: f.contact, findUniqueOrThrow: async ({ where }: { where: { slug: string } }) => ({ id: where.slug, slug: where.slug, defaultPickupAddressId: `${where.slug}-pickup` }) },
   address: { findFirstOrThrow: async ({ where }: { where: { storeId: string } }) => ({
     id: `${where.storeId}-pickup`, storeId: where.storeId, type: "PICKUP", line1: "10 Test Lane",
     line2: "Central", city: "Johannesburg", province: "Gauteng", postalCode: "2001",
@@ -31,14 +31,17 @@ afterEach(() => { vi.unstubAllEnvs(); vi.clearAllMocks(); });
 describe("browser checkout fulfilment prerequisite", () => {
   it("finishes normal independent policy approval and activation during isolated bootstrap", async () => {
     vi.stubEnv("KT_RUNTIME_ENV", "e2e"); vi.stubEnv("NODE_ENV", "test");
-    vi.stubEnv("DATABASE_URL", "postgresql://kt_phase75_e2e:disposable@localhost/kt_phase75_e2e");
+    vi.stubEnv("DATABASE_URL", "postgresql://kt_phase75_e2e@localhost/kt_phase75_e2e");
     vi.stubEnv("KT_NETWORK_DISABLED", "true");
     vi.stubEnv("KT_LOCAL_CHECKOUT_VALIDATION", "true");
     vi.stubEnv("KT_LOCAL_STOREFRONT_VALIDATION", "true");
     vi.stubEnv("PAYSTACK_MODE", "test");
-    vi.stubEnv("PAYSTACK_SECRET_KEY", "sk_test_disposable");
+    vi.stubEnv("PAYSTACK_SECRET_KEY", `sk_test_${randomUUID().replaceAll("-", "")}`);
     f.create.mockResolvedValue({ publicReference: "disposable-fulfilment" });
+    f.contact.mockImplementation(async ({ where, data }: { where: { slug: string }; data: Record<string, string> }) => ({ id: where.slug, slug: where.slug, ...data }));
     await createDisposableCheckoutAuthorities();
+    expect(f.contact).toHaveBeenCalledWith(expect.objectContaining({ where: { slug: "e2e-store" }, data: expect.objectContaining({ contactName: expect.any(String), contactPhone: expect.any(String), contactEmail: "e2e-store@ktcouriers.local" }) }));
+    expect(f.contact.mock.invocationCallOrder[0]).toBeLessThan(f.certify.mock.invocationCallOrder[0]);
     // A fixture must meet the same pickup-backed certification shape that
     // production checkout requires; fake approvals must never skip that gate.
     expect(f.certify).toHaveBeenCalledTimes(2);
@@ -66,7 +69,7 @@ describe("browser checkout fulfilment prerequisite", () => {
   });
   it("does not create or activate policies when the fixture guard rejects the environment", async () => {
     vi.stubEnv("KT_RUNTIME_ENV", "production"); vi.stubEnv("NODE_ENV", "production");
-    vi.stubEnv("DATABASE_URL", "postgresql://owner:password@remote.invalid/production");
+    vi.stubEnv("DATABASE_URL", "postgresql://owner@remote.invalid/production");
     await expect(createDisposableCheckoutAuthorities()).rejects.toThrow("isolated browser database");
     expect(f.create).not.toHaveBeenCalled(); expect(f.activate).not.toHaveBeenCalled();
   });

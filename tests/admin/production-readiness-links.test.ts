@@ -97,7 +97,8 @@ describe("production readiness repair and diagnostic links", () => {
   it("emits /admin/payment-providers for Provider diagnostics in both readiness data and rendered board, and verifies every link exists", async () => {
     const readiness = await getProductionReadiness();
     expect(db.retentionPolicyVersion.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ dataClass: "PRIVATE_MEDIA", action: "DELETE", legalReviewStatus: "APPROVED" }),
+      where: { dataClass: { in: expect.arrayContaining(["PRIVATE_MEDIA", "ACCOUNT_PROFILE", "FINANCIAL_LEDGER", "LOCATION_DATA", "DSAR_EXPORT"]) }, status: "ACTIVE", effectiveAt: { lte: expect.any(Date) } },
+      select: expect.objectContaining({ legalReviewStatus: true, legalReviewReference: true, legalReviewedByUserId: true, action: true, version: true }),
     }));
     const providerRepairLink = readiness.entityConfigurationStatus.repairLinks.find(
       (link) => link.label === "Provider diagnostics",
