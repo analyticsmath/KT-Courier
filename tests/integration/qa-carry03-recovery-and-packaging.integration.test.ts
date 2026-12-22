@@ -21,7 +21,7 @@ import { diagnoseStoreOffersSellability } from "@/lib/admin/store-offer-diagnost
 import { createPublicQuote } from "@/lib/client-platform/delivery.service";
 import { createOrder } from "@/lib/services/orders.service";
 import { acceptDispatchAssignment, offerAssignment } from "@/lib/services/dispatch-assignment.service";
-import { CompanyProfileVersionStatus, DeliveryType, DriverAvailability, DriverStatus, OrderStatus, UserRole, UserStatus } from "@prisma/client";
+import { Prisma, CompanyProfileVersionStatus, DeliveryType, DriverAvailability, DriverStatus, OrderStatus, UserRole, UserStatus } from "@prisma/client";
 import { createOrResolveCart, addCartLine } from "@/lib/marketplace-checkout/cart-mutation.service";
 import { resolveMarketplaceCartLine } from "@/lib/marketplace-checkout/cart.service";
 import { createPrismaMarketplaceCartRepository } from "@/lib/marketplace-checkout/prisma-cart-repository";
@@ -407,6 +407,8 @@ describe("P2-CARRY-03: QARUN-CECE2F84E4B2 70/30 R178+R50 settlement recovery & K
     await enrollQaAcceptancePrincipal({ actorUserId: admin1.id, userIdentifier: qaDriver.user.id, role: "DRIVER", label: "Carry03 QA Driver" });
     const run = await startQaAcceptanceRun({ actorUserId: admin1.id, title: `Carry03 QARUN ${tag}`, storeId: qaStoreId, customerUserId: qaCustomer.id, driverProfileId: qaDriver.profile.id });
     qaRunId = run.id;
+    const baseline = (await getQaAcceptanceDashboard()).reconciliation.balanceBreakdown;
+    const change = (current: string, prior: string) => new Prisma.Decimal(current).sub(prior).toFixed(2);
 
     // 1. Seed 2 historical R89 delivered QA courier orders + R50 separate Paystack sandbox probe (= R228 clearing & held)
     const histCompletedAt = [new Date("2026-11-27T13:36:42.192Z"), new Date("2026-11-27T11:34:35.668Z")];
@@ -499,10 +501,10 @@ describe("P2-CARRY-03: QARUN-CECE2F84E4B2 70/30 R178+R50 settlement recovery & K
     expect(probeJournal.id).toBeTruthy();
 
     const preDash = await getQaAcceptanceDashboard();
-    expect(preDash.reconciliation.balanceBreakdown.clearingBalanceZar).toBe("228.00");
-    expect(preDash.reconciliation.balanceBreakdown.heldBalanceZar).toBe("228.00");
-    expect(preDash.reconciliation.balanceBreakdown.unsettledPaidCourierHeldZar).toBe("178.00");
-    expect(preDash.reconciliation.balanceBreakdown.sandboxProbesTotalZar).toBe("50.00");
+    expect(change(preDash.reconciliation.balanceBreakdown.clearingBalanceZar, baseline.clearingBalanceZar)).toBe("228.00");
+    expect(change(preDash.reconciliation.balanceBreakdown.heldBalanceZar, baseline.heldBalanceZar)).toBe("228.00");
+    expect(change(preDash.reconciliation.balanceBreakdown.unsettledPaidCourierHeldZar, baseline.unsettledPaidCourierHeldZar)).toBe("178.00");
+    expect(change(preDash.reconciliation.balanceBreakdown.sandboxProbesTotalZar, baseline.sandboxProbesTotalZar)).toBe("50.00");
 
     // Approve future 70/30 QA:COURIER_ORDER plan (30% platform commission / 70% driver) WITHOUT backdating!
     const courierPlan = await createCommissionPlan({
@@ -536,10 +538,11 @@ describe("P2-CARRY-03: QARUN-CECE2F84E4B2 70/30 R178+R50 settlement recovery & K
       expect(e.attributedCommissionAmount.toFixed(2)).toBe("26.70");
     }
     const postHistDash = await getQaAcceptanceDashboard();
-    expect(postHistDash.reconciliation.balanceBreakdown.clearingBalanceZar).toBe("228.00");
-    expect(postHistDash.reconciliation.balanceBreakdown.heldBalanceZar).toBe("50.00");
-    expect(postHistDash.reconciliation.balanceBreakdown.settledCourierGrossZar).toBe("178.00");
-    expect(postHistDash.reconciliation.balanceBreakdown.sandboxProbesTotalZar).toBe("50.00");
+    expect(change(postHistDash.reconciliation.balanceBreakdown.clearingBalanceZar, baseline.clearingBalanceZar)).toBe("228.00");
+    expect(change(postHistDash.reconciliation.balanceBreakdown.heldBalanceZar, baseline.heldBalanceZar)).toBe("50.00");
+    expect(change(postHistDash.reconciliation.balanceBreakdown.settledCourierGrossZar, baseline.settledCourierGrossZar)).toBe("178.00");
+    expect(change(postHistDash.reconciliation.balanceBreakdown.sandboxProbesTotalZar, baseline.sandboxProbesTotalZar)).toBe("50.00");
+    expect(change(postHistDash.reconciliation.balanceBreakdown.unsettledPaidCourierHeldZar, baseline.unsettledPaidCourierHeldZar)).toBe("0.00");
     for (const h of histOrders) {
       const assign = await prisma.orderAssignment.findUniqueOrThrow({ where: { id: h.assignmentId } });
       expect(assign.completedAt?.toISOString()).toBe(h.completedAt.toISOString());

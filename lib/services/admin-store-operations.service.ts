@@ -88,10 +88,12 @@ export async function getStoreOperationsSnapshot(
     }),
     prisma.marketplaceStoreOrder.groupBy({
       by: ["storeId"],
-      where: { ...live, createdAt, marketplaceOrder: { isQaAcceptance: false, payment: { status: "SUCCEEDED" } } },
+      where: { ...live, createdAt, marketplaceOrder: { isQaAcceptance: false, payment: { status: "SUCCEEDED", isQaAcceptance: false } } },
       _count: { _all: true },
       _sum: { merchandiseSubtotal: true, modifierSubtotal: true },
-      orderBy: [{ _count: { storeId: "desc" } }, { storeId: "asc" }],
+      // Equal paid-order volumes should favour higher merchandise revenue,
+      // not an unrelated (often much older) database identifier.
+      orderBy: [{ _count: { storeId: "desc" } }, { _sum: { merchandiseSubtotal: "desc" } }, { _sum: { modifierSubtotal: "desc" } }, { storeId: "asc" }],
       take: 10,
     }),
     prisma.$queryRaw<RankedItem[]>(Prisma.sql`
@@ -102,7 +104,7 @@ export async function getStoreOperationsSnapshot(
       JOIN "MarketplaceOrder" o ON o.id = so."marketplaceOrderId"
       JOIN "Payment" p ON p.id = o."paymentId"
       WHERE so."operationalScope" = 'LIVE' AND NOT so."isQaAcceptance" AND NOT o."isQaAcceptance"
-        AND p.status = 'SUCCEEDED' AND so."createdAt" BETWEEN ${window.start} AND ${window.end}
+        AND p.status = 'SUCCEEDED' AND NOT p."isQaAcceptance" AND so."createdAt" BETWEEN ${window.start} AND ${window.end}
       GROUP BY l."productReference", so."storeId"
       ORDER BY SUM(l."quantity") DESC, l."productReference", so."storeId" LIMIT 10
     `),

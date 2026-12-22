@@ -6,6 +6,8 @@ import { ensureLedgerAccount, ensureWalletForOwner } from "@/lib/services/wallet
 import { postLedgerJournal } from "@/lib/services/ledger-posting.service";
 import { reconcileCompletedParcelLoyalty } from "@/lib/rewards/customer-parcel-loyalty.service";
 import { runCustomerParcelLoyaltyBatch } from "@/lib/rewards/customer-loyalty-batch";
+import { ensureQaPlatformSandboxAccountsInTx } from "@/lib/qa-acceptance/ledger";
+import { readQaSandboxReceiptBreakdown } from "@/lib/qa-acceptance/reconciliation-detail";
 import { requireDisposableStoreSettlementDatabase } from "@/scripts/disposable-store-settlement-guard";
 
 describe("verified customer parcel loyalty PostgreSQL evidence and idempotency", () => {
@@ -198,8 +200,13 @@ describe("verified customer parcel loyalty PostgreSQL evidence and idempotency",
   });
 
   it("rejects QA and mixed-namespace payment sources at both commercial loyalty boundaries", async () => {
+    const sandbox = await prisma.$transaction(ensureQaPlatformSandboxAccountsInTx);
+    const before = await readQaSandboxReceiptBreakdown(sandbox.fundsHeld.id);
     const qaOrder = await verifiedParcel("21.00", "0.00", true, "DELIVERED", { order: true });
     const qaPayment = await verifiedParcel("22.00", "0.00", true, "DELIVERED", { payment: true });
+    // Neither mixed flag combination nor a commercial receipt may increase
+    // QA sandbox reconciliation; a real QA held-account entry is mandatory.
+    expect(await readQaSandboxReceiptBreakdown(sandbox.fundsHeld.id)).toEqual(before);
     for (const fixture of [qaOrder, qaPayment]) {
       await expect(reconcileCompletedParcelLoyalty(ids.userId, fixture.paymentId)).rejects.toThrow("QA_ISOLATION_COMMERCIAL_LOYALTY_FORBIDDEN");
     }

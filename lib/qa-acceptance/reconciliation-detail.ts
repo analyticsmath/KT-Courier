@@ -55,6 +55,39 @@ export type QaRunReconciliationSummary = Readonly<{
   marketplaceOrdersTotalZar: string;
 }>;
 
+/** Reconciliation is based on the linked sandbox-held ledger entries, not
+ * the latest page of orders or a QA flag alone. A mixed-namespace payment
+ * must never be counted as sandbox money. */
+export async function readQaSandboxReceiptBreakdown(heldAccountId: string | undefined) {
+  const zero = new Prisma.Decimal(0);
+  if (!heldAccountId) return {
+    settledCourierGross: zero, unsettledPaidCourierHeld: zero,
+    marketplaceReceiptsTotal: zero, sandboxProbesTotal: zero,
+  };
+  const heldCredit: Prisma.LedgerEntryWhereInput = {
+    accountId: heldAccountId, direction: "CREDIT",
+    account: { code: QA_ACCEPTANCE_PLATFORM_ACCOUNTS.fundsHeldCode },
+  };
+  const verifiedPayment: Prisma.PaymentWhereInput = { status: "SUCCEEDED", isQaAcceptance: true };
+  const sum = async (journal: Prisma.LedgerJournalWhereInput) => {
+    const result = await prisma.ledgerEntry.aggregate({
+      where: { ...heldCredit, journal: { ...journal, currency: "ZAR" } },
+      _sum: { amount: true },
+    });
+    return result._sum.amount ?? zero;
+  };
+  const [settledCourierGross, unsettledPaidCourierHeld, marketplaceReceiptsTotal, sandboxProbesTotal] = await Promise.all([
+    sum({ successfulForPayment: { ...verifiedPayment, subjectType: "COURIER_ORDER",
+      order: { isQaAcceptance: true, driverEarnings: { some: { isQaAcceptance: true } } } } }),
+    sum({ successfulForPayment: { ...verifiedPayment, subjectType: "COURIER_ORDER",
+      order: { isQaAcceptance: true, driverEarnings: { none: { isQaAcceptance: true } } } } }),
+    sum({ successfulForPayment: { ...verifiedPayment, subjectType: "MARKETPLACE_CHECKOUT",
+      marketplaceOrder: { isQaAcceptance: true } } }),
+    sum({ sandboxVerification: { status: "SUCCEEDED" } }),
+  ]);
+  return { settledCourierGross, unsettledPaidCourierHeld, marketplaceReceiptsTotal, sandboxProbesTotal };
+}
+
 export async function buildQaReconciliationDetails(input: Readonly<{
   isolatedWallets: ReadonlyArray<{
     ownerType: string;
@@ -94,13 +127,14 @@ export async function buildQaReconciliationDetails(input: Readonly<{
         include: {
           qaAcceptanceRun: { select: { id: true, publicReference: true } },
           pricingQuote: { select: { total: true } },
-          payments: { where: { subjectType: "COURIER_ORDER" }, orderBy: [{ createdAt: "desc" }], take: 1 },
+          payments: { where: { subjectType: "COURIER_ORDER", isQaAcceptance: true }, orderBy: [{ createdAt: "desc" }], take: 1 },
           assignments: {
             where: { status: "COMPLETED" },
             include: { driverProfile: { select: { driverCode: true } } },
             take: 1,
           },
           driverEarnings: {
+            where: { isQaAcceptance: true },
             orderBy: [{ createdAt: "desc" }],
             take: 1,
           },
@@ -112,7 +146,7 @@ export async function buildQaReconciliationDetails(input: Readonly<{
         take: 100,
         include: {
           qaAcceptanceRun: { select: { id: true, publicReference: true } },
-          payment: { select: { publicReference: true, status: true, amount: true } },
+          payment: { select: { publicReference: true, status: true, amount: true, isQaAcceptance: true } },
         },
       }),
       prisma.paystackSandboxVerification.findMany({
@@ -198,31 +232,11 @@ export async function buildQaReconciliationDetails(input: Readonly<{
     }),
   );
 
-  let settledCourierGross = new Prisma.Decimal(0);
-  let unsettledPaidCourierHeld = new Prisma.Decimal(0);
-  for (const ord of orderDetails) {
-    if (ord.paymentStatus !== "SUCCEEDED" || !ord.paymentAmountZar) continue;
-    const paid = new Prisma.Decimal(ord.paymentAmountZar);
-    if (ord.settled) {
-      settledCourierGross = settledCourierGross.add(paid);
-    } else {
-      unsettledPaidCourierHeld = unsettledPaidCourierHeld.add(paid);
-    }
-  }
+  const { settledCourierGross, unsettledPaidCourierHeld, marketplaceReceiptsTotal, sandboxProbesTotal } =
+    await readQaSandboxReceiptBreakdown(heldAccount?.id);
 
-  let marketplaceReceiptsTotal = new Prisma.Decimal(0);
-  for (const mkt of qaMarketplaceOrders) {
-    if (mkt.payment?.status === "SUCCEEDED") {
-      marketplaceReceiptsTotal = marketplaceReceiptsTotal.add(mkt.payment.amount);
-    }
-  }
-
-  let sandboxProbesTotal = new Prisma.Decimal(0);
   const probeSummaries = sandboxProbes.map((p) => {
-    const amount = new Prisma.Decimal((p.amountCents / 100).toFixed(2));
-    if (p.status === "SUCCEEDED" && heldAccount) {
-      sandboxProbesTotal = sandboxProbesTotal.add(amount);
-    }
+    const amount = new Prisma.Decimal(p.amountCents).div(100);
     return {
       reference: p.reference,
       amountZar: amount.toFixed(2),
@@ -352,8 +366,8 @@ export async function buildQaReconciliationDetails(input: Readonly<{
       runReference: m.qaAcceptanceRun?.publicReference ?? null,
       grandTotalZar: m.grandTotal.toFixed(2),
       status: m.status,
-      paymentReference: m.payment?.publicReference ?? null,
-      paymentStatus: m.payment?.status ?? null,
+      paymentReference: m.payment?.isQaAcceptance ? m.payment.publicReference : null,
+      paymentStatus: m.payment?.isQaAcceptance ? m.payment.status : null,
     })),
     sandboxProbes: probeSummaries,
     balanceBreakdown: {

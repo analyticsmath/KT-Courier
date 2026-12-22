@@ -54,8 +54,13 @@ describe("admin store operations are rooted in canonical LIVE orders and verifie
     const storeQuery = mocks.marketplaceStoreOrder.groupBy.mock.calls[0][0];
     expect(storeQuery.where.operationalScope).toBe("LIVE");
     const rankings = mocks.marketplaceStoreOrder.groupBy.mock.calls[1][0];
-    expect(rankings.where.marketplaceOrder.payment.status).toBe("SUCCEEDED");
-    expect(rankings.orderBy[0]).toEqual({ _count: { storeId: "desc" } });
+    expect(rankings.where.marketplaceOrder.payment).toEqual({ status: "SUCCEEDED", isQaAcceptance: false });
+    expect(rankings.orderBy).toEqual([
+      { _count: { storeId: "desc" } },
+      { _sum: { merchandiseSubtotal: "desc" } },
+      { _sum: { modifierSubtotal: "desc" } },
+      { storeId: "asc" },
+    ]);
   });
   it("validates real calendar dates and drill-downs against the same canonical status groups", async () => {
     const now = new Date("2026-11-08T12:00:00Z");

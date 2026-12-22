@@ -291,11 +291,14 @@ describe("Section 4 functional gaps verified against isolated PostgreSQL", () =>
     const ordB = await prisma.marketplaceOrder.create({
       data: { publicReference: `rord-b-${tag}`, checkoutId: chkB.id, paymentId: payB.id, customerUserId: buyer.id, merchandiseSubtotal: 9999, modifierSubtotal: 0, deliveryFeeTotal: 0, grandTotal: 9999, commercialFingerprint: `fpb-${tag}`, status: "CANCELLED" },
     });
+    // Use a uniquely historical reporting window, separate from the current
+    // reviews, so other closure fixtures cannot compete in the top-ten ranking.
+    const rankDate = new Date("2024-02-12T10:00:00.000Z");
     const deliveredStoreOrder = await prisma.marketplaceStoreOrder.create({
-      data: { derivedStatus: "DELIVERED", publicReference: `rso-a-${tag}`, marketplaceOrderId: ordA.id, checkoutStoreGroupId: grpA.id, storeId: storeA.id, status: "SETTLED", merchandiseSubtotal: 450, modifierSubtotal: 0, deliveryFee: 0, groupTotal: 450 },
+      data: { createdAt: rankDate, derivedStatus: "DELIVERED", publicReference: `rso-a-${tag}`, marketplaceOrderId: ordA.id, checkoutStoreGroupId: grpA.id, storeId: storeA.id, status: "SETTLED", merchandiseSubtotal: 450, modifierSubtotal: 0, deliveryFee: 0, groupTotal: 450 },
     });
     await prisma.marketplaceStoreOrder.create({
-      data: { publicReference: `rso-b-${tag}`, marketplaceOrderId: ordB.id, checkoutStoreGroupId: grpB.id, storeId: storeB.id, status: "CANCELLED", merchandiseSubtotal: 9999, modifierSubtotal: 0, deliveryFee: 0, groupTotal: 9999 },
+      data: { createdAt: rankDate, publicReference: `rso-b-${tag}`, marketplaceOrderId: ordB.id, checkoutStoreGroupId: grpB.id, storeId: storeB.id, status: "CANCELLED", merchandiseSubtotal: 9999, modifierSubtotal: 0, deliveryFee: 0, groupTotal: 9999 },
     });
 
     const reviewedCheckoutLine = await prisma.marketplaceCheckoutLineSnapshot.create({ data: {
@@ -339,11 +342,15 @@ describe("Section 4 functional gaps verified against isolated PostgreSQL", () =>
       "30_DAYS",
     );
     expect(snapshot.recentSellerReviews).toContainEqual(expect.objectContaining({ id: createdSellerReview.id, rating: 2 }));
-    expect(snapshot.paidTopStores.some((s) => s.id === storeA.id && s.merchandise === "450.00")).toBe(true);
-    expect(snapshot.paidTopStores.some((s) => s.id === storeB.id)).toBe(false);
+    const historicalRanking = await getStoreOperationsSnapshot(
+      { id: admin.id, email: admin.email, name: "Super Admin", role: "SUPER_ADMIN", status: "ACTIVE" },
+      "30_DAYS", new Date(), { from: "2024-02-12", to: "2024-02-12" },
+    );
+    expect(historicalRanking.paidTopStores.some((s) => s.id === storeA.id && s.merchandise === "450.00")).toBe(true);
+    expect(historicalRanking.paidTopStores.some((s) => s.id === storeB.id)).toBe(false);
 
     expect(snapshot.topRatedItems).toContainEqual(expect.objectContaining({ reference: reviewedOrderLine.productReference, storeId: storeA.id, rating: "5.00", reviewCount: 1 }));
-    expect(snapshot.paidTopItems).toContainEqual(expect.objectContaining({ reference: reviewedOrderLine.productReference, storeId: storeA.id, units: 3 }));
+    expect(historicalRanking.paidTopItems).toContainEqual(expect.objectContaining({ reference: reviewedOrderLine.productReference, storeId: storeA.id, units: 3 }));
     // Organic placement is editable independently; paid advertising still requires its own gate.
     await expect(setStoreRecommendation(admin.id, storeA.id, 1)).resolves.toMatchObject({ recommendedRank: 1 });
     await expect(setStoreRecommendation(admin.id, storeA.id, null)).resolves.toMatchObject({ recommendedRank: null });
