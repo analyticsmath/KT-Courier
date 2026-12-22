@@ -55,7 +55,7 @@ describe("read-only store collection address readiness", () => {
   });
 
   it("rejects invalid or unmapped coordinates as setup evidence", () => {
-    for (const location of [{latitude:0,longitude:0},{latitude:null,longitude:28},{latitude:101,longitude:28},{latitude: -26, longitude: Infinity}]) {
+    for (const location of [{latitude:0,longitude:0},{latitude:51.5,longitude:-0.1},{latitude:null,longitude:28},{latitude:101,longitude:28},{latitude: -26, longitude: Infinity}]) {
       expect(describeStoreCollectionEvidence({ ...completePickup, ...location }).missing).toContain("Map coordinates missing");
     }
   });

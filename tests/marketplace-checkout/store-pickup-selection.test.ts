@@ -57,10 +57,19 @@ describe("production marketplace collection address readiness", () => {
       { postalCode: "200" },
       { latitude: null, longitude: null },
       { latitude: 0, longitude: 0 },
+      { latitude: 51.5, longitude: -0.1 },
+      { line2: "Unit 2" },
+      { line2: "A" },
     ]) {
       expect(completeStorePickupAddress({ ...depot, ...patch })).toBe(false);
       expect(selectStorePickupAddress("store-1", { ...depot, ...patch }, [])).toBeNull();
     }
+  });
+  it("selects the same fallback regardless of database row order", () => {
+    const alternate = { ...depot, id: "alternate" };
+    expect(selectStorePickupAddress("store-1", null, [depot, alternate])).toEqual(alternate);
+    expect(selectStorePickupAddress("store-1", null, [alternate, depot])).toEqual(alternate);
+    expect(selectStorePickupAddress("store-1", depot, [alternate])).toEqual(depot);
   });
   it("does not display an imported business address as courier pickup-ready", () => {
     expect(storePickupSetupState(null, { line1: "45 Main Road" })).toEqual({
@@ -84,6 +93,8 @@ describe("production marketplace collection address readiness", () => {
   it("prevents saving pickup records that checkout cannot use", () => {
     const valid = { line1: depot.line1, line2: depot.line2, city: depot.city, province: depot.province, postalCode: depot.postalCode, country: depot.country, latitude: depot.latitude, longitude: depot.longitude };
     expect(StorePickupAddressSchema.safeParse(valid).success).toBe(true);
+    expect(StorePickupAddressSchema.safeParse({ ...valid, line2: "Unit 2" }).success).toBe(false);
+    expect(StorePickupAddressSchema.safeParse({ ...valid, latitude: 51.5, longitude: -0.1 }).success).toBe(false);
     expect(StorePickupAddressSchema.safeParse({ ...valid, line2: null }).success).toBe(false);
     expect(StorePickupAddressSchema.safeParse({ ...valid, postalCode: null }).success).toBe(false);
     expect(StorePickupAddressSchema.safeParse({ ...valid, latitude: null, longitude: null }).success).toBe(false);

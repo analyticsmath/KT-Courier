@@ -2,6 +2,7 @@ import { z } from "zod";
 import { AddressType } from "@/types/db";
 import { AddressInputSchema } from "./address";
 import { isSouthAfricanCountry } from "./south-african-country";
+import { resolveStorePickupSuburb, hasValidStorePickupMapMarker } from "@/lib/marketplace-checkout/store-pickup-selection";
 
 const SavedAddressTypeSchema = z.enum([
   AddressType.PICKUP,
@@ -84,10 +85,10 @@ export const StorePickupAddressSchema = AddressInputSchema.extend({
   label: labelField,
 }).superRefine((value, ctx) => {
   validateCoordinatePair(value, ctx);
-  if (!(value.suburb?.trim() || value.line2?.trim())) {
+  if ((resolveStorePickupSuburb(value)?.length ?? 0) < 2) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["suburb"], message: "Confirm the store collection suburb or area" });
   }
-  if (value.latitude === 0 && value.longitude === 0) {
+  if (!hasValidStorePickupMapMarker(value)) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["latitude"], message: "Select a precise collection point on the map" });
   }
 });

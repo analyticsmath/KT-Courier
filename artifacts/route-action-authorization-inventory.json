@@ -1,12 +1,12 @@
 {
   "summary": {
-    "totalRoutes": 827,
+    "totalRoutes": 828,
     "totalServerActions": 0,
     "publicRoutes": 63,
-    "authenticatedRoutes": 759,
-    "permissionGatedRoutes": 592,
+    "authenticatedRoutes": 760,
+    "permissionGatedRoutes": 593,
     "webhookSignatureRoutes": 5,
-    "rateLimitedRoutes": 327,
+    "rateLimitedRoutes": 328,
     "generatedAt": "2026-12-22T19:26:04.323Z"
   },
   "serverActions": [],
@@ -8779,6 +8779,26 @@
       "originProtection": "ENFORCED_IN_ROUTE",
       "remediationStatus": "COMPLIANT",
       "authorizationEvidence": "Static route inventory; service authority and runtime behavior require separate verification."
+    },
+    {
+      "routePath": "app/api/admin/stores/readiness-census/route.ts",
+      "httpMethods": [
+        "GET"
+      ],
+      "authorizationMechanism": "ADMIN_SESSION_PERMISSION",
+      "requiredRoles": [
+        "ADMIN",
+        "SUPER_ADMIN"
+      ],
+      "requiredPermissions": [
+        "stores.read"
+      ],
+      "rateLimitingApplied": true,
+      "idempotencyEnforced": false,
+      "bolaOwnershipValidated": false,
+      "originProtection": "NOT_APPLICABLE_READ_ONLY",
+      "remediationStatus": "COMPLIANT",
+      "authorizationEvidence": "Store read permission; private no-store response; contact-data-free bounded export with actor audit."
     },
     {
       "routePath": "app/api/admin/stores/route.ts",

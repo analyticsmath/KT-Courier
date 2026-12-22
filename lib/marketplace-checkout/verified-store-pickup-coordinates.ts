@@ -1,6 +1,6 @@
 import type { GeocodableSouthAfricanAddress } from "@/lib/maps/geocode.service";
 import { geocodeSouthAfricanAddress } from "@/lib/maps/geocode.service";
-import { resolveStorePickupSuburb } from "@/lib/marketplace-checkout/store-pickup-selection";
+import { resolveStorePickupSuburb, hasValidStorePickupMapMarker } from "@/lib/marketplace-checkout/store-pickup-selection";
 import { isSouthAfricanCountry } from "@/lib/validation/south-african-country";
 
 export type StoredMerchantPickup = Readonly<{
@@ -46,10 +46,7 @@ export async function resolveVerifiedStorePickupCoordinates(
   const latitude = Number(pickup.latitude);
   const longitude = Number(pickup.longitude);
   if (
-    !Number.isFinite(latitude) || !Number.isFinite(longitude)
-    || latitude < -90 || latitude > 90
-    || longitude < -180 || longitude > 180
-    || (latitude === 0 && longitude === 0)
+    !hasValidStorePickupMapMarker({ latitude, longitude })
   ) return null;
 
   const address: GeocodableSouthAfricanAddress = {

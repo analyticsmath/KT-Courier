@@ -24,7 +24,8 @@ import { listStores } from "@/lib/services/admin-stores.service";
 import { submitProductReview } from "@/lib/client-platform/product-reviews.service";
 import { AdvertisingProductionLockedError } from "@/lib/advertising/production-lock";
 
-import { storeOperatingHoursConfiguredSql } from "@/lib/storefront/sql-store-publication";
+import { readStoreReadinessCensus } from "@/lib/admin/store-readiness-census";
+import { activePublicStoreDocumentSql, storeOperatingHoursConfiguredSql } from "@/lib/storefront/sql-store-publication";
 import { DEFAULT_STORE_OPERATING_HOURS, parseStoreOperatingHours } from "@/lib/qa-acceptance/operating-hours";
 
 const tag = randomUUID().slice(0, 8);
@@ -41,6 +42,18 @@ describe("Section 4 functional gaps verified against isolated PostgreSQL", () =>
   afterAll(async () => {
     await rm(localRoot, { recursive: true, force: true });
     await prisma.$disconnect();
+  });
+
+  it("reconciles the complete store census with the canonical public query on PostgreSQL", async () => {
+    const census = await readStoreReadinessCensus({ filter: "ALL", page: 1, pageSize: 25 });
+    const total = await prisma.store.count();
+    const qa = await prisma.store.count({ where: { isQaAcceptance: true } });
+    const [{ count }] = await prisma.$queryRaw<{ count: number }[]>`SELECT COUNT(*)::int AS count FROM "StorefrontStoreDocument" WHERE "publicStatus" = 'ACTIVE' AND "publishedOfferCount" > 0 AND ${activePublicStoreDocumentSql}`;
+    expect(census.counts.total).toBe(total);
+    expect(census.counts.qa).toBe(qa);
+    expect(census.counts.public).toBe(count);
+    expect(census.total).toBe(total);
+    expect(census.rows.length).toBe(Math.min(total, 25));
   });
 
   it("uses the same trading-hours validity decision in the storefront SQL and server validator", async () => {

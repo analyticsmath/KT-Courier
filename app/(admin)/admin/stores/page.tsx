@@ -57,7 +57,7 @@ export default async function AdminStoresPage({ searchParams }: { searchParams: 
   if (page > pageCount) redirect(filterHref(selectedFilter, pageCount));
   return <ProtectedPageFrame className="eo-store-directory">
     <ProtectedPageHeader title="Stores" description={`${total} ${selectedFilter === "PENDING" ? "vendor account" : "store account"}${total === 1 ? "" : "s"}${selectedFilter === "PENDING" ? " awaiting review" : selectedFilter === "NO_DEFAULT_PICKUP" ? " without a complete collection address" : selectedFilter === "CHECKOUT_BLOCKED" ? " requiring checkout setup" : " in this view"}.`}
-      actions={user.role === "SUPER_ADMIN" ? <Link href="/admin/super-admin" className="eo-table-action">Add or manage stores</Link> : undefined} />
+      actions={<div className="flex flex-wrap gap-3"><Link href="/admin/stores/readiness-census" className="eo-table-action">Readiness census</Link>{user.role === "SUPER_ADMIN" && <Link href="/admin/super-admin" className="eo-table-action">Add or manage stores</Link>}</div>} />
     <nav aria-label="Store account status filters" className="eo-filter-chips">
       {STORE_FILTERS.map((filter) => <Link aria-current={selectedFilter === filter ? "page" : undefined} className={selectedFilter === filter ? "is-active" : undefined} href={filterHref(filter)} key={filter}>{filter === "PENDING" ? "Pending approval" : filter === "NO_DEFAULT_PICKUP" ? "Incomplete collection" : filter === "CHECKOUT_BLOCKED" ? "Checkout blocked" : filter === "ALL" ? "All stores" : filter.toLowerCase()}</Link>)}
     </nav>

@@ -46,8 +46,8 @@ const approvedCheckoutEvidence = Prisma.sql`
   AND cert."checkoutEvidenceDigest" ~ '^[a-f0-9]{64}$'
   AND cert."evidenceType" = 'REAL_STORE_CATALOG_CHECKOUT_CAPABILITY_PROOF'
   AND cert."engineProofDigest" ~ '^[a-f0-9]{64}$'
-  AND cert."proofOfferReference" IS NOT NULL
-  AND cert."proofPriceVersionReference" IS NOT NULL
+  AND BTRIM(COALESCE(cert."proofOfferReference", '')) <> ''
+  AND BTRIM(COALESCE(cert."proofPriceVersionReference", '')) <> ''
   AND cert."sourceCommerceReadinessRevision" = store."commerceReadinessRevision"
   AND cert."globalPolicyRevision" = COALESCE(
     (
@@ -109,17 +109,18 @@ const approvedCheckoutEvidence = Prisma.sql`
       -- The certificate binds a verified, store-owned PICKUP by exact ID and
       -- fingerprint. A stale legacy default pointer cannot invalidate a
       -- separately certified complete saved pickup (see selectStorePickupCandidate).
-      AND BTRIM(COALESCE(pickup."line1", '')) <> ''
+      AND CHAR_LENGTH(BTRIM(COALESCE(pickup."line1", ''))) >= 3
       AND (
-        NULLIF(BTRIM(pickup."suburb"), '') IS NOT NULL
+        CHAR_LENGTH(BTRIM(pickup."suburb")) >= 2
         OR (
-          BTRIM(COALESCE(pickup."line2", '')) <> ''
+          NULLIF(BTRIM(pickup."suburb"), '') IS NULL
+          AND CHAR_LENGTH(BTRIM(COALESCE(pickup."line2", ''))) >= 2
           AND BTRIM(pickup."line2") !~* '^(?:unit|apt|apartment|suite|ste|shop|flat|room|rm|floor|fl|level|lvl|block|blk|building|bldg|stand|erf|lot|no\.?)(?:\\s|$)'
           AND BTRIM(pickup."line2") !~* '^[0-9]+[a-z]?$'
         )
       )
-      AND BTRIM(COALESCE(pickup."city", '')) <> ''
-      AND BTRIM(COALESCE(pickup."province", '')) <> ''
+      AND CHAR_LENGTH(BTRIM(COALESCE(pickup."city", ''))) >= 2
+      AND CHAR_LENGTH(BTRIM(COALESCE(pickup."province", ''))) >= 2
       AND BTRIM(COALESCE(pickup."postalCode", '')) ~ '^[0-9]{4}$'
       AND UPPER(regexp_replace(BTRIM(COALESCE(pickup."country", '')), '[[:space:]]+', ' ', 'g')) IN ('ZA', 'ZAF', 'RSA', 'SOUTH AFRICA')
       AND pickup."latitude" IS NOT NULL
@@ -166,7 +167,8 @@ const approvedCheckoutEvidence = Prisma.sql`
 
 /** Only use in a query FROM "StorefrontStoreDocument" (unaliased). */
 export const activePublicStoreDocumentSql = Prisma.sql`
-  EXISTS (
+  "StorefrontStoreDocument"."publishedOfferCount" > 0
+  AND EXISTS (
     SELECT 1 FROM "Store" store
     JOIN "StoreCheckoutCertification" cert ON cert."storeId" = store."id"
     WHERE store."id" = "StorefrontStoreDocument"."storeId"

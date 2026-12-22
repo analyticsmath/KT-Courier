@@ -31,15 +31,14 @@ function hasCorePickupAddress(address: StorePickupAddressCandidate | null | unde
   );
 }
 
-function hasValidMapMarker(address: StorePickupAddressCandidate): boolean {
+export function hasValidStorePickupMapMarker(address: StorePickupAddressCandidate): boolean {
   if (address.latitude == null || address.longitude == null) return false;
   const latitude = Number(address.latitude);
   const longitude = Number(address.longitude);
   return Number.isFinite(latitude)
     && Number.isFinite(longitude)
-    && latitude >= -90 && latitude <= 90
-    && longitude >= -180 && longitude <= 180
-    && (latitude !== 0 || longitude !== 0);
+    && latitude >= -35 && latitude <= -22
+    && longitude >= 16 && longitude <= 33;
 }
 
 const UNIT_OR_BUILDING_LINE2_PATTERN =
@@ -85,7 +84,7 @@ export function completeStorePickupAddress(address: StorePickupAddressCandidate 
     && (resolvedSuburb?.length ?? 0) >= 2
     && /^\d{4}$/.test(address?.postalCode?.trim() ?? "")
     && address
-    && hasValidMapMarker(address),
+    && hasValidStorePickupMapMarker(address),
   );
 }
 
@@ -97,7 +96,7 @@ export function selectStorePickupCandidate<T extends StorePickupAddressCandidate
 ): T | null {
   const candidates: T[] = [];
   if (defaultPickupAddress) candidates.push(defaultPickupAddress);
-  for (const candidate of savedAddresses ?? []) candidates.push(candidate);
+  for (const candidate of [...(savedAddresses ?? [])].sort((a, b) => (a.id ?? "").localeCompare(b.id ?? ""))) candidates.push(candidate);
 
   const unique: T[] = [];
   for (const candidate of candidates) {
