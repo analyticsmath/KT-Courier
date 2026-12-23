@@ -42,7 +42,7 @@ describe("customer order notification publication on isolated PostgreSQL", () =>
   }
   beforeAll(async () => {
     const url = new URL(process.env.DATABASE_URL ?? "postgres://localhost/absent");
-    if (process.env.NODE_ENV === "production" || process.env.KT_ALLOW_ISOLATED_POSTGRES_TESTS !== "1" || url.pathname !== "/kt_launch_test" || !["localhost", "127.0.0.1"].includes(url.hostname)) throw new Error("Disposable closure database required.");
+    if (process.env.NODE_ENV === "production" || process.env.KT_ALLOW_ISOLATED_POSTGRES_TESTS !== "1" || !["/kt_launch_test", "/kt_audit_customer_notifications_test"].includes(url.pathname) || !["localhost", "127.0.0.1"].includes(url.hostname)) throw new Error("Disposable closure database required.");
     safetyValidated = true;
     await prisma.$transaction(prepareCustomerOrderNotifications);
     templateIds = (await prisma.notificationTemplate.findMany({ where: { key: { in: customerOrderNotificationDefinitions.map((d) => d.templateKey) } } })).map((r) => r.id);
@@ -107,6 +107,22 @@ describe("customer order notification publication on isolated PostgreSQL", () =>
     expect(await prisma.notificationDelivery.count({ where: { recipientUserId: user.id } })).toBe(2);
     expect(await prisma.notificationDelivery.findFirst({ where: { recipientUserId: user.id, channel: "EMAIL" } })).toMatchObject({ status: "QUEUED" });
     expect(await prisma.notificationSourceReceipt.findFirst({ where: { sourceEventId: intent.operationId } })).toMatchObject({ status: "CONSUMED" });
+  });
+  it("drains distinct legitimate sources exactly once without attributing another customer's work to the fixture", async () => {
+    await activate();
+    const one = await event();
+    const two = await event();
+    expect((await listPendingCustomerOrderIntents(50)).map(row => row.id).sort()).toEqual([one.intent.id, two.intent.id].sort());
+    expect((await consumeCustomerOrderNotifications(50)).itemsCompleted).toBe(2);
+    for (const { intent, user } of [one, two]) {
+      const receipt = await prisma.notificationSourceReceipt.findUniqueOrThrow({ where: { sourceAuthority_sourceEventId: { sourceAuthority: intent.sourceAuthority, sourceEventId: intent.operationId } } });
+      expect(receipt.status).toBe("CONSUMED");
+      const message = await prisma.notificationMessage.findFirstOrThrow({ where: { sourceReceiptId: receipt.id, recipientUserId: user.id } });
+      expect(await prisma.notificationInboxItem.count({ where: { ownerUserId: user.id, messageId: message.id } })).toBe(1);
+      expect(await prisma.notificationDelivery.count({ where: { messageId: message.id, recipientUserId: user.id, channel: "EMAIL" } })).toBe(1);
+      expect(await prisma.$transaction(tx => publishCustomerOrderIntent(tx, intent.id))).toBe("SKIPPED");
+    }
+    expect((await consumeCustomerOrderNotifications(50)).itemsExamined).toBe(0);
   });
   it("rolls back a failed inbox write including the consumed receipt, then resumes", async () => {
     await activate(); const { user, intent } = await event();

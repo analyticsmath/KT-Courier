@@ -6,7 +6,7 @@ import { vitestJsonReporterArgs } from "./safe-postgres-runner.mjs";
 const projectName = `kt-couriers-closure-${Date.now()}-${process.pid}`;
 const port = await findAvailableLoopbackPort();
 const env = { ...process.env, NODE_ENV: "test", KT_RUNTIME_ENV: "e2e", KT_ALLOW_ISOLATED_POSTGRES_TESTS: "1", KT_NETWORK_DISABLED: "true", EMAIL_PROVIDER: "console", PAYSTACK_ACTIVE: "false", POSTGRES_DB: "kt_launch_test", POSTGRES_USER: "kt_closure_test", POSTGRES_PASSWORD: "disposable_closure_only", POSTGRES_PORT: String(port), DATABASE_URL: `postgresql://kt_closure_test:disposable_closure_only@127.0.0.1:${port}/kt_launch_test?schema=public`, SHADOW_DATABASE_URL: `postgresql://kt_closure_test:disposable_closure_only@127.0.0.1:${port}/kt_launch_test_shadow?schema=public`, KT_DATABASE_CLASSIFICATION: "development" };
-const files = ["tests/integration/driver-profile-atomicity.integration.test.ts", "tests/integration/commission-system.integration.test.ts", "tests/integration/production-closure.integration.test.ts", "tests/integration/customer-order-notifications.integration.test.ts", "tests/integration/required-domain-notifications.integration.test.ts", "tests/integration/guest-contact-verification.integration.test.ts", "tests/integration/checkout-legal-evidence.integration.test.ts", "tests/integration/dashboard-addresses.integration.test.ts", "tests/integration/email-delivery-recovery.integration.test.ts", "tests/integration/security-notification-outbox.integration.test.ts", "tests/integration/paystack-webhook-concurrency.integration.test.ts"];
+const files = ["tests/integration/driver-profile-atomicity.integration.test.ts", "tests/integration/commission-system.integration.test.ts", "tests/integration/production-closure.integration.test.ts", "tests/integration/required-domain-notifications.integration.test.ts", "tests/integration/guest-contact-verification.integration.test.ts", "tests/integration/checkout-legal-evidence.integration.test.ts", "tests/integration/dashboard-addresses.integration.test.ts", "tests/integration/email-delivery-recovery.integration.test.ts", "tests/integration/security-notification-outbox.integration.test.ts", "tests/integration/paystack-webhook-concurrency.integration.test.ts"];
 files.push("tests/integration/promotion-checkout-postgres.integration.test.ts");
 files.push("tests/phase-b/private-media-vehicle-postgres.test.ts");
 files.push("tests/integration/checkout-owner-resume.integration.test.ts");
@@ -72,6 +72,12 @@ files.push("tests/integration/qa-carry03-recovery-and-packaging.integration.test
 files.push("tests/integration/driver-engagement-classification.integration.test.ts");
 files.push("tests/integration/driver-customer-reviews.integration.test.ts");
 files.push("tests/integration/driver-cash-batch-remittance.integration.test.ts");
+const isolatedAuditSuites = [
+  ["customer_notifications", "tests/integration/customer-order-notifications.integration.test.ts"],
+  ["cash_proof", "tests/integration/driver-cash-proof-limit.integration.test.ts"],
+  ["courier_tariffs", "tests/integration/marketplace-checkout-courier-tariffs.integration.test.ts"],
+  ["qa_lane", "tests/integration/qa-acceptance-lane-postgres.integration.test.ts"],
+];
 const selection = process.argv.slice(2);
 if (selection.length && (selection.length !== 1 || !["--verified-consumer-regression", "--authority-regressions", "--onboarding-regressions", "--wallet-split-regression"].includes(selection[0]))) throw new Error("Unsupported closure regression selection.");
 const selectedFiles = selection[0] === "--verified-consumer-regression" ? ["tests/integration/verified-payment-consumer-concurrency.integration.test.ts"] : selection[0] === "--authority-regressions" ? ["tests/integration/catalog-permission-bootstrap-postgres.integration.test.ts", "tests/integration/paystack-webhook-concurrency.integration.test.ts", "tests/integration/business-support-denial.integration.test.ts"] : selection[0] === "--onboarding-regressions" ? ["tests/integration/driver-registration-code.integration.test.ts"] : selection[0] === "--wallet-split-regression" ? ["tests/integration/parcel-wallet-split-retry-postgres.integration.test.ts", "tests/integration/store-go-live-certification.integration.test.ts", "tests/integration/store-live-two-reviewer.integration.test.ts"] : files;
@@ -141,12 +147,7 @@ try {
     // Audit regressions intentionally mutate global policies and unique proof data.
     // Give each a fresh migrated database within this already-disposable container.
     // Never run these against the deployment database or weaken their assertions.
-    const supplemental = [
-      ["cash_proof", "tests/integration/driver-cash-proof-limit.integration.test.ts"],
-      ["courier_tariffs", "tests/integration/marketplace-checkout-courier-tariffs.integration.test.ts"],
-      ["qa_lane", "tests/integration/qa-acceptance-lane-postgres.integration.test.ts"],
-    ];
-    for (const [key, testFile] of supplemental) {
+    for (const [key, testFile] of isolatedAuditSuites) {
       const name = "kt_audit_" + key + "_test";
       assertSuccess(runCompose(["exec", "-T", "db", "psql", "-v", "ON_ERROR_STOP=1", "-U", env.POSTGRES_USER, "-d", "postgres", "-c", `CREATE DATABASE ${name} OWNER ${env.POSTGRES_USER}`], { projectName, env }), `Audit ${key} database creation`);
       const url = `postgresql://${env.POSTGRES_USER}:${env.POSTGRES_PASSWORD}@127.0.0.1:${port}/${name}?schema=public`;
