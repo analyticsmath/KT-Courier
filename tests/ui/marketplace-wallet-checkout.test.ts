@@ -85,3 +85,10 @@ it("invalidates a stale wallet balance immediately on payment recovery and clear
   expect(payButton()?.disabled).toBe(false);
   expect(host.textContent).not.toContain("Your order is confirmed");
 });
+
+it("links the confirmed marketplace order to its tracking and POD page", async () => {
+  fetchMock.mockImplementation(async () => reply({ checkout: { ...checkout, status: "COMPLETED", orderReference: "MO-54321" } }));
+  await act(async () => { root.render(React.createElement(CheckoutExperience)); await new Promise(resolve => setTimeout(resolve, 0)); });
+  expect(host.textContent).toContain("MO-54321");
+  expect(host.querySelector('a[href="/order-confirmation/MO-54321"]')?.textContent).toContain("track delivery");
+});

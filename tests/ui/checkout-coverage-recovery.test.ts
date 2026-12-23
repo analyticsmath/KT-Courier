@@ -92,3 +92,73 @@ it.each([
   expect([...alert.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toContain(expectedLink);
   expect([...host.querySelectorAll("a")].map((link) => link.getAttribute("href"))).toContain("/contact");
 });
+
+async function clickButton(name: string) {
+  const button = Array.from(host.querySelectorAll("button")).find(node => node.textContent?.includes(name));
+  expect(button).toBeTruthy();
+  await act(async () => { button!.click(); await new Promise(resolve => setTimeout(resolve, 0)); });
+}
+
+async function checkoutThroughReview(scenario: "PRICE_INCREASE" | "LOST_RESPONSE" | "ANOTHER_TAB") {
+  const contact = { recipientName: "Buyer", email: "buyer@example.test", phone: "0821234567" };
+  const deliveryAddress = { line1: "1 Test Street", city: "Johannesburg", suburb: "Rosebank", province: "Gauteng", postalCode: "2196" };
+  const totals = { ...checkout.totals, promotionDiscount: "50.00", deliveryFeeTotal: "10.00", grandTotal: "114.00" };
+  let version = 1;
+  const status = scenario === "PRICE_INCREASE" ? "CHANGES_REQUIRED" : "READY_FOR_REVIEW";
+  let reservations = 0;
+  const saved = () => ({ ...checkout, contact, deliveryAddress, version, totals,
+    changes: scenario === "PRICE_INCREASE" ? [{ type: "PRICE_INCREASE" }] : [],
+    reviewVersion: version >= 5 ? 2 : 1, status: version > 6 ? "RESERVED" : version >= 5 ? status : "VALIDATING" });
+  fetchMock.mockImplementation(async (url: string) => {
+    if (url.endsWith("/delivery-services")) return reply(200, { model: "MATRIX", services: [] });
+    if (url.endsWith("/contact") || url.endsWith("/delivery-address") || url.endsWith("/delivery-options")) {
+      version++; return reply(200, { checkout: saved() });
+    }
+    if (url.endsWith("/delivery-quotes")) return reply(200, { quotes: [{ storeReference: "store_ref_1", fee: "15.00", currency: "ZAR", publicReference: "q" }] });
+    if (url.endsWith("/review")) {
+      version++;
+      return reply(200, { status, reviewVersion: 2, grandTotal: totals.grandTotal, commercialFingerprint: "fingerprint",
+        legalEvidence: { termsVersion: "t1", privacyVersion: "p1", refundPolicyReferences: ["r1"] } });
+    }
+    if (url.endsWith("/acknowledge")) return reply(200, { checkoutVersion: ++version });
+    if (url.endsWith("/reserve")) { reservations++; version++; throw new Error("Lost response"); }
+    if (url === "/api/checkout/checkout_test") {
+      if (version === 5 && scenario === "ANOTHER_TAB") return reply(200, { checkout: { ...saved(), version: 6, reviewVersion: 3 } });
+      return reply(200, { checkout: saved() });
+    }
+    throw new Error("Unexpected request");
+  });
+  await act(async () => { root.render(React.createElement(CheckoutExperience)); await new Promise(resolve => setTimeout(resolve, 0)); });
+  await submit(host.querySelector<HTMLFormElement>('form[aria-labelledby="checkout-contact-heading"]')!);
+  await submit(host.querySelector<HTMLFormElement>('form[aria-labelledby="checkout-address-heading"]')!);
+  await clickButton("Review order");
+  return () => reservations;
+}
+
+it("shows a blocking price change with itemized totals and requires re-review", async () => {
+  await checkoutThroughReview("PRICE_INCREASE");
+  expect(host.textContent).toContain("An item price increased");
+  expect(host.textContent).toContain("1 × Test item");
+  expect(host.textContent).toContain("Promotion discount");
+  expect(host.querySelector<HTMLInputElement>('input[type="checkbox"]')?.disabled).toBe(true);
+  await clickButton("review the order again");
+  expect(host.textContent).toContain("Review order →");
+});
+
+it("rejects a different tab's newer review even at the same price", async () => {
+  await checkoutThroughReview("ANOTHER_TAB");
+  expect(host.textContent).toContain("Refresh saved checkout");
+  expect(host.textContent).not.toContain("Continue to payment");
+});
+
+it("recovers a committed reservation from the owner read after a lost response without repeating consent or reservation", async () => {
+  const reservations = await checkoutThroughReview("LOST_RESPONSE");
+  await act(async () => { host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(); });
+  await clickButton("Continue to payment");
+  expect(host.textContent).toContain("Refresh saved checkout");
+  expect(host.textContent).not.toContain("with Paystack →");
+  await clickButton("Refresh saved checkout");
+  expect(host.textContent).toContain("with Paystack →");
+  expect(host.querySelector('[aria-label="Edit contact"]')).toBeNull();
+  expect(reservations()).toBe(1);
+});
