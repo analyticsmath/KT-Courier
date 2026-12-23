@@ -29,7 +29,7 @@ for (const width of [1440, 390]) test(`native store logo and cover replacement, 
     let prior: string | null = null;
     for (const background of ["#194276", "#6f2848"]) {
       const bytes = await sharp({ create: { width: 400, height: 400, channels: 3, background } }).png().toBuffer();
-      const path = "**/api/store/profile-media";
+      const path = (url: URL) => url.pathname === "/api/store/profile-media";
       let operationId = "";
       await page.route(path, async route => {
         if (route.request().method() !== "POST") return route.continue();
@@ -41,7 +41,7 @@ for (const width of [1440, 390]) test(`native store logo and cover replacement, 
       const committed = await receipt(email); const active = committed.assets.filter(asset => asset.purpose === purpose && asset.status === "READY");
       expect(active).toHaveLength(1); expect(active[0]).toMatchObject({ mimeType: "image/webp", width: 400, height: 400, privacyInspectionPassed: true });
       await page.unroute(path);
-      const retry = page.waitForResponse(response => response.url().endsWith("/api/store/profile-media") && response.request().method() === "POST");
+      const retry = page.waitForResponse(response => new URL(response.url()).pathname === "/api/store/profile-media" && response.request().method() === "POST");
       await picker.setInputFiles({ name: "synthetic-store-image.png", mimeType: "image/png", buffer: bytes });
       const retried = await retry; expect(retried.status(), await retried.text()).toBe(201); expect(retried.request().headers()["x-catalog-operation-id"]).toBe(operationId);
       await expect(page.getByRole("status").filter({ hasText: "Your store image has been saved." })).toBeVisible();
@@ -61,7 +61,7 @@ for (const width of [1440, 390]) test(`native store logo and cover replacement, 
   for (const reference of references) { expect((await page.request.get(`/api/store/profile-media?reference=${reference}`)).status()).toBe(404); expect((await page.request.delete("/api/store/profile-media", { headers, data: { reference, operationId: crypto.randomUUID() } })).status()).toBe(404); }
   expect(await receipt(email)).toEqual(beforeDenied);
   await login(page, email); await page.goto("/store/profile");
-  for (const name of ["Remove store logo", "Remove store cover photo"]) { const removed = page.waitForResponse(response => response.url().endsWith("/api/store/profile-media") && response.request().method() === "DELETE"); await page.getByRole("button", { name, exact: true }).click(); expect((await removed).status()).toBe(200); }
+  for (const name of ["Remove store logo", "Remove store cover photo"]) { const removed = page.waitForResponse(response => new URL(response.url()).pathname === "/api/store/profile-media" && response.request().method() === "DELETE"); await page.getByRole("button", { name, exact: true }).click(); expect((await removed).status()).toBe(200); }
   const final = await receipt(email); expect(final.assets.every(asset => asset.status === "ARCHIVED")).toBe(true); expect(final.projection).toEqual({ logoMediaReference: null, heroMediaReference: null });
   expect(final.history.filter(row => row.action === "STORE_BRANDING_REPLACED")).toHaveLength(2);
   for (const reference of references) expect((await page.request.get(`/api/store/profile-media?reference=${reference}`)).status()).toBe(404);

@@ -1,3 +1,4 @@
+import { disposableVendor } from "./fixtures/disposable-vendor";
 import { DEFAULT_STORE_OPERATING_HOURS } from "@/lib/qa-acceptance/operating-hours";
 import { randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
@@ -102,6 +103,7 @@ test.describe("Vendor onboarding cockpit, VAT display, validation UX & increment
     const origin = process.env.E2E_BASE_URL!;
     const headers = { origin };
     const email = `e2e-vendor-five-${tag}@ktcouriers.local`;
+    const vendor = disposableVendor(email);
     const emptyEmail = `e2e-v005-approved-${tag}@ktcouriers.local`;
     const storeName = `V005 Studio ${tag}`;
     const field = (name: string) => page.getByLabel(new RegExp(`^${name}(?:\\s*\\*)?$`));
@@ -153,8 +155,8 @@ test.describe("Vendor onboarding cockpit, VAT display, validation UX & increment
     await field("Contact person").fill("V005 Sole Trader");
     await field("Email address").fill(email);
     await field("Phone number").fill("0825551100");
-    await field("Password").fill("ChangeMe123!");
-    await field("Confirm password").fill("ChangeMe123!");
+    await field("Password").fill(vendor.password);
+    await field("Confirm password").fill(vendor.password);
     await page.getByLabel("I am at least 18 years old and have legal capacity to contract.").check();
     await page.getByLabel(/I have read and accept the Terms/).check();
     await page.getByLabel(/I acknowledge the Privacy Notice/).check();
@@ -184,7 +186,7 @@ test.describe("Vendor onboarding cockpit, VAT display, validation UX & increment
     expect((await verifyWait).status()).toBe(200);
 
     // Log in as PENDING vendor & inspect /store banner + /store/get-started cockpit at 1440px and 390px
-    await login(page, email);
+    await vendor.login(page);
     await page.goto("/store");
     const banner = page.getByTestId("store-onboarding-banner");
     await expect(banner).toHaveAttribute("data-shop-state", "ACCOUNT_APPLICATION");
@@ -202,6 +204,7 @@ test.describe("Vendor onboarding cockpit, VAT display, validation UX & increment
     }
 
     // Verify ACCOUNT_APPROVED projection explicitly when an approved store has not started owner setup
+    const emptyVendor = disposableVendor(emptyEmail);
     const emptyUser = await prisma.user.create({
       data: {
         email: emptyEmail,
@@ -209,7 +212,7 @@ test.describe("Vendor onboarding cockpit, VAT display, validation UX & increment
         role: "STORE",
         status: "ACTIVE",
         emailVerifiedAt: new Date(),
-        passwordHash: await bcrypt.hash("ChangeMe123!", 10),
+        passwordHash: await bcrypt.hash(emptyVendor.password, 10),
       },
     });
     createdUserIds.push(emptyUser.id);
@@ -225,17 +228,17 @@ test.describe("Vendor onboarding cockpit, VAT display, validation UX & increment
     createdStoreIds.push(emptyStore.id);
     const emptyOnboarding = await getStoreOnboardingByStoreId(emptyStore.id);
     expect(emptyOnboarding?.shopState).toBe("ACCOUNT_APPROVED");
-    await login(page, emptyEmail);
+    await emptyVendor.login(page);
     await page.goto("/store");
     await expect(page.getByTestId("store-onboarding-banner")).toHaveAttribute("data-shop-state", "ACCOUNT_APPROVED");
     await expect(page.getByTestId("store-onboarding-banner")).toContainText("Account approved");
 
     // Back to PENDING primary store: prepare stockroom, legal seller identity, pickup address, and Product #1
-    await login(page, email);
+    await vendor.login(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/store/catalog/inventory");
     await page.getByLabel("Stock location name", { exact: true }).fill("Workshop stockroom");
-    const locResWait = page.waitForResponse((r) => r.url().endsWith("/api/store/catalog/inventory/locations") && r.request().method() === "POST");
+    const locResWait = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/store/catalog/inventory/locations" && r.request().method() === "POST");
     await page.getByRole("button", { name: "Save stock location", exact: true }).click();
     expect((await locResWait).status()).toBe(201);
     const createdLocation = await prisma.inventoryLocation.findFirstOrThrow({ where: { storeId: store.id } });
@@ -250,7 +253,7 @@ test.describe("Vendor onboarding cockpit, VAT display, validation UX & increment
       mimeType: "image/png",
       buffer: docPng,
     });
-    const docUploadWait = page.waitForResponse((r) => r.url().endsWith("/api/store/seller-identity/documents") && r.request().method() === "POST");
+    const docUploadWait = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/store/seller-identity/documents" && new URL(r.url()).searchParams.get("storeId") === store.id && r.request().method() === "POST");
     await sellerForm.getByRole("button", { name: "Upload supporting document", exact: true }).click();
     const docUploadRes = await docUploadWait;
     expect(docUploadRes.status()).toBe(201);
@@ -263,7 +266,7 @@ test.describe("Vendor onboarding cockpit, VAT display, validation UX & increment
     await sellerForm.getByRole("combobox", { name: "Receipt classification", exact: true }).selectOption("RECEIPT");
     await sellerForm.getByLabel("Effective from (UTC)", { exact: true }).fill(new Date().toISOString().slice(0, 16));
     await sellerForm.getByLabel("I confirm these are the supplied seller details and evidence for review.", { exact: true }).check();
-    const idSubmitWait = page.waitForResponse((r) => r.url().endsWith("/api/store/seller-identity") && r.request().method() === "POST");
+    const idSubmitWait = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/store/seller-identity" && new URL(r.url()).searchParams.get("storeId") === store.id && r.request().method() === "POST");
     await sellerForm.getByRole("button", { name: "Submit seller identity", exact: true }).click();
     expect((await idSubmitWait).status()).toBe(201);
 
@@ -297,7 +300,7 @@ test.describe("Vendor onboarding cockpit, VAT display, validation UX & increment
 
       await goStep("Photos & options");
       const img = await sharp({ create: { width: 400, height: 400, channels: 3, background: { r: 90, g: 130, b: 170 } } }).png().toBuffer();
-      const upWait = page.waitForResponse((r) => r.url().endsWith("/api/store/catalog/media/normalized") && r.request().method() === "POST");
+      const upWait = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/store/catalog/media/normalized" && r.request().method() === "POST");
       await page.getByLabel("Upload product image", { exact: true }).setInputFiles({ name: `${sku}.png`, mimeType: "image/png", buffer: img });
       expect((await upWait).status()).toBe(201);
       await page.getByLabel("Alt text", { exact: true }).fill(`${title} main photo`);
@@ -319,7 +322,7 @@ test.describe("Vendor onboarding cockpit, VAT display, validation UX & increment
       await page.getByLabel("Inventory location", { exact: true }).selectOption({ label: "Workshop stockroom" });
 
       await goStep("Review & save");
-      const saveWait = page.waitForResponse((r) => r.url().endsWith("/api/store/catalog/listing-drafts") && r.request().method() === "POST");
+      const saveWait = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/store/catalog/listing-drafts" && r.request().method() === "POST");
       await page.getByRole("button", { name: "Save product draft", exact: true }).click();
       const saveRes = await saveWait;
       expect(saveRes.status(), await saveRes.text()).toBe(201);
@@ -333,12 +336,12 @@ test.describe("Vendor onboarding cockpit, VAT display, validation UX & increment
       createdSettingKeys.push(`${PACKAGING_PREFIX}${prod.offers[0]!.publicReference}`);
 
       await page.getByRole("link", { name: "View saved product", exact: true }).click();
-      const subProdWait = page.waitForResponse((r) => r.url().endsWith(`/api/store/catalog/products/${prod.publicReference}/submit`));
+      const subProdWait = page.waitForResponse((r) => new URL(r.url()).pathname === `/api/store/catalog/products/${prod.publicReference}/submit`);
       await page.getByRole("button", { name: "Submit product for review", exact: true }).click();
       expect((await subProdWait).status()).toBe(200);
 
       await page.goto(`/store/catalog/offers/${prod.offers[0]!.publicReference}`);
-      const subOffWait = page.waitForResponse((r) => r.url().endsWith(`/api/store/catalog/offers/${prod.offers[0]!.publicReference}/submit`));
+      const subOffWait = page.waitForResponse((r) => new URL(r.url()).pathname === `/api/store/catalog/offers/${prod.offers[0]!.publicReference}/submit`);
       await page.getByRole("button", { name: "Submit offer for review", exact: true }).click();
       expect((await subOffWait).status()).toBe(200);
       return prod;
@@ -355,7 +358,7 @@ test.describe("Vendor onboarding cockpit, VAT display, validation UX & increment
       data: { status: "ACTIVE" },
     });
     expect(activateRes.status(), await activateRes.text()).toBe(200);
-    await login(page, email);
+    await vendor.login(page);
     await page.goto("/store");
     await expect(page.getByTestId("store-onboarding-banner")).toHaveAttribute("data-shop-state", "GETTING_SHOP_READY");
     await expect(page.getByTestId("store-onboarding-banner")).toContainText("Getting shop ready");
@@ -473,7 +476,7 @@ test.describe("Vendor onboarding cockpit, VAT display, validation UX & increment
     expect(certApproved.status).toBe("APPROVED");
 
     // Storefront is now LIVE and onboarding cockpit reflects SHOP_LIVE
-    await login(page, email);
+    await vendor.login(page);
     await page.goto("/store");
     await expect(page.getByTestId("store-onboarding-banner")).toHaveAttribute("data-shop-state", "SHOP_LIVE");
     await expect(page.getByTestId("store-onboarding-banner")).toContainText("Shop LIVE");
@@ -487,7 +490,7 @@ test.describe("Vendor onboarding cockpit, VAT display, validation UX & increment
 
     // V-008: While store is SHOP_LIVE, vendor adds Product #2, admin publishes Product #2,
     // and admin activates packaging v+1 without delisting the SHOP_LIVE store!
-    await login(page, email);
+    await vendor.login(page);
     const product2 = await createProductThroughWizard(`V008 Linen Tote ${tag}`, `V008-TOTE-${tag}`, "125.00");
     const p2Cur = await prisma.catalogProduct.findUniqueOrThrow({ where: { id: product2.id } });
     const p2App = await moderateCatalogProduct(p2Cur.id, admin1.id, "APPROVE", {
@@ -544,6 +547,7 @@ test.describe("Vendor onboarding cockpit, VAT display, validation UX & increment
     test.setTimeout(180_000);
     const tag = randomUUID().slice(0, 8);
     const email = `e2e-v006-owner-${tag}@ktcouriers.local`;
+    const vendor = disposableVendor(email);
 
     const owner = await prisma.user.create({
       data: {
@@ -552,7 +556,7 @@ test.describe("Vendor onboarding cockpit, VAT display, validation UX & increment
         role: "STORE",
         status: "ACTIVE",
         emailVerifiedAt: new Date(),
-        passwordHash: await bcrypt.hash("ChangeMe123!", 10),
+        passwordHash: await bcrypt.hash(vendor.password, 10),
       },
     });
     createdUserIds.push(owner.id);
@@ -578,7 +582,7 @@ test.describe("Vendor onboarding cockpit, VAT display, validation UX & increment
         update: { value: false },
       });
 
-      await login(page, email);
+      await vendor.login(page);
       await page.setViewportSize({ width: 390, height: 900 });
       await page.goto("/store/catalog/products/new");
 

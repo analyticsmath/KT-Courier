@@ -32,12 +32,13 @@ export async function deliveryControl(reference: string, action = "snapshot") {
 
 /** DEVICE_GPS here is a browser fixture at a synthetic destination. This is
  * canonical offline engineering proof, never physical/device acceptance. */
-export async function canonicalDriverDeliveryJourney(page: Page, suffix: string, width: number, captureChat?: (actor: "customer" | "driver") => Promise<void>, options: { storeEmail?: string; checkout?: Parameters<typeof prepareStoreOrder>[3] } = {}) {
+export async function canonicalDriverDeliveryJourney(page: Page, suffix: string, width: number, captureChat?: (actor: "customer" | "driver") => Promise<void>, options: { loginStore?: (page: Page) => Promise<void>; checkout?: Parameters<typeof prepareStoreOrder>[3] } = {}) {
   const f = await prepareStoreOrder(page, suffix, width, options.checkout);
-  await login(page, options.storeEmail ?? "e2e-store@ktcouriers.local");
+  const loginStore = options.loginStore ?? ((p: Page) => login(p, "e2e-store@ktcouriers.local"));
+  await loginStore(page);
   const available = f.baseline.lines.map(line => ({ action: "confirm-availability", orderLineId: line.id, availableQuantity: line.quantity }));
   for (const body of [{ action: "begin-review" }, ...available, { action: "accept", preparationMinutes: 30, pickupInstructions: "Disposable synthetic pickup" }, { action: "start-preparation" }, { action: "mark-ready" }]) { const res = await storeAction(page, f.storeReference, body); expect(res.status(), await res.text()).toBe(200); }
-  await completeSyntheticStoreHandoff(page, f.storeReference, suffix, options.storeEmail);
+  await completeSyntheticStoreHandoff(page, f.storeReference, suffix, loginStore);
   const baseline = await deliveryControl(f.storeReference) as DeliverySnapshot;
   expect(baseline.order.status).toBe("PICKED_UP"); expect(baseline.pod).toBeNull(); expect(baseline.locations).toBe(0);
   const path = `/api/driver/assignments/${baseline.assignment.id}`;

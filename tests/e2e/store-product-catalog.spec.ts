@@ -44,7 +44,7 @@ for (const width of [1440, 390]) {
     await file.setInputFiles({ name: "invalid.svg", mimeType: "image/svg+xml", buffer: Buffer.from("<svg/>") });
     await expect(page.getByRole("alert").filter({ hasText: "Choose a JPEG, PNG or WebP image." })).toBeVisible();
     const png = await sharp(deterministicProductPixels(400, 400), { raw: { width: 400, height: 400, channels: 3 } }).png().toBuffer();
-    const uploadPromise = page.waitForResponse(response => response.url().endsWith("/api/store/catalog/media/normalized") && response.request().method() === "POST");
+    const uploadPromise = page.waitForResponse(response => new URL(response.url()).pathname === "/api/store/catalog/media/normalized" && response.request().method() === "POST");
     await file.setInputFiles({ name: "disposable-product.png", mimeType: "image/png", buffer: png });
     const uploaded = await uploadPromise; expect(uploaded.status(), await uploaded.text()).toBe(201);
     const asset = (await uploaded.json()).asset; expect(asset).toMatchObject({ status: "READY", width: 400, height: 400 });
@@ -62,12 +62,12 @@ for (const width of [1440, 390]) {
     await page.getByLabel("Inventory location", { exact: true }).selectOption({ label: "Primary E2E Warehouse" });
     await step(page, "Review & save"); await expect(page.getByRole("region", { name: "Exact draft preview" })).toContainText("19.25");
     const save = page.getByRole("button", { name: "Save product draft", exact: true });
-    const path = "**/api/store/catalog/listing-drafts"; let attempts = 0; let command: Record<string, unknown> = {}; let saved: { publicReference: string; offers: { publicReference: string }[] };
+    const path = (url: URL) => url.pathname === "/api/store/catalog/listing-drafts"; let attempts = 0; let command: Record<string, unknown> = {}; let saved: { publicReference: string; offers: { publicReference: string }[] };
     await page.route(path, async route => { attempts++; command = route.request().postDataJSON(); const response = await route.fetch(); expect(response.status()).toBe(201); saved = (await response.json()).product; await route.abort("failed"); });
     await save.evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
     await expect(page.locator("#catalog-error-summary").getByRole("alert")).toContainText("The save could not be confirmed."); await expect(save).toBeEnabled(); expect(attempts).toBe(1);
 
-    await page.unroute(path); const retryPromise = page.waitForResponse(response => response.url().endsWith("/api/store/catalog/listing-drafts") && response.request().method() === "POST");
+    await page.unroute(path); const retryPromise = page.waitForResponse(response => new URL(response.url()).pathname === "/api/store/catalog/listing-drafts" && response.request().method() === "POST");
     await save.focus(); await save.press("Enter"); const retry = await retryPromise; expect(retry.status()).toBe(201); expect(retry.request().postDataJSON()).toEqual(command);
     const confirmed = (await retry.json()).product; expect(confirmed).toEqual(saved!);
     await expect(page.getByRole("heading", { name: "Listing draft saved", exact: true })).toBeVisible();
@@ -91,14 +91,14 @@ for (const width of [1440, 390]) {
     const submitProduct = page.getByRole("button", { name: "Submit product for review", exact: true });
     await expect(submitProduct).toBeDisabled();
     const saveProduct = page.getByRole("button", { name: "Save product changes", exact: true });
-    const productPath = "**/api/store/catalog/products/" + confirmed.publicReference;
+    const productPath = (url: URL) => url.pathname === "/api/store/catalog/products/" + confirmed.publicReference;
     let edits = 0; let editCommand: Record<string, unknown> = {};
     await page.route(productPath, async route => { if (route.request().method() !== "PATCH") return route.continue(); edits++; editCommand = route.request().postDataJSON(); const response = await route.fetch(); expect(response.status()).toBe(200); await route.abort("failed"); });
     await saveProduct.evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
     await expect(page.locator("#catalog-product-action-errors")).toContainText("The product result could not be confirmed.");
     await expect(saveProduct).toBeEnabled(); expect(edits).toBe(1);
     await page.unroute(productPath);
-    const editRetry = page.waitForResponse(response => response.url().endsWith("/api/store/catalog/products/" + confirmed.publicReference) && response.request().method() === "PATCH");
+    const editRetry = page.waitForResponse(response => new URL(response.url()).pathname === "/api/store/catalog/products/" + confirmed.publicReference && response.request().method() === "PATCH");
     await saveProduct.focus(); await saveProduct.press("Enter"); const edited = await editRetry;
     expect(edited.status()).toBe(200); expect(edited.request().postDataJSON()).toEqual(editCommand);
     await expect(page.getByRole("heading", { name: editedTitle, exact: true })).toBeVisible();
@@ -106,13 +106,13 @@ for (const width of [1440, 390]) {
     const updated = (await read(page, "/api/store/catalog/products/" + confirmed.publicReference)).product;
     expect(updated).toMatchObject({ title: editedTitle, version: canonical.version + 1, status: "DRAFT", publicationStatus: "DRAFT" });
     expect((await page.request.patch("/api/store/catalog/products/" + confirmed.publicReference, { headers: { Origin: process.env.PLAYWRIGHT_BASE_URL }, data: { ...editCommand, title: "Changed operation facts" } })).status()).toBe(409);
-    const submitPath = productPath + "/submit"; let submissions = 0; let submissionCommand: Record<string, unknown> = {};
+    const submitPath = (url: URL) => url.pathname === "/api/store/catalog/products/" + confirmed.publicReference + "/submit"; let submissions = 0; let submissionCommand: Record<string, unknown> = {};
     await page.route(submitPath, async route => { submissions++; submissionCommand = route.request().postDataJSON(); const response = await route.fetch(); expect(response.status()).toBe(200); await route.abort("failed"); });
     await submitProduct.evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
     await expect(page.locator("#catalog-product-action-errors")).toContainText("The product result could not be confirmed.");
     await expect(submitProduct).toBeEnabled(); expect(submissions).toBe(1);
     await page.unroute(submitPath);
-    const submitRetry = page.waitForResponse(response => response.url().endsWith("/api/store/catalog/products/" + confirmed.publicReference + "/submit") && response.request().method() === "POST");
+    const submitRetry = page.waitForResponse(response => new URL(response.url()).pathname === "/api/store/catalog/products/" + confirmed.publicReference + "/submit" && response.request().method() === "POST");
     await submitProduct.focus(); await submitProduct.press("Enter"); const submitted = await submitRetry;
     expect(submitted.status()).toBe(200); expect(submitted.request().postDataJSON()).toEqual(submissionCommand);
     await expect(submitProduct).toHaveCount(0);

@@ -27,9 +27,12 @@ for (const width of [1440, 390]) {
     await page.getByRole("checkbox", { name: "Orders", exact: true }).uncheck();
     await page.getByRole("checkbox", { name: "Deliveries", exact: true }).uncheck();
     await page.getByRole("checkbox", { name: "Products", exact: true }).check();
-    const invitationResponse = page.waitForResponse(r => r.url().endsWith("/api/store/employees") && r.request().method() === "POST");
+    const invitationResponse = page.waitForResponse(r => new URL(r.url()).pathname === "/api/store/employees" && r.request().method() === "POST");
     await page.getByRole("button", { name: "Create invitation", exact: true }).click();
-    expect((await invitationResponse).status()).toBe(201);
+    const invitationCreated = await invitationResponse;
+    expect(invitationCreated.status()).toBe(201);
+    const workspaceId = new URL(invitationCreated.url()).searchParams.get("storeId");
+    expect(workspaceId).toBeTruthy();
     const invitation = await page.locator("#invitation-link").inputValue();
     const invitationUrl = new URL(invitation);
     expect(invitationUrl.origin).toBe(origin);
@@ -51,7 +54,8 @@ for (const width of [1440, 390]) {
       const acceptance = employee.waitForResponse(r => r.url().endsWith("/api/business-invitations/accept") && r.request().method() === "POST");
       await employee.getByRole("button", { name: "Accept business invitation", exact: true }).click();
       expect((await acceptance).status()).toBe(200);
-      await expect(employee).toHaveURL(/\/store\/workspace$/);
+      await expect(employee).toHaveURL(url => url.pathname === "/store/workspace" &&
+          (!url.search || (url.searchParams.size === 1 && url.searchParams.get("storeId") === workspaceId)));
       const accepted = (await employees(page)).find(row => row.id === invited.id)!;
       expect(accepted).toMatchObject({ status: "ACTIVE", permissions: ["products"] });
       expect((await employee.request.post("/api/business-invitations/accept", { headers: { Origin: origin }, data: { token } })).status()).toBe(403);
@@ -61,7 +65,8 @@ for (const width of [1440, 390]) {
       expect((await employee.request.post("/api/store/catalog/prices", { headers: { Origin: origin }, data: {} })).status()).toBe(403);
       for (const path of ["/store/catalog/inventory", "/store/catalog/imports"]) {
         await employee.goto(path);
-        await expect(employee).toHaveURL(/\/store\/workspace$/);
+        await expect(employee).toHaveURL(url => url.pathname === "/store/workspace" &&
+          (!url.search || (url.searchParams.size === 1 && url.searchParams.get("storeId") === workspaceId)));
       }
       await employee.goto("/store/catalog/products/new");
       await expect(employee.getByRole("heading", { name: "New product", exact: true })).toBeVisible();
@@ -81,13 +86,14 @@ for (const width of [1440, 390]) {
       expect(await employee.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)).toBe(false);
 
       await employee.goto("/store/earnings");
-      await expect(employee).toHaveURL(/\/store\/workspace$/);
+      await expect(employee).toHaveURL(url => url.pathname === "/store/workspace" &&
+          (!url.search || (url.searchParams.size === 1 && url.searchParams.get("storeId") === workspaceId)));
       await expect(employee.getByRole("link", { name: "Earnings", exact: true })).toHaveCount(0);
 
       await page.reload();
       const row = page.getByRole("article").filter({ has: page.getByRole("heading", { name: employeeEmail, exact: true }) });
       async function setStatus(button: string, status: string) {
-        const response = page.waitForResponse(r => r.url().endsWith("/api/store/employees") && r.request().method() === "PATCH");
+        const response = page.waitForResponse(r => new URL(r.url()).pathname === "/api/store/employees" && r.request().method() === "PATCH");
         await row.getByRole("button", { name: button, exact: true }).click();
         expect((await response).status()).toBe(200);
         await expect.poll(async () => (await employees(page)).find(r => r.id === invited.id)?.status).toBe(status);
@@ -97,7 +103,8 @@ for (const width of [1440, 390]) {
         expect((await employee.request.get(`/api/store/catalog/products/${product.publicReference}`)).status()).toBe(403);
         expect((await employee.request.post("/api/store/catalog/products", { headers: { Origin: origin }, data: { ...command, operationId: randomUUID() } })).status()).toBe(403);
         await employee.goto("/store/catalog/products");
-        await expect(employee).toHaveURL(/\/account$/);
+        await expect(employee).toHaveURL("/business-workspaces");
+        await expect(employee.getByText(/No accessible businesses/)).toBeVisible();
         await expect(employee.getByText(title, { exact: true })).toHaveCount(0);
       }
       await setStatus("Disable", "DISABLED");
@@ -106,7 +113,7 @@ for (const width of [1440, 390]) {
       expect((await employee.request.get(`/api/store/catalog/products/${product.publicReference}`)).status()).toBe(200);
       await employee.goto("/store/catalog/products");
       await expect(employee.getByText(title, { exact: true })).toBeVisible();
-      const removal = page.waitForResponse(r => r.url().endsWith("/api/store/employees") && r.request().method() === "PATCH");
+      const removal = page.waitForResponse(r => new URL(r.url()).pathname === "/api/store/employees" && r.request().method() === "PATCH");
       await row.getByRole("button", { name: "Remove access", exact: true }).click();
       expect((await removal).status()).toBe(200);
       await expect(row).toHaveCount(0);

@@ -1,3 +1,4 @@
+import { disposableVendor } from "./fixtures/disposable-vendor";
 import { DEFAULT_STORE_OPERATING_HOURS } from "@/lib/qa-acceptance/operating-hours";
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
@@ -27,6 +28,7 @@ test("new vendor verifies, creates five products with ten images, publishes, sel
   assertDisposablePaystackAcceptance();
   expect(await prisma.$queryRaw`SELECT current_database() AS database, current_user AS role`).toEqual([{ database: "kt_phase75_e2e", role: "kt_phase75_e2e" }]);
   const tag = randomUUID().slice(0, 8); const email = `e2e-vendor-five-${tag}@ktcouriers.local`;
+  const vendor = disposableVendor(email);
   const storeName = `Synthetic five-product vendor ${tag}`;
   const field = (name: string) => page.getByLabel(new RegExp(`^${name}(?:\\s*\\*)?$`));
   const origin = process.env.E2E_BASE_URL!;
@@ -35,7 +37,7 @@ test("new vendor verifies, creates five products with ten images, publishes, sel
   await page.goto("/signup?role=store");
   await field("Business or store name").fill(storeName); await field("Contact person").fill("Synthetic vendor owner");
   await field("Email address").fill(email); await field("Phone number").fill("0821112233");
-  await field("Password").fill("ChangeMe123!"); await field("Confirm password").fill("ChangeMe123!");
+  await field("Password").fill(vendor.password); await field("Confirm password").fill(vendor.password);
   await page.getByLabel("I am at least 18 years old and have legal capacity to contract.").check();
     await page.getByLabel(/I have read and accept the Terms/).check();
     await page.getByLabel(/I acknowledge the Privacy Notice/).check();
@@ -74,7 +76,7 @@ test("new vendor verifies, creates five products with ten images, publishes, sel
   expect((await prisma.store.findUniqueOrThrow({ where: { id: store.id } })).status).toBe("PENDING");
   // Pending merchant submits identity before activation. Independent admin
   // approval follows activation; neither replaces checkout certification.
-  await login(page, email);
+  await vendor.login(page);
   await page.goto("/store/profile");
   const hoursResult = await page.request.patch("/api/store/profile", { headers, data: { operatingHours: DEFAULT_STORE_OPERATING_HOURS } });
   expect(hoursResult.status(), await hoursResult.text()).toBe(200);
@@ -91,7 +93,7 @@ test("new vendor verifies, creates five products with ten images, publishes, sel
   });
   const docUploaded = page.waitForResponse(
     response =>
-      response.url().endsWith("/api/store/seller-identity/documents") &&
+      new URL(response.url()).pathname === "/api/store/seller-identity/documents" && new URL(response.url()).searchParams.get("storeId") === store.id &&
       response.request().method() === "POST",
   );
   await seller.getByRole("button", { name: "Upload supporting document", exact: true }).click();
@@ -118,7 +120,7 @@ test("new vendor verifies, creates five products with ten images, publishes, sel
   const utcDate = new Date().toISOString().slice(0, 16);
   await seller.getByLabel("Effective from (UTC)", { exact: true }).fill(utcDate);
   await seller.getByLabel("I confirm these are the supplied seller details and evidence for review.", { exact: true }).check();
-  const sellerSubmitted = page.waitForResponse(response => response.url().endsWith("/api/store/seller-identity") && response.request().method() === "POST");
+  const sellerSubmitted = page.waitForResponse(response => new URL(response.url()).pathname === "/api/store/seller-identity" && new URL(response.url()).searchParams.get("storeId") === store.id && response.request().method() === "POST");
   await seller.getByRole("button", { name: "Submit seller identity", exact: true }).click();
   const pendingSeller = await sellerSubmitted;
   expect(pendingSeller.status(), await pendingSeller.text()).toBe(201);
@@ -204,9 +206,9 @@ test("new vendor verifies, creates five products with ten images, publishes, sel
   const sellerReplay = await page.request.post(`/api/admin/stores/${store.id}/seller-identity`, { headers, data: sellerApproved.request().postDataJSON() }); expect(sellerReplay.status()).toBe(200); expect((await sellerReplay.json()).proposal.replayed).toBe(true);
   expect(await prisma.storeSellerLegalIdentity.count({ where: { storeId: store.id } })).toBe(1);
   await createDisposableNewVendorCommission(store.id);
-  await login(page, email);
+  await vendor.login(page);
   await page.goto("/store/catalog/inventory"); await page.getByLabel("Stock location name", { exact: true }).fill("Synthetic stockroom");
-  const locationPath = "**/api/store/catalog/inventory/locations";
+  const locationPath = (url: URL) => url.pathname === "/api/store/catalog/inventory/locations";
   let stockCommand: Record<string, unknown> = {};
   await page.route(locationPath, async route => {
     if (route.request().method() !== "POST") return route.continue();
@@ -215,7 +217,7 @@ test("new vendor verifies, creates five products with ten images, publishes, sel
   await page.getByRole("button", { name: "Save stock location", exact: true }).click();
   await expect(page.locator("#stock-location-error")).not.toHaveText("");
   await page.unroute(locationPath);
-  const retried = page.waitForResponse(response => response.url().endsWith("/api/store/catalog/inventory/locations") && response.request().method() === "POST");
+  const retried = page.waitForResponse(response => new URL(response.url()).pathname === "/api/store/catalog/inventory/locations" && response.request().method() === "POST");
   await page.getByRole("button", { name: "Save stock location", exact: true }).click();
   const savedLocation = await retried; expect(savedLocation.status()).toBe(201); expect(savedLocation.request().postDataJSON()).toEqual(stockCommand);
   expect(await prisma.inventoryLocation.count({ where: { storeId: store.id } })).toBe(1);
@@ -245,7 +247,7 @@ test("new vendor verifies, creates five products with ten images, publishes, sel
     }
     for (const image of [0, 1]) {
       const bytes = await sharp({ create: { width: 400, height: 400, channels: 3, background: { r: 40 + index * 25, g: 70 + image * 70, b: 120 } } }).png().toBuffer();
-      const upload = page.waitForResponse(response => response.url().endsWith("/api/store/catalog/media/normalized") && response.request().method() === "POST");
+      const upload = page.waitForResponse(response => new URL(response.url()).pathname === "/api/store/catalog/media/normalized" && response.request().method() === "POST");
       await page.getByLabel("Upload product image", { exact: true }).setInputFiles({ name: `synthetic-${index}-${image}.png`, mimeType: "image/png", buffer: bytes });
       const uploaded = await upload; expect(uploaded.status(), await uploaded.text()).toBe(201);
       await page.getByLabel("Alt text", { exact: true }).nth(image).fill(`${title} image ${image + 1}`);
@@ -261,17 +263,17 @@ test("new vendor verifies, creates five products with ten images, publishes, sel
       await page.getByLabel("Opening stock", { exact: true }).fill("7");
     }
     await page.getByLabel("Inventory location", { exact: true }).selectOption({ label: "Synthetic stockroom" });
-    await step("Review & save"); const saved = page.waitForResponse(response => response.url().endsWith("/api/store/catalog/listing-drafts") && response.request().method() === "POST");
+    await step("Review & save"); const saved = page.waitForResponse(response => new URL(response.url()).pathname === "/api/store/catalog/listing-drafts" && response.request().method() === "POST");
     await page.getByRole("button", { name: "Save product draft", exact: true }).click(); const response = await saved; expect(response.status(), await response.text()).toBe(201);
     const draft = (await response.json()).product;
     const row = await prisma.catalogProduct.findUniqueOrThrow({ where: { publicReference: draft.publicReference }, include: { offers: true, media: { include: { asset: true } } } });
     expect(row).toMatchObject({ status: "DRAFT", publicationStatus: "DRAFT" }); expect(row.media).toHaveLength(2); expect(row.media.every(media => media.asset.status === "READY" && media.asset.privacyInspectionPassed)).toBe(true);
     products.push({ id: row.id, reference: row.publicReference, title, slug: row.slug, offerReference: row.offers[0].publicReference, offerId: row.offers[0].id, primaryImageReference: row.media.find(media => media.role === "PRIMARY")!.asset.publicReference });
     await page.getByRole("link", { name: "View saved product", exact: true }).click();
-    const submission = page.waitForResponse(response => response.url().endsWith(`/api/store/catalog/products/${row.publicReference}/submit`));
+    const submission = page.waitForResponse(response => new URL(response.url()).pathname === `/api/store/catalog/products/${row.publicReference}/submit`);
     await page.getByRole("button", { name: "Submit product for review", exact: true }).click(); expect((await submission).status()).toBe(200);
     await page.goto(`/store/catalog/offers/${row.offers[0].publicReference}`);
-    const offerSubmission = page.waitForResponse(response => response.url().endsWith(`/api/store/catalog/offers/${row.offers[0].publicReference}/submit`));
+    const offerSubmission = page.waitForResponse(response => new URL(response.url()).pathname === `/api/store/catalog/offers/${row.offers[0].publicReference}/submit`);
     await page.getByRole("button", { name: "Submit offer for review", exact: true }).click(); expect((await offerSubmission).status()).toBe(200);
   }
   expect(await prisma.catalogProduct.count({ where: { sourceStoreId: store.id } })).toBe(5);
@@ -411,7 +413,7 @@ test("new vendor verifies, creates five products with ten images, publishes, sel
   await page.evaluate(() => window.scrollTo({ top: 0, left: 0, behavior: "instant" }));
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
   await info.attach("five-products-cart", { body: await page.screenshot({ fullPage: true, path: info.outputPath("five-products-cart.png") }), contentType: "image/png" });
-  const delivery = await canonicalDriverDeliveryJourney(page, "vendor-five-products", 390, async actor => { await page.evaluate(() => window.scrollTo({ top: 0, left: 0, behavior: "instant" })); await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0); await info.attach(`five-products-chat-${actor}`, { body: await page.screenshot({ fullPage: true, path: info.outputPath(`five-products-chat-${actor}.png`) }), contentType: "image/png" }); }, { storeEmail: email, checkout: { existingCart: true } });
+  const delivery = await canonicalDriverDeliveryJourney(page, "vendor-five-products", 390, async actor => { await page.evaluate(() => window.scrollTo({ top: 0, left: 0, behavior: "instant" })); await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0); await info.attach(`five-products-chat-${actor}`, { body: await page.screenshot({ fullPage: true, path: info.outputPath(`five-products-chat-${actor}.png`) }), contentType: "image/png" }); }, { loginStore: vendor.login, checkout: { existingCart: true } });
   expect(delivery.final.order.status).toBe("DELIVERED"); expect(delivery.chat.persistedMessages).toBe(2);
   await info.attach("five-products-persisted-acceptance", { body: JSON.stringify({ evidenceClass: "DISPOSABLE_POSTGRES_OFFLINE_PROVIDER_AUTOMATED_EMULATION", vendorRegisteredThroughUi: true, products: products.map(product => ({ reference: product.reference, offerReference: product.offerReference })), productCount: 5, uploadedImages: 10, categoryCount: 2, viewports: [320, 390, 768, 1440], approvalSeparated: true, publicationReplay: true, delivery, protectedProductionAccessed: false, livePaymentPerformed: false, physicalDeviceAccepted: false }), contentType: "application/json" });
 });

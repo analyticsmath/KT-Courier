@@ -22,7 +22,10 @@ for (const width of [1440, 390]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)).toBe(false);
 
     const link = page.getByRole("link", { name: released.publicReference, exact: true }); await link.focus(); await link.press("Enter");
-    await expect(page).toHaveURL(`/store/earnings/${released.publicReference}`);
+    await expect(page).toHaveURL(url => url.pathname === `/store/earnings/${released.publicReference}`
+      && url.searchParams.size === 1 && Boolean(url.searchParams.get("storeId")));
+    const workspaceId = new URL(page.url()).searchParams.get("storeId")!;
+    expect((await read(page, `/api/store/earnings/${released.publicReference}?storeId=${encodeURIComponent(workspaceId)}`)).earning.publicReference).toBe(released.publicReference);
     const detail = (await read(page, `/api/store/earnings/${released.publicReference}`)).earning;
     expect(detail.releaseJournalReference).toBeTruthy(); expect(detail.history.map((event: { reasonCode: string }) => event.reasonCode)).toContain("RELEASE_COMPLETED");
     expect(detail).toMatchObject({ productionLock: { active: false, blockReason: null } });
