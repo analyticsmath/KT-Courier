@@ -17,6 +17,7 @@ export const PRODUCTION_READINESS_CAPABILITY_ROUTES: Readonly<Record<string, { h
   approved_commission_plan: { href: "/admin/commission-plans", label: "Courier commission plan" },
   marketplace_commission_plan_coverage: { href: "/admin/commission-plans", label: "Marketplace store commission plans" },
   operational_coverage: { href: "/admin/regions", label: "Delivery coverage" },
+  parcel_handling_policy: { href: "/admin/shipping-package-policies", label: "Parcel handling policy" },
   courier_services: { href: "/admin/pricing", label: "Courier pricing" },
   deferred_notification_routes: { href: "/admin/notifications/customer-orders", label: "Review deferred notifications" },
   notification_routes: { href: "/admin/notifications/customer-orders", label: "Review notification routes" },
@@ -44,6 +45,7 @@ export const PRODUCTION_READINESS_REPAIR_LINKS: readonly { label: string; href: 
   { label: "Provider diagnostics", href: "/admin/payment-providers" },
   { label: "Coverage & regions", href: "/admin/regions" },
   { label: "Courier pricing", href: "/admin/pricing" },
+  { label: "Parcel handling policy", href: "/admin/shipping-package-policies" },
 ];
 
 export function capability(key: string, status: CapabilityStatus, reasonCode: string, safeSummary: string, owner: Capability["owner"], evidence?: Capability["evidence"]): Capability {

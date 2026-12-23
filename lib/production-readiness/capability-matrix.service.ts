@@ -177,6 +177,7 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
   const courierServicesReady = isReadyCapability(caps, "courier_services");
   const coverageReady = isReadyCapability(caps, "operational_coverage");
   const parcelProfilesReady = isReadyCapability(caps, "parcel_profiles");
+  const parcelHandlingReady = isReadyCapability(caps, "parcel_handling_policy");
   const marketplaceCommissionReady = isReadyCapability(caps, "marketplace_commission_plan_coverage");
   const marketplaceDeliveryReady = isReadyCapability(caps, "marketplace_delivery_fee_matrix");
   const codPolicyReady = isReadyCapability(caps, "cod_policy");
@@ -230,7 +231,9 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
               ? "NO_ACTIVE_SERVICE"
               : !coverageReady
                 ? (findCapability(caps, "operational_coverage")?.reasonCode ?? "COVERAGE_INCOMPLETE")
-                : null;
+                : !parcelHandlingReady
+                  ? (findCapability(caps, "parcel_handling_policy")?.reasonCode ?? "PARCEL_HANDLING_POLICY_UNAVAILABLE")
+                  : null;
 
   const eftBlocker = !paystackConfigured
     ? (inputs.paystack.blockReason ?? "PAYSTACK_DISABLED")
@@ -250,7 +253,9 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
                   ? "NO_ACTIVE_SERVICE"
                   : !coverageReady
                     ? (findCapability(caps, "operational_coverage")?.reasonCode ?? "COVERAGE_INCOMPLETE")
-                    : null;
+                    : !parcelHandlingReady
+                      ? (findCapability(caps, "parcel_handling_policy")?.reasonCode ?? "PARCEL_HANDLING_POLICY_UNAVAILABLE")
+                      : null;
 
   const refundBlocker = !refundExternalReadiness.productionValidationApproved
     ? (refundExternalReadiness.blockReason ?? inputs.paystack.blockReason ?? "REFUND_PROVIDER_NOT_CONFIGURED")
@@ -335,7 +340,7 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
       isolatedTestPassSha: isolatedSha,
       runtimeConfigured: paystackProductionMode,
       externalEntitlementApproved: paystackProductionMode && paymentAccepted,
-      adminPolicyEffective: courierServicesReady && coverageReady,
+      adminPolicyEffective: courierServicesReady && coverageReady && parcelHandlingReady,
       schedulerRegisteredAndHealthy: webhookHealthy && eventProcessorHealthy,
       lastBlockerCode: cardBlocker,
     }),
@@ -346,7 +351,7 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
       isolatedTestPassSha: isolatedSha,
       runtimeConfigured: paystackProductionMode,
       externalEntitlementApproved: paystackProductionMode && eftChannelApproved && paymentAccepted,
-      adminPolicyEffective: courierServicesReady && coverageReady && eftIncluded,
+      adminPolicyEffective: courierServicesReady && coverageReady && parcelHandlingReady && eftIncluded,
       schedulerRegisteredAndHealthy: webhookHealthy && eventProcessorHealthy,
       lastBlockerCode: eftBlocker,
     }),

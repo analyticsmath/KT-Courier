@@ -159,6 +159,7 @@ describe("Central Read-Only Capability Matrix (F08 / CR-162 / CR-165)", () => {
         capability("redis", "READY", "CONFIGURED", "Redis ok", "ENGINEERING"),
         capability("courier_services", "READY", "ACTIVE_SERVICES", "Services ok", "OPERATIONS"),
         capability("operational_coverage", "READY", "BOUNDARIES_CONFIGURED", "Coverage ok", "OPERATIONS"),
+        capability("parcel_handling_policy", "READY", "ACTIVE_PARCEL_HANDLING_POLICY", "Contents ok", "OPERATIONS"),
         capability("parcel_profiles", "READY", "ACTIVE_PARCEL_PROFILES", "Profiles ok", "OPERATIONS"),
         capability("approved_commission_plan", "READY", "ACTIVE_COMMISSION_PLAN", "Commission ok", "FINANCE"),
         capability("marketplace_delivery_fee_matrix", "READY", "APPROVED_MARKETPLACE_COURIER_TARIFFS", "Tariffs ok", "OPERATIONS"),
@@ -239,6 +240,7 @@ describe("Central Read-Only Capability Matrix (F08 / CR-162 / CR-165)", () => {
       capabilities: [
         capability("courier_services", "READY", "ACTIVE_SERVICES", "Services ok", "OPERATIONS"),
         capability("operational_coverage", "READY", "BOUNDARIES_CONFIGURED", "Coverage ok", "OPERATIONS"),
+        capability("parcel_handling_policy", "READY", "ACTIVE_PARCEL_HANDLING_POLICY", "Contents ok", "OPERATIONS"),
         capability("paystack_webhook_processing", "READY", "PROCESSOR_HEALTHY", "Webhook ok", "ENGINEERING"),
         capability("payment_event_processor", "READY", "PROCESSOR_HEALTHY", "Event processor ok", "ENGINEERING"),
         capability("payment_integration_acceptance", "READY", "CURRENT_APPROVED_EVIDENCE", "Accepted", "FINANCE"),
@@ -309,6 +311,7 @@ describe("Central Read-Only Capability Matrix (F08 / CR-162 / CR-165)", () => {
         capability("redis", "READY", "CONFIGURED", "Redis ok", "ENGINEERING"),
         capability("courier_services", "READY", "ACTIVE_SERVICES", "Services ok", "OPERATIONS"),
         capability("operational_coverage", "READY", "BOUNDARIES_CONFIGURED", "Coverage ok", "OPERATIONS"),
+        capability("parcel_handling_policy", "READY", "ACTIVE_PARCEL_HANDLING_POLICY", "Contents ok", "OPERATIONS"),
         capability("parcel_profiles", "READY", "ACTIVE_PARCEL_PROFILES", "Profiles ok", "OPERATIONS"),
         capability("approved_commission_plan", "READY", "ACTIVE_COMMISSION_PLAN", "Courier commission ok", "FINANCE"),
         capability("marketplace_commission_plan_coverage", "READY", "MARKETPLACE_COMMISSION_SCOPE_COVERAGE_CURRENT", "Store commission plans ok", "FINANCE"),
@@ -344,11 +347,13 @@ describe("Central Read-Only Capability Matrix (F08 / CR-162 / CR-165)", () => {
 describe("Automated workflow evidence is not a commercial operating grant", () => {
   const now = new Date("2026-11-15T10:00:00.000Z");
   const env = { NODE_ENV: "production", KT_DATABASE_CLASSIFICATION: "production", KT_COMMERCE_ENABLED: "true", PAYSTACK_MODE: "live", PAYSTACK_SECRET_KEY: "sk_live_test_fixture_only", RAILWAY_GIT_COMMIT_SHA: SHA };
-  const caps = ["database", "redis", "courier_services", "operational_coverage", "parcel_profiles", "payment_integration_acceptance", "paystack_webhook_processing", "payment_event_processor", "cod_policy", "cod_remittance", "settlement_workflow_engineering", "refund_workflow_engineering", "payout_workflow_engineering"].map(key => capability(key, "READY", "VERIFIED", "Fixture", "ENGINEERING"));
+  const caps = ["database", "redis", "courier_services", "operational_coverage", "parcel_profiles", "parcel_handling_policy", "payment_integration_acceptance", "paystack_webhook_processing", "payment_event_processor", "cod_policy", "cod_remittance", "settlement_workflow_engineering", "refund_workflow_engineering", "payout_workflow_engineering"].map(key => capability(key, "READY", "VERIFIED", "Fixture", "ENGINEERING"));
   const input = { now, releaseSha: SHA, capabilities: caps, paystack: paystackState({ configured: true, active: true, credentialVersionConfigured: true, environment: "production", errorCategory: "NONE", blockReason: null, productionValidationApproved: true }), acceptanceRecords: [], heartbeat: null, env };
   it("records only the current server-verified engineering SHA, without approving checkout or payouts", () => {
     const matrix = buildCapabilityMatrix({ ...input, verifiedEngineeringSha: SHA });
     expect(matrix.every(row => row.isolatedTestPassSha === SHA)).toBe(true);
+    const missingHandling = buildCapabilityMatrix({ ...input, verifiedEngineeringSha: SHA, capabilities: caps.filter(row => row.key !== "parcel_handling_policy") });
+    expect(missingHandling.find(row => row.key === "PAYSTACK_CARD")).toMatchObject({ eligibleForLiveUse: false, lastBlockerCode: "RELEASE_AUTHORIZATION_REQUIRED", adminPolicyEffective: false });
     for (const key of ["PAYSTACK_CARD", "PAYSTACK_REFUNDS_AND_TRANSFERS", "COD_DEPOSIT_AND_CASH"] as const) expect(matrix.find(row => row.key === key)?.eligibleForLiveUse).toBe(false);
     expect(buildCapabilityMatrix({ ...input, verifiedEngineeringSha: "a".repeat(40) }).every(row => row.isolatedTestPassSha === null)).toBe(true);
   });
@@ -384,6 +389,7 @@ it("keeps personal parcel card readiness independent of pending marketplace stor
       capability("redis", "READY", "CONFIGURED", "Redis ok", "ENGINEERING"),
       capability("courier_services", "READY", "ACTIVE_SERVICES", "Services ok", "OPERATIONS"),
       capability("operational_coverage", "READY", "BOUNDARIES_CONFIGURED", "Coverage ok", "OPERATIONS"),
+      capability("parcel_handling_policy", "READY", "ACTIVE_PARCEL_HANDLING_POLICY", "Contents ok", "OPERATIONS"),
       capability("approved_commission_plan", "READY", "APPROVED_COURIER_COMMISSION_PLAN_CURRENT", "Courier plan ok", "FINANCE"),
       capability("marketplace_commission_plan_coverage", "BLOCKED_HUMAN_APPROVAL", "STORE_COMMISSION_PLAN_COVERAGE_INCOMPLETE", "A marketplace store requires an approved plan.", "FINANCE"),
       capability("marketplace_delivery_fee_matrix", "READY", "APPROVED_MARKETPLACE_COURIER_TARIFFS", "Tariffs ok", "OPERATIONS"),

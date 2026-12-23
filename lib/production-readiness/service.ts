@@ -31,6 +31,8 @@ import { getIntegrationRegistry } from "@/lib/security/integration-registry";
 import { regionBoundaryIssues } from "@/lib/maps/region-boundaries";
 import { evaluateCoverageEvidence } from "./coverage-evidence";
 import { getActiveParcelProfiles } from "@/lib/commercial/configuration.service";
+import { effectiveParcelHandlingPolicy } from "@/lib/services/parcel-handling.service";
+import { parcelClassifications } from "@/lib/commercial/parcel-handling-contract";
 import { usableParcelProfiles } from "@/lib/commercial/parcel-profiles";
 import { resolvePaystackConfiguration } from "@/lib/payments/providers/paystack/paystack-config";
 import { BankInstructionsSchema, readBankInstructions } from "@/lib/client-platform/driver-cash.service";
@@ -166,6 +168,16 @@ export async function getProductionReadiness() {
     const profiles = usableParcelProfiles(await getActiveParcelProfiles(now));
     const missing = ["SMALL", "MEDIUM", "LARGE"].filter((size) => !profiles.some((p) => p.stableKey === size));
     return capability("parcel_profiles", missing.length ? "BLOCKED_HUMAN_APPROVAL" : "READY", missing.length ? "PARCEL_OPERATIONAL_APPROVAL_REQUIRED" : "ACTIVE_PARCEL_PROFILES", "Draft examples are not production acceptance limits.", "OPERATIONS", { missingSizes: missing });
+  });
+  await probe("parcel_handling_policy", async () => {
+    const policy = await effectiveParcelHandlingPolicy(prisma, now);
+    const allowed = parcelClassifications(policy?.packagingRequirements);
+    const ready = policy != null && allowed.length > 0;
+    return capability("parcel_handling_policy", ready ? "READY" : "BLOCKED_HUMAN_APPROVAL",
+      ready ? "ACTIVE_PARCEL_HANDLING_POLICY" : "PARCEL_HANDLING_POLICY_UNAVAILABLE",
+      ready ? "Current parcel handling rules specify permitted contents and packaging requirements."
+        : "Publish an effective parcel handling policy with permitted contents categories before accepting direct parcel bookings.",
+      "OPERATIONS", { policyVersion: policy?.versionNumber ?? null, permittedCategoryCount: allowed.length });
   });
   const commissionPlanReadSelect = {
     subjectType: true,
