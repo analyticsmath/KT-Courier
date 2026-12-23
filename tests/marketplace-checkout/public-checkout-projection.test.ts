@@ -23,3 +23,29 @@ describe("public checkout money projection", () => {
     expect(projected!.deliveryAddress).not.toHaveProperty("protectedCoordinates");
   });
 });
+
+describe("review and order identity", () => {
+  const checkout = {
+    publicReference: "checkout", status: "COMPLETED", customerUserId: "buyer", reviewVersion: 3,
+    marketplaceOrder: { publicReference: "confirmed-order", customerUserId: "buyer" },
+    promotionDiscount: new Prisma.Decimal(50),
+    changes: [{ reviewVersion: 2, type: "OUT_OF_STOCK" }, { reviewVersion: 3, type: "PRICE_INCREASE" }],
+    storeGroups: [{ lines: [{ reviewVersion: 1, quantity: 3 }, { reviewVersion: 2, quantity: 2 }, { reviewVersion: 3, quantity: 1 }] }],
+  };
+  it("presents the current items once, with current changes and the discount", () => {
+    const projected = projectPublicCheckout(checkout)!;
+    expect(projected).toMatchObject({ orderReference: "confirmed-order", reviewVersion: 3, totals: { promotionDiscount: "50.00" } });
+    expect(projected.changes).toMatchObject([{ type: "PRICE_INCREASE" }]);
+    expect(projected.storeGroups[0].lines).toMatchObject([{ quantity: 1 }]);
+    expect(checkout.storeGroups[0].lines).toHaveLength(3);
+  });
+  it("only links a completed order belonging to the checkout owner", () => {
+    expect(projectPublicCheckout({ ...checkout, customerUserId: "different" })).not.toHaveProperty("orderReference");
+    expect(projectPublicCheckout({ ...checkout, status: "COMPLETING" })).not.toHaveProperty("orderReference");
+    const guest = { ...checkout, customerUserId: null, guestAccessTokenHash: "private-capability",
+      marketplaceOrder: { publicReference: "order-guest", customerUserId: null, guestConfirmationHash: "private-capability" } };
+    expect(projectPublicCheckout(guest)?.orderReference).toBe("order-guest");
+    expect(JSON.stringify(projectPublicCheckout(guest))).not.toContain("private-capability");
+    expect(projectPublicCheckout({ ...guest, guestAccessTokenHash: "different" })).not.toHaveProperty("orderReference");
+  });
+});

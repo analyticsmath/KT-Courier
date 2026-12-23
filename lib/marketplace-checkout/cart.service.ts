@@ -36,6 +36,13 @@ export type CartLineSelection = {
   offerReference: string; variantReference: string; productReference: string; storeId: string;
   fulfilmentMode: string; sellingUnit: string; publicationVersion: string; priceVersion: string; unitPrice: string; quantity: number;
   modifiers: { groupReference: string; optionReference: string; quantity: number; priceDelta: string }[];
+  // Customer-facing snapshot fields stay separate from cart-line identity.
+  productTitle?: string;
+  variantTitle?: string;
+  modifierSnapshots?: readonly {
+    groupReference: string; groupName: string; optionReference: string; optionName: string;
+    priceDelta: string; totalContribution: string; quantity: number; sourceVersion: string;
+  }[];
   isQaAcceptance?: boolean;
 };
 
@@ -90,11 +97,19 @@ export async function resolveMarketplaceCartLine(
   const price = await database.storeOfferPriceVersion.findFirst({ where: { offerId: offer.id, status: "ACTIVE", effectiveFrom: { lte: new Date() }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: new Date() } }] }, orderBy: { versionNumber: "desc" } });
   if (!price || price.currency !== "ZAR") throw new MarketplaceCheckoutError("CART_LINE_INVALID", "The selected item has no active price.");
   const attached = new Map(offer.modifierGroups.map((link) => [link.group.publicReference, link.group]));
+  const modifierSnapshots: Array<NonNullable<CartLineSelection["modifierSnapshots"]>[number]> = [];
   const selections = input.modifiers.map((selection) => {
     assertSupportedQuantity(selection.quantity);
     const group = attached.get(selection.groupReference);
     const option = group?.options.find((item) => item.publicReference === selection.optionReference && item.status === "ACTIVE");
     if (!group || group.status !== "ACTIVE" || !option) throw new MarketplaceCheckoutError("CART_LINE_INVALID", "The selected modifier is unavailable.");
+    modifierSnapshots.push({
+      groupReference: group.publicReference, groupName: group.name,
+      optionReference: option.publicReference, optionName: option.name,
+      priceDelta: option.priceDelta.toFixed(2), quantity: selection.quantity,
+      totalContribution: option.priceDelta.mul(selection.quantity).toFixed(2),
+      sourceVersion: String(option.version),
+    });
     return { groupReference: group.publicReference, optionReference: option.publicReference, quantity: selection.quantity, priceDelta: option.priceDelta.toFixed(2) };
   });
   for (const group of attached.values()) {
@@ -104,7 +119,7 @@ export async function resolveMarketplaceCartLine(
   let unitPrice: string;
   try { unitPrice=priceForOrderQuantity(price.amount.toFixed(2), (price.volumeTiers ?? []) as VolumePriceTier[],input.quantity); }
   catch { throw new MarketplaceCheckoutError("CART_LINE_INVALID", "Store pricing is unavailable for this quantity."); }
-  return { offerReference: offer.publicReference, variantReference: offer.variant.publicReference, productReference: offer.product.publicReference, storeId: offer.storeId, fulfilmentMode: offer.fulfilmentMode, sellingUnit: offer.sellingUnit ?? "EACH", publicationVersion: String(offer.version), priceVersion: price.publicReference, unitPrice, quantity: input.quantity, modifiers: selections, isQaAcceptance: offerIsQa };
+  return { productTitle: offer.product.title, variantTitle: offer.variant.title, modifierSnapshots, offerReference: offer.publicReference, variantReference: offer.variant.publicReference, productReference: offer.product.publicReference, storeId: offer.storeId, fulfilmentMode: offer.fulfilmentMode, sellingUnit: offer.sellingUnit ?? "EACH", publicationVersion: String(offer.version), priceVersion: price.publicReference, unitPrice, quantity: input.quantity, modifiers: selections, isQaAcceptance: offerIsQa };
 }
 
 export async function getOrCreateMarketplaceCart(input: { owner: CartOwner; serviceAreaReference?: string | null }, database = db): Promise<any> {

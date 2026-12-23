@@ -49,6 +49,7 @@ function toReviewable(row: any): any {
       storeReference: group.storeId,
       pickupLocationReference: group.pickupLocationReference ?? `loc_${group.storeId}`,
       fulfilmentMode: group.fulfilmentMode,
+      ...(group.deliveryQuoteReference ? { deliveryFee: money(group.deliveryFee) } : {}),
       lines: group.lines.filter((line: any) => line.reviewVersion === row.reviewVersion).map((line: any) => ({
         lineReference: line.id,
         storeReference: group.storeId,

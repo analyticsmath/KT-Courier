@@ -99,7 +99,7 @@ export async function selectMarketplaceCheckoutDeliveryOptions(input: DeliverySe
       pickupLocationReference: group.pickupLocationReference ?? group.storeId,
       serviceAreaReference: serviceArea,
       fulfilmentMode: selection?.fulfilmentMode ?? group.fulfilmentMode,
-      lineCount: group.lines.length,
+      lineCount: group.lines.filter(line => line.reviewVersion === checkout.reviewVersion).length,
       courierServiceKey: input.courierServiceKey,
     });
     if (!quote || quote.currency !== "ZAR" || !quote.publicReference || !quote.version
@@ -176,6 +176,12 @@ export async function selectMarketplaceCheckoutDeliveryOptions(input: DeliverySe
       data: {
         deliveryFeeTotal: feeTotal,
         grandTotal,
+        // Any earlier consent and discount belong only to the superseded review.
+        acceptedFingerprint: null,
+        reviewAcceptedAt: null,
+        changesAcknowledgedAt: null,
+        termsAcknowledgedAt: null,
+        promotionDiscount: "0.00",
         digitalRequired: null,
         cashRequired: "0.00",
         status: "VALIDATING",

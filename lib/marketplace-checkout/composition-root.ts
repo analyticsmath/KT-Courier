@@ -71,6 +71,9 @@ function revalidatedLine(line: ReviewLine, allowQaInternal = false): Promise<Rev
     const base = new Prisma.Decimal(resolved.unitPrice);
     return Object.freeze({
       lineReference: line.lineReference,
+      productTitle: resolved.productTitle,
+      variantTitle: resolved.variantTitle,
+      modifiers: resolved.modifierSnapshots,
       available: true,
       quantity: resolved.quantity,
       priceVersion: resolved.priceVersion,

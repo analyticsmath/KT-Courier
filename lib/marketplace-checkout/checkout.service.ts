@@ -99,6 +99,7 @@ export async function getMarketplaceCheckoutForOwner(
         },
       },
       changes: true,
+      marketplaceOrder: { select: { publicReference: true, customerUserId: true, guestConfirmationHash: true } },
       contactSnapshot: { select: { recipientName: true, email: true, phone: true, preferredContactMethod: true } },
       addressSnapshot: { select: { recipientName: true, line1: true, line2: true, suburb: true, city: true, province: true, postalCode: true, country: true, deliveryInstructions: true } },
     },
@@ -249,8 +250,8 @@ export async function createMarketplaceCheckout(
           variantReference: source.variantReference,
           offerReference: source.offerReference,
           storeReference: cartGroup.storeId,
-          productTitle: source.productReference,
-          variantTitle: source.variantReference,
+          productTitle: source.productTitle ?? source.productReference,
+          variantTitle: source.variantTitle ?? source.variantReference,
           quantity: source.quantity,
           sellingUnit: source.sellingUnit,
           publicationVersion: source.publicationVersion,
@@ -262,7 +263,7 @@ export async function createMarketplaceCheckout(
           currency: "ZAR",
           taxTreatment: "SOURCE_PRICE_INCLUDES_TAX",
           modifiers: {
-            create: source.modifiers.map((modifier) => ({
+            create: source.modifierSnapshots ?? source.modifiers.map((modifier) => ({
               groupReference: modifier.groupReference,
               groupName: modifier.groupReference,
               optionReference: modifier.optionReference,
@@ -608,6 +609,7 @@ async function updateCheckoutSnapshot(
             status: "VALIDATING",
             reviewAcceptedAt: null,
             changesAcknowledgedAt: null,
+            termsAcknowledgedAt: null,
             acceptedFingerprint: null,
             version: { increment: 1 },
           },
@@ -633,12 +635,21 @@ async function updateCheckoutSnapshot(
 export function projectPublicCheckout(checkout: any) {
   if (!checkout) return null;
   const money = (value: any) => new Prisma.Decimal(value ?? 0).toFixed(2);
+  // Keep immutable historical snapshots for settlement, but never mix reviews
+  // on a customer screen or treat a checkout ID as the tracking reference.
+  const current = (row: { reviewVersion?: number }) => row.reviewVersion === checkout.reviewVersion;
+  const order = checkout.marketplaceOrder;
+  const ownedOrder = checkout.status === "COMPLETED" && order && (checkout.customerUserId
+    ? order.customerUserId === checkout.customerUserId
+    : !order.customerUserId && checkout.guestAccessTokenHash && order.guestConfirmationHash === checkout.guestAccessTokenHash);
   return {
     reference: checkout.publicReference,
     publicReference: checkout.publicReference,
     status: checkout.status,
     currency: checkout.currency,
     version: checkout.version,
+    reviewVersion: checkout.reviewVersion,
+    ...(ownedOrder ? { orderReference: order.publicReference } : {}),
     ...(checkout.contactSnapshot ? { contact: {
       recipientName: checkout.contactSnapshot.recipientName,
       email: checkout.contactSnapshot.email,
@@ -661,10 +672,11 @@ export function projectPublicCheckout(checkout: any) {
       modifierSubtotal: money(checkout.modifierSubtotal),
       deliveryFeeTotal: money(checkout.deliveryFeeTotal),
       grandTotal: money(checkout.grandTotal),
+      ...(checkout.promotionDiscount != null ? { promotionDiscount: money(checkout.promotionDiscount) } : {}),
       digitalRequired: money(checkout.digitalRequired ?? checkout.grandTotal),
       cashRequired: money(checkout.cashRequired),
     },
-    changes: (checkout.changes ?? []).map((item: any) => ({
+    changes: (checkout.changes ?? []).filter(current).map((item: any) => ({
       type: item.type,
       lineReference: item.lineReference,
       acknowledgedAt: item.acknowledgedAt,
@@ -679,7 +691,7 @@ export function projectPublicCheckout(checkout: any) {
       paymentPlan: group.paymentPlan ?? null,
       quoteReference: group.deliveryQuoteReference,
       quoteExpiresAt: group.deliveryQuoteExpiresAt,
-      lines: (group.lines ?? []).map((line: any) => ({
+      lines: (group.lines ?? []).filter(current).map((line: any) => ({
         productReference: line.productReference,
         ...(line.productTitle ? { productTitle: line.productTitle } : {}),
         variantReference: line.variantReference,
