@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { StoreEarningError } from "@/lib/store-earnings/errors";
 
 const mocks = vi.hoisted(() => ({ summary: vi.fn(), list: vi.fn(), detail: vi.fn() }));
-vi.mock("@/lib/client-platform/business-auth", () => ({ requireBusinessPage: async () => null }));
+vi.mock("@/lib/client-platform/business-auth", () => ({ requireBusinessPage: async () => ({ store: { id: "inactive-store" }, owner: true, permissions: ["*"] }) }));
 vi.mock("@/lib/auth/current-user", () => ({ getCurrentUser: async () => ({ id: "inactive-store-owner", role: "STORE" }) }));
 vi.mock("@/lib/services/store-earning-summary.service", () => ({ getStoreEarningSummaryForOwner: mocks.summary }));
 vi.mock("@/lib/services/store-earning-query.service", () => ({ listStoreEarningsForOwner: mocks.list, getStoreEarningForOwner: mocks.detail }));
@@ -23,6 +23,7 @@ describe("inactive store finance page access", () => {
     const html = renderToStaticMarkup(await StoreEarningsPage());
     expect(html).toMatch(/Earnings unavailable|Business approval required/i);
     expect(html).not.toMatch(/Payable balance|Available payable|ZAR 0\.00/i);
+    expect(html).toContain("/store/workspace?storeId=inactive-store");
   });
 
   it("does not disguise database failures as a routine access restriction", async () => {
@@ -34,5 +35,6 @@ describe("inactive store finance page access", () => {
     const html = renderToStaticMarkup(await StoreEarningDetailPage({ params: Promise.resolve({ publicReference: "private-earning" }) }));
     expect(html).toMatch(/Earnings unavailable|Business approval required/i);
     expect(html).not.toContain("private-earning");
+    expect(html).toContain("/store/workspace?storeId=inactive-store");
   });
 });
