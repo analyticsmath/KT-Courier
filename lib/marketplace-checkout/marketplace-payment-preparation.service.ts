@@ -1,3 +1,4 @@
+import { parseZarToCents } from "./policy";
 import { marketplaceAdmissionContext } from "./fresh-commerce-admission";
 import type { ResolvedMarketplaceApproval } from "./controlled-acceptance-bridge";
 import type { NewCommerceAdmissionContext } from "@/lib/runtime/new-commerce-admission.server";
@@ -109,6 +110,14 @@ export type MarketplacePaymentPreparationRepository = Readonly<{
   } | null>;
 }>;
 
+function matchesFunding(payable: string, provider: string, wallet: string): boolean {
+  try {
+    return BigInt(parseZarToCents(provider)) + BigInt(parseZarToCents(wallet)) === BigInt(parseZarToCents(payable));
+  } catch {
+    return false;
+  }
+}
+
 export async function prepareMarketplaceCheckoutPayment(
   repository: MarketplacePaymentPreparationRepository,
   orchestrator: MarketplacePaymentOrchestrator,
@@ -161,10 +170,15 @@ export async function prepareMarketplaceCheckoutPayment(
     const meta = (checkout.payment.metadata && typeof checkout.payment.metadata === "object")
       ? (checkout.payment.metadata as Record<string, unknown>)
       : null;
-    const walletReserved = typeof meta?.walletAmount === "string" ? meta.walletAmount : "0.00";
-    const paymentMatchesEquivalence =
-      checkout.payment.amount === payable ||
-      (Math.round(Number(checkout.payment.amount) * 100) + Math.round(Number(walletReserved) * 100) === Math.round(Number(payable) * 100));
+    const split = meta?.walletSplit === true;
+    const paymentMatchesEquivalence = split
+      ? !existingWalletSettlement && Boolean(checkout.customerUserId) &&
+        meta.walletOwnerType === "CUSTOMER" && meta.walletOwnerId === checkout.customerUserId &&
+        typeof meta.walletAmount === "string" && typeof meta.walletReserveJournalId === "string" &&
+        Boolean(meta.walletReserveJournalId) && meta.digitalRequired === payable &&
+        matchesFunding(payable, checkout.payment.amount, meta.walletAmount) &&
+        parseZarToCents(meta.walletAmount) !== "0" && parseZarToCents(checkout.payment.amount) !== "0"
+      : checkout.payment.amount === payable && (existingWalletSettlement || meta?.walletAmount == null);
 
     if (!paymentMatchesEquivalence || checkout.payment.currency !== "ZAR"
       || (checkout.payment.fingerprint && checkout.payment.fingerprint !== checkout.acceptedFingerprint)) {
@@ -174,12 +188,12 @@ export async function prepareMarketplaceCheckoutPayment(
       if (!checkout.customerUserId || checkout.payment.amount !== payable || meta?.walletAmount !== payable || meta?.walletOwnerId !== checkout.customerUserId) {
         throw new MarketplaceCheckoutError("CHECKOUT_OPERATION_CONFLICT", "Existing wallet settlement belongs to different checkout evidence.");
       }
-      return Object.freeze({ paymentReference: checkout.payment.publicReference, paymentId: checkout.payment.id, amount: payable,
+      return Object.freeze({ paymentReference: checkout.payment.publicReference, paymentId: checkout.payment.id, amount: checkout.payment.amount,
         currency: "ZAR" as const, providerAction: null, replayed: true, walletSettled: true });
     }
     if (checkout.payment.providerAction || effectiveApproval?.approved || isLocalFullFlowAllowed()) {
       return Object.freeze({
-        paymentReference: checkout.payment.publicReference, paymentId: checkout.payment.id, amount: payable,
+        paymentReference: checkout.payment.publicReference, paymentId: checkout.payment.id, amount: checkout.payment.amount,
         currency: "ZAR", providerAction: checkout.payment.providerAction ?? null, replayed: true,
       });
     }
@@ -224,8 +238,10 @@ export async function prepareMarketplaceCheckoutPayment(
     ...(input.channel ? { channel: input.channel } : {}),
   });
   const prepWalletAmount = input.walletAmount ?? "0.00";
-  const prepMatches = Math.round(Number(prepared.amount) * 100) + Math.round(Number(prepWalletAmount) * 100) === Math.round(Number(payable) * 100);
-  if (!prepared.walletSettled && !prepMatches) {
+  const prepMatches = prepared.walletSettled
+    ? prepared.amount === payable && matchesFunding(payable, "0", prepWalletAmount)
+    : matchesFunding(payable, prepared.amount, prepWalletAmount);
+  if (!prepMatches) {
     throw new MarketplaceCheckoutError("CHECKOUT_OPERATION_CONFLICT",
       "Payment provider preparation returned mismatched commercial evidence.");
   }

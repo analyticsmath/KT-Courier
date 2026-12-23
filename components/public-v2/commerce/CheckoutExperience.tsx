@@ -56,6 +56,7 @@ interface CheckoutStoreGroup {
 interface PublicCheckoutData {
   reference: string;
   orderReference?: string;
+  paymentWindow?: { availableUntil: string | null; remainingMs: number; canCancel: boolean };
   reviewVersion?: number;
   status: string;
   currency: "ZAR";
@@ -147,12 +148,31 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
   const [walletRevision, setWalletRevision] = useState(0);
   const [refreshRequired, setRefreshRequired] = useState(false);
   const [paymentStatusCheckRequired, setPaymentStatusCheckRequired] = useState(false);
+  const paymentWindow = checkout?.paymentWindow;
+  const [elapsedWindow, setElapsedWindow] = useState<PublicCheckoutData["paymentWindow"]>();
+  const canPay = Boolean(paymentWindow?.availableUntil && Number.isFinite(Date.parse(paymentWindow.availableUntil)) &&
+    paymentWindow.remainingMs > 0 && paymentWindow !== elapsedWindow);
+  useEffect(() => {
+    // Use server time remaining so device clock skew cannot strand a valid reservation.
+    if (!paymentWindow || !canPay) return;
+    const interval = Math.min(paymentWindow.remainingMs, 2_147_483_647);
+    const expires = Date.now() + interval;
+    const timeout = window.setTimeout(() => setElapsedWindow(paymentWindow), interval);
+    const onReturn = () => {
+      if (document.visibilityState === "visible" && Date.now() >= expires) setElapsedWindow(paymentWindow);
+    };
+    document.addEventListener("visibilitychange", onReturn);
+    return () => {
+      window.clearTimeout(timeout);
+      document.removeEventListener("visibilitychange", onReturn);
+    };
+  }, [paymentWindow, canPay]);
   const paymentInFlight = useRef(false);
   const paymentIntent = useRef<{ fingerprint: string; operationId: string } | null>(null);
   const digitalPayable = checkout?.totals.digitalRequired ?? checkout?.totals.grandTotal ?? "0.00";
   // Derive availability from the current checkout revision rather than clearing
   // state in an effect. A previous response cannot fund a refreshed checkout.
-  const walletLookupKey = customerAccount && checkout?.status === "RESERVED" ? `${checkout.version}:${walletRevision}:${digitalPayable}` : null;
+  const walletLookupKey = canPay && customerAccount && checkout?.status === "RESERVED" ? `${checkout.version}:${walletRevision}:${digitalPayable}` : null;
   const walletAvailable = walletLookupKey !== null && walletLookup?.key === walletLookupKey ? walletLookup.balance : null;
   const walletStatus = walletLookupKey !== null && walletLookup?.key === walletLookupKey ? walletLookup.message : null;
   const walletLimits = customerAccount && checkout?.status === "RESERVED" && walletAvailable !== null
@@ -718,9 +738,32 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
     finally { paymentInFlight.current = false; setSubmitting(false); }
   }
 
+  async function cancelExpiredReservation() {
+    if (paymentInFlight.current || checkout?.status !== "RESERVED" || !paymentWindow?.canCancel) return;
+    paymentInFlight.current = true;
+    setSubmitting(true);
+    setErrorMessage(null);
+    try {
+      const response = await fetch(`/api/checkout/${encodeURIComponent(checkout.reference)}/cancel`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ operationId: `cancel-${crypto.randomUUID()}` }),
+      });
+      // A payment may have won the race. Only the new owner read can show
+      // cancellation or invite the buyer to create a replacement checkout.
+      await refreshCheckoutPaymentStatus();
+      if (!response.ok) setErrorMessage("Could not confirm release. Check the current checkout status.");
+    } catch {
+      setErrorMessage("Could not confirm release. Check payment status before trying again.");
+    } finally {
+      paymentInFlight.current = false;
+      setSubmitting(false);
+    }
+  }
+
   // Step 5: Prepare Payment & Finalize
   const handlePreparePayment = async () => {
-    if (!checkout || paymentInFlight.current || walletInvalid || (checkout.status === "RESERVED" && externalTooSmall) || paymentStatusCheckRequired || !["RESERVED","PAYMENT_PENDING"].includes(checkout.status)) return;
+    if (!checkout || !canPay || paymentInFlight.current || walletInvalid || (checkout.status === "RESERVED" && externalTooSmall) || paymentStatusCheckRequired || !["RESERVED","PAYMENT_PENDING"].includes(checkout.status)) return;
     paymentInFlight.current = true;
     setSubmitting(true);
     setErrorMessage(null);
@@ -1373,7 +1416,12 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
               </h2>
 
               <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                {checkout.status === "RESERVED" && !paymentStatusCheckRequired && (
+                {canPay && paymentWindow?.availableUntil && (
+                  <p>Complete payment before <time dateTime={paymentWindow.availableUntil}>{new Date(paymentWindow.availableUntil).toLocaleString("en-ZA", {
+                    dateStyle: "medium", timeStyle: "medium", timeZone: "Africa/Johannesburg",
+                  })} SAST</time>.</p>
+                )}
+                {checkout.status === "RESERVED" && canPay && !paymentStatusCheckRequired && (
                   <>
                   {walletStatus && <p role="status">{walletStatus}</p>}
                   {walletLimits && walletLimits.maximum !== "0.00" && (
@@ -1446,9 +1494,15 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
                 >
                   {submitting ? "Preparing payment…" : walletOnly ? `Pay ${formatMoney(digitalPayable)} from wallet` : `Pay ${formatMoney(externalPayable)} with Paystack →`}
                 </button></>)}
-                {(checkout.status !== "RESERVED" || paymentStatusCheckRequired) && <>
-                  <p role="status">{["CANCELLED","EXPIRED"].includes(checkout.status) ? "This checkout ended. Return to your cart to start again." : "Payment or order confirmation may still be processing. Check the latest status before attempting another payment."}</p>
-                  {checkout.status === "PAYMENT_PENDING" && !paymentStatusCheckRequired && <button type="button" onClick={handlePreparePayment} className={tx.checkoutPrimary} disabled={submitting}>Resume existing payment</button>}
+                {(checkout.status !== "RESERVED" || !canPay || paymentStatusCheckRequired) && <>
+                  <p role="status">{
+                    ["CANCELLED","EXPIRED"].includes(checkout.status) ? "This checkout ended. Return to your cart to start again."
+                      : checkout.status === "RESERVED" && paymentWindow?.canCancel ? "Your stock reservation expired before payment. Release it to start again from your cart."
+                      : !canPay && ["RESERVED", "PAYMENT_PENDING"].includes(checkout.status) ? "Payment is unavailable for this reservation. Check payment status before continuing. If you have already paid, keep your receipt and do not pay again."
+                      : "Payment or order confirmation may still be processing. Check the latest status before attempting another payment."
+                  }</p>
+                  {checkout.status === "RESERVED" && paymentWindow?.canCancel && <button type="button" onClick={cancelExpiredReservation} disabled={submitting}>Release expired reservation</button>}
+                  {checkout.status === "PAYMENT_PENDING" && canPay && !paymentStatusCheckRequired && <button type="button" onClick={handlePreparePayment} className={tx.checkoutPrimary} disabled={submitting}>Resume existing payment</button>}
                   <button type="button" onClick={checkPaymentStatus} disabled={submitting}>Check payment status</button>
                   {["CANCELLED","EXPIRED"].includes(checkout.status) && <Link href="/cart">Return to cart</Link>}
                 </>}

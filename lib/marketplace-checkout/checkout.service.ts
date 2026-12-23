@@ -1,4 +1,5 @@
-import { currentMarketplacePaymentResult } from "./marketplace-payment-resume";
+import { currentPaymentReservationQuery } from "./payment-reservation";
+import { buyerPaymentWindow, currentMarketplacePaymentResult, latestPaymentAttemptQuery } from "./marketplace-payment-resume";
 /* eslint-disable @typescript-eslint/no-explicit-any -- Phase 20 delegates remain dynamic until Prisma generation is permitted in Phase 26.5. */
 import { sameCheckoutLocation } from "./customer-checkout-prefill";
 import { randomUUID } from "node:crypto";
@@ -99,6 +100,11 @@ export async function getMarketplaceCheckoutForOwner(
         },
       },
       changes: true,
+      reservations: currentPaymentReservationQuery,
+      payment: { select: {
+        id: true, status: true, provider: true, metadata: true,
+        latestAttemptNumber: true, attempts: latestPaymentAttemptQuery,
+      } },
       marketplaceOrder: { select: { publicReference: true, customerUserId: true, guestConfirmationHash: true } },
       contactSnapshot: { select: { recipientName: true, email: true, phone: true, preferredContactMethod: true } },
       addressSnapshot: { select: { recipientName: true, line1: true, line2: true, suburb: true, city: true, province: true, postalCode: true, country: true, deliveryInstructions: true } },
@@ -109,6 +115,15 @@ export async function getMarketplaceCheckoutForOwner(
       "CHECKOUT_ACCESS_DENIED",
       "Checkout is unavailable.",
     );
+  if (checkout.status === "RESERVED" && !checkout.payment && new Prisma.Decimal(checkout.promotionDiscount ?? 0).gt(0)) {
+    const promotion = await table("promotionReservation", db).findFirst({
+      where: { checkoutId: checkout.id, checkoutReviewVersion: checkout.reviewVersion, status: "RESERVED" },
+      orderBy: { expiresAt: "asc" },
+      select: { expiresAt: true },
+    });
+    // The welcome offer can be applied without a campaign reservation.
+    if (promotion) return { ...checkout, promotionExpiresAt: promotion.expiresAt };
+  }
   return checkout;
 }
 
@@ -649,6 +664,8 @@ export function projectPublicCheckout(checkout: any) {
     currency: checkout.currency,
     version: checkout.version,
     reviewVersion: checkout.reviewVersion,
+    ...(["RESERVED", "PAYMENT_PENDING"].includes(checkout.status)
+      ? { paymentWindow: buyerPaymentWindow(checkout) } : {}),
     ...(ownedOrder ? { orderReference: order.publicReference } : {}),
     ...(checkout.contactSnapshot ? { contact: {
       recipientName: checkout.contactSnapshot.recipientName,

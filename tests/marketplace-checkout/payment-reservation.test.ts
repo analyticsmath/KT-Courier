@@ -1,4 +1,4 @@
-import { currentMarketplacePaymentResult } from "@/lib/marketplace-checkout/marketplace-payment-resume";
+import { buyerPaymentWindow, currentMarketplacePaymentResult } from "@/lib/marketplace-checkout/marketplace-payment-resume";
 import { describe, expect, it } from "vitest";
 import { hasCurrentPaymentReservation } from "@/lib/marketplace-checkout/payment-reservation";
 import { createPrismaMarketplacePaymentPreparationRepository } from "@/lib/marketplace-checkout/prisma-marketplace-payment-preparation.repository";
@@ -58,4 +58,36 @@ it("rechecks the saved redirect after the reservation expires or payment succeed
   await expect(replay({ ...checkout, payment: paid, reservations: [] })).rejects.toMatchObject({ code: "CHECKOUT_REVIEW_REQUIRED" });
   await expect(replay({ ...checkout, status: "COMPLETED", payment: { ...paid, status: "SUCCEEDED", successLedgerJournalId: "journal" } }))
     .resolves.toMatchObject({ statusCheckRequired: true, providerAction: null });
+});
+
+describe("public checkout payment deadline", () => {
+  const now = new Date(hold.expiresAt.getTime() - 60_000);
+  const expiry = new Date(now.getTime() + 10_000);
+  const hosted = { ...payment, latestAttemptNumber: 1 };
+  const pending = { ...checkout, storeGroups: [{ deliveryQuoteExpiresAt: now }], payment: hosted };
+  const reserved = { ...checkout, storeGroups: [{ deliveryQuoteExpiresAt: hold.expiresAt }], status: "RESERVED", reservations: [{ ...hold, status: "ACTIVE", paymentId: null }], payment: null };
+  const short = { availableUntil: expiry.toISOString(), remainingMs: 10_000, canCancel: false };
+  const closed = { availableUntil: null, remainingMs: 0, canCancel: false };
+
+  it("bounds the initial payment by the shortest delivery or promotion hold", () => {
+    expect(buyerPaymentWindow({ ...reserved, storeGroups: [{ deliveryQuoteExpiresAt: expiry }] }, now)).toEqual(short);
+    expect(buyerPaymentWindow({ ...reserved, promotionExpiresAt: expiry }, now)).toEqual(short);
+    expect(buyerPaymentWindow({ ...reserved, promotionExpiresAt: expiry }, expiry)).toEqual({ ...closed, canCancel: true });
+    expect(buyerPaymentWindow(reserved, hold.expiresAt)).toEqual({ ...closed, canCancel: true });
+  });
+
+  it("only resumes the bound Paystack attempt and never returns its private URL", () => {
+    const row = { ...pending, payment: { ...hosted, attempts: [{ ...hosted.attempts[0], expiresAt: expiry }] } };
+    expect(buyerPaymentWindow({ ...row, storeGroups: [{ deliveryQuoteExpiresAt: now }] }, now)).toEqual(short);
+    expect(buyerPaymentWindow(row, expiry)).toEqual(closed);
+    expect(buyerPaymentWindow(pending, hold.expiresAt)).toEqual(closed);
+    expect(buyerPaymentWindow({ ...pending, payment: { ...hosted, status: "PROCESSING" } }, now)).toEqual(closed);
+    expect(buyerPaymentWindow({ ...pending, reservations: [hold, hold] }, now)).toEqual(closed);
+  });
+
+  it("permits recovery before the first provider attempt but never another initialization", () => {
+    const unstarted = { ...hosted, status: "CREATED", provider: null, attempts: [], latestAttemptNumber: 0 };
+    expect(buyerPaymentWindow({ ...pending, payment: unstarted }, now).remainingMs).toBe(60_000);
+    expect(buyerPaymentWindow({ ...pending, payment: { ...unstarted, latestAttemptNumber: 1 } }, now)).toEqual(closed);
+  });
 });

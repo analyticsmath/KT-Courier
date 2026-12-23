@@ -117,3 +117,19 @@ describe("marketplace payment preparation crash recovery", () => {
     )).rejects.toMatchObject({ code: "PAYMENT_PREPARATION_BLOCKED" });
   });
 });
+
+it("resumes only a matching buyer's split and returns the original Paystack portion", async () => {
+  const meta = { walletSplit: true, walletAmount: "10.20", walletOwnerId: base.customerUserId,
+    walletOwnerType: "CUSTOMER", walletReserveJournalId: "journal", digitalRequired: base.digitalRequired };
+  const resume = (amount: string, metadata: Record<string, unknown>) => prepareMarketplaceCheckoutPayment(
+    { readCheckout: async () => ({ ...base, payment: { ...payment, amount, metadata, status: "REQUIRES_ACTION",
+      latestAttemptNumber: 1, providerAction: redirect } }) },
+    { prepareMarketplacePayment: vi.fn() }, command,
+  );
+  await expect(resume("25.50", meta)).resolves.toMatchObject({ amount: "25.50", providerAction: redirect, replayed: true });
+  for (const change of [{ walletOwnerId: "other" }, { walletAmount: "10.201" }, { walletReserveJournalId: null },
+    { walletSplit: false }, { digitalRequired: "35.71" }]) {
+    await expect(resume("25.50", { ...meta, ...change })).rejects.toMatchObject({ code: "CHECKOUT_OPERATION_CONFLICT" });
+  }
+  await expect(resume("35.70", meta)).rejects.toMatchObject({ code: "CHECKOUT_OPERATION_CONFLICT" });
+});

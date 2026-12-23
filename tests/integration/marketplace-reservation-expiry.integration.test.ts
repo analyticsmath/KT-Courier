@@ -1,3 +1,4 @@
+import { getMarketplaceCheckoutForOwner, projectPublicCheckout } from "@/lib/marketplace-checkout/checkout.service";
 import { FakePaymentProvider } from "../payments/fake-payment-provider";
 import { createMarketplaceProviderCheckoutSession } from "@/lib/services/payment-provider-session.service";
 import { PaymentProviderRegistry } from "@/lib/payments/providers/payment-provider-registry";
@@ -75,6 +76,38 @@ describe("reservation expiry payment race on disposable PostgreSQL", () => {
     }, { registry: new PaymentProviderRegistry({ adapters: [fake] }) })).rejects.toMatchObject({ code: "PAYMENT_ORDER_NOT_PAYABLE" });
     expect(fake.calls).toBe(0);
     expect(await prisma.paymentAttempt.count({ where: { paymentId: payment.id } })).toBe(0);
+  });
+  it("makes an unpaid expired hold releasable and restores its budget once alongside inventory", async () => {
+    const { checkout, repository, candidate, levelId } = await fixture();
+    const read = async () => projectPublicCheckout(await getMarketplaceCheckoutForOwner(checkout.publicReference, {
+      type: "GUEST", guestTokenHash: checkout.guestAccessTokenHash!,
+    }));
+    expect((await read())?.paymentWindow).toEqual({ availableUntil: null, remainingMs: 0, canCancel: true });
+    const marker = randomUUID();
+    const campaign = await prisma.promotionCampaign.create({ data: {
+      publicReference: marker, internalCode: marker, ownerType: "PLATFORM", status: "ACTIVE", name: "Expiry budget",
+    } });
+    const version = await prisma.promotionCampaignVersion.create({ data: {
+      publicReference: `${marker}-version`, campaignId: campaign.id, versionNumber: 1, status: "ACTIVE",
+      applicationMethod: "AUTOMATIC", discountScope: "ORDER", discountMechanism: "FIXED_AMOUNT",
+      fundingType: "PLATFORM_FUNDED", startsAt: new Date(0), endsAt: new Date(Date.now() + 86_400_000),
+    } });
+    const budget = await prisma.promotionBudget.create({ data: {
+      campaignVersionId: version.id, approvedAmount: 100, reservedAmount: 10,
+    } });
+    const reservation = await prisma.promotionReservation.create({ data: {
+      publicReference: `${marker}-promo`, campaignVersionId: version.id, checkoutId: checkout.id,
+      checkoutReviewVersion: 1, status: "RESERVED", reservedDiscountAmount: 10,
+      expiresAt: new Date(Date.now() + 60_000), operationId: marker, requestHash: marker,
+    } });
+    const expire = () => expireMarketplaceCheckoutReservation(repository, candidate, new Date(), `expiry-${marker}`);
+    await Promise.all([expire(), expire()]);
+    expect(await read()).toMatchObject({ status: "EXPIRED" });
+    expect((await read())?.paymentWindow).toBeUndefined();
+    expect(await prisma.promotionReservation.findUniqueOrThrow({ where: { id: reservation.id } })).toMatchObject({ status: "RELEASED" });
+    expect(await prisma.promotionBudgetMovement.count({ where: { budgetId: budget.id, movementType: "RELEASE" } })).toBe(1);
+    expect((await prisma.promotionBudget.findUniqueOrThrow({ where: { id: budget.id } })).releasedAmount.toFixed(2)).toBe("10.00");
+    expect(await prisma.catalogInventoryLevel.findUniqueOrThrow({ where: { id: levelId } })).toMatchObject({ reserved: 0, available: 2 });
   });
   it("expires an abandoned reservation exactly once under simultaneous expiry attempts", async () => {
     const { repository, candidate, levelId } = await fixture(); const operationId = `expiry-${randomUUID()}`;

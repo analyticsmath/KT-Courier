@@ -13,6 +13,7 @@ vi.mock("@/components/maps/AddressAutocomplete", () => ({ AddressAutocomplete: (
 vi.mock("@/components/public-v2/commerce/GuestCheckoutEmailUpdates", () => ({ GuestCheckoutEmailUpdates: () => null }));
 
 const checkout = {
+  paymentWindow: { availableUntil: "2031-11-01T10:10:10Z", remainingMs: 900_000, canCancel: false },
   reference: "checkout_wallet", status: "RESERVED", currency: "ZAR", version: 4,
   totals: { merchandiseSubtotal:"35.00", modifierSubtotal:"0.00", deliveryFeeTotal:"15.00", grandTotal:"50.00", digitalRequired:"50.00", cashRequired:"0.00" },
   storeGroups: [],
@@ -91,4 +92,56 @@ it("links the confirmed marketplace order to its tracking and POD page", async (
   await act(async () => { root.render(React.createElement(CheckoutExperience)); await new Promise(resolve => setTimeout(resolve, 0)); });
   expect(host.textContent).toContain("MO-54321");
   expect(host.querySelector('a[href="/order-confirmation/MO-54321"]')?.textContent).toContain("track delivery");
+});
+
+it("removes a hosted payment link when its window expires and cannot release an unresolved payment", async () => {
+  vi.useFakeTimers();
+  try {
+    fetchMock.mockImplementation(async () => reply({ checkout: {
+      ...checkout, status: "PAYMENT_PENDING", paymentWindow: { ...checkout.paymentWindow, remainingMs: 550 },
+    } }));
+    await act(async () => root.render(React.createElement(CheckoutExperience)));
+    expect(host.textContent).toContain("Resume existing payment");
+    await act(async () => { await vi.advanceTimersByTimeAsync(550); });
+    expect(host.textContent).not.toContain("Resume existing payment");
+    expect(host.textContent).toContain("Check payment status");
+    expect(host.textContent).not.toContain("Release expired reservation");
+    expect(fetchMock.mock.calls.some(([url]) => /prepare-payment|cancel/.test(url))).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("releases a confirmed expired unpaid reservation once and waits for the owner read before offering the cart", async () => {
+  let released = false;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/cancel")) {
+      expect(init?.method).toBe("POST");
+      released = true;
+      return reply({ released: true, status: "RELEASED" });
+    }
+    return reply({ checkout: { ...checkout, status: released ? "CANCELLED" : "RESERVED",
+      paymentWindow: { availableUntil: null, remainingMs: 0, canCancel: !released } } });
+  });
+  await act(async () => root.render(React.createElement(CheckoutExperience)));
+  expect(host.textContent).not.toContain("with Paystack");
+  await click("Release expired reservation");
+  expect(host.textContent).toContain("This checkout ended");
+  expect(host.querySelector('a[href="/cart"]')).toBeTruthy();
+  expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/cancel"))).toHaveLength(1);
+});
+
+it("never offers a second order if a payment won the release race", async () => {
+  let attempted = false;
+  fetchMock.mockImplementation(async (url: string) => {
+    if (url.endsWith("/cancel")) { attempted = true; return { ok: false }; }
+    return reply({ checkout: { ...checkout, status: attempted ? "PAYMENT_PENDING" : "RESERVED",
+      paymentWindow: { availableUntil: null, remainingMs: 0, canCancel: !attempted } } });
+  });
+  await act(async () => root.render(React.createElement(CheckoutExperience)));
+  await click("Release expired reservation");
+  expect(host.textContent).toContain("Check payment status");
+  expect(host.textContent).not.toContain("This checkout ended");
+  expect(host.textContent).not.toContain("Release expired reservation");
+  expect(host.textContent).not.toContain("Resume existing payment");
 });

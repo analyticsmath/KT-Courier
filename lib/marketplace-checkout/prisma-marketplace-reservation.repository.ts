@@ -1,10 +1,11 @@
+import { releaseCheckoutPromotions } from "@/lib/promotions/promotion-release.service";
 import { recordMarketplaceCancellationAdminAlertInTx } from "@/lib/notifications/marketplace-admin-alerts";
 import { checkFirstStoreWelcomeEligibility } from "@/lib/promotions/first-store-welcome.service";
 /* eslint-disable @typescript-eslint/no-explicit-any -- Prisma generation is deferred to Phase 26.5. */
 import { lockAndCheckStoreQuota } from "@/lib/subscriptions/store-quota.service";
 import { marketplaceFreshAdmissionReason } from "./fresh-commerce-admission";
 import type { NewCommerceAdmissionContext } from "@/lib/runtime/new-commerce-admission.server";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { withSerializableRetry } from "@/lib/db/serializable-retry";
 import { Prisma } from "@prisma/client";
@@ -118,6 +119,23 @@ export function createPrismaMarketplaceReservationRepository(database: any = pri
       const tx = current();
       const updated = await tx.marketplaceCheckout.update({ where: { id: checkoutId }, data: { status: patch.status, reservationExpiresAt: patch.reservationExpiresAt, version: { increment: 1 } } });
       if (patch.status === "CANCELLED" || patch.status === "EXPIRED") {
+        // Payment and attempt rows are already locked and safe to release.
+        // Close every remaining hold for this checkout, including superseded
+        // reviews, in the same transaction as stock and wallet restoration.
+        const promotions: { id: string }[] = await tx.promotionReservation.findMany({
+          where: { checkoutId, status: "RESERVED" }, select: { id: true }, orderBy: { id: "asc" },
+        });
+        if (promotions.length) {
+          const reservationIds = promotions.map(row => row.id);
+          const operationId = `close-promotions:${checkoutId}`;
+          const result = await releaseCheckoutPromotions({
+            reservationIds, operationId, reason: "CHECKOUT_CANCELLATION", now: new Date(),
+            requestHash: createHash("sha256").update(JSON.stringify([operationId, reservationIds])).digest("hex"),
+          }, tx);
+          if (result.releasedIds.length + result.alreadyReleasedIds.length !== reservationIds.length) {
+            throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "Promotion release requires reconciliation.");
+          }
+        }
         await recordMarketplaceCancellationAdminAlertInTx(tx, { checkoutId, checkoutReference: updated.publicReference, status: patch.status, isQaAcceptance: updated.isQaAcceptance });
       }
     },

@@ -108,6 +108,7 @@ async function checkoutThroughReview(scenario: "PRICE_INCREASE" | "LOST_RESPONSE
   let reservations = 0;
   const saved = () => ({ ...checkout, contact, deliveryAddress, version, totals,
     changes: scenario === "PRICE_INCREASE" ? [{ type: "PRICE_INCREASE" }] : [],
+    paymentWindow: { availableUntil: "2031-11-01T10:10:10Z", remainingMs: 900_000, canCancel: false },
     reviewVersion: version >= 5 ? 2 : 1, status: version > 6 ? "RESERVED" : version >= 5 ? status : "VALIDATING" });
   fetchMock.mockImplementation(async (url: string) => {
     if (url.endsWith("/delivery-services")) return reply(200, { model: "MATRIX", services: [] });
