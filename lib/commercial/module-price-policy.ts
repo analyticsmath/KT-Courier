@@ -20,6 +20,7 @@ export const ModulePricePolicySchema = z.object({
 // A seller rate can seed an agreement, but is never part of the buyer's
 // pricing evidence or an automatic deduction from money already committed.
 export const ModuleCommercialPolicySchema = ModulePricePolicySchema.safeExtend({
+  maximumCodOrderZar: amount.optional(),
   sellerCommissionBps: z.number().int().min(800).max(1000).optional(),
 });
 export type ModuleCommercialPolicy = z.infer<typeof ModuleCommercialPolicySchema>;

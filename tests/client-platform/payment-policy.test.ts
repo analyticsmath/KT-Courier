@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { INITIAL_HIGH_RISK_AREAS } from "@/lib/settings/high-risk-area-policy";
 import type { AuthenticatedUser } from "@/types/domain";
 const db = vi.hoisted(() => ({
+  businessModule: { findFirst: vi.fn() },
   paymentMethodPolicy: {
     findMany: vi.fn(),
     updateMany: vi.fn(),
@@ -118,6 +119,25 @@ describe("scoped cash payment policies", () => {
       destinationRegionId: "destination",
       authoritativeTotal: "100.00",
     })).rejects.toMatchObject({ code: "HIGH_RISK_POLICY_UNAVAILABLE" });
+  });
+  it.each(["STORE_MARKETPLACE", "PARCEL_DOCUMENT"])("limits the complete %s order independently of cash in hand", async orderType => {
+    const updatedAt = new Date();
+    const moduleWithLimit = (maximumCodOrderZar: string) => ({ updatedAt, commercialPolicy: {
+      maximumCodOrderZar, additionalPerKmZar: null, minimumDeliveryFeeZar: null, maximumDeliveryFeeZar: null, message: "Distance fee",
+    } });
+    const request = { orderType, storeId: base.storeId, businessModuleId: "module", authoritativeTotal: "150.00" };
+    db.businessModule.findFirst.mockResolvedValue(moduleWithLimit("150.00"));
+    expect(await resolvePaymentBreakdown(request)).toMatchObject({
+      digitalRequired: "75.00", cashRequired: "75.00",
+      policyEvidence: { moduleLimit: { businessModuleId: "module", maximumCodOrderZar: "150.00", moduleUpdatedAt: updatedAt.toISOString() } },
+    });
+    await expect(resolvePaymentBreakdown({ ...request, authoritativeTotal: "150.01" })).rejects.toMatchObject({ code: "COD_LIMIT_EXCEEDED" });
+    db.businessModule.findFirst.mockResolvedValue(moduleWithLimit("500.00"));
+    await expect(resolvePaymentBreakdown({ ...request, authoritativeTotal: "250.00" })).rejects.toMatchObject({ code: "COD_LIMIT_EXCEEDED" });
+    db.businessModule.findFirst.mockResolvedValue(moduleWithLimit("0.00"));
+    await expect(resolvePaymentBreakdown(request)).rejects.toMatchObject({ code: "COD_LIMIT_EXCEEDED" });
+    db.paymentMethodPolicy.findMany.mockResolvedValue([{ ...base, mode: "DIGITAL" }]);
+    expect((await resolvePaymentBreakdown(request)).digitalRequired).toEqual("150.00");
   });
   it("keeps digital-only parcel payment available in a high-risk area", async () => {
     db.paymentMethodPolicy.findMany.mockResolvedValue([{ ...base, mode: "DIGITAL" }]);

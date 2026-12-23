@@ -1,3 +1,4 @@
+import { ModuleCommercialPolicySchema } from "@/lib/commercial/module-price-policy";
 import { reviewedCodDepositShare } from "@/lib/payments/cod-deposit-share";
 import { DRIVER_CASH_SETTLEMENT_TIMING } from "@/lib/services/driver-cash-overdue-policy";
 import { Prisma, type PaymentMethodPolicy } from "@prisma/client";
@@ -34,7 +35,7 @@ export class PaymentPolicyError extends Error {
     super(message);
   }
 }
-type PolicyDb = Pick<Prisma.TransactionClient, "paymentMethodPolicy" | "store"> & Partial<Pick<Prisma.TransactionClient, "systemSetting">>;
+type PolicyDb = Pick<Prisma.TransactionClient, "paymentMethodPolicy" | "store"> & Partial<Pick<Prisma.TransactionClient, "systemSetting" | "businessModule">>;
 /** Historical marketplace policies used STORE. Keep one versioned scope so
  * old rows are neither orphaned nor allowed to conflict silently. */
 export function normalizePaymentPolicyOrderType(orderType: string | null | undefined): string | null {
@@ -165,7 +166,26 @@ export async function resolvePaymentBreakdown(
   let highRiskRegionIds: string[] = [];
   let highRiskAreaIds: readonly string[] = [];
   let highRiskAreaReviewRequired = false;
+  let moduleLimit: { businessModuleId: string; maximumCodOrderZar: string; moduleUpdatedAt: string } | undefined;
   if (mode !== "DIGITAL_ONLY") {
+    // This scope comes from the service or basket even if the winning
+    // payment policy is shared across modules. Never cap only the deposit.
+    if (input.businessModuleId) {
+      const current = await db.businessModule?.findFirst({
+        where: { id: input.businessModuleId, enabled: true, publicEnabled: true, archivedAt: null },
+        select: { commercialPolicy: true, updatedAt: true },
+      });
+      const policy = ModuleCommercialPolicySchema.nullable().safeParse(current?.commercialPolicy);
+      if (!current || !policy.success) throw new PaymentPolicyError("PAYMENT_POLICY_NOT_CONFIGURED", "Cash requires a valid active business module.");
+      const limit = policy.data?.maximumCodOrderZar;
+      if (limit != null) {
+        const maximum = new Prisma.Decimal(limit);
+        if (maximum.isZero() || total.gt(maximum)) {
+          throw new PaymentPolicyError("COD_LIMIT_EXCEEDED", "The full order exceeds this module's cash-on-delivery limit.");
+        }
+        moduleLimit = { businessModuleId: input.businessModuleId, maximumCodOrderZar: maximum.toFixed(2), moduleUpdatedAt: current.updatedAt.toISOString() };
+      }
+    }
     const setting = await db.systemSetting?.findUnique({
       where: { key: HIGH_RISK_REGION_IDS_SETTING_KEY },
       select: { type: true, value: true },
@@ -308,6 +328,7 @@ export async function resolvePaymentBreakdown(
       depositAmount: p.depositAmount?.toFixed(2) ?? null,
       depositPercent: p.depositPercent?.toString() ?? null,
       maximumCodAmount: p.maximumCodAmount?.toFixed(2) ?? null,
+      ...(moduleLimit ? { moduleLimit } : {}),
       originRegionId: input.originRegionId ?? null,
       destinationRegionId: input.destinationRegionId ?? input.regionId ?? null,
       highRiskRegionIdsAtDecision: highRiskRegionIds,

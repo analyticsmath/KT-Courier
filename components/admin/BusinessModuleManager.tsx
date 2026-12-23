@@ -22,7 +22,9 @@ export function BusinessModuleManager({modules,categories,surcharges,services,re
       const f=new FormData(e.currentTarget);
       const pricing = f.has("pricing");
       const rate = f.get("commission");
-      const commercialPolicy = pricing || rate ? {
+      const orderLimit = f.get("maximumCodOrder");
+      const commercialPolicy = pricing || rate || orderLimit ? {
+        ...(orderLimit ? { maximumCodOrderZar: orderLimit } : {}),
         additionalPerKmZar: pricing && f.get("perKm") || null,
         minimumDeliveryFeeZar: pricing && f.get("minimum") || null,
         maximumDeliveryFeeZar: pricing && f.get("maximum") || null,
@@ -39,6 +41,13 @@ export function BusinessModuleManager({modules,categories,surcharges,services,re
       <label className="block"><input type="checkbox" name="publicEnabled" defaultChecked={module?.publicEnabled}/> Public availability</label>
       <label className="block"><input type="checkbox" name="onboarding" defaultChecked={module?.storeOnboardingEnabled}/> Permit seller onboarding</label>
       {module?.hasInvalidPricing&&<p role="alert">Existing pricing requires review. Correct the values before saving.</p>}
+      <div>
+        <label className="block">Maximum order total for cash on delivery (R)
+          <input name="maximumCodOrder" type="number" min="0" max="99999999.99" step="0.01"
+            defaultValue={module?.commercialPolicy?.maximumCodOrderZar ?? ""} className="block w-full rounded border p-2"/>
+        </label>
+        <p className="text-sm">This limit applies to the full order before the deposit. Enter zero to turn off cash for this module. Leave blank to use the approved payment policy alone. The cash portion and driver limits still apply.</p>
+      </div>
       {module?.kind !== "COURIER" && <div>
         <label className="block">Seller commission for new agreements (%)
           <input name="commission" type="number" min="8" max="10" step="0.01"
