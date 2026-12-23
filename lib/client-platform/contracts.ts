@@ -43,6 +43,7 @@ export const DeliveryConfigurationSchema = z
     provinces: z.array(z.enum(PROVINCES)).min(1).max(9),
     regionIds: z.array(z.string().cuid()).max(100),
     collectionSchedule: CollectionScheduleSchema.nullable().optional(),
+    businessModuleId: z.string().cuid().nullable().optional(),
     tariffs: z
       .object({ SMALL: tariff, MEDIUM: tariff, LARGE: tariff })
       .strict(),

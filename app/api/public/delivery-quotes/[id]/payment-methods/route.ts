@@ -65,6 +65,7 @@ export async function GET(
       const rule = q.ruleSnapshot as {
           serviceKey?: string;
           configurationId?: string;
+          businessModuleId?: string;
         },
         input = (
           q.metadata as {
@@ -77,6 +78,7 @@ export async function GET(
       try {
         const b = await resolvePaymentBreakdown({
           storeId: store?.id ?? null,
+          businessModuleId: rule.businessModuleId,
           orderType: q.deliveryType,
           deliveryServiceId: rule.configurationId,
           deliveryServiceKey: rule.serviceKey,

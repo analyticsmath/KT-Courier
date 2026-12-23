@@ -1,6 +1,5 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import { isDeepStrictEqual } from "node:util";
-import { db, runSerializableTransaction } from "@/lib/db";
+import { runSerializableTransaction } from "@/lib/db";
 import { MARKETING_CHANNELS, setMarketingPreference } from "@/lib/privacy/preference.service";
 import { evaluateRetentionHolds, type HoldEvaluationResult } from "@/lib/retention/hold-evaluator";
 import { phase5Reference, phase5Repository, safeOperationalText } from "@/lib/operations/phase5-repository";

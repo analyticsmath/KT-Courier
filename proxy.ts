@@ -49,7 +49,7 @@ export function sanitizeReturnUrl(url: string | null | undefined): string {
 function buildForwardedRequestHeaders(request: NextRequest, pathname: string): Headers {
   const requestHeaders = new Headers(request.headers);
   requestHeaders.delete("x-kt-store-context");
-  if (pathname === "/store" || pathname.startsWith("/store/")) {
+  if (pathname === "/store" || pathname.startsWith("/store/") || pathname.startsWith("/api/store/")) {
     const storeId = request.nextUrl.searchParams.get("storeId")?.trim();
     if (storeId) {
       requestHeaders.set("x-kt-store-context", storeId);

@@ -20,7 +20,7 @@ export async function resolveCourierBookingRecipient(db: Prisma.TransactionClien
   if (bookerId && bookerId !== store.ownerUserId) {
     const membership = await db.storeEmployeeMembership.findFirst({ where: { userId: bookerId, storeId: store.id, status: "ACTIVE" },
       select: { permissions: true, user: { select: { status: true, role: true } } } });
-    if (membership?.user.status === "ACTIVE" && ["CUSTOMER", "STORE"].includes(membership.user.role) && membershipAllows(membership.permissions, "orders")) recipientId = bookerId;
+    if (membership?.user?.status === "ACTIVE" && ["CUSTOMER", "STORE"].includes(membership.user.role) && membershipAllows(membership.permissions, "orders")) recipientId = bookerId;
   }
   if (!recipientId && store.ownerUser?.status === "ACTIVE" && ["CUSTOMER", "STORE"].includes(store.ownerUser.role)) recipientId = store.ownerUser.id;
   return {

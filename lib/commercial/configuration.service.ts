@@ -34,7 +34,11 @@ export async function activeCommercialSurcharges(input: {
     },
     orderBy: [{ priority: "asc" }, { stableKey: "asc" }, { versionNumber: "desc" }],
   });
-  return candidates
+  // Overlapping effective versions do not double-charge a stable surcharge.
+  const latest = new Map<string, (typeof candidates)[number]>();
+  for (const candidate of candidates) if (!latest.has(candidate.stableKey) || latest.get(candidate.stableKey)!.versionNumber < candidate.versionNumber) latest.set(candidate.stableKey, candidate);
+  return [...latest.values()]
+    .sort((a,b) => a.priority-b.priority || a.stableKey.localeCompare(b.stableKey))
     .filter((surcharge) => hasScope(surcharge.serviceScope, input.serviceKey))
     .filter((surcharge) => hasScope(surcharge.moduleScope, input.moduleId))
     .filter((surcharge) => hasScope(surcharge.regionScope, input.regionId))

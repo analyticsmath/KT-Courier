@@ -20,9 +20,9 @@ export default async function Page({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const a = await requireBusinessPage("/store/expenses"),
-    raw = await searchParams,
-    parsed = ExpenseQuerySchema.safeParse(raw);
+  const {storeId: suppliedStoreId, ...raw} = await searchParams;
+  const a = await requireBusinessPage("/store/expenses", typeof suppliedStoreId==="string" ? suppliedStoreId : null);
+  const parsed = ExpenseQuerySchema.safeParse(raw);
   if (!parsed.success)
     return (
       <ProtectedPageFrame>
@@ -30,12 +30,12 @@ export default async function Page({
           title="Business expenses"
           description="Choose valid expense filters."
         />
-        <Link href="/store/expenses">Reset filters</Link>
+        <Link href={`/store/expenses?storeId=${encodeURIComponent(a.store.id)}`}>Reset filters</Link>
       </ProtectedPageFrame>
     );
   let data;
   try {
-    data = await storeExpenses(a.user.id, parsed.data);
+    data = await storeExpenses(a.user.id, parsed.data, a.store.id);
   } catch (e) {
     return (
       <ProtectedPageFrame>
@@ -43,13 +43,14 @@ export default async function Page({
           title="Business expenses"
           description={e instanceof Error ? e.message : "Expenses unavailable."}
         />
-        <Link href="/store/expenses">Reset filters</Link>
+        <Link href={`/store/expenses?storeId=${encodeURIComponent(a.store.id)}`}>Reset filters</Link>
       </ProtectedPageFrame>
     );
   }
   const f = data.filters,
     page = f.page,
     query = new URLSearchParams({
+      storeId: a.store.id,
       from: f.from,
       to: f.to,
       ...(f.type ? { type: f.type } : {}),
@@ -63,7 +64,7 @@ export default async function Page({
         description="Delivery charges, commission deductions, membership invoices, advertising and completed refund credits."
       />
       <OperationalPanel title="Filters">
-        <form className="grid gap-4 sm:grid-cols-5" action="/store/expenses">
+        <form className="grid gap-4 sm:grid-cols-5" action="/store/expenses"><input type="hidden" name="storeId" value={a.store.id}/>
           <div>
             <Label htmlFor="expense-from">From</Label>
             <Input

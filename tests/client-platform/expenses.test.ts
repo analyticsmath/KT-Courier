@@ -28,8 +28,8 @@ beforeEach(() => {
 });
 describe("business expense history", () => {
   it("scopes every source to the actual Finance business", async () => {
-    await storeExpenses("employee", query);
-    expect(access).toHaveBeenCalledWith("employee", "finance.reports");
+    await storeExpenses("employee", query, "business");
+    expect(access).toHaveBeenCalledWith("employee", "finance.reports", "business");
     expect(db.order.findMany.mock.calls[0][0].where).toMatchObject({ storeId: "business", source: "STORE", marketplaceStoreOrderBridge: { is: null } });
     expect(
       db.subscriptionInvoice.findMany.mock.calls[0][0].where.contract.storeId,

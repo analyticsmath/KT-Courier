@@ -17,7 +17,7 @@ export type BusinessEmployee = {
   status: string;
   inviteExpiresAt: string | null;
 };
-export function BusinessEmployees({initialEmployees}:{initialEmployees:BusinessEmployee[]}) {
+export function BusinessEmployees({initialEmployees,storeId}:{initialEmployees:BusinessEmployee[];storeId?:string}) {
   const [rows, setRows] = useState<BusinessEmployee[]>(initialEmployees),
     [editing, setEditing] = useState<BusinessEmployee | null>(null),
     [email, setEmail] = useState(""),
@@ -29,8 +29,9 @@ export function BusinessEmployees({initialEmployees}:{initialEmployees:BusinessE
     [message, setMessage] = useState(""),
     [link, setLink] = useState(""),
     [busy, setBusy] = useState(false);
+  const endpoint = "/api/store/employees" + (storeId ? "?storeId=" + encodeURIComponent(storeId) : "");
   async function refresh() {
-    const r = await fetch("/api/store/employees", { cache: "no-store" });
+    const r = await fetch(endpoint, { cache: "no-store" });
     const b = await r.json();
     if (!r.ok) throw Error(b.error ?? "Employees could not be loaded.");
     setRows(b.employees);
@@ -43,7 +44,7 @@ export function BusinessEmployees({initialEmployees}:{initialEmployees:BusinessE
     setMessage("");
     setLink("");
     try {
-      const r = await fetch("/api/store/employees", {
+      const r = await fetch(endpoint, {
         method: employee ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(

@@ -25,6 +25,7 @@ const amount = z
 export const PaymentConfigurationSchema = z
   .object({
     storeId: z.string().cuid().nullable(),
+    businessModuleId: z.string().cuid().nullable().optional(),
     deliveryServiceId: z
       .string()
       .regex(/^CLIENT_[A-Z0-9_]{2,40}$/)
@@ -99,7 +100,7 @@ async function authorize(u: AuthenticatedUser) {
 }
 export async function listPaymentConfigurations(u: AuthenticatedUser) {
   await authorize(u);
-  const [policies, stores, services, regions] = await Promise.all([
+  const [policies, stores, services, modules, regions] = await Promise.all([
     prisma.paymentMethodPolicy.findMany({
       orderBy: { createdAt: "desc" },
       take: 200,
@@ -119,6 +120,7 @@ export async function listPaymentConfigurations(u: AuthenticatedUser) {
       distinct: ["stableKey"],
       orderBy: { versionNumber: "desc" },
     }),
+    prisma.businessModule.findMany({ where: { archivedAt: null }, select: { id: true, displayName: true }, orderBy: { displayName: "asc" } }),
     prisma.deliveryRegion.findMany({
       where: { active: true },
       select: { id: true, name: true },
@@ -135,6 +137,7 @@ export async function listPaymentConfigurations(u: AuthenticatedUser) {
     policies: policies.map((p) => ({
       id: p.id,
       storeId: p.storeId,
+      businessModuleId: p.businessModuleId,
       orderType: normalizePaymentPolicyOrderType(p.orderType),
       deliveryServiceId: p.deliveryServiceId,
       provinces: Array.isArray(p.provinceScope)
@@ -159,6 +162,7 @@ export async function listPaymentConfigurations(u: AuthenticatedUser) {
     stores,
     services,
     regions,
+    modules,
   };
 }
 export async function savePaymentConfiguration(
@@ -175,7 +179,7 @@ async function saveReviewedPaymentConfiguration(
   await authorize(u);
   input = PaymentConfigurationSchema.parse(input);
   const scope = {
-    businessModuleId: null,
+    businessModuleId: input.businessModuleId ?? null,
     storeId: input.storeId,
     deliveryServiceId: input.deliveryServiceId,
     // Store-less COD applies only to scoped DEPOSIT_PLUS_COD personal parcel delivery.
@@ -192,6 +196,7 @@ async function saveReviewedPaymentConfiguration(
   return prisma.$transaction(
     async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`payment-policy:${key}`}))`;
+      if (input.businessModuleId && !await tx.businessModule.findFirst({ where: { id: input.businessModuleId, archivedAt: null }, select: { id: true } })) throw new PlatformError("PAYMENT_MODULE_INVALID", "Select a valid business module.", 422);
       if (input.storeId) {
         const s = await tx.store.findUnique({
           where: { id: input.storeId },
@@ -398,10 +403,12 @@ async function saveReviewedPaymentConfiguration(
         const rule = o.pricingQuote.ruleSnapshot as {
           serviceKey?: string;
           configurationId?: string;
+          businessModuleId?: string;
         };
         const b = await resolvePaymentBreakdown(
           {
             storeId: o.storeId,
+            businessModuleId: rule.businessModuleId,
             deliveryServiceId: rule.configurationId,
             deliveryServiceKey: rule.serviceKey,
             orderType: o.deliveryType,
@@ -537,7 +544,7 @@ export async function approvePaymentConfiguration(u: AuthenticatedUser, input: z
     throw new PlatformError("PAYMENT_POLICY_SCOPE_INVALID", "Review and replace the unsupported historical order scope before activation.", 422);
   }
   return saveReviewedPaymentConfiguration(u, {
-    storeId: draft.storeId, deliveryServiceId: draft.deliveryServiceId, provinces: Array.isArray(draft.provinceScope) ? draft.provinceScope as z.infer<typeof PaymentConfigurationSchema>["provinces"] : null,
+    businessModuleId: draft.businessModuleId, storeId: draft.storeId, deliveryServiceId: draft.deliveryServiceId, provinces: Array.isArray(draft.provinceScope) ? draft.provinceScope as z.infer<typeof PaymentConfigurationSchema>["provinces"] : null,
     regionId: draft.regionId, orderId: draft.orderId, orderType, mode: draft.mode,
     depositPercent: draft.depositPercent?.toString() ?? null, maximumCodAmount: draft.maximumCodAmount?.toFixed(2) ?? null,
     active: true, expectedVersion: data.expectedVersion, reason: data.reason,

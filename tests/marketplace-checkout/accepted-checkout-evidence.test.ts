@@ -135,6 +135,7 @@ describe("assertAcceptedCheckoutEvidence", () => {
     };
 
     const mockDb: any = {
+      storeCatalogOffer: { findMany: vi.fn(async ({where}: any) => where.publicReference.in.map(() => ({product:{primaryCategory:{businessModuleId:null,businessModule:null}}}))) },
       storeSellingTerritory: { findUnique: vi.fn().mockResolvedValue(null) },
       marketplaceCheckout: { findUniqueOrThrow: vi.fn().mockResolvedValue(checkout) },
       marketplaceGuestContactVerification: { findFirst: vi.fn() },
@@ -254,6 +255,7 @@ describe("assertAcceptedCheckoutEvidence", () => {
     });
 
     const mockDb: any = {
+      storeCatalogOffer: { findMany: vi.fn(async ({where}: any) => where.publicReference.in.map(() => ({product:{primaryCategory:{businessModuleId:null,businessModule:null}}}))) },
       storeSellingTerritory: { findUnique: vi.fn().mockResolvedValue(null) },
       marketplaceCheckout: { findUniqueOrThrow: vi.fn().mockResolvedValue(checkout) },
       marketplaceGuestContactVerification: { findFirst: vi.fn() },
@@ -333,6 +335,7 @@ describe("assertAcceptedCheckoutEvidence", () => {
     mockResolvePaymentPlan.mockResolvedValue(codPlan);
 
     const mockDb: any = {
+      storeCatalogOffer: { findMany: vi.fn(async ({where}: any) => where.publicReference.in.map(() => ({product:{primaryCategory:{businessModuleId:null,businessModule:null}}}))) },
       storeSellingTerritory: { findUnique: vi.fn().mockResolvedValue(null) },
       marketplaceCheckout: { findUniqueOrThrow: vi.fn().mockResolvedValue(checkout) },
       marketplaceGuestContactVerification: { findFirst: vi.fn() },
@@ -413,6 +416,7 @@ describe("assertAcceptedCheckoutEvidence", () => {
     const snapshot = marketplaceCourierInputSnapshot({ deliveryType: "PARCEL_DOCUMENT", pickupAddress: pickup, dropoffAddress: dropoff });
     const selectedQuote = { ...baseQuote, currency: "ZAR", originRegionId: "origin-region", calculationVersion: "marketplace-courier-tariff-v1", inputSnapshot: snapshot, inputHash: hashPricingInput(snapshot), deliveryType: "PARCEL_DOCUMENT", ruleSnapshot: { policyAuthority: "existing_courier_tariffs", checkoutReference: "checkout-cod", serviceKey: "CLIENT_EXPRESS", serviceDefinitionId: "express-v2", serviceVersion: 2 } };
     const mockDb: any = {
+      storeCatalogOffer: { findMany: vi.fn(async ({where}: any) => where.publicReference.in.map(() => ({product:{primaryCategory:{businessModuleId:null,businessModule:null}}}))) },
       storeSellingTerritory: { findUnique: vi.fn().mockResolvedValue(null) },
       marketplaceCheckout: { findUniqueOrThrow: vi.fn().mockResolvedValue(checkout) },
       marketplaceGuestContactVerification: { findFirst: vi.fn() },
@@ -480,6 +484,7 @@ describe("assertAcceptedCheckoutEvidence", () => {
     };
 
     const mockDb: any = {
+      storeCatalogOffer: { findMany: vi.fn(async ({where}: any) => where.publicReference.in.map(() => ({product:{primaryCategory:{businessModuleId:null,businessModule:null}}}))) },
       storeSellingTerritory: { findUnique: vi.fn().mockResolvedValue(null) },
       marketplaceCheckout: { findUniqueOrThrow: vi.fn().mockResolvedValue(checkout) },
     };
@@ -541,6 +546,7 @@ describe("assertAcceptedCheckoutEvidence", () => {
     };
 
     const mockDb: any = {
+      storeCatalogOffer: { findMany: vi.fn(async ({where}: any) => where.publicReference.in.map(() => ({product:{primaryCategory:{businessModuleId:null,businessModule:null}}}))) },
       storeSellingTerritory: { findUnique: vi.fn().mockResolvedValue(null) },
       marketplaceCheckout: { findUniqueOrThrow: vi.fn().mockResolvedValue(checkout) },
       marketplaceGuestContactVerification: { findFirst: vi.fn() },
@@ -608,6 +614,7 @@ describe("assertAcceptedCheckoutEvidence", () => {
     };
 
     const mockDb: any = {
+      storeCatalogOffer: { findMany: vi.fn(async ({where}: any) => where.publicReference.in.map(() => ({product:{primaryCategory:{businessModuleId:null,businessModule:null}}}))) },
       storeSellingTerritory: { findUnique: vi.fn().mockResolvedValue(null) },
       marketplaceCheckout: { findUniqueOrThrow: vi.fn().mockResolvedValue(checkout) },
       marketplaceGuestContactVerification: { findFirst: vi.fn() },
@@ -675,6 +682,7 @@ describe("assertAcceptedCheckoutEvidence", () => {
     };
 
     const mockDb: any = {
+      storeCatalogOffer: { findMany: vi.fn(async ({where}: any) => where.publicReference.in.map(() => ({product:{primaryCategory:{businessModuleId:null,businessModule:null}}}))) },
       storeSellingTerritory: { findUnique: vi.fn().mockResolvedValue(null) },
       marketplaceCheckout: { findUniqueOrThrow: vi.fn().mockResolvedValue(checkout) },
     };

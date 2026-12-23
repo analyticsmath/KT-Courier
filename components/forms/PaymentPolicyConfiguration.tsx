@@ -31,6 +31,7 @@ export function PaymentPolicyConfiguration({ data }: { data: Data }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           storeId: f.get("storeId") || null,
+          businessModuleId: f.get("businessModuleId") || null,
           deliveryServiceId: f.get("service") || null,
           provinces: f.getAll("province").length ? f.getAll("province") : null,
           regionId: f.get("region") || null,
@@ -102,6 +103,7 @@ export function PaymentPolicyConfiguration({ data }: { data: Data }) {
             <input type="hidden" name="storeId" value={editing.storeId ?? ""} />
           )}
         </div>
+        <div><Label htmlFor="policy-module">Business module scope</Label><select id="policy-module" name="businessModuleId" defaultValue={editing?.businessModuleId ?? ""} disabled={busy || !!editing} className="w-full min-h-12 border-b"><option value="">All modules (general policy)</option>{data.modules.map(module => <option key={module.id} value={module.id}>{module.displayName}</option>)}</select>{editing && <input type="hidden" name="businessModuleId" value={editing.businessModuleId ?? ""} />}<a href="/admin/business-modules" className="underline text-xs">Manage business modules</a></div>
         <div>
           <Label htmlFor="policy-mode">Payment method</Label>
           <select

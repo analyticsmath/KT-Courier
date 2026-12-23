@@ -84,7 +84,7 @@ describe("Phase B DSAR/retention PostgreSQL production-service proof", () => {
     const deletion = await createPrivacyRequest({ requesterUserId: userA, requestType: "DELETION_OR_ANONYMISATION", operationId: `${marker}-DELETE-001` }); const detail = await getPrivacyRequest(String(deletion.publicReference));
     expect((detail as any).executionPlan.policySnapshot.domains.some((x: any) => x.dataClass === "FINANCIAL_LEDGER" && x.action === "RETAIN")).toBe(true);
     const exportData = await buildPrivacyExport(userA); expect(exportData).toHaveProperty("profile"); expect(JSON.stringify(exportData)).not.toContain("passwordHash");
-    expect(exportData.profile?.id).toBe(userA); expect(JSON.stringify(exportData)).not.toContain(`${marker.toLowerCase()}-b@example.test`);
+    expect(exportData.profile).toMatchObject({ id: userA }); expect(JSON.stringify(exportData)).not.toContain(`${marker.toLowerCase()}-b@example.test`);
   });
   it("delegates consent withdrawal and holds/retries retention without removing economic relationships", async () => {
     const withdrawal = await createPrivacyRequest({ requesterUserId: userB, requestType: "CONSENT_WITHDRAWAL", operationId: `${marker}-WITHDRAW-001` });

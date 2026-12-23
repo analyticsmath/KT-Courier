@@ -107,7 +107,7 @@ export async function getStoreCommissionReadinessBatch(
     planByStore.set(id, [...(planByStore.get(id) ?? []), plan]);
   }
   const entitlementByStore = new Map<string, EntitlementRestriction>();
-  for (const grant of grants) if (!entitlementByStore.has(grant.storeId)) entitlementByStore.set(grant.storeId, entitlementRestriction(grant));
+  for (const grant of grants) if (grant.storeId && !entitlementByStore.has(grant.storeId)) entitlementByStore.set(grant.storeId, entitlementRestriction(grant));
   return new Map(storeIds.map(id => [id, classifyStoreCommissionReadiness(planByStore.get(id) ?? [], entitlementByStore.get(id) ?? null, at,
     isDisposableBrowserValidationAllowed() && !isActualProductionInstance())]));
 }

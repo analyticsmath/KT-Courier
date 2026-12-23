@@ -68,6 +68,14 @@ export default async function StoreLayout({
     );
   }
 
+  const workspaceHref = (href: string) => {
+    if (!href.startsWith("/store")) return href;
+    const url = new URL(href, "https://workspace.invalid");
+    url.searchParams.set("storeId", access.store.id);
+    return url.pathname + url.search + url.hash;
+  };
+  navigation.groups = navigation.groups.map(g=>({...g,items:g.items.map(item=>({...item,href:workspaceHref(item.href)}))}));
+  navigation.mobileNavigation=navigation.mobileNavigation.map(item=>({...item,href:workspaceHref(item.href)}));
   return (
     <EditorialOperationsShell
       context="STORE"
@@ -75,10 +83,10 @@ export default async function StoreLayout({
       mobileNavigation={navigation.mobileNavigation}
       navigation={navigation.groups}
       navigationFooter={<SignOutButton />}
-      notifications={notifications}
+      notifications={{...notifications,href:workspaceHref(notifications.href)}}
       primaryAction={
         access.owner || membershipAllows(access.permissions, "deliveries")
-          ? { label: "New Delivery", href: "/store/new-delivery" }
+          ? { label: "New Delivery", href: workspaceHref("/store/new-delivery") }
           : undefined
       }
       user={{

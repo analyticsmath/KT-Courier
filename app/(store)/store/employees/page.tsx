@@ -16,7 +16,7 @@ export default async function Page() {
         description="Invite team members and assign only the modules they need."
       />
       <OperationalPanel title="Team access">
-        <BusinessEmployees initialEmployees={initialEmployees} />
+        <BusinessEmployees initialEmployees={initialEmployees} storeId={a.store.id} />
       </OperationalPanel>
     </ProtectedPageFrame>
   );

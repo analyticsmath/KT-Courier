@@ -174,7 +174,11 @@ export async function transitionOrderStatusInTx(
 
   const updated = await tx.order.findUniqueOrThrow({ where: { id: args.orderId } });
   if (args.toStatus === "CONFIRMED" || args.toStatus === "CANCELLED" || args.toStatus === "FAILED") await settleParcelCouponInTx(tx, updated, args.toStatus);
-  await appendOrderStatusChangedInTx(tx, updated, history.id);
+  // Verified funding emits the authoritative payment-confirmed and accepted
+  // events in this transaction. A generic CONFIRMED email would duplicate them.
+  if (!(args.toStatus === "CONFIRMED" && ["verified_courier_payment", "wallet_funded_courier_order"].includes(args.source ?? ""))) {
+    await appendOrderStatusChangedInTx(tx, updated, history.id);
+  }
   const mappedAlert = STATUS_ALERT_MAP[args.toStatus];
   if (mappedAlert) {
     await recordAdminAlertIntentInTx(tx, {

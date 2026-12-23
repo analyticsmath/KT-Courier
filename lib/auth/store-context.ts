@@ -1,3 +1,4 @@
+import { requestStoreContextId } from "@/lib/client-platform/store-access";
 import { membershipAllows } from "@/lib/client-platform/store-permissions";
 import { prisma } from "@/lib/db/prisma";
 import type { Store, PrismaClient, Prisma } from "@prisma/client";
@@ -24,6 +25,14 @@ export async function getStoreForUser(
   section?: import("@/lib/client-platform/store-permissions").StoreModule,
 ): Promise<Store | null> {
   try {
+    const explicitStoreId = await requestStoreContextId();
+    if (explicitStoreId) {
+      const owner = await db.store.findFirst({where:{id:explicitStoreId,ownerUserId:userId,status:{notIn:["SUSPENDED","DISABLED"]}}});
+      if(owner) return owner;
+      if (!section) return null;
+      const member = await db.storeEmployeeMembership.findFirst({where:{storeId:explicitStoreId,userId,status:"ACTIVE",store:{status:"ACTIVE"}},include:{store:true}});
+      return member && membershipAllows(member.permissions,section) ? member.store : null;
+    }
     const owned = await db.store.findMany({
       where: { ownerUserId: userId },
       take: 2,
@@ -71,12 +80,14 @@ export async function resolveStoreActorContext(
   )
     return null;
 
+  const explicitStoreId = await requestStoreContextId();
   const owned = await getStoreForUser(user.id, db);
   const memberships = owned
     ? []
     : await db.storeEmployeeMembership.findMany({
         where: {
           userId: user.id,
+          ...(explicitStoreId ? {storeId:explicitStoreId} : {}),
           status: "ACTIVE",
           store: { status: "ACTIVE" },
         },

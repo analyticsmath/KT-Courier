@@ -58,7 +58,7 @@ export async function resolveMarketplaceCartLine(
     where: { publicReference: input.offerReference, variant: { publicReference: input.variantReference }, status: "ACTIVE", publicationStatus: "PUBLISHED" },
     include: {
       store: { select: { id: true, isQaAcceptance: true } },
-      product: true,
+      product: { include: { primaryCategory: { select: { businessModuleId:true,businessModule:{select:{enabled:true,publicEnabled:true,archivedAt:true,kind:true}} } } } },
       variant: true,
       modifierGroups: { include: { group: { include: { options: true } } } },
     },
@@ -84,6 +84,8 @@ export async function resolveMarketplaceCartLine(
     assertStorefrontPublicExposureAllowed();
   }
   if (!offer) throw new MarketplaceCheckoutError("CART_LINE_INVALID", "The selected item is unavailable.");
+  const category = offer.product.primaryCategory;
+  if (category?.businessModuleId && (!category.businessModule?.enabled || !category.businessModule.publicEnabled || category.businessModule.archivedAt || category.businessModule.kind === "COURIER")) throw new MarketplaceCheckoutError("CART_LINE_INVALID", "This product's business module is unavailable.");
   if (offer.sellingUnit === "VARIABLE_WEIGHT" && !offer.packagedQuantity) throw new MarketplaceCheckoutError("CART_LINE_INVALID", "Variable-weight items cannot be checked out yet.");
   const price = await database.storeOfferPriceVersion.findFirst({ where: { offerId: offer.id, status: "ACTIVE", effectiveFrom: { lte: new Date() }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: new Date() } }] }, orderBy: { versionNumber: "desc" } });
   if (!price || price.currency !== "ZAR") throw new MarketplaceCheckoutError("CART_LINE_INVALID", "The selected item has no active price.");

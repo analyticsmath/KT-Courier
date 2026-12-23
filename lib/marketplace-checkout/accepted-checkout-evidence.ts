@@ -1,3 +1,4 @@
+import { resolveMarketplaceModule } from "@/lib/commercial/module-authority";
 import { assertStoreTerritoryAllows } from "@/lib/services/serviceability.service";
 /* eslint-disable @typescript-eslint/no-explicit-any -- dynamic transaction client parameter and json payload navigation */
 import { frozenCourierServiceScope, isFrozenCourierQuote } from "./frozen-courier-quote";
@@ -110,6 +111,8 @@ export async function assertAcceptedCheckoutEvidence(checkoutId: string, at = ne
     await assertStoreTerritoryAllows(db, group.storeId,
       group.fulfilmentMode === "STORE_PICKUP" ? riskPickup?.province : riskDestination?.province,
       (group.fulfilmentMode === "STORE_PICKUP" ? quote.originRegionId : quote.destinationRegionId) ?? null);
+    const currentModuleId = await resolveMarketplaceModule(group.lines.filter((l: any) => l.reviewVersion === checkout.reviewVersion).map((l: any) => l.offerReference), group.storeId, db);
+    if (group.fulfilmentMode === "COURIER_DELIVERY" && currentModuleId !== (frozenCourierServiceScope(quote).businessModuleId ?? null)) fail();
     if (group.paymentPlan) {
       const plan = parseMarketplacePaymentPlan(group.paymentPlan);
       const groupNetLiability = new Prisma.Decimal(plan.authoritativeTotal);

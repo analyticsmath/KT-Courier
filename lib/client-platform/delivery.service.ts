@@ -54,11 +54,17 @@ export async function deliveryCatalog(all = false) {
   const latest = new Map<string, (typeof rows)[number]>();
   for (const row of rows)
     if (!latest.has(row.stableKey)) latest.set(row.stableKey, row);
-  return [...latest.values()].map((row) => ({
+  const result = [...latest.values()].map((row) => ({
     ...configuration(row),
     version: row.versionNumber,
     id: row.id,
   }));
+  if (all) return result;
+  const moduleIds = [...new Set(result.flatMap(s => s.businessModuleId ? [s.businessModuleId] : []))];
+  if (!moduleIds.length) return result;
+  const modules = await prisma.businessModule.findMany({ where: { id: { in: moduleIds }, enabled: true, publicEnabled: true, archivedAt: null, kind: { in: ["COURIER", "HYBRID"] } }, select: { id: true } });
+  const enabled = new Set(modules.map(m => m.id));
+  return result.filter(s => !s.businessModuleId || enabled.has(s.businessModuleId));
 }
 export async function saveDeliveryConfiguration(
   actorId: string,
@@ -67,6 +73,7 @@ export async function saveDeliveryConfiguration(
   const data = DeliveryConfigurationSchema.parse(input);
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${data.stableKey}))`;
+    if (data.businessModuleId && !await tx.businessModule.findFirst({ where: { id: data.businessModuleId, archivedAt: null, kind: { in: ["COURIER", "HYBRID"] } }, select: { id: true } })) throw new PlatformError("SERVICE_MODULE_INVALID", "Select a valid courier business module.", 422);
     const prior = await tx.deliveryServiceDefinition.findFirst({
       where: { stableKey: data.stableKey },
       orderBy: { versionNumber: "desc" },
@@ -271,6 +278,7 @@ export async function createPublicQuote(input: PublicQuoteInput, scope: {ownerTy
   // at booking. No separately invented per-km prices or percentage defaults.
   const configuredSurcharges = await activeCommercialSurcharges({
     serviceKey: selected.stableKey,
+    moduleId: selected.businessModuleId,
     regionId: zones[1].regionId,
   });
   let calculation = calculateDeliveryPrice({
@@ -315,6 +323,7 @@ export async function createPublicQuote(input: PublicQuoteInput, scope: {ownerTy
       ruleSnapshot: {
         serviceKey: selected.stableKey,
         configurationId: selected.id,
+        businessModuleId: selected.businessModuleId ?? null,
         version: selected.version,
         parcelSize: input.parcelSize,
         parcelProfileId: parcelProfile.id,

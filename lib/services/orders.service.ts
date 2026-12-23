@@ -160,13 +160,16 @@ export async function createOrder(
     const ruleSnapshot = quote.ruleSnapshot as {
       serviceKey?: string;
       configurationId?: string;
+      businessModuleId?: string;
     };
+    if (ruleSnapshot.businessModuleId && !await tx.businessModule.findFirst({ where: { id: ruleSnapshot.businessModuleId, enabled: true, publicEnabled: true, archivedAt: null }, select: { id: true } })) throw new PricingError("BUSINESS_MODULE_UNAVAILABLE", "This service is no longer available. Request a new quote.", 409);
     assertParcelPaymentChoice(input.deliveryType, input.paymentMethod);
     const committedPayment =
       input.paymentMethod && input.paymentMethod !== "DIGITAL_ONLY"
         ? await resolvePaymentBreakdown(
             {
               storeId,
+              businessModuleId: ruleSnapshot.businessModuleId,
               orderType: input.deliveryType,
               deliveryServiceId: ruleSnapshot.configurationId,
               deliveryServiceKey: ruleSnapshot.serviceKey,

@@ -25,7 +25,7 @@ export async function listPendingCustomerOrderIntents(limit: number) {
     WHERE EXISTS (SELECT 1 FROM "NotificationEventRouteVersion" v WHERE v."routeId" = r.id AND v.status = 'ACTIVE')
       AND i."createdAt" >= (SELECT min(v."activatedAt") FROM "NotificationEventRouteVersion" v WHERE v."routeId" = r.id AND v."activatedAt" IS NOT NULL)
       AND NOT EXISTS (SELECT 1 FROM "NotificationSourceReceipt" s WHERE s."sourceAuthority" = i."sourceAuthority" AND s."sourceEventId" = i."operationId" AND s.status IN ('CONSUMED', 'RECONCILIATION_REQUIRED', 'SUPPRESSED'))
-    ORDER BY i."createdAt", i.id LIMIT ${boundedLimit(limit)}
+    ORDER BY i."createdAt", CASE i."eventType" WHEN 'COURIER_PAYMENT_CONFIRMED' THEN 0 WHEN 'COURIER_ACCEPTED' THEN 1 ELSE 2 END, i.id LIMIT ${boundedLimit(limit)}
   `);
 }
 

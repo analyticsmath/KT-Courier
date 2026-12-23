@@ -1,5 +1,6 @@
 import { assertStoreTerritoryAllows } from "@/lib/services/serviceability.service";
 /* eslint-disable @typescript-eslint/no-explicit-any -- generated client update is intentionally deferred. */
+import { resolveMarketplaceModule } from "@/lib/commercial/module-authority";
 import { frozenCourierServiceScope } from "./frozen-courier-quote";
 import { currentPickupMatchesFrozenAddress, hasFrozenMarketplaceAddresses, resolveMarketplaceCourierAddresses } from "./frozen-courier-addresses";
 import { Prisma } from "@prisma/client";
@@ -245,9 +246,12 @@ export function createPrismaMarketplaceReviewRepository(database: any = prisma):
         const groupDiscount = groupDiscounts.get(group.storeReference) ?? new Prisma.Decimal(0);
         const netCustomerLiability = Prisma.Decimal.max(0, grossTotal.minus(groupDiscount)).toFixed(2);
 
+        const currentModuleId = await resolveMarketplaceModule(group.lines.map(line => line.offerReference), stored.storeId, db);
+        if (group.fulfilmentMode === "COURIER_DELIVERY" && currentModuleId !== (frozenCourierServiceScope(quote).businessModuleId ?? null)) throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "The commercial module changed. Review your basket again.");
         const resolveCash = async () => {
           return resolveMarketplacePaymentPlan({
             storeId: stored.storeId,
+            businessModuleId: currentModuleId,
             orderType: "STORE_MARKETPLACE",
             ...frozenCourierServiceScope(quote),
             regionId: quote?.destinationRegionId,

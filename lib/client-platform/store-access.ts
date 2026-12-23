@@ -1,11 +1,20 @@
 import { prisma } from "@/lib/db/prisma";
 import { PlatformError } from "./contracts";
 import { membershipAllows, type StoreModule } from "./store-permissions";
+/** The proxy reconstructs this header from the current URL, never from the
+ * browser-supplied header. No cookie/global default: two tabs may use two stores. */
+export async function requestStoreContextId(): Promise<string | null> {
+  try { return (await (await import("next/headers")).headers()).get("x-kt-store-context")?.trim() || null; }
+  catch { return null; } // background jobs and unit tests have no request
+}
 export async function storeAccess(
   userId: string,
   section?: StoreModule,
   explicitStoreId?: string | null,
 ) {
+  const requestStoreId = await requestStoreContextId();
+  if (explicitStoreId && requestStoreId && explicitStoreId !== requestStoreId) throw new PlatformError("STORE_CONTEXT_CONFLICT", "Conflicting business workspace selection.", 409);
+  explicitStoreId = explicitStoreId || requestStoreId;
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: { status: true, role: true },
@@ -21,7 +30,7 @@ export async function storeAccess(
       403,
     );
   const owned = await prisma.store.findMany({
-    where: { ownerUserId: userId },
+    where: { ownerUserId: userId, ...(explicitStoreId ? { id: explicitStoreId } : {}) },
     take: 10,
   });
 
@@ -39,7 +48,7 @@ export async function storeAccess(
     }
     const activeMembers =
       (await prisma.storeEmployeeMembership.findMany({
-        where: { userId, status: "ACTIVE", store: { status: "ACTIVE" } },
+        where: { userId, storeId: explicitStoreId, status: "ACTIVE", store: { status: "ACTIVE" } },
         include: { store: true },
         take: 10,
       })) ?? [];

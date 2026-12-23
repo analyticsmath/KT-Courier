@@ -1,3 +1,4 @@
+import { resolveExplicitStoreContextId } from "@/lib/payments/customer-api-policy";
 import type { NextRequest } from "next/server";
 import { getCurrentUser } from "@/lib/auth/current-user";
 import {
@@ -12,12 +13,13 @@ export async function GET(req: NextRequest) {
   const query = Object.fromEntries(req.nextUrl.searchParams),
     format = query.format;
   delete query.format;
+  delete query.storeId;
   if (format && format !== "csv")
     return json({ error: "Unsupported export format." }, 422);
   const p = ExpenseQuerySchema.safeParse(query);
   if (!p.success) return json({ error: "Choose valid expense filters." }, 422);
   try {
-    const result = await storeExpenses(u.id, p.data);
+    const result = await storeExpenses(u.id, p.data, resolveExplicitStoreContextId(req));
     if (format === "csv")
       return new Response(expenseCsv(result.rows), {
         headers: {

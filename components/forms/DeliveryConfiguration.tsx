@@ -9,7 +9,7 @@ import {
   type DeliveryConfiguration as Config,
 } from "@/lib/client-platform/contracts";
 type Version = Config & { version: number; id: string };
-export function DeliveryConfiguration() {
+export function DeliveryConfiguration({ modules = [] }: { modules?: { id: string; displayName: string }[] }) {
   const [rows, setRows] = useState<Version[]>([]);
   const [selected, setSelected] = useState<Version | null>(null);
   const [message, setMessage] = useState("");
@@ -67,6 +67,7 @@ export function DeliveryConfiguration() {
                 turnaround: f.get("turnaround"),
                 provinces: f.getAll("province"),
                 regionIds: selected?.regionIds ?? [],
+                businessModuleId: f.get("businessModuleId") || null,
                 collectionSchedule: f.get("scheduleEnabled") === "on" ? {
                   weekdays: f.getAll("collectionDay").map(Number),
                   opens: f.get("collectionOpens"),
@@ -126,6 +127,7 @@ export function DeliveryConfiguration() {
               defaultValue={selected?.displayName ?? ""}
             />
           </div>
+          <div><Label htmlFor="businessModuleId">Business module</Label><select name="businessModuleId" id="businessModuleId" className="w-full rounded border p-2" defaultValue={selected?.businessModuleId ?? ""}><option value="">General courier service</option>{modules.map(module => <option key={module.id} value={module.id}>{module.displayName}</option>)}</select><a href="/admin/business-modules" className="underline text-xs">Manage modules</a></div>
           <div>
             <Label htmlFor="turnaround">Turnaround</Label>
             <Input

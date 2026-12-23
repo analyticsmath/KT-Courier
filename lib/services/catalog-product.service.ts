@@ -50,6 +50,7 @@ async function authoringFoundation(productTypeDefinitionId: string, categoryId: 
     throw new CatalogPolicyError("PRODUCT_TYPE_UNAVAILABLE", "An approved product-type version is required for draft authoring.");
   }
   if (!category || category.status === "ARCHIVED") throw new CatalogPolicyError("CATEGORY_UNAVAILABLE", "An available category is required.");
+  if (category.businessModuleId && !await database.businessModule.findFirst({where:{id:category.businessModuleId,enabled:true,publicEnabled:true,storeOnboardingEnabled:true,archivedAt:null,kind:{in:["MARKETPLACE","HYBRID"]}},select:{id:true}})) throw new CatalogPolicyError("BUSINESS_MODULE_ONBOARDING_UNAVAILABLE", "Seller onboarding for this category is not currently available.");
   return { definition, category };
 }
 

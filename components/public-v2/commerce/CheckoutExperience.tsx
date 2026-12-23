@@ -103,8 +103,7 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
   useEffect(() => {
     if (!cashEligibility?.expiresAt) return;
     const delay = Date.parse(cashEligibility.expiresAt) - Date.now();
-    if (delay <= 0) { setCashEligibility(null); return; }
-    const timer = setTimeout(() => setCashEligibility(null), Math.min(delay, 2147483647));
+    const timer = setTimeout(() => setCashEligibility(null), Math.max(0, Math.min(delay, 2147483647)));
     return () => clearTimeout(timer);
   }, [cashEligibility]);
 

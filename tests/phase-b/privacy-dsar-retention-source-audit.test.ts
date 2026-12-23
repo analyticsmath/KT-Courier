@@ -14,7 +14,8 @@ describe("DSAR and retention source authorities", () => {
   });
   it("delegates consent withdrawal and excludes internal/provider fields from the controlled export", () => {
     const service = read("lib/services/privacy-requests.service.ts");
-    expect(service).toMatch(/setMarketingPreference/); expect(service).toMatch(/MARKETING_CHANNELS/); expect(service).toMatch(/schemaVersion: "privacy-export-v1"/);
+    expect(service).toMatch(/setMarketingPreference/); expect(service).toMatch(/MARKETING_CHANNELS/); expect(service).toMatch(/schemaVersion: "privacy-export-v2"/);
+    expect(service).toMatch(/categories.includes\(category\)/); expect(service).toMatch(/marketplaceStoreOrderBridge: null/);
     expect(service).not.toMatch(/passwordHash: true/); expect(service).not.toMatch(/providerSecret/);
   });
   it("keeps retention versioned, hold-first, idempotent and financial-safe", () => {
