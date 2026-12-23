@@ -31,6 +31,17 @@ describe("store application assignment and contact audit trail", () => {
     await saveStoreApplicationFollowUp("store", { ...actor, role: "SUPER_ADMIN" }, { expectedEventId: "prior", action: "RELEASE" });
     expect(f.create.mock.calls[1][0].data.metadata.assignedToUserId).toBeNull();
   });
+  it("validates follow-up dates and distinguishes keeping a reminder from clearing one", async () => {
+    const task = { action: "REQUEST_CORRECTION", expectedEventId: "prior", item: "HOURS" } as const;
+    expect(StoreApplicationFollowUpSchema.safeParse({
+      onboardingFollowUp: { ...task, nextContactDate: "2026-02-30" },
+    }).success).toBe(false);
+    f.latest.mockResolvedValue({ ...previous, metadata: { ...previous.metadata, nextContactDate: "2026-12-24" } });
+    await saveStoreApplicationFollowUp("store", actor, task);
+    await saveStoreApplicationFollowUp("store", actor, { ...task, nextContactDate: null });
+    expect(f.create.mock.calls[0][0].data.metadata.nextContactDate).toBe("2026-12-24");
+    expect(f.create.mock.calls[1][0].data.metadata).not.toHaveProperty("nextContactDate");
+  });
   it("rejects mixed profile/approval changes and invalid or blank contact evidence", () => {
     expect(StoreApplicationFollowUpSchema.safeParse({ onboardingFollowUp: { expectedEventId: null, action: "CLAIM" }, status: "ACTIVE" }).success).toBe(false);
     expect(StoreApplicationFollowUpSchema.safeParse({ onboardingFollowUp: { expectedEventId: null, action: "CONTACT", status: "READY_FOR_REVIEW", channel: "PHONE", note: "   " } }).success).toBe(false);

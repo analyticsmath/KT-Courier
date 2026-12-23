@@ -74,8 +74,9 @@ describe("Section 4 functional gaps verified against isolated PostgreSQL", () =>
       expect(saved.history).toHaveLength(2);
       expect((await readStoreApplicationFollowUpSummaries([store.id])).get(store.id)).toEqual({ assigned: true, contactStatus: "AWAITING_OWNER" });
       const correction = await saveStoreApplicationFollowUp(store.id, first, {
-        action: "REQUEST_CORRECTION", item: "PICKUP", expectedEventId: current.lastEventId,
+        action: "REQUEST_CORRECTION", item: "PICKUP", expectedEventId: current.lastEventId, nextContactDate: "2027-01-12",
       });
+      expect((await readStoreApplicationFollowUpSummaries([store.id])).get(store.id)?.nextContactDate).toBe("2027-01-12");
       expect(await readOwnerReviewRequest(store.id, owner.id)).toEqual({
         expectedEventId: correction.lastEventId, requestedItem: "PICKUP", submittedAt: null,
       });
@@ -97,6 +98,8 @@ describe("Section 4 functional gaps verified against isolated PostgreSQL", () =>
       expect(sent.filter(result => result.status === "fulfilled")).toHaveLength(1);
       expect(sent.find(result => result.status === "rejected")).toMatchObject({ reason: { code: "FOLLOW_UP_CHANGED" } });
       const reviewed = await readStoreApplicationFollowUp(store.id);
+      expect(reviewed.nextContactDate).toBeUndefined();
+      expect(reviewed.history[1].nextContactDate).toBe("2027-01-12");
       expect(reviewed).toMatchObject({ assignedToUserId: initial.assignedToUserId, contactStatus: "READY_FOR_REVIEW" });
       expect(await readOwnerReviewRequest(store.id, owner.id)).toEqual({
         requestedItem: null, expectedEventId: reviewed.lastEventId, submittedAt: expect.any(String),

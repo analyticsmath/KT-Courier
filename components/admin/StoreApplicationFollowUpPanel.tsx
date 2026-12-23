@@ -11,6 +11,7 @@ export function StoreApplicationFollowUpPanel({ storeId, current, canUpdate, act
   const [status, setStatus] = useState<keyof typeof labels>(current.contactStatus);
   const [channel, setChannel] = useState("EMAIL");
   const [item, setItem] = useState<keyof typeof correctionItems>(current.requestedItem ?? "PICKUP");
+  const [nextContactDate, setNextContactDate] = useState(current.nextContactDate ?? "");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -21,7 +22,8 @@ export function StoreApplicationFollowUpPanel({ storeId, current, canUpdate, act
     if (busy) return;
     setBusy(true); setError(""); setMessage("");
     try {
-      const response = await fetch(`/api/admin/stores/${encodeURIComponent(storeId)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ onboardingFollowUp: { action, expectedEventId: lastEventId, ...(action === "CONTACT" ? { status, channel, note } : action === "REQUEST_CORRECTION" ? { item } : {}) } }) });
+      const schedule = { nextContactDate: nextContactDate || null };
+      const response = await fetch(`/api/admin/stores/${encodeURIComponent(storeId)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ onboardingFollowUp: { action, expectedEventId: lastEventId, ...(action === "CONTACT" ? { status, channel, note, ...schedule } : action === "REQUEST_CORRECTION" ? { item, ...schedule } : {}) } }) });
       const result = await response.json() as { error?: string; lastEventId?: string };
       if (!response.ok || !result.lastEventId) { setError(result.error ?? "Could not save the follow-up record."); return; }
       setLastEventId(result.lastEventId); setMessage(action === "REQUEST_CORRECTION" ? "Correction requested on the owner dashboard." : "Follow-up recorded."); setNote(""); router.refresh();
@@ -31,8 +33,13 @@ export function StoreApplicationFollowUpPanel({ storeId, current, canUpdate, act
   return <div className="space-y-4">
     <p>Assigned to: <strong>{current.assignedToName ?? "Unassigned"}</strong>{current.assignedToUserId && !current.assigneeActive ? " (not active)" : ""}</p>
     <p>Owner contact: <strong>{labels[current.contactStatus]}</strong>. This is a follow-up record, not a store approval.</p>
+    {current.nextContactDate && <p>Next contact on <time dateTime={current.nextContactDate}>{current.nextContactDate}</time> SAST</p>}
     {canUpdate && <fieldset disabled={busy} className="space-y-3">
       {canAssign && <div className="flex flex-wrap gap-2">{current.assignedToUserId !== actorId && <Button type="button" onClick={() => void save("CLAIM")}>Assign to me</Button>}{current.assignedToUserId && <Button type="button" onClick={() => void save("RELEASE")}>Release assignment</Button>}</div>}
+      <label className="block text-sm">Next contact date (SAST, optional)
+        <input className="block border rounded p-2" type="date" value={nextContactDate} onChange={e => setNextContactDate(e.target.value)} />
+      </label>
+      <p className="text-sm">Record contact or request a correction to save this date. Check Follow-up due in the store readiness census. An owner submission clears the reminder.</p>
       <div className="space-y-2">
         <label className="block text-sm">Ask the owner to correct a field
           <select className="block border rounded p-2" value={item} onChange={e => setItem(e.target.value as keyof typeof correctionItems)}>
@@ -51,6 +58,6 @@ export function StoreApplicationFollowUpPanel({ storeId, current, canUpdate, act
     </fieldset>}
     {message && <p role="status">{message}</p>}{error && <p role="alert">{error}</p>}
     <h3 className="font-semibold">Recent follow-up history</h3>
-    {current.history.length ? <ul className="space-y-2">{current.history.map(event => <li className="border-t pt-2 text-sm" key={event.id}><strong>{event.action}</strong> · {event.actorName} · {new Date(event.createdAt).toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg" })} SAST{event.requestedItem && <p>Requested update to {correctionItems[event.requestedItem]}</p>}{event.note && <p>{event.channel}: {labels[event.contactStatus]} — {event.note}</p>}</li>)}</ul> : <p className="text-sm">No follow-up recorded yet.</p>}
+    {current.history.length ? <ul className="space-y-2">{current.history.map(event => <li className="border-t pt-2 text-sm" key={event.id}><strong>{event.action}</strong> · {event.actorName} · {new Date(event.createdAt).toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg" })} SAST{event.nextContactDate && <p>Next contact on {event.nextContactDate} SAST</p>}{event.requestedItem && <p>Requested update to {correctionItems[event.requestedItem]}</p>}{event.note && <p>{event.channel}: {labels[event.contactStatus]} — {event.note}</p>}</li>)}</ul> : <p className="text-sm">No follow-up recorded yet.</p>}
   </div>;
 }

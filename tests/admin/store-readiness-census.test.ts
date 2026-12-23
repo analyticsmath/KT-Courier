@@ -43,6 +43,23 @@ describe("fleet-wide store readiness census", () => {
     expect(matchesCensusFilter(disabled, "EXCEPTIONS")).toBe(false);
     expect(parseCensusFilter("unknown")).toBe("EXCEPTIONS");
   });
+  it("includes follow-ups from midnight SAST through overdue days, excluding disabled and QA stores", () => {
+    const followUp = { assigned: true, contactStatus: "AWAITING_OWNER", nextContactDate: "2026-12-24" };
+    const at = (time: string, overrides: Partial<Store> = {}) =>
+      classifyCensusStore(createStore("scheduled", overrides), { ...facts, followUp, now: new Date(time) });
+    const filter = parseCensusFilter("FOLLOW_UP_DUE");
+    expect(filter).toBe("FOLLOW_UP_DUE");
+    expect(matchesCensusFilter(at("2026-12-23T21:59:59Z"), filter)).toBe(false);
+    const midnight = at("2026-12-23T22:00:00Z");
+    expect(matchesCensusFilter(midnight, filter)).toBe(true);
+    expect(storeReadinessCensusCsv([midnight], now.toISOString())).toContain('"2026-12-24","true"');
+    const later = "2026-12-30T01:00:00Z";
+    expect(matchesCensusFilter(at(later), filter)).toBe(true);
+    expect(matchesCensusFilter(at(later, { status: "DISABLED" }), filter)).toBe(false);
+    expect(matchesCensusFilter(at(later, { isQaAcceptance: true }), filter)).toBe(false);
+    expect(matchesCensusFilter(classifyCensusStore(createStore("unscheduled"), facts), filter)).toBe(false);
+  });
+
   it("protects spreadsheet exports and keeps the timestamp on each row", () => {
     const row = classifyCensusStore(createStore("s1", { slug: '=HYPERLINK("example")' }), { ...facts, followUp: { assigned: true, contactStatus: "AWAITING_OWNER" } });
     const csv = storeReadinessCensusCsv([row], now.toISOString());

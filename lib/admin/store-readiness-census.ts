@@ -21,13 +21,14 @@ const storeSelect = {
 } satisfies Prisma.StoreSelect;
 
 type CensusStore = Prisma.StoreGetPayload<{ select: typeof storeSelect }>;
-export type CensusFilter = "ALL" | "EXCEPTIONS" | "PUBLIC" | "QA" | "DISABLED";
+export type CensusFilter = "ALL" | "EXCEPTIONS" | "PUBLIC" | "QA" | "DISABLED" | "FOLLOW_UP_DUE";
 export type CensusRow = {
   storeId: string; reference: string; slug: string; status: string; isQa: boolean;
   publicDiscoverable: boolean; certificationAt: string | null; projectionAt: string | null;
+  nextContactDate: string | null; followUpDue: boolean;
   contactStatus: string; outreachStatus: string; followUpAssigned: boolean; blockers: string[]; repairHref: string;
 };
-type Facts = { identity: boolean; operationalPolicy: boolean; commission: boolean; commissionStatus?: StoreCommissionReadiness["status"]; globalRevision: number; documentCount: number; discoverable: boolean; now: Date; followUp?: { assigned: boolean; contactStatus: string } };
+type Facts = { identity: boolean; operationalPolicy: boolean; commission: boolean; commissionStatus?: StoreCommissionReadiness["status"]; globalRevision: number; documentCount: number; discoverable: boolean; now: Date; followUp?: { assigned: boolean; contactStatus: string; nextContactDate?: string } };
 
 /** Same collection selection and readiness reasons used by the operator cockpit.
  * Public discoverability is separately read from the exact SQL authority, not
@@ -73,12 +74,15 @@ export function classifyCensusStore(store: CensusStore, facts: Facts): CensusRow
     certificationAt: store.checkoutCertification?.approvedAt?.toISOString() ?? store.checkoutCertification?.preparedAt.toISOString() ?? null,
     projectionAt: store.storefrontDocument?.indexedAt.toISOString() ?? null,
     contactStatus: !contactReady ? "BUSINESS_CONTACT_MISSING" : !store.ownerUser ? "OWNER_NOT_LINKED" : store.ownerUser.emailVerifiedAt ? "OWNER_EMAIL_VERIFIED" : "OWNER_EMAIL_NOT_VERIFIED",
+    nextContactDate: facts.followUp?.nextContactDate ?? null,
+    followUpDue: Boolean(facts.followUp?.nextContactDate &&
+      Date.parse(facts.followUp.nextContactDate + "T00:00:00+02:00") <= facts.now.getTime()),
     outreachStatus: facts.followUp?.contactStatus ?? "NOT_CONTACTED", followUpAssigned: facts.followUp?.assigned ?? false,
     blockers: [...new Set(blockers)], repairHref: `/admin/stores/${encodeURIComponent(store.id)}`,
   };
 }
 
-export const CENSUS_FILTERS = ["ALL", "EXCEPTIONS", "PUBLIC", "QA", "DISABLED"] as const;
+export const CENSUS_FILTERS = ["ALL", "EXCEPTIONS", "PUBLIC", "QA", "DISABLED", "FOLLOW_UP_DUE"] as const;
 export function parseCensusFilter(raw: string | null | undefined): CensusFilter {
   return CENSUS_FILTERS.includes(raw as CensusFilter) ? raw as CensusFilter : "EXCEPTIONS";
 }
@@ -86,6 +90,7 @@ export function matchesCensusFilter(row: CensusRow, filter: CensusFilter): boole
   if (filter === "ALL") return true;
   if (filter === "QA") return row.isQa;
   if (filter === "DISABLED") return !row.isQa && row.status === "DISABLED";
+  if (filter === "FOLLOW_UP_DUE") return !row.isQa && row.status !== "DISABLED" && row.followUpDue;
   if (filter === "PUBLIC") return !row.isQa && row.publicDiscoverable;
   return !row.isQa && row.status !== "DISABLED" && (!row.publicDiscoverable || row.blockers.length > 0);
 }
@@ -103,7 +108,7 @@ export async function readStoreReadinessCensus(input: { filter: CensusFilter; pa
       getGlobalCommercePolicyRevision(tx),
       tx.storeOrderOperationalPolicy.findFirst({ where: { status: "ACTIVE", effectiveFrom: { lte: now }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: now } }] }, select: { id: true } }),
     ]);
-    const counts = { total: 0, qa: 0, disabled: 0, pending: 0, active: 0, suspended: 0, public: 0, exceptions: 0 };
+    const counts = { total: 0, qa: 0, disabled: 0, pending: 0, active: 0, suspended: 0, public: 0, exceptions: 0, due: 0 };
     const reasonCounts = new Map<string, number>();
     const rows: CensusRow[] = [];
     let matched = 0;
@@ -132,6 +137,7 @@ export async function readStoreReadinessCensus(input: { filter: CensusFilter; pa
           if (row.status === "PENDING") counts.pending++;
           else if (row.status === "ACTIVE") counts.active++;
           else if (row.status === "SUSPENDED") counts.suspended++;
+          if (matchesCensusFilter(row, "FOLLOW_UP_DUE")) counts.due++;
           if (row.publicDiscoverable) counts.public++;
           if (matchesCensusFilter(row, "EXCEPTIONS")) {
             counts.exceptions++;
@@ -155,7 +161,7 @@ export function storeReadinessCensusCsv(rows: readonly CensusRow[], asOf: string
     const raw = String(value ?? "");
     return '"' + (/^[\s]*[=+@-]/.test(raw) || /^[\t\r\n]/.test(raw) ? "'" + raw : raw).replaceAll('"','""') + '"';
   };
-  const header = ["checked_at","store_reference","store_id","slug","account_status","qa","public_discoverable","contact_status","outreach_status","follow_up_assigned","last_certification","last_projection","blockers","repair_path"];
-  const values = rows.map(row => [asOf,row.reference,row.storeId,row.slug,row.status,row.isQa,row.publicDiscoverable,row.contactStatus,row.outreachStatus,row.followUpAssigned,row.certificationAt,row.projectionAt,row.blockers.join("; "),row.repairHref]);
+  const header = ["checked_at","store_reference","store_id","slug","account_status","qa","public_discoverable","contact_status","outreach_status","follow_up_assigned","last_certification","last_projection","blockers","repair_path","next_contact_sast","follow_up_due"];
+  const values = rows.map(row => [asOf,row.reference,row.storeId,row.slug,row.status,row.isQa,row.publicDiscoverable,row.contactStatus,row.outreachStatus,row.followUpAssigned,row.certificationAt,row.projectionAt,row.blockers.join("; "),row.repairHref,row.nextContactDate,row.followUpDue]);
   return [header,...values].map(row => row.map(cell).join(",")).join("\r\n") + "\r\n";
 }

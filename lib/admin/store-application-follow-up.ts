@@ -14,15 +14,18 @@ const requestedItem = z.enum(["CONTACT", "HOURS", "PICKUP"]);
 export const OwnerReviewRequestSchema = z.object({
   submitStoreProfile: z.object({ expectedEventId: z.string().min(1).max(100).nullable() }).strict(),
 }).strict();
+// Calendar date in Johannesburg. Omission preserves older clients' schedules,
+// while an explicit null lets a reviewer clear the next contact.
+const nextContactDate = z.iso.date().nullable().optional();
 const base = { expectedEventId: z.string().min(1).max(100).nullable() };
 export const StoreApplicationFollowUpSchema = z.object({ onboardingFollowUp: z.discriminatedUnion("action", [
   z.object({ ...base, action: z.literal("CLAIM") }).strict(),
   z.object({ ...base, action: z.literal("RELEASE") }).strict(),
-  z.object({ ...base, action: z.literal("CONTACT"), status: statuses, channel: channels, note: z.string().trim().min(3).max(500) }).strict(),
-  z.object({ ...base, action: z.literal("REQUEST_CORRECTION"), item: requestedItem }).strict(),
+  z.object({ ...base, action: z.literal("CONTACT"), status: statuses, channel: channels, nextContactDate, note: z.string().trim().min(3).max(500) }).strict(),
+  z.object({ ...base, action: z.literal("REQUEST_CORRECTION"), item: requestedItem, nextContactDate }).strict(),
 ]) }).strict();
 type Command = z.infer<typeof StoreApplicationFollowUpSchema>["onboardingFollowUp"];
-const stateSchema = z.object({ assignedToUserId: z.string().nullable(), contactStatus: statuses, channel: channels.nullable(), _note: z.string().nullable(), requestedItem: requestedItem.optional(), submittedAt: z.iso.datetime().optional() });
+const stateSchema = z.object({ assignedToUserId: z.string().nullable(), contactStatus: statuses, channel: channels.nullable(), _note: z.string().nullable(), requestedItem: requestedItem.optional(), submittedAt: z.iso.datetime().optional(), nextContactDate: z.iso.date().optional() });
 type State = Omit<z.infer<typeof stateSchema>, "_note"> & { note: string | null };
 const emptyState: State = { assignedToUserId: null, contactStatus: "NOT_CONTACTED", channel: null, note: null };
 export class StoreApplicationFollowUpError extends Error {
@@ -65,6 +68,10 @@ export async function saveStoreApplicationFollowUp(storeId: string, actor: { id:
       next = { ...current, contactStatus: command.status, channel: command.channel, note: command.note };
       if (command.status !== "AWAITING_OWNER") delete next.requestedItem;
     }
+    if ("nextContactDate" in command && command.nextContactDate !== undefined) {
+      if (command.nextContactDate === null) delete next.nextContactDate;
+      else next.nextContactDate = command.nextContactDate;
+    }
     const createdAt = new Date(Math.max(Date.now(), (prior?.createdAt.getTime() ?? 0) + 1));
     const { note, ...snapshot } = next;
     // General administrative activity DTOs strip underscore-prefixed metadata.
@@ -77,7 +84,7 @@ export async function saveStoreApplicationFollowUp(storeId: string, actor: { id:
 
 /** Only one current follow-up row per store in the protected paginated queue. */
 export async function readStoreApplicationFollowUpSummaries(storeIds: readonly string[], db: Prisma.TransactionClient = prisma) {
-  if (!storeIds.length) return new Map<string, { assigned: boolean; contactStatus: State["contactStatus"] }>();
+  if (!storeIds.length) return new Map<string, { assigned: boolean; contactStatus: State["contactStatus"]; nextContactDate?: string }>();
   const rows = await db.$queryRaw<{ entityId: string; metadata: unknown }[]>(Prisma.sql`
     SELECT DISTINCT ON ("entityId") "entityId", "metadata" FROM "AdminActivityLog"
     WHERE "entityType" = ${ENTITY} AND "entityId" IN (${Prisma.join(storeIds)})
@@ -85,7 +92,7 @@ export async function readStoreApplicationFollowUpSummaries(storeIds: readonly s
   `);
   return new Map(rows.map(row => {
     const state = readState(row.metadata);
-    return [row.entityId, { assigned: Boolean(state.assignedToUserId), contactStatus: state.contactStatus }] as const;
+    return [row.entityId, { assigned: Boolean(state.assignedToUserId), contactStatus: state.contactStatus, nextContactDate: state.nextContactDate }] as const;
   }));
 }
 
