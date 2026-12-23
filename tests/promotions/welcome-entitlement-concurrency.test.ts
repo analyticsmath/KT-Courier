@@ -63,6 +63,29 @@ describe("Atomic First-Store Entitlement & Subsidy Conservation", () => {
     expect((await checkFirstStoreWelcomeEligibility(customerId, "300.00", now, dbBasket2, "checkout-basket-2", { policy })).eligible).toBe(true);
   });
 
+  it("does not let an eligible buyer silently consume the first-store offer under a grant excluding promotions", async () => {
+    const now = new Date();
+    const signupAt = new Date(now.getTime() - 86_400_000);
+    const db = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
+      user: { findUnique: vi.fn().mockResolvedValue({ id: "new-customer", role: "CUSTOMER", status: "ACTIVE", createdAt: signupAt, isQaAcceptance: false }) },
+      marketplaceOrder: { count: vi.fn().mockResolvedValue(0) },
+      promotionRedemption: { count: vi.fn().mockResolvedValue(0) },
+      marketplaceCheckout: { findMany: vi.fn().mockResolvedValue([]) },
+    } as unknown as Prisma.TransactionClient;
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("KT_DATABASE_CLASSIFICATION", "production");
+    vi.stubEnv("KT_COMMERCIAL_LAUNCH_PROFILE", "MARKETPLACE_DIGITAL_V1");
+    vi.stubEnv("KT_COMMERCE_ENABLED", "true");
+    vi.stubEnv("PAYSTACK_MODE", "live");
+    try {
+      const result = await checkFirstStoreWelcomeEligibility("new-customer", "250.00", now, db, undefined, { policy });
+      expect(result).toMatchObject({ eligible: false, reason: "WELCOME_OFFER_NOT_IN_APPROVED_SCOPE", expiresAt: new Date(signupAt.getTime() + 7 * 86_400_000) });
+      vi.mocked(db.marketplaceOrder.count).mockResolvedValueOnce(1);
+      expect(await checkFirstStoreWelcomeEligibility("new-customer", "250.00", now, db, undefined, { policy })).toMatchObject({ eligible: false, reason: "NOT_FIRST_ORDER" });
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it("fails closed with WelcomeEligibilityLockUnavailableError if customer row lock fails", async () => {
     const customerId = "cust-lock-fail";
     const now = new Date();

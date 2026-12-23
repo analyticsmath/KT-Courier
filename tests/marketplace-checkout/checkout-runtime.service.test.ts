@@ -30,6 +30,15 @@ describe("marketplace checkout runtime services", () => {
     });
     expect(review.grandTotal).toBe("90071992547409.95");
   });
+  it("blocks payment review rather than silently dropping a promised first-store benefit", async () => {
+    await expect(revalidateMarketplaceCheckout({
+      checkoutId: "checkout-id", checkoutReference: "checkout", customerUserId: "customer",
+      serviceAreaReference: "area", reviewVersion: 2, commissionPolicyVersion: "v1", quoteAdapter: adapter,
+      groups: [{ storeReference: "store", pickupLocationReference: "pickup", fulfilmentMode: "COURIER_DELIVERY", lines: [{ lineReference: "line", storeReference: "store", offerReference: "offer", variantReference: "variant", quantity: 1, priceVersion: "v1", publicationVersion: "pub", baseUnitPrice: "250.00", modifierUnitTotal: "0.00", lineTotal: "250.00" }] }],
+      resolveLine: async (line) => ({ ...line, available: true, modifierValid: true }),
+      welcomeEligibilityAdapter: { checkEligibility: async () => ({ eligible: false, discountAmountZar: "0.00", reason: "WELCOME_OFFER_NOT_IN_APPROVED_SCOPE" }) },
+    })).rejects.toThrow(/first-store welcome offer/);
+  });
   it("rejects obsolete acknowledgement evidence", () => expect(() => acknowledgeMarketplaceCheckoutReview({ currentReviewVersion: 2, reviewVersion: 1, currentFingerprint: "a", commercialFingerprint: "a", currentGrandTotal: "1.00", grandTotal: "1.00", termsVersion: "t", privacyVersion: "p", refundPolicyReferences: ["r"] })).toThrow());
   it("does not cancel an uncertain payment", async () => { const result = await cancelMarketplaceCheckout({ transaction: async (work) => work(), lockCheckout: async () => ({ id: "checkout", status: "PAYMENT_PENDING", paymentStatus: "PROCESSING", paymentOutcomeKnown: false, reservationId: "reservation" }), releaseReservation: async () => {}, cancelCheckout: async () => {}, openUncertainPaymentCase: async () => {} }, { checkoutReference: "checkout", operationId: "operation-cancel-1" }); expect(result).toEqual({ status: "PAYMENT_PENDING", authoritative: false }); });
 });

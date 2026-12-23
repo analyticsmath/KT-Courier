@@ -1,6 +1,8 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
-import { promotionsProductionReady } from "@/lib/promotions/production-lock";
+import { isActualProductionInstance, promotionsProductionReady } from "@/lib/promotions/production-lock";
+import { resolveCommercialLaunchProfile } from "@/lib/runtime/commercial-launch-profile";
+import { assertSubsidyAccounts } from "./platform-subsidy-ledger.service";
 import { loadCustomerRewardPolicy } from "@/lib/rewards/customer-reward-configuration";
 import {
   type CustomerRewardPolicy,
@@ -37,7 +39,13 @@ export async function checkFirstStoreWelcomeEligibility(
   checkoutId?: string,
   dependencies?: FirstStoreWelcomeDependencies,
 ): Promise<FirstStoreWelcomeEligibility> {
-  if (!promotionsProductionReady(process.env)) {
+  const promotionReady = promotionsProductionReady(process.env);
+  const actualProduction = isActualProductionInstance();
+  // A combined digital grant intentionally excludes new promotions. Still
+  // evaluate whether the promised welcome benefit would be lost on this order.
+  // Do not quietly accept full payment from an otherwise eligible customer.
+  const scopedMarketplace = actualProduction && resolveCommercialLaunchProfile() === "MARKETPLACE_DIGITAL_V1";
+  if (!promotionReady && !scopedMarketplace) {
     return { eligible: false, discountAmountZar: "0.00", reason: "PROMOTIONS_NOT_ACTIVATED" };
   }
 
@@ -66,6 +74,7 @@ export async function checkFirstStoreWelcomeEligibility(
     return { eligible: false, discountAmountZar: "0.00", reason: "CUSTOMER_NOT_ELIGIBLE" };
   }
 
+  if (scopedMarketplace && customer.isQaAcceptance) return { eligible: false, discountAmountZar: "0.00", reason: "PROMOTIONS_NOT_ACTIVATED" };
   let policy: CustomerRewardPolicy;
   try {
     if (dependencies?.policy) {
@@ -79,7 +88,7 @@ export async function checkFirstStoreWelcomeEligibility(
     return {
       eligible: false,
       discountAmountZar: "0.00",
-      reason: "POLICY_UNAVAILABLE",
+      reason: actualProduction && !customer.isQaAcceptance ? "WELCOME_OFFER_CONFIGURATION_UNAVAILABLE" : "POLICY_UNAVAILABLE",
     };
   }
   const expiresAt = new Date(customer.createdAt.getTime() + policy.firstStoreValidDays * 86_400_000);
@@ -171,6 +180,15 @@ export async function checkFirstStoreWelcomeEligibility(
       customerSignupAt: customer.createdAt,
       expiresAt,
     };
+  }
+
+  if (!promotionReady) return {
+    eligible: false, discountAmountZar: "0.00", reason: "WELCOME_OFFER_NOT_IN_APPROVED_SCOPE",
+    customerSignupAt: customer.createdAt, expiresAt,
+  };
+  if (actualProduction && !customer.isQaAcceptance) {
+    try { await assertSubsidyAccounts(db); }
+    catch { return { eligible: false, discountAmountZar: "0.00", reason: "WELCOME_OFFER_FUNDING_UNAVAILABLE", customerSignupAt: customer.createdAt, expiresAt }; }
   }
 
   return {

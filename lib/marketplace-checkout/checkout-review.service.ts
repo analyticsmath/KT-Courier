@@ -108,6 +108,10 @@ export async function revalidateMarketplaceCheckout(input: Readonly<{ checkoutId
         new Date(),
         input.checkoutId,
       );
+      if (["WELCOME_OFFER_NOT_IN_APPROVED_SCOPE", "WELCOME_OFFER_FUNDING_UNAVAILABLE", "WELCOME_OFFER_CONFIGURATION_UNAVAILABLE"].includes(welcome.reason ?? "")) {
+        throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED",
+          "Your first-store welcome offer cannot currently be confirmed. No payment has been taken. Contact support so the benefit can be reviewed before placing your first purchase.");
+      }
       if (welcome.eligible && welcome.discountAmountZar && welcome.discountAmountZar !== "0.00") {
         promotionDiscount = welcome.discountAmountZar;
         const totalDiscountCents = BigInt(parseZarToCents(welcome.discountAmountZar));

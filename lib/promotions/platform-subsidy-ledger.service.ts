@@ -15,7 +15,7 @@ export class PlatformSubsidyLedgerError extends Error {
  * Asserts the existence, currency, and active status of both canonical platform subsidy ledger accounts.
  * Fails closed if either account is missing, inactive, or not ZAR.
  */
-async function assertSubsidyAccounts(tx: Prisma.TransactionClient) {
+export async function assertSubsidyAccounts(tx: Prisma.TransactionClient) {
   const platformExpenseAccount = await tx.ledgerAccount.findUnique({
     where: { code: PLATFORM_PROMOTION_EXPENSE_ACCOUNT_CODE },
   });
