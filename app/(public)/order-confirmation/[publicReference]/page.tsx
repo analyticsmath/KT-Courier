@@ -40,9 +40,10 @@ export default async function OrderConfirmationPage({ params }: { params: Promis
   if (!tracking) return <MarketplaceUnavailable routeContext="confirmation" />;
   const decisions = await Promise.all(tracking.storeOrders.map(storeOrder => getCustomerStoreOrderActions({ marketplaceOrderReference: publicReference, storeOrderReference: storeOrder.storeOrderReference, customerUserId, guestSecret })));
 
+  const active = shouldRefreshMarketplaceStatus(tracking.storeOrders.map(row => row.deliveryStatus), tracking.status);
   const confirmed = tracking.status === "CONFIRMED";
   return <>
-    <LiveDeliveryStatusRefresh active={shouldRefreshMarketplaceStatus(tracking.storeOrders.map(row => row.deliveryStatus), tracking.status)} />
+    <LiveDeliveryStatusRefresh active={active} />
     <main className={styles.commerceRoot} id="storefront-content">
     <div className={styles.commerceInner}>
       <CommerceBreadcrumbs items={[{ label: "Shop", href: "/shop" }, { label: "Order status" }]} />
@@ -90,7 +91,7 @@ export default async function OrderConfirmationPage({ params }: { params: Promis
           <CustomerStoreOrderControls marketplaceOrderReference={publicReference} data={decisions.find(decision => decision.storeOrderReference === storeOrder.storeOrderReference)!} />
         </article>)}
       </section>
-      <section aria-label="Delivery map" className={styles.orderStoreCard}><h2>Delivery map</h2><CourierTrackingMap scope="MARKETPLACE" reference={tracking.marketplaceOrderReference} /></section>
+      {active && <section aria-label="Delivery map" className={styles.orderStoreCard}><h2>Delivery map</h2><CourierTrackingMap scope="MARKETPLACE" reference={tracking.marketplaceOrderReference} /></section>}
       <div className={styles.orderStatusActions}><Link className={`${styles.productActionButton} ${styles.productActionButtonPrimary}`} href="/shop">Continue shopping</Link></div>
     </div>
     </main>

@@ -1,4 +1,5 @@
 import { type NextRequest } from "next/server";
+import { DriverOperationError } from "@/lib/driver-operations/errors";
 import { getCurrentUser } from "@/lib/auth/current-user";
 import { UserRole } from "@/types/db";
 import { badRequest, conflict, forbidden, ok, serverError, tooManyRequests, unauthorized } from "@/lib/api/response";
@@ -34,7 +35,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     try {
       return ok(await recordQaSimulatedDriverLocation(assignmentId, driverProfileId, user.id, qaCommand.data));
     } catch (error) {
-      if (error instanceof Error) return conflict(error.message);
+      if (error instanceof DriverOperationError) return conflict(error.message);
       return serverError();
     }
   }
@@ -43,7 +44,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
   try {
     return ok(await recordDriverLocationSample(assignmentId, driverProfileId, user.id, parsed.data));
   } catch (error) {
-    if (error instanceof Error) return conflict(error.message);
+    if (error instanceof DriverOperationError) return conflict(error.message);
     return serverError();
   }
 }

@@ -1,3 +1,5 @@
+import { LiveDeliveryStatusRefresh } from "@/components/tracking/LiveDeliveryStatusRefresh";
+import { shouldRefreshParcelStatus } from "@/lib/tracking/delivery-status-refresh";
 import { formatDashboardDateTime } from "@/lib/dashboard-insights/dashboard-period";
 import { Conversations } from "@/components/forms/Conversations";
 import { CourierTrackingMap } from "@/components/maps/CourierTrackingMap";
@@ -60,6 +62,7 @@ export default async function StoreOrderDetailPage({
   );
   return (
     <ProtectedPageFrame>
+      <LiveDeliveryStatusRefresh active={shouldRefreshParcelStatus(order.status)} />
       <ProtectedPageHeader
         breadcrumbs={[
           { label: "Orders", href: `/store/orders${storeQuery}` },

@@ -1,3 +1,5 @@
+import { LiveDeliveryStatusRefresh } from "@/components/tracking/LiveDeliveryStatusRefresh";
+import { shouldRefreshParcelStatus } from "@/lib/tracking/delivery-status-refresh";
 import { requireBusinessPage } from "@/lib/client-platform/business-auth";
 /* eslint-disable @typescript-eslint/no-explicit-any -- marketplace delegates are runtime-gated until Prisma generation is approved. */
 import { notFound, redirect } from "next/navigation";
@@ -59,6 +61,7 @@ export default async function MarketplaceStoreOrderPage({
 
   return (
     <ProtectedPageFrame>
+      <LiveDeliveryStatusRefresh active={courier ? shouldRefreshParcelStatus(courier.status) : order.status !== "CANCELLED"} />
       <ProtectedPageHeader
         eyebrow="Marketplace fulfilment"
         title="Marketplace store order"

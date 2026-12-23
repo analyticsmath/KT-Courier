@@ -18,6 +18,7 @@ export function DriverLiveLocationSharing({
   assignmentId: string;
   assignmentVersion: number;
 }) {
+  const heartbeat = useRef<number | undefined>(undefined);
   const watchId = useRef<number | null>(null);
   const inFlight = useRef<AbortController | null>(null);
   const lastSent = useRef(0);
@@ -31,6 +32,7 @@ export function DriverLiveLocationSharing({
       navigator.geolocation.clearWatch(watchId.current);
       watchId.current = null;
     }
+    window.clearInterval(heartbeat.current);
     generation.current += 1;
     inFlight.current?.abort();
     inFlight.current = null;
@@ -48,6 +50,7 @@ export function DriverLiveLocationSharing({
     document.addEventListener("visibilitychange", stopOnHidden);
     return () => {
       alive.current = false;
+      window.clearInterval(heartbeat.current);
       generation.current += 1;
       inFlight.current?.abort();
       inFlight.current = null;
@@ -64,10 +67,23 @@ export function DriverLiveLocationSharing({
     const session = generation.current;
     const now = Date.now();
     if (now - lastSent.current < MIN_REPORT_INTERVAL_MS) return;
+    const capturedAt = new Date(position.timestamp);
+    const { latitude, longitude, accuracy, heading, speed } = position.coords;
+    if (!Number.isFinite(capturedAt.getTime()) || !Number.isFinite(latitude) || Math.abs(latitude) > 90 ||
+        !Number.isFinite(longitude) || Math.abs(longitude) > 180 || !Number.isFinite(accuracy) || accuracy < 0 || accuracy > 10_000) {
+      setStatus("Waiting for a valid GPS reading.");
+      return;
+    }
     lastSent.current = now;
     const controller = new AbortController();
     inFlight.current = controller;
-    const capturedAt = new Date(position.timestamp).toISOString();
+    const timeout = window.setTimeout(() => {
+      if (inFlight.current !== controller) return;
+      controller.abort();
+      inFlight.current = null;
+      setStatus("Location update timed out. Sharing will retry with a fresh GPS reading.");
+    }, 15_000);
+    controller.signal.addEventListener("abort", () => window.clearTimeout(timeout), { once: true });
     try {
       const response = await fetch(`/api/driver/assignments/${encodeURIComponent(assignmentId)}/location`, {
         method: "POST",
@@ -76,19 +92,19 @@ export function DriverLiveLocationSharing({
         body: JSON.stringify({
           operationId: crypto.randomUUID(),
           assignmentVersion,
-          latitude: position.coords.latitude,
-          longitude: position.coords.longitude,
-          clientCapturedAt: capturedAt,
-          accuracyMeters: position.coords.accuracy,
-          headingDegrees: position.coords.heading ?? undefined,
-          speedMetersPerSecond: position.coords.speed ?? undefined,
+          latitude,
+          longitude,
+          clientCapturedAt: capturedAt.toISOString(),
+          accuracyMeters: accuracy,
+          headingDegrees: heading !== null && heading >= 0 && heading <= 360 ? heading : undefined,
+          speedMetersPerSecond: speed !== null && speed >= 0 && speed <= 100 ? speed : undefined,
           source: "DEVICE_GPS",
         }),
       });
       const result = await response.json().catch(() => ({}));
-      if (!alive.current || watchId.current === null || session !== generation.current) return;
+      if (controller.signal.aborted || !alive.current || watchId.current === null || session !== generation.current) return;
       if (!response.ok) {
-        if ([401, 403, 409].includes(response.status)) {
+        if ([401, 403, 404, 409, 410].includes(response.status)) {
           stopSharing("Location sharing stopped: your assignment or session changed. Refresh the delivery before restarting.");
           return;
         }
@@ -100,8 +116,9 @@ export function DriverLiveLocationSharing({
         ? `Verified location shared at ${new Date().toLocaleTimeString("en-ZA", { hour: "2-digit", minute: "2-digit" })}.`
         : "The last GPS point needs verification; use Record Location near the destination.");
     } catch {
-      if (alive.current && watchId.current !== null && session === generation.current) setStatus("Network unavailable. Sharing will retry on the next GPS update.");
+      if (!controller.signal.aborted && alive.current && watchId.current !== null && session === generation.current) setStatus("Network unavailable. Sharing will retry on the next GPS update.");
     } finally {
+      window.clearTimeout(timeout);
       if (inFlight.current === controller) inFlight.current = null;
     }
   }
@@ -115,17 +132,35 @@ export function DriverLiveLocationSharing({
     setStatus("Requesting location permission…");
     lastSent.current = 0;
     const session = ++generation.current;
-    const id = navigator.geolocation.watchPosition(
-      position => { if (session === generation.current) void submitPosition(position); },
-      error => {
-        if (session !== generation.current) return;
-        stopSharing(error.code === 1
-          ? "Location permission was denied. Enable it in your browser settings to share GPS."
-          : "Device location is unavailable. Sharing stopped; use Record Location when GPS is available.");
-      },
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 20_000 },
-    );
-    watchId.current = id;
+    const options = { enableHighAccuracy: true, maximumAge: 0, timeout: 20_000 };
+    const send: PositionCallback = position => {
+      if (session === generation.current) void submitPosition(position);
+    };
+    const unavailable: PositionErrorCallback = error => {
+      if (session !== generation.current) return;
+      if (error.code === 1) {
+        stopSharing("Location permission was denied. Enable it in your browser settings to share GPS.");
+      } else {
+        setStatus("GPS temporarily unavailable. Waiting for a fresh reading.");
+      }
+    };
+    try {
+      watchId.current = navigator.geolocation.watchPosition(send, unavailable, options);
+    } catch {
+      stopSharing("Device location is unavailable. Check your browser permissions.");
+      return;
+    }
+    // Some devices only fire watchPosition when moving. Ask for a new fix
+    // during stops, without extending the lifetime of an earlier observation.
+    heartbeat.current = window.setInterval(() => {
+      if (session !== generation.current || document.visibilityState !== "visible" ||
+        inFlight.current || Date.now() - lastSent.current < MIN_REPORT_INTERVAL_MS) return;
+      try {
+        navigator.geolocation.getCurrentPosition(send, unavailable, options);
+      } catch {
+        stopSharing("Device location is unavailable. Check your browser permissions.");
+      }
+    }, 45_000);
     setSharing(true);
   }
 
