@@ -125,13 +125,11 @@ export async function assertAcceptedCheckoutEvidence(checkoutId: string, at = ne
       let current;
       const buyerSelectedDigital = plan.mode === "DIGITAL_ONLY" &&
         (plan.policyEvidence as { buyerPaymentPreference?: unknown } | null)?.buyerPaymentPreference === "DIGITAL_ONLY";
-      if (buyerSelectedDigital) {
-        current = digitalMarketplacePaymentPlan(groupNetLiability.toFixed(2), true);
-      } else if (totalPromoDiscount.gt(0)) {
+      if (totalPromoDiscount.gt(0)) {
         if (plan.mode !== "DIGITAL_ONLY" || !new Prisma.Decimal(plan.cashRequired).isZero()) fail();
-        current = digitalMarketplacePaymentPlan(groupNetLiability.toFixed(2));
+        current = digitalMarketplacePaymentPlan(groupNetLiability.toFixed(2), buyerSelectedDigital);
       } else {
-        current = await resolveMarketplacePaymentPlan({
+        const candidate = await resolveMarketplacePaymentPlan({
           storeId: group.storeId,
           orderType: "STORE_MARKETPLACE",
           ...frozenCourierServiceScope(quote),
@@ -147,6 +145,14 @@ export async function assertAcceptedCheckoutEvidence(checkoutId: string, at = ne
           promotionDiscount: "0.00",
           isQaAcceptance: checkout.isQaAcceptance,
         }, db);
+
+        if (buyerSelectedDigital) {
+          if (candidate.mode === "DEPOSIT_PLUS_COD" &&
+              (candidate.policyEvidence as { payInFullWhenCashEligible?: boolean } | null)?.payInFullWhenCashEligible === false) fail();
+          current = digitalMarketplacePaymentPlan(groupNetLiability.toFixed(2), true);
+        } else {
+          current = candidate;
+        }
       }
       if (!marketplacePaymentPlansEqual(current, group.paymentPlan)) fail();
     }

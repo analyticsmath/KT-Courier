@@ -44,7 +44,7 @@ import { ownedActiveQuoteForOrder } from "@/lib/services/pricing-quote.service";
 import { canTransitionOrderStatus } from "@/lib/orders/order-state-machine";
 import { PricingError } from "@/lib/pricing/errors";
 import { transitionOrderStatusInTx } from "@/lib/services/order-status.service";
-import { resolvePaymentBreakdown } from "@/lib/payments/payment-policy.service";
+import { PaymentPolicyError, resolvePaymentBreakdown } from "@/lib/payments/payment-policy.service";
 import { assertParcelPaymentChoice, assertSelectedPaymentMode } from "@/lib/payments/parcel-payment-method-selection";
 import { createCashOnDeliveryObligationWithinTransaction } from "@/lib/services/cash-on-delivery.service";
 import { initialCourierBookingStatus } from "@/lib/orders/courier-confirmation-policy";
@@ -167,37 +167,45 @@ export async function createOrder(
       businessModuleId?: string;
     };
     assertParcelPaymentChoice(input.deliveryType, input.paymentMethod);
-    const committedPayment =
-      input.paymentMethod && input.paymentMethod !== "DIGITAL_ONLY"
-        ? await resolvePaymentBreakdown(
-            {
-              storeId,
-              businessModuleId: ruleSnapshot.businessModuleId,
-              orderType: input.deliveryType,
-              deliveryServiceId: ruleSnapshot.configurationId,
-              deliveryServiceKey: ruleSnapshot.serviceKey,
-              provinces: [
-                input.pickupAddress.province,
-                input.dropoffAddress.province,
-              ].filter((v): v is string => !!v),
-              regionId: quote.destinationRegionId,
-              originRegionId: quote.originRegionId,
-              destinationRegionId: quote.destinationRegionId,
-              originLocality: {
-                city: input.pickupAddress.city,
-                suburb: resolveStorePickupSuburb(input.pickupAddress),
-                province: input.pickupAddress.province,
-              },
-              destinationLocality: {
-                city: input.dropoffAddress.city,
-                suburb: resolveStorePickupSuburb(input.dropoffAddress),
-                province: input.dropoffAddress.province,
-              },
-              authoritativeTotal: quote.total.toFixed(2),
-            },
-            tx,
-          )
-        : null;
+    const paymentContext = {
+      storeId,
+      businessModuleId: ruleSnapshot.businessModuleId,
+      orderType: input.deliveryType,
+      deliveryServiceId: ruleSnapshot.configurationId,
+      deliveryServiceKey: ruleSnapshot.serviceKey,
+      provinces: [
+        input.pickupAddress.province,
+        input.dropoffAddress.province,
+      ].filter((v): v is string => !!v),
+      regionId: quote.destinationRegionId,
+      originRegionId: quote.originRegionId,
+      destinationRegionId: quote.destinationRegionId,
+      originLocality: {
+        city: input.pickupAddress.city,
+        suburb: resolveStorePickupSuburb(input.pickupAddress),
+        province: input.pickupAddress.province,
+      },
+      destinationLocality: {
+        city: input.dropoffAddress.city,
+        suburb: resolveStorePickupSuburb(input.dropoffAddress),
+        province: input.dropoffAddress.province,
+      },
+      authoritativeTotal: quote.total.toFixed(2),
+    };
+    const committedPayment = input.paymentMethod && input.paymentMethod !== "DIGITAL_ONLY"
+      ? await resolvePaymentBreakdown(paymentContext, tx)
+      : null;
+    // A page loaded before an approved change must not book with a stale
+    // method. Never turn a full-payment request into a cash obligation.
+    if (!committedPayment && (storeId || ruleSnapshot.businessModuleId)) {
+      const split = await resolvePaymentBreakdown(paymentContext, tx).catch(error => {
+        if (error instanceof PaymentPolicyError) return null;
+        throw error;
+      });
+      if (split?.mode === "DEPOSIT_PLUS_COD" && split.policyEvidence.payInFullWhenCashEligible === false) {
+        throw new PricingError("PAYMENT_METHOD_NOT_ALLOWED", "Payment methods changed. Review the online deposit and cash balance before booking.", 409);
+      }
+    }
     assertSelectedPaymentMode(input.paymentMethod, committedPayment?.mode);
     const bookingStatus = initialCourierBookingStatus(committedPayment);
     const pickup = await tx.address.create({

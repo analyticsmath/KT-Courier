@@ -17,7 +17,7 @@ import {
 import { createCashOnDeliveryObligationWithinTransaction } from "@/lib/services/cash-on-delivery.service";
 import { BankInstructionsSchema } from "./driver-cash.service";
 import { resolveStorePickupSuburb } from "@/lib/marketplace-checkout/store-pickup-selection";
-export const PaymentApprovalSchema = z.object({ policyId: z.string().cuid(), expectedVersion: z.number().int().positive(), remittanceVerified: z.literal(true), settlementTiming: z.string().trim().min(5).max(150), approvedDepositPercent: z.string().refine(validCodDepositShare).optional(), reason: z.string().trim().min(10).max(500) }).strict();
+export const PaymentApprovalSchema = z.object({ policyId: z.string().cuid(), expectedVersion: z.number().int().positive(), remittanceVerified: z.literal(true), settlementTiming: z.string().trim().min(5).max(150), approvedPayInFull: z.boolean().optional(), approvedDepositPercent: z.string().refine(validCodDepositShare).optional(), reason: z.string().trim().min(10).max(500) }).strict();
 const amount = z
   .string()
   .regex(/^\d+(\.\d{1,2})?$/)
@@ -42,6 +42,7 @@ export const PaymentConfigurationSchema = z
     orderId: z.string().cuid().nullable(),
     orderType: z.enum(["PARCEL_DOCUMENT", "STORE_MARKETPLACE"]).nullable().optional(),
     mode: z.enum(["DIGITAL", "DEPOSIT_PLUS_COD"]),
+    payInFullWhenCashEligible: z.boolean().optional(),
     depositPercent: z
       .string()
       .refine(validCodDepositShare, "Use a positive online share below 100%, with at most four fraction decimals.")
@@ -57,6 +58,10 @@ export const PaymentConfigurationSchema = z
   .superRefine((v, c) => {
     if (v.effectiveFrom && v.effectiveTo && new Date(v.effectiveTo) <= new Date(v.effectiveFrom))
       c.addIssue({ code: "custom", path: ["effectiveTo"], message: "The end must be later than the start." });
+    if (v.payInFullWhenCashEligible === false &&
+        (v.mode !== "DEPOSIT_PLUS_COD" || v.orderId || (!v.storeId && !v.businessModuleId))) {
+      c.addIssue({ code: "custom", path: ["payInFullWhenCashEligible"], message: "Only a store or module deposit policy for new orders can restrict full online payment." });
+    }
     if (v.mode !== "DIGITAL" && !v.maximumCodAmount)
       c.addIssue({ code: "custom", message: "Cash requires a positive cash limit." });
     const isScopedStorelessDeposit =
@@ -150,6 +155,7 @@ export async function listPaymentConfigurations(u: AuthenticatedUser) {
       regionId: p.regionId,
       orderId: p.orderId,
       mode: p.mode,
+      payInFullWhenCashEligible: (p.policyEvidence as { payInFullWhenCashEligible?: boolean } | null)?.payInFullWhenCashEligible !== false,
       depositPercent: p.depositPercent?.toString() ?? null,
       maximumCodAmount: p.maximumCodAmount?.toFixed(2) ?? null,
       active:
@@ -332,7 +338,8 @@ async function saveReviewedPaymentConfiguration(
           (!input.storeId ? scope.orderType === "PARCEL_DOCUMENT" : true);
         if (review.authorId === u.id || !validCash || !input.deliveryServiceId || (!input.regionId && !input.provinces?.length)) throw new PlatformError("COD_APPROVAL_INVALID", "Independent approval requires a valid online deposit share, an explicit service, area and remittance controls.", 422);
         const source = existing.find((p) => p.id === review.policyId && p.versionNumber === input.expectedVersion && p.status === "INACTIVE");
-        if (!source || source.createdByUserId !== review.authorId) throw new PlatformError("COD_APPROVAL_CONFLICT", "Review the latest inactive draft for this scope.", 409);
+        if (!source || source.createdByUserId !== review.authorId ||
+            ((source.policyEvidence as { payInFullWhenCashEligible?: boolean } | null)?.payInFullWhenCashEligible !== false) !== (input.payInFullWhenCashEligible !== false)) throw new PlatformError("COD_APPROVAL_CONFLICT", "Review the latest inactive draft for this scope.", 409);
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'client_cash_deposit_bank'}))`;
         const bank = await tx.systemSetting.findUnique({ where: { key: "client_cash_deposit_bank" } });
         const bankAuthor = await tx.adminActivityLog.findFirst({ where: { entityType: "SystemSetting", entityId: "client_cash_deposit_bank" }, orderBy: { createdAt: "desc" }, select: { actorUserId: true } });
@@ -372,7 +379,7 @@ async function saveReviewedPaymentConfiguration(
           effectiveFrom,
           effectiveTo,
           createdByUserId: review?.authorId ?? u.id,
-          policyEvidence: { reason: input.reason, actualActorUserId: u.id, activationRequested: input.active, ...approvalEvidence },
+          policyEvidence: { reason: input.reason, payInFullWhenCashEligible: input.payInFullWhenCashEligible !== false, actualActorUserId: u.id, activationRequested: input.active, ...approvalEvidence },
         },
       });
       if (input.orderId && activate) {
@@ -515,6 +522,7 @@ async function saveReviewedPaymentConfiguration(
             orderId: input.orderId,
             version: version + 1,
             mode: input.mode,
+            payInFullWhenCashEligible: input.payInFullWhenCashEligible !== false,
             active: activate,
             effectiveFrom: effectiveFrom.toISOString(),
             effectiveTo: effectiveTo?.toISOString() ?? null,
@@ -539,6 +547,10 @@ export async function approvePaymentConfiguration(u: AuthenticatedUser, input: z
       422,
     );
   }
+  const payInFullWhenCashEligible = (draft.policyEvidence as { payInFullWhenCashEligible?: boolean } | null)?.payInFullWhenCashEligible !== false;
+  if (payInFullWhenCashEligible !== (data.approvedPayInFull ?? true)) {
+    throw new PlatformError("COD_METHOD_REVIEW_REQUIRED", "Confirm the full online payment setting shown on this draft.", 422);
+  }
   if (draft.mode === "DEPOSIT_PLUS_COD" && (!validCodDepositShare(draft.depositPercent) ||
       (data.approvedDepositPercent === undefined ? !draft.depositPercent?.eq("0.5") : !draft.depositPercent?.eq(data.approvedDepositPercent)))) {
     throw new PlatformError("COD_DEPOSIT_REVIEW_REQUIRED", "Independently confirm the exact online deposit share of this draft.", 422);
@@ -553,7 +565,7 @@ export async function approvePaymentConfiguration(u: AuthenticatedUser, input: z
   }
   return saveReviewedPaymentConfiguration(u, {
     businessModuleId: draft.businessModuleId, storeId: draft.storeId, deliveryServiceId: draft.deliveryServiceId, provinces: Array.isArray(draft.provinceScope) ? draft.provinceScope as z.infer<typeof PaymentConfigurationSchema>["provinces"] : null,
-    regionId: draft.regionId, orderId: draft.orderId, orderType, mode: draft.mode,
+    regionId: draft.regionId, orderId: draft.orderId, orderType, mode: draft.mode, payInFullWhenCashEligible,
     depositPercent: draft.depositPercent?.toString() ?? null, maximumCodAmount: draft.maximumCodAmount?.toFixed(2) ?? null,
     active: true, expectedVersion: data.expectedVersion, reason: data.reason,
     effectiveFrom: draft.effectiveFrom.toISOString(), effectiveTo: draft.effectiveTo?.toISOString() ?? null,

@@ -49,6 +49,7 @@ export async function GET(
         cashRequired: "0.00",
       },
     ];
+    let restrictFull = false;
     let cod: { eligible: boolean; amountDueAtDelivery: string; reasonCode?: string; message?: string } = {
       eligible: false,
       amountDueAtDelivery: q.total.toFixed(2),
@@ -105,6 +106,7 @@ export async function GET(
           authoritativeTotal: q.total.toFixed(2),
         });
         if (b.mode === "DEPOSIT_PLUS_COD") {
+          restrictFull = b.policyEvidence?.payInFullWhenCashEligible === false;
           methods.push({
             mode: b.mode,
             digitalRequired: b.digitalRequired,
@@ -225,7 +227,7 @@ export async function GET(
     const walletAvailable = walletBalance?.availableAmount ?? "0.00";
     return json({
       wallet: { eligible: Boolean(walletBalance), available: walletAvailable },
-      methods,
+      methods: restrictFull && cod.eligible ? methods.filter(method => method.mode !== "DIGITAL_ONLY") : methods,
       cod,
       card,
       eft,

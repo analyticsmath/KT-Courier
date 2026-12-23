@@ -146,6 +146,20 @@ describe("source-bound direct parcel booking status in the same transaction", ()
     expect(tx.order.create).not.toHaveBeenCalled();
   });
 
+  it("requires a new customer choice if full payment was restricted after showing the quote", async () => {
+    const tx = transaction();
+    const businessModuleId = "module";
+    mocks.quote.mockResolvedValueOnce({ ...quoted, ruleSnapshot: { ...quoted.ruleSnapshot, businessModuleId } });
+    tx.deliveryServiceDefinition.findFirst.mockResolvedValue({ pricingPolicy: { stableKey: "CLIENT_STANDARD", active: true, businessModuleId } });
+    tx.businessModule.findFirst.mockResolvedValue({ id: businessModuleId });
+    mocks.policy.mockResolvedValueOnce({ ...cashPolicy("DEPOSIT_PLUS_COD"), policyEvidence: { payInFullWhenCashEligible: false } });
+    await expect(createOrder(customer as never, { ...input, paymentMethod: "DIGITAL_ONLY" } as never, false, tx as never))
+      .rejects.toMatchObject({ code: "PAYMENT_METHOD_NOT_ALLOWED" });
+    expect(tx.order.create).not.toHaveBeenCalled();
+    expect(tx.address.create).not.toHaveBeenCalled();
+    expect(mocks.cash).not.toHaveBeenCalled();
+  });
+
   it("rejects a missing effective package declaration before creating any order", async () => {
     mocks.prepareHandling.mockRejectedValueOnce(Object.assign(new Error("Review current policy"), { code: "PARCEL_HANDLING_POLICY_CHANGED" }));
     const tx = transaction();

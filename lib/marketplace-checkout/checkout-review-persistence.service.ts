@@ -97,7 +97,11 @@ export async function reviewMarketplaceCheckout(
       commissionPolicyVersion: input.commissionPolicyVersion,
     });
     const frozen = await repository.freezeSettlementEvidence({ checkout, result: reviewed, ...(input.paymentPreference ? { paymentPreference: input.paymentPreference } : {}) });
-    const result = Object.freeze({ ...reviewed, commercialFingerprint: frozen.commercialFingerprint, ...(frozen.paymentPlans ? { paymentPlans: frozen.paymentPlans, digitalRequired: frozen.digitalRequired, cashRequired: frozen.cashRequired, cashEligibility: frozen.cashEligibility } : {}) });
+    // A digital first review can present an eligible split without silently
+    // accepting it. Only a fresh explicit split selection permits acknowledgement.
+    const requiresChoice = frozen.cashEligibility?.eligible && frozen.cashEligibility.payInFullWhenCashEligible === false &&
+      input.paymentPreference !== "DEPOSIT_PLUS_COD";
+    const result = Object.freeze({ ...reviewed, ...(requiresChoice ? { status: "CHANGES_REQUIRED" as const } : {}), commercialFingerprint: frozen.commercialFingerprint, ...(frozen.paymentPlans ? { paymentPlans: frozen.paymentPlans, digitalRequired: frozen.digitalRequired, cashRequired: frozen.cashRequired, cashEligibility: frozen.cashEligibility } : {}) });
     await repository.persistReview({ checkout, result, settlementEvidence: frozen.evidence, operationId: input.operationId, requestHash: input.requestHash, commissionPolicyVersion: input.commissionPolicyVersion });
     return result;
   });

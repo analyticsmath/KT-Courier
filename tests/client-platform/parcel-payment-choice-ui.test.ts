@@ -22,12 +22,27 @@ describe("parcel payment choice UX", () => {
     const html = renderToStaticMarkup(createElement(ParcelPaymentChoice, {
       ...base,
       cod: { eligible: true, amountDueAtDelivery: "102.92" },
-      authorizedMethods: [{ mode: "DEPOSIT_PLUS_COD", digitalRequired: "102.93", cashRequired: "102.92" }],
+      authorizedMethods: [
+        { mode: "DIGITAL_ONLY", digitalRequired: "205.85", cashRequired: "0.00" },
+        { mode: "DEPOSIT_PLUS_COD", digitalRequired: "102.93", cashRequired: "102.92" },
+      ],
     }));
     expect(html).toContain("Pay in full online");
     expect(html).toContain("50% online deposit + 50% cash on delivery");
     expect(html).not.toContain('value="FULL_COD"');
     expect(html).not.toContain('value="DEPOSIT_PLUS_COD" disabled');
+  });
+
+  it("does not preselect cash or offer full payment when the server returns only an approved split", () => {
+    const html = renderToStaticMarkup(createElement(ParcelPaymentChoice, {
+      ...base,
+      cod: { eligible: true, amountDueAtDelivery: "102.92" },
+      authorizedMethods: [{ mode: "DEPOSIT_PLUS_COD", digitalRequired: "102.93", cashRequired: "102.92" }],
+    }));
+    expect(html).not.toContain('value="DIGITAL_ONLY"');
+    expect(html).toContain('value="DEPOSIT_PLUS_COD"');
+    expect(html).not.toMatch(/<input[^>]*checked/);
+    expect(html).toContain("Choose the approved deposit and cash split to continue");
   });
 
   it("explains COD approval or eligibility without offering an unsafe selection", () => {

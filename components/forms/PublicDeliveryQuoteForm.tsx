@@ -130,7 +130,7 @@ export function PublicDeliveryQuoteForm({
       });
     return () => controller.abort();
   }, [quote, signedIn, storeWorkspaceHeaders, methodRevision]);
-  const digitalReady = Boolean(quote && methods?.quoteId === quote.id && !methods.checkoutPaused && parcelOnlineFundingAvailable(quote.total, methods.card, methods.eft, methods.wallet));
+  const digitalReady = Boolean(quote && methods?.quoteId === quote.id && !methods.checkoutPaused && methods.items.some(item => item.mode === "DIGITAL_ONLY") && parcelOnlineFundingAvailable(quote.total, methods.card, methods.eft, methods.wallet));
   const deposit = methods?.items.find(item => item.mode === "DEPOSIT_PLUS_COD");
   const depositReady = Boolean(quote && methods?.quoteId === quote.id && !methods.checkoutPaused && methods.cod.eligible && deposit && parcelOnlineFundingAvailable(deposit.digitalRequired, methods.card, methods.eft, methods.wallet));
   const [error, setError] = useState("");

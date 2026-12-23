@@ -351,7 +351,11 @@ describe("assertAcceptedCheckoutEvidence", () => {
     checkout.cashRequired = new Prisma.Decimal("0.00");
     checkout.storeGroups[0].paymentPlan = { version: "marketplace-payment-v1", mode: "DIGITAL_ONLY", authoritativeTotal: "150.00", digitalRequired: "150.00", cashRequired: "0.00", policyId: null, policyVersion: null, policyEvidence: { buyerPaymentPreference: "DIGITAL_ONLY" } } as never;
     await expect(assertAcceptedCheckoutEvidence("chk-cod", new Date(), mockDb)).resolves.toBeUndefined();
-    expect(mockResolvePaymentPlan.mock.calls.length).toBe(before);
+    expect(mockResolvePaymentPlan.mock.calls.length).toBe(before + 1);
+    // A newly restricted split requires a fresh choice. An optional cash offer
+    // above must never auto-convert an explicitly selected full payment.
+    mockResolvePaymentPlan.mockResolvedValueOnce({ ...codPlan, policyEvidence: { payInFullWhenCashEligible: false } });
+    await expect(assertAcceptedCheckoutEvidence("chk-cod", new Date(), mockDb)).rejects.toMatchObject({ code: "CHECKOUT_REVIEW_REQUIRED" });
 
   });
 

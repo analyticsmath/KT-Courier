@@ -39,6 +39,7 @@ export function PaymentPolicyConfiguration({ data }: { data: Data }) {
           orderId: f.get("orderId") || null,
           orderType: f.get("orderType") || null,
           mode,
+          payInFullWhenCashEligible: mode !== "DEPOSIT_PLUS_COD" || f.get("restrictFull") !== "on",
           depositPercent:
             mode === "DEPOSIT_PLUS_COD"
               ? (Number(f.get("percent")) / 100).toFixed(4)
@@ -65,7 +66,7 @@ export function PaymentPolicyConfiguration({ data }: { data: Data }) {
   async function approve(p: Policy, form: HTMLFormElement) {
     const f = new FormData(form); setBusy(true); setError(""); setNotice("");
     try {
-      const response = await fetch("/api/admin/payment-policies", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ policyId: p.id, expectedVersion: p.expectedVersion, remittanceVerified: f.get("remittanceVerified") === "on", settlementTiming: f.get("settlementTiming"), approvedDepositPercent: (Number(f.get("approvedDepositPercent")) / 100).toFixed(4), reason: f.get("reason") }) });
+      const response = await fetch("/api/admin/payment-policies", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ policyId: p.id, expectedVersion: p.expectedVersion, approvedPayInFull: p.payInFullWhenCashEligible, remittanceVerified: f.get("remittanceVerified") === "on", settlementTiming: f.get("settlementTiming"), approvedDepositPercent: (Number(f.get("approvedDepositPercent")) / 100).toFixed(4), reason: f.get("reason") }) });
       const body = await response.json(); if (!response.ok) throw new Error(body.error ?? "Approval failed.");
       setNotice(`Approved policy version ${body.version}.`); router.refresh();
     } catch (e) { setError(e instanceof Error ? e.message : "Approval failed."); } finally { setBusy(false); }
@@ -202,6 +203,12 @@ export function PaymentPolicyConfiguration({ data }: { data: Data }) {
         </fieldset>
         {mode === "DEPOSIT_PLUS_COD" && (
           <div>
+            <label className="mb-3 flex items-start gap-2">
+              <input type="checkbox" name="restrictFull" defaultChecked={editing?.payInFullWhenCashEligible === false} />
+              <span>Hide full online payment when the approved split is available
+                <small className="block">New orders for this store or module only. Customers must choose the deposit and cash split themselves. Full online payment stays available wherever cash is excluded, including high-risk areas.</small>
+              </span>
+            </label>
             <Label htmlFor="policy-percent">Online deposit (%)</Label>
             <Input
               id="policy-percent"
@@ -309,6 +316,7 @@ export function PaymentPolicyConfiguration({ data }: { data: Data }) {
                   {p.provinces?.join(", ") ?? "All provinces"} · {p.orderType === "STORE_MARKETPLACE" ? "Marketplace purchases" : p.orderType === "PARCEL_DOCUMENT" ? "Parcel bookings" : p.orderType ?? "All eligible order types"}
                 </p>
                 {p.orderId && <p className="text-sm">Delivery: {p.orderId}</p>}
+                {p.mode === "DEPOSIT_PLUS_COD" && <p className="text-sm">Full online payment alongside the eligible split is {p.payInFullWhenCashEligible ? "enabled" : "disabled"}.</p>}
                 <p className="text-sm">Effective {p.effectiveFrom}{p.effectiveTo ? ` until ${p.effectiveTo}` : " with no end date"}. Independent approval retains this window.</p>
               </div>
               {p.editable && (
@@ -329,6 +337,7 @@ export function PaymentPolicyConfiguration({ data }: { data: Data }) {
               )}
               {p.editable && p.approvalRequired && p.mode !== "FULL_COD" && <form className="w-full space-y-3" onSubmit={(e) => { e.preventDefault(); void approve(p, e.currentTarget); }}>
                 <Label htmlFor={`settlement-${p.id}`}>Approved settlement timing</Label><Input id={`settlement-${p.id}`} name="settlementTiming" readOnly value={DRIVER_CASH_SETTLEMENT_TIMING} />
+                {!p.payInFullWhenCashEligible && <label className="flex gap-2"><input type="checkbox" required /> I confirm full online payment will be hidden wherever this split is available.</label>}
                 <Label htmlFor={`deposit-${p.id}`}>Confirm online deposit (%) for this version</Label><Input id={`deposit-${p.id}`} name="approvedDepositPercent" type="number" min={0.01} max={99.99} step={0.01} required />
                 <label className="flex gap-3"><input name="remittanceVerified" type="checkbox" required />I reviewed the secure remittance instructions and operating procedure.</label>
                 <Label htmlFor={`approval-${p.id}`}>Approval reason</Label><Input id={`approval-${p.id}`} name="reason" required minLength={10} maxLength={500} />

@@ -15,6 +15,21 @@ const checkout = {
 };
 
 describe("marketplace checkout review and acknowledgement persistence", () => {
+  it.each([
+    ["DIGITAL_ONLY", "CHANGES_REQUIRED"],
+    ["DEPOSIT_PLUS_COD", "READY_FOR_REVIEW"],
+  ] as const)("only makes an explicit eligible split acknowledgeable under a restricted policy (%s)", async (paymentPreference, expectedStatus) => {
+    const persistReview = vi.fn();
+    const repository = { transaction: async (work: () => Promise<unknown>) => work(), lockCheckout: vi.fn().mockResolvedValue(checkout), findOperation: vi.fn().mockResolvedValue(null), freezeSettlementEvidence: vi.fn().mockResolvedValue({ commercialFingerprint: "frozen-fingerprint", evidence: [], paymentPlans: [], cashEligibility: { eligible: true, payInFullWhenCashEligible: false } }), persistReview };
+    const result = await reviewMarketplaceCheckout(repository as never, {
+      reference: "checkout-1", owner, paymentPreference, operationId: "review-0001", requestHash: "same", expectedVersion: 2, commissionPolicyVersion: "plan-1",
+      welcomeEligibilityAdapter: ineligibleWelcomeAdapter,
+      quoteAdapter: { quoteStoreGroup: async () => ({ fee: "5.00", currency: "ZAR", publicReference: "quote-1", version: "rule-1", expiresAt: new Date(Date.now() + 60_000), serviceabilityReference: "area-1", serviceLevel: "SAME_DAY" }) },
+      resolveLine: async (line: ReviewLine) => ({ lineReference: line.lineReference, available: true, quantity: 1, priceVersion: "price-1", publicationVersion: "pub-1", baseUnitPrice: "10.00", modifierUnitTotal: "0.00", lineTotal: "10.00", modifierValid: true }),
+    });
+    expect(result.status).toBe(expectedStatus);
+    expect(persistReview.mock.calls[0][0].result.status).toBe(expectedStatus);
+  });
   it("persists exact review snapshots and replays equal operations", async () => {
     const persistReview = vi.fn();
     const repository = { transaction: async (work: () => Promise<unknown>) => work(), lockCheckout: vi.fn().mockResolvedValue(checkout), findOperation: vi.fn().mockResolvedValue(null), freezeSettlementEvidence: vi.fn().mockResolvedValue({ commercialFingerprint: "frozen-fingerprint", evidence: [] }), persistReview };

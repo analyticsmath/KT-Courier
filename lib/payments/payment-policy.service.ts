@@ -1,3 +1,5 @@
+import { isCommercialOperationIncluded } from "@/lib/runtime/commercial-launch-profile";
+import { readGovernedCommercialLaunchScope } from "@/lib/governance/commercial-scope";
 import { ModuleCommercialPolicySchema } from "@/lib/commercial/module-price-policy";
 import { reviewedCodDepositShare } from "@/lib/payments/cod-deposit-share";
 import { DRIVER_CASH_SETTLEMENT_TIMING } from "@/lib/services/driver-cash-overdue-policy";
@@ -312,6 +314,14 @@ export async function resolvePaymentBreakdown(
       "COD_LIMIT_EXCEEDED",
       "Required cash exceeds the configured maximum.",
     );
+  // Only a valid, available split can narrow a new buyer's choices. Old
+  // policies and payments keep their exact evidence and original defaults.
+  let restrictFull = mode === "DEPOSIT_PLUS_COD" && Boolean(p.storeId || p.businessModuleId) && !p.orderId &&
+    (p.policyEvidence as { payInFullWhenCashEligible?: boolean } | null)?.payInFullWhenCashEligible === false;
+  if (restrictFull && process.env.NODE_ENV === "production" && process.env.KT_RUNTIME_ENV !== "e2e") {
+    const scope = await readGovernedCommercialLaunchScope({ db: db as Pick<Prisma.TransactionClient, "systemSetting"> });
+    restrictFull = isCommercialOperationIncluded("COD") && scope.approved && !scope.excludedCapabilities.includes("COD_DEPOSIT_AND_CASH");
+  }
   return Object.freeze({
     mode,
     policyId: p.id,
@@ -329,6 +339,7 @@ export async function resolvePaymentBreakdown(
       depositPercent: p.depositPercent?.toString() ?? null,
       maximumCodAmount: p.maximumCodAmount?.toFixed(2) ?? null,
       ...(moduleLimit ? { moduleLimit } : {}),
+      ...(restrictFull ? { payInFullWhenCashEligible: false as const } : {}),
       originRegionId: input.originRegionId ?? null,
       destinationRegionId: input.destinationRegionId ?? input.regionId ?? null,
       highRiskRegionIdsAtDecision: highRiskRegionIds,

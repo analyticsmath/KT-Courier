@@ -33,7 +33,8 @@ export function ParcelPaymentChoice({ total, value, onChange, cod, card, eft, wa
   error?: string;
 }) {
   const legendId = useId();
-  const cardReady = parcelOnlineFundingAvailable(total, card, eft, wallet) && !loading && !error;
+  const fullAllowed = !authorizedMethods.length || authorizedMethods.some(method => method.mode === "DIGITAL_ONLY");
+  const cardReady = fullAllowed && parcelOnlineFundingAvailable(total, card, eft, wallet) && !loading && !error;
   const codEnabled = cod?.eligible === true && !loading && !error;
   const depositMethod = authorizedMethods.find(method => method.mode === "DEPOSIT_PLUS_COD");
   // Legacy method responses and unapproved previews used the initial 50/50 proposal.
@@ -65,7 +66,7 @@ export function ParcelPaymentChoice({ total, value, onChange, cod, card, eft, wa
     <fieldset className="sm:col-span-2" aria-labelledby={legendId}>
       <legend id={legendId} className="mb-3 text-base font-semibold text-[var(--kt-brand-navy)]">How would you like to pay?</legend>
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-        {methods.filter((method) => method.id !== "DEPOSIT_PLUS_COD" || !["HIGH_RISK_AREA", "HIGH_RISK_POLICY_UNAVAILABLE"].includes(cod?.reasonCode ?? "")).map((method) => {
+        {methods.filter((method) => method.id === "DIGITAL_ONLY" ? fullAllowed : !["HIGH_RISK_AREA", "HIGH_RISK_POLICY_UNAVAILABLE"].includes(cod?.reasonCode ?? "")).map((method) => {
           const selected = value === method.id && !method.disabled;
           return (
             <label
@@ -112,8 +113,9 @@ export function ParcelPaymentChoice({ total, value, onChange, cod, card, eft, wa
       <p className="mt-3 text-sm leading-6 text-[var(--kt-text-soft)]" role="status" aria-live="polite">
         {loading ? "Checking cash availability for this address and service…"
           : error ? "Payment availability could not be checked. " + error
-          : !cardReady ? "No eligible full-payment method is available. A cash split requires an eligible deposit method."
           : depositEligible && value === "DEPOSIT_PLUS_COD" ? "Pay R " + depositMethod!.digitalRequired + " securely before dispatch, then R " + depositMethod!.cashRequired + " to your assigned driver on delivery."
+          : !fullAllowed && depositEligible ? "Choose the approved deposit and cash split to continue. Full online payment is disabled for this eligible route."
+          : !cardReady ? "No eligible full-payment method is available. A cash split requires an eligible deposit method."
           : depositEligible ? "Choose the approved deposit + cash option or pay fully online."
           : cod?.message ?? "Cash on delivery is unavailable for this booking. Online payment remains available."}
       </p>

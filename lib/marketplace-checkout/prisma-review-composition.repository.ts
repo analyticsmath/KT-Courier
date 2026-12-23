@@ -284,7 +284,9 @@ export function createPrismaMarketplaceReviewRepository(database: any = prisma):
       const candidate = paymentDecisions.length === 1 ? paymentDecisions[0].cashCandidate : null;
       const expiresAt = result.quotes.length ? new Date(Math.min(...result.quotes.map(q => new Date(q.quoteExpiresAt).getTime()))).toISOString() : undefined;
       const cashEligibility = candidate?.mode === "DEPOSIT_PLUS_COD" && expiresAt
-        ? { eligible: true, reason: "APPROVED_FOR_REVIEWED_BASKET", digitalRequired: candidate.digitalRequired, cashRequired: candidate.cashRequired, expiresAt }
+        ? { eligible: true, reason: "APPROVED_FOR_REVIEWED_BASKET",
+            ...((candidate.policyEvidence as { payInFullWhenCashEligible?: boolean } | null)?.payInFullWhenCashEligible === false
+              ? { payInFullWhenCashEligible: false } : {}), digitalRequired: candidate.digitalRequired, cashRequired: candidate.cashRequired, expiresAt }
         : { eligible: false, reason: "CASH_NOT_ELIGIBLE_FOR_REVIEWED_BASKET" };
       const digitalRequired = paymentPlans.reduce((sum, item) => sum.add(item.plan.digitalRequired), new Prisma.Decimal(0)).toFixed(2);
       const cashRequired = paymentPlans.reduce((sum, item) => sum.add(item.plan.cashRequired), new Prisma.Decimal(0)).toFixed(2);

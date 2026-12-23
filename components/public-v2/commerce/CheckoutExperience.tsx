@@ -99,11 +99,14 @@ export function CheckoutExperience({ eftAvailable = false, cashChoiceAvailable =
 
 function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { checkoutRef: string | null; eftAvailable: boolean; cashChoiceAvailable: boolean }) {
   const [paymentPreference, setPaymentPreference] = useState<"DIGITAL_ONLY" | "DEPOSIT_PLUS_COD">("DIGITAL_ONLY");
-  const [cashEligibility, setCashEligibility] = useState<{ eligible: boolean; reason: string; digitalRequired?: string; cashRequired?: string; expiresAt?: string } | null>(null);
+  const [cashEligibility, setCashEligibility] = useState<{ eligible: boolean; payInFullWhenCashEligible?: boolean; reason: string; digitalRequired?: string; cashRequired?: string; expiresAt?: string } | null>(null);
+  const splitOnly = cashEligibility?.payInFullWhenCashEligible === false;
+  const needsPaymentChoice = (splitOnly && paymentPreference !== "DEPOSIT_PLUS_COD") ||
+    (paymentPreference === "DEPOSIT_PLUS_COD" && !cashEligibility?.eligible);
   useEffect(() => {
     if (!cashEligibility?.expiresAt) return;
     const delay = Date.parse(cashEligibility.expiresAt) - Date.now();
-    const timer = setTimeout(() => setCashEligibility(null), Math.max(0, Math.min(delay, 2147483647)));
+    const timer = setTimeout(() => setCashEligibility(current => current?.payInFullWhenCashEligible === false ? { ...current, eligible: false, expiresAt: undefined } : null), Math.max(0, Math.min(delay, 2147483647)));
     return () => clearTimeout(timer);
   }, [cashEligibility]);
 
@@ -564,7 +567,7 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
 
   // Step 4 Confirmation: Acknowledge & Reserve Inventory
   const handleAcknowledgeAndReserve = async () => {
-    if (!checkout || !termsAgreed || !commercialFingerprint || reviewVersion === null || !legalEvidence) return;
+    if (needsPaymentChoice || !checkout || !termsAgreed || !commercialFingerprint || reviewVersion === null || !legalEvidence) return;
     setSubmitting(true);
     setErrorMessage(null);
 
@@ -1240,11 +1243,12 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
 
               {currentStep === 4 && (
                 <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+                  {splitOnly && (!cashEligibility?.eligible || !cashChoiceAvailable) && <p role="alert">The split is unavailable. Return to delivery options to refresh payment methods.</p>}
                   {cashChoiceAvailable && (cashEligibility?.eligible || paymentPreference === "DEPOSIT_PLUS_COD") && <fieldset className="space-y-3 rounded border p-4">
                     <legend className="font-semibold px-1">Payment preference</legend>
-                    <label className="flex gap-2"><input type="radio" name="marketplace-payment-preference" checked={paymentPreference === "DIGITAL_ONLY"} disabled={submitting} onChange={() => void changeReviewedPaymentPreference("DIGITAL_ONLY")} /> Pay in full online</label>
+                    {splitOnly ? <p>Full online payment is disabled for this eligible order. Review and select the split to continue.</p> : <label className="flex gap-2"><input type="radio" name="marketplace-payment-preference" checked={paymentPreference === "DIGITAL_ONLY"} disabled={submitting} onChange={() => void changeReviewedPaymentPreference("DIGITAL_ONLY")} /> Pay in full online</label>}
                     {cashEligibility?.eligible && <label className="flex gap-2"><input type="radio" name="marketplace-payment-preference" checked={paymentPreference === "DEPOSIT_PLUS_COD"} disabled={submitting} onChange={() => void changeReviewedPaymentPreference("DEPOSIT_PLUS_COD")} /> Pay {formatMoney(cashEligibility.digitalRequired ?? "0.00")} online + {formatMoney(cashEligibility.cashRequired ?? "0.00")} cash at delivery</label>}
-                    {!cashEligibility?.eligible && paymentPreference === "DEPOSIT_PLUS_COD" && <p role="alert">Cash eligibility expired. Select online payment or review the delivery again.</p>}
+                    {!splitOnly && !cashEligibility?.eligible && paymentPreference === "DEPOSIT_PLUS_COD" && <p role="alert">Cash eligibility expired. Select online payment or review the delivery again.</p>}
                   </fieldset>}
                   <label style={{ display: "flex", alignItems: "flex-start", gap: 10, fontSize: "0.9rem", cursor: "pointer" }}>
                     <input
@@ -1262,7 +1266,7 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
                     type="button"
                     onClick={handleAcknowledgeAndReserve}
                     className={tx.checkoutPrimary}
-                    disabled={!termsAgreed || submitting || (paymentPreference === "DEPOSIT_PLUS_COD" && !cashEligibility?.eligible)}
+                    disabled={!termsAgreed || submitting || needsPaymentChoice}
                     style={{
                       alignSelf: "flex-start",
                       padding: "12px 24px",

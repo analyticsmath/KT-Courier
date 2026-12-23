@@ -67,6 +67,13 @@ describe("parcel booking payment choices", () => {
       destinationLocality: { city: "Pretoria", suburb: "Brooklyn", province: "Gauteng" },
     }));
   });
+  it("requires explicit split selection on a restricted method and restores digital when cash is excluded", async () => {
+    mocks.breakdown.mockResolvedValue({ mode: "DEPOSIT_PLUS_COD", digitalRequired: "102.93", cashRequired: "102.92",
+      policyEvidence: { payInFullWhenCashEligible: false } });
+    expect((await read()).body.methods.map((m: { mode: string }) => m.mode)).toEqual(["DEPOSIT_PLUS_COD"]);
+    mocks.activation.mockResolvedValue({ ...openRelease, codOffered: false });
+    expect((await read()).body.methods.map((m: { mode: string }) => m.mode)).toEqual(["DIGITAL_ONLY"]);
+  });
   it("shows a 50/50 deposit only when the approved store policy returns it", async () => {
     mocks.user.mockResolvedValue({ id: "store-owner", role: "STORE", status: "ACTIVE" });
     mocks.storeAccess.mockResolvedValue({ store: { id: "store-abc" }, owner: true });

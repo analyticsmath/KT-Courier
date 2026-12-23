@@ -120,6 +120,21 @@ describe("scoped cash payment policies", () => {
       authoritativeTotal: "100.00",
     })).rejects.toMatchObject({ code: "HIGH_RISK_POLICY_UNAVAILABLE" });
   });
+  it("only allows store or module deposit drafts to restrict the pay-in-full choice", () => {
+    const restricted = { ...input, payInFullWhenCashEligible: false };
+    expect(PaymentConfigurationSchema.safeParse(restricted).success).toBe(true);
+    expect(PaymentConfigurationSchema.safeParse({ ...restricted, mode: "DIGITAL", depositPercent: null }).success).toBe(false);
+    expect(PaymentConfigurationSchema.safeParse({ ...restricted, storeId: null, orderType: "PARCEL_DOCUMENT" }).success).toBe(false);
+    expect(PaymentConfigurationSchema.safeParse({ ...restricted, orderId: base.storeId }).success).toBe(false);
+  });
+  it("restricts full payment only on the eligible split and preserves legacy evidence", async () => {
+    const request = { storeId: base.storeId, authoritativeTotal: "110.00" };
+    const original = await resolvePaymentBreakdown(request);
+    expect(original.policyEvidence).not.toHaveProperty("payInFullWhenCashEligible");
+    db.paymentMethodPolicy.findMany.mockResolvedValue([{ ...base, policyEvidence: { payInFullWhenCashEligible: false } }]);
+    expect(await resolvePaymentBreakdown(request)).toMatchObject({ mode: "DEPOSIT_PLUS_COD", digitalRequired: "55.00",
+      cashRequired: "55.00", policyEvidence: { payInFullWhenCashEligible: false } });
+  });
   it.each(["STORE_MARKETPLACE", "PARCEL_DOCUMENT"])("limits the complete %s order independently of cash in hand", async orderType => {
     const updatedAt = new Date();
     const moduleWithLimit = (maximumCodOrderZar: string) => ({ updatedAt, commercialPolicy: {
@@ -574,6 +589,7 @@ describe("scoped cash payment policies", () => {
     const review = { policyId: later.id, expectedVersion: 1, remittanceVerified: true as const, settlementTiming: "Before midnight SAST on the day of collection", reason: "Independently approve prospective deposit share" };
     await expect(approvePaymentConfiguration(actor, review)).rejects.toMatchObject({ code: "COD_DEPOSIT_REVIEW_REQUIRED" });
     await expect(approvePaymentConfiguration(actor, { ...review, approvedDepositPercent: "0.5" })).rejects.toMatchObject({ code: "COD_DEPOSIT_REVIEW_REQUIRED" });
+    await expect(approvePaymentConfiguration(actor, { ...review, approvedDepositPercent: "0.4", approvedPayInFull: false })).rejects.toMatchObject({ code: "COD_METHOD_REVIEW_REQUIRED" });
     await approvePaymentConfiguration(actor, { ...review, approvedDepositPercent: "0.4" });
     expect(db.paymentMethodPolicy.create.mock.calls.at(-1)?.[0].data).toMatchObject({
       status: "ACTIVE", depositPercent: new Prisma.Decimal("0.4"),
