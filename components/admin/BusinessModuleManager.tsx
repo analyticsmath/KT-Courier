@@ -1,8 +1,9 @@
 "use client";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import type { ModulePricePolicy } from "@/lib/commercial/module-price-policy";
 import { Button } from "@/components/ui/Button";
-type Module = { id:string; code:string; displayName:string; kind:string; enabled:boolean; publicEnabled:boolean; storeOnboardingEnabled:boolean; updatedAt:string };
+type Module = { id:string; code:string; displayName:string; kind:string; enabled:boolean; publicEnabled:boolean; storeOnboardingEnabled:boolean; updatedAt:string; commercialPolicy:ModulePricePolicy|null; hasInvalidPricing?:boolean };
 type Category = { id:string; path:string; businessModuleId:string|null; version:number };
 type Surcharge = { stableKey:string;versionNumber:number;enabled:boolean;calculationType:string;value:string;moduleId:string;serviceKey:string|null;regionId:string|null;customerMessage:string };
 export function BusinessModuleManager({modules,categories,surcharges,services,regions}:{modules:Module[];categories:Category[];surcharges:Surcharge[];services:{stableKey:string;displayName:string}[];regions:{id:string;name:string}[]}){
@@ -15,7 +16,7 @@ export function BusinessModuleManager({modules,categories,surcharges,services,re
   }
   return <div className="space-y-5"><p>Define modules and explicitly map marketplace categories or courier services. No category is inferred from names. Changes affect future quotes and checkout readiness; disabling a module does not cancel existing orders.</p>
     {message&&<p role="status">{message}</p>}
-    {[null,...modules].map(module=><form key={module?.updatedAt??"new"} className="space-y-2 rounded border p-4" onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);void save({action:"SAVE",...(module?{id:module.id,expectedUpdatedAt:module.updatedAt}:{}),code:String(f.get("code")).toUpperCase(),displayName:f.get("name"),kind:module?.kind??f.get("kind"),enabled:f.has("enabled"),publicEnabled:f.has("publicEnabled"),storeOnboardingEnabled:f.has("onboarding"),reason:f.get("reason")});}}>
+    {[null,...modules].map(module=><form key={module?.updatedAt??"new"} className="space-y-2 rounded border p-4" onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);void save({action:"SAVE",...(module?{id:module.id,expectedUpdatedAt:module.updatedAt}:{}),code:String(f.get("code")).toUpperCase(),displayName:f.get("name"),kind:module?.kind??f.get("kind"),enabled:f.has("enabled"),publicEnabled:f.has("publicEnabled"),storeOnboardingEnabled:f.has("onboarding"),commercialPolicy:f.has("pricing")?{additionalPerKmZar:f.get("perKm")||null,minimumDeliveryFeeZar:f.get("minimum")||null,maximumDeliveryFeeZar:f.get("maximum")||null,message:f.get("feeMessage")}:null,reason:f.get("reason")});}}>
       <h3 className="font-semibold">{module?.displayName??"Create module (disabled until configured)"}</h3>
       <label className="block">Stable code<input name="code" className="block w-full rounded border p-2" required readOnly={!!module} defaultValue={module?.code} pattern="[A-Z][A-Z0-9_]{2,40}"/></label>
       <label className="block">Display name<input name="name" className="block w-full rounded border p-2" required defaultValue={module?.displayName} maxLength={100}/></label>
@@ -23,6 +24,15 @@ export function BusinessModuleManager({modules,categories,surcharges,services,re
       <label className="block"><input type="checkbox" name="enabled" defaultChecked={module?.enabled}/> Enable new commercial activity</label>
       <label className="block"><input type="checkbox" name="publicEnabled" defaultChecked={module?.publicEnabled}/> Public availability</label>
       <label className="block"><input type="checkbox" name="onboarding" defaultChecked={module?.storeOnboardingEnabled}/> Permit seller onboarding</label>
+      {module?.hasInvalidPricing&&<p role="alert">Existing pricing requires review. Correct the values before saving.</p>}
+      <fieldset className="space-y-2 rounded border p-3"><legend>Module delivery pricing</legend>
+        <p className="text-sm">Optional approved amount in addition to the service or matrix tariff; the floor and maximum apply before VAT. Above the maximum, customers must request a reviewed quote, not receive an undisclosed discount.</p>
+        <label className="block"><input type="checkbox" name="pricing" defaultChecked={!!module?.commercialPolicy}/> Apply module pricing</label>
+        <label className="block">Additional rand per kilometre<input name="perKm" type="number" min="0" step="0.01" defaultValue={module?.commercialPolicy?.additionalPerKmZar??""} className="block w-full rounded border p-2"/></label>
+        <label className="block">Minimum delivery fee (R)<input name="minimum" type="number" min="0" step="0.01" defaultValue={module?.commercialPolicy?.minimumDeliveryFeeZar??""} className="block w-full rounded border p-2"/></label>
+        <label className="block">Maximum permitted delivery quote (R)<input name="maximum" type="number" min="0" step="0.01" defaultValue={module?.commercialPolicy?.maximumDeliveryFeeZar??""} className="block w-full rounded border p-2"/></label>
+        <label className="block">Customer-visible distance fee description<input name="feeMessage" minLength={3} maxLength={160} defaultValue={module?.commercialPolicy?.message??"Module distance fee"} className="block w-full rounded border p-2"/></label>
+      </fieldset>
       <label className="block">Change reason<input name="reason" className="block w-full rounded border p-2" required minLength={10} maxLength={300}/></label>
       <Button type="submit" disabled={busy}>{module?"Save changes":"Create module"}</Button>
     </form>)}

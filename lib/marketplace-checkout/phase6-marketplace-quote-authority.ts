@@ -1,3 +1,4 @@
+import { PricingError } from "@/lib/pricing/errors";
 /* eslint-disable @typescript-eslint/no-explicit-any -- Phase 20 delegates are intentionally dynamic until Prisma generation is permitted. */
 import { PricingQuoteOwnerType } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
@@ -97,7 +98,10 @@ export function createPhase6MarketplaceQuoteAuthority(database: any = prisma): P
     async quote(evidence: Phase6MarketplaceQuoteEvidence): Promise<MarketplaceDeliveryQuoteResult | null> {
       const request = evidence.phase6Request as Phase6Request | undefined;
       if (!request || request.serviceAreaReference !== evidence.serviceAreaReference) return null;
-      const quote = await createMarketplaceMatrixQuote(request.owner, request.quoteInput, evidence.serviceAreaReference, evidence.checkoutReference, request.courierServiceKey);
+      const quote = await createMarketplaceMatrixQuote(request.owner, request.quoteInput, evidence.serviceAreaReference, evidence.checkoutReference, request.courierServiceKey).catch(error => {
+        if (error instanceof PricingError) throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", error.message);
+        throw error;
+      });
       return Object.freeze({
         fee: quote.total,
         currency: "ZAR",

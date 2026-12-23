@@ -1,3 +1,4 @@
+import { currentModulePricePolicy, moduleDeliveryAdjustments, withModuleDeliveryPricing } from "@/lib/commercial/module-price-policy";
 import { resolveMarketplaceModule } from "@/lib/commercial/module-authority";
 import { getHighRiskRegionIds } from "@/lib/settings/high-risk-region-policy";
 import { evaluateLocalityCashRisk, parseHighRiskAreas } from "@/lib/settings/high-risk-area-policy";
@@ -59,17 +60,20 @@ export async function createMarketplaceMatrixQuote(owner: { ownerType: PricingQu
     ? await activePersonalizedDeliveryRate({ ownerType: "STORE", ownerId: owner.storeId }, selectedService.stableKey, parcelClassification.sizeClass)
     : null;
   const configuration = await getPricingConfiguration("MARKETPLACE");
+  const modulePricing = await currentModulePricePolicy(businessModuleId);
   const configuredSurcharges = await activeCommercialSurcharges({ serviceKey: selectedService?.stableKey ?? "MARKETPLACE_MATRIX", moduleId: businessModuleId, regionId: zones[1].regionId! });
   const snapshot = marketplaceCourierInputSnapshot(input);
   const courier = selectedService ? calculateMarketplaceCourierTariff({ service: selectedService, parcel: parcelClassification, distanceMeters: route.route.distanceMeters, durationSeconds: route.route.durationSeconds, regionContext: { origin: byId.get(zones[0].regionId!)!, destination: byId.get(zones[1].regionId!)! }, tax: configuration.tax, negotiatedRate, configuredSurcharges }) : null;
+  if (courier) courier.calculation = withModuleDeliveryPricing(courier.calculation, modulePricing, configuration.tax.enabled);
   const matrixBase = new Prisma.Decimal(tariff?.fee ?? 0);
   const matrixSurcharges = courier ? [] : configuredSurcharges.map(s => ({ code: "RULE_SURCHARGE" as const, label: s.customerMessage ?? s.reason, amount: (s.calculationType === "PERCENTAGE" ? matrixBase.mul(s.value) : s.value).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP), currency: "ZAR", metadata: { commercialSurchargeId: s.id, stableKey: s.stableKey, versionNumber: String(s.versionNumber) } })).filter(s => s.amount.gt(0));
-  const subtotal = courier?.calculation.subtotal ?? matrixSurcharges.reduce((sum, s) => sum.add(s.amount), matrixBase);
+  const matrixAdjusted = courier ? null : moduleDeliveryAdjustments(matrixSurcharges.reduce((sum, s) => sum.add(s.amount), matrixBase), new Prisma.Decimal(route.route.distanceMeters).div(1000), modulePricing);
+  const subtotal = courier?.calculation.subtotal ?? matrixAdjusted!.subtotal;
   const taxRate = courier?.calculation.taxRate ?? (configuration.tax.enabled ? configuration.tax.rate : new Prisma.Decimal(0));
   const taxAmount = courier?.calculation.taxAmount ?? subtotal.mul(taxRate).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
   const total = courier?.calculation.total ?? subtotal.add(taxAmount);
   const calculationVersion = courier ? MARKETPLACE_COURIER_CALCULATION_VERSION : "marketplace-matrix-v1";
-  const ruleSnapshot = courier && selectedService ? { serviceKey: selectedService.stableKey, serviceVersion: selectedService.version, serviceDefinitionId: selectedService.id, approvalReference: courierPolicy!.approvalReference, businessModuleId, checkoutReference, parcelClassification, policyAuthority: "existing_courier_tariffs", priceBasis: "DELIVERY_SUBTOTAL", personalizedRate: negotiatedRate ? personalizedDeliveryRateSnapshot(negotiatedRate) : null, commercialSurcharges: commercialSurchargeSnapshot(configuredSurcharges) } : { ...tariff, businessModuleId, checkoutReference, parcelClassification, policyAuthority: "marketplace_delivery_matrix", priceBasis: "DELIVERY_SUBTOTAL", commercialSurcharges: commercialSurchargeSnapshot(configuredSurcharges) };
+  const ruleSnapshot = courier && selectedService ? { serviceKey: selectedService.stableKey, serviceVersion: selectedService.version, serviceDefinitionId: selectedService.id, approvalReference: courierPolicy!.approvalReference, businessModuleId, modulePricing, checkoutReference, parcelClassification, policyAuthority: "existing_courier_tariffs", priceBasis: "DELIVERY_SUBTOTAL", personalizedRate: negotiatedRate ? personalizedDeliveryRateSnapshot(negotiatedRate) : null, commercialSurcharges: commercialSurchargeSnapshot(configuredSurcharges) } : { ...tariff, businessModuleId, modulePricing, checkoutReference, parcelClassification, policyAuthority: "marketplace_delivery_matrix", priceBasis: "DELIVERY_SUBTOTAL", commercialSurcharges: commercialSurchargeSnapshot(configuredSurcharges) };
   const expiresAt = new Date(Date.now() + configuration.quoteTtlMinutes * 60000);
   const quote = await prisma.pricingQuote.create({ data: {
     ...owner, deliveryType: input.deliveryType, currency: "ZAR", calculationVersion, inputHash: hashPricingInput(snapshot),
@@ -77,7 +81,7 @@ export async function createMarketplaceMatrixQuote(owner: { ownerType: PricingQu
     originRegionId: zones[0].regionId, destinationRegionId: zones[1].regionId,
     rawDistanceKm: new Prisma.Decimal(distanceKm), billableDistanceKm: courier?.calculation.billableDistanceKm ?? new Prisma.Decimal(distanceKm), subtotal, taxRate, taxAmount, total,
     inputSnapshot: snapshot as Prisma.InputJsonValue, ruleSnapshot: ruleSnapshot as Prisma.InputJsonValue, regionSnapshot: { originRegionId: zones[0].regionId, destinationRegionId: zones[1].regionId }, taxSnapshot: { enabled: configuration.tax.enabled, rate: taxRate.toString(), amount: taxAmount.toFixed(2), source: configuration.tax.source }, expiresAt,
-    lineItems: { create: courier ? courier.calculation.lineItems.map(item => ({ ...item, currency: "ZAR", metadata: item.metadata ?? {} })) : [{ code: "BASE_FEE", label: "Approved marketplace delivery fee", amount: matrixBase, currency: "ZAR", metadata: { policyVersion: tariff!.policyVersion, ruleKey: tariff!.ruleKey, highRiskApplied: tariff!.highRiskApplied } }, ...matrixSurcharges, ...(configuration.tax.enabled ? [{ code: "VAT" as const, label: "VAT", amount: taxAmount, currency: "ZAR" }] : [])] },
+    lineItems: { create: courier ? courier.calculation.lineItems.map(item => ({ ...item, currency: "ZAR", metadata: item.metadata ?? {} })) : [{ code: "BASE_FEE", label: "Approved marketplace delivery fee", amount: matrixBase, currency: "ZAR", metadata: { policyVersion: tariff!.policyVersion, ruleKey: tariff!.ruleKey, highRiskApplied: tariff!.highRiskApplied } }, ...matrixSurcharges, ...(matrixAdjusted?.items??[]), ...(configuration.tax.enabled ? [{ code: "VAT" as const, label: "VAT", amount: taxAmount, currency: "ZAR" }] : [])] },
   } });
   return { id: quote.id, total: quote.total.toFixed(2), expiresAt: quote.expiresAt, policyVersion: tariff?.policyVersion ?? selectedService!.version, quoteVersion: selectedService ? `marketplace-courier:${selectedService.stableKey}:${selectedService.version}:${quote.id}` : `marketplace-matrix:${tariff!.policyVersion}:${quote.id}`, serviceLevel: selectedService ? `${selectedService.displayName} · ${selectedService.turnaround}` : null };
 }

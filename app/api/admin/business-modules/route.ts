@@ -5,9 +5,10 @@ import { prisma } from "@/lib/db/prisma";
 import { requireAdminApiPermission } from "@/lib/auth/admin-api";
 import { PERMISSIONS } from "@/lib/auth/permission-keys";
 import { enforceSameOriginRequest } from "@/lib/security/request-origin";
+import { ModulePricePolicySchema } from "@/lib/commercial/module-price-policy";
 import { bumpGlobalCommercePolicyRevision } from "@/lib/admin/commerce-readiness-revision";
 const schema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("SAVE"), id: z.string().cuid().optional(), expectedUpdatedAt: z.iso.datetime().optional(), code: z.string().regex(/^[A-Z][A-Z0-9_]{2,40}$/), displayName: z.string().trim().min(2).max(100), kind: z.enum(["COURIER","MARKETPLACE","HYBRID"]), enabled: z.boolean(), publicEnabled: z.boolean(), storeOnboardingEnabled: z.boolean(), reason: z.string().trim().min(10).max(300) }).strict(),
+  z.object({ action: z.literal("SAVE"), id: z.string().cuid().optional(), expectedUpdatedAt: z.iso.datetime().optional(), code: z.string().regex(/^[A-Z][A-Z0-9_]{2,40}$/), displayName: z.string().trim().min(2).max(100), kind: z.enum(["COURIER","MARKETPLACE","HYBRID"]), enabled: z.boolean(), publicEnabled: z.boolean(), storeOnboardingEnabled: z.boolean(), commercialPolicy: ModulePricePolicySchema.nullable().optional(), reason: z.string().trim().min(10).max(300) }).strict(),
   z.object({ action: z.literal("SAVE_SURCHARGE"), stableKey: z.string().regex(/^[A-Z][A-Z0-9_]{2,60}$/), expectedVersion: z.number().int().nonnegative(), moduleId: z.string().cuid(), serviceKey: z.string().regex(/^(CLIENT_[A-Z0-9_]{2,40}|MARKETPLACE_MATRIX)$/).nullable(), regionId: z.string().cuid().nullable(), calculationType:z.enum(["FIXED","PERCENTAGE"]), value:z.string().regex(/^\d{1,8}(\.\d{1,4})?$/), enabled:z.boolean(), customerMessage:z.string().trim().min(3).max(160), reason:z.string().trim().min(10).max(300) }).strict(),
   z.object({ action: z.literal("MAP_CATEGORY"), categoryId: z.string().cuid(), expectedVersion: z.number().int().positive(), moduleId: z.string().cuid().nullable(), reason: z.string().trim().min(10).max(300) }).strict(),
 ]);
@@ -38,12 +39,12 @@ export async function POST(request: NextRequest) {
         if(edited.count!==1) throw new Error("VERSION_CONFLICT");
         await tx.adminActivityLog.create({data:{actorUserId:auth.user.id,action:"UPDATE",entityType:"CatalogCategory",entityId:data.categoryId,message:data.reason,metadata:{businessModuleId:data.moduleId}}});
       } else {
-        const values = {displayName:data.displayName,kind:data.kind,enabled:data.enabled,publicEnabled:data.publicEnabled,storeOnboardingEnabled:data.storeOnboardingEnabled};
+        const values = {displayName:data.displayName,kind:data.kind,enabled:data.enabled,publicEnabled:data.publicEnabled,storeOnboardingEnabled:data.storeOnboardingEnabled,...(data.commercialPolicy!==undefined?{commercialPolicy:data.commercialPolicy===null?Prisma.DbNull:data.commercialPolicy}:{})};
         const prior = data.id ? await tx.businessModule.findUnique({where:{id:data.id}}) : null;
         if(data.id && (!prior || prior.archivedAt || prior.code!==data.code || prior.updatedAt.toISOString()!==data.expectedUpdatedAt)) throw new Error("VERSION_CONFLICT");
         if(prior && prior.kind!==data.kind) throw new Error("IMMUTABLE_KIND");
         const item = prior ? await tx.businessModule.update({where:{id:prior.id},data:values}) : await tx.businessModule.create({data:{code:data.code,...values}});
-        await tx.adminActivityLog.create({data:{actorUserId:auth.user.id,action:prior ? "UPDATE":"CREATE",entityType:"BusinessModule",entityId:item.id,message:data.reason,metadata:{code:item.code,previousUpdatedAt:prior?.updatedAt.toISOString()??null,enabled:item.enabled,publicEnabled:item.publicEnabled,storeOnboardingEnabled:item.storeOnboardingEnabled}}});
+        await tx.adminActivityLog.create({data:{actorUserId:auth.user.id,action:prior ? "UPDATE":"CREATE",entityType:"BusinessModule",entityId:item.id,message:data.reason,metadata:{code:item.code,previousUpdatedAt:prior?.updatedAt.toISOString()??null,enabled:item.enabled,publicEnabled:item.publicEnabled,storeOnboardingEnabled:item.storeOnboardingEnabled,previousCommercialPolicy:prior?.commercialPolicy??null,commercialPolicy:item.commercialPolicy??null}}});
       }
       await bumpGlobalCommercePolicyRevision(tx,{actorUserId:auth.user.id,reason:data.reason});
     });

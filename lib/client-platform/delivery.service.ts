@@ -1,3 +1,4 @@
+import { currentModulePricePolicy, withModuleDeliveryPricing } from "@/lib/commercial/module-price-policy";
 import { quoteParcelCoupon } from "@/lib/promotions/parcel-coupon.service";
 import { guestQuoteOwner } from "./guest-quote-owner";
 export { guestQuoteOwner } from "./guest-quote-owner";
@@ -301,6 +302,8 @@ export async function createPublicQuote(input: PublicQuoteInput, scope: {ownerTy
     calculationVersion: VERSION,
     configuredSurcharges,
   });
+  const modulePricing = await currentModulePricePolicy(selected.businessModuleId);
+  calculation = withModuleDeliveryPricing(calculation, modulePricing, config.tax.enabled);
   let parcelCoupon;
   if (input.couponCode) {
     if (scope?.ownerType !== "CUSTOMER") throw new PlatformError("PARCEL_COUPON_SIGN_IN_REQUIRED", "Sign in as a customer to use a parcel coupon.", 403);
@@ -324,6 +327,7 @@ export async function createPublicQuote(input: PublicQuoteInput, scope: {ownerTy
         serviceKey: selected.stableKey,
         configurationId: selected.id,
         businessModuleId: selected.businessModuleId ?? null,
+        modulePricing,
         version: selected.version,
         parcelSize: input.parcelSize,
         parcelProfileId: parcelProfile.id,
