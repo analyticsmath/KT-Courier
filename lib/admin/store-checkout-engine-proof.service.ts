@@ -6,6 +6,12 @@ import { calculateCommission } from "@/lib/commissions/commission-calculator";
 import { deliveryCatalog } from "@/lib/client-platform/delivery.service";
 import type { DeliveryConfiguration } from "@/lib/client-platform/contracts";
 import { revalidateMarketplaceCheckout } from "@/lib/marketplace-checkout/checkout-review.service";
+import { resolveMarketplaceModule } from "@/lib/commercial/module-authority";
+import { activeCommercialSurcharges } from "@/lib/commercial/configuration.service";
+import { currentModulePricePolicy, withModuleDeliveryPricing } from "@/lib/commercial/module-price-policy";
+import { calculateMarketplaceMatrixFee, marketplaceMatrixHighRisk } from "@/lib/marketplace-checkout/matrix-fee-calculation";
+import { evaluateLocalityCashRisk, parseHighRiskAreas, type MappedCashLocality } from "@/lib/settings/high-risk-area-policy";
+import { getHighRiskRegionIds } from "@/lib/settings/high-risk-region-policy";
 import { calculateMarketplaceCourierTariff } from "@/lib/marketplace-checkout/courier-tariff-calculation";
 import { marketplaceCourierTariffPolicy } from "@/lib/marketplace-checkout/courier-tariff-policy";
 import { selectMarketplaceDeliveryPolicy } from "@/lib/marketplace-checkout/delivery-policy";
@@ -215,6 +221,7 @@ async function resolveRealProofDeliveryQuote(
   input: Readonly<{
     storeId: string;
     pickupProvince: string;
+    pickupLocality?: MappedCashLocality | null;
     coverageRegionId: string;
     routeDistanceMeters: number;
     routeDurationSeconds: number;
@@ -229,6 +236,8 @@ async function resolveRealProofDeliveryQuote(
   serviceLevel: string;
   tariffSource: string;
 }> {
+  const businessModuleId = await resolveMarketplaceModule([input.offer.offerReference], input.storeId, tx);
+  const modulePricing = await currentModulePricePolicy(businessModuleId, tx);
   if (input.offer.fulfilmentMode === "STORE_PICKUP") {
     return {
       feeZar: "0.00",
@@ -283,7 +292,8 @@ async function resolveRealProofDeliveryQuote(
         selected.stableKey,
         parcel.sizeClass,
       );
-      const { calculation } = calculateMarketplaceCourierTariff({
+      const configuredSurcharges = await activeCommercialSurcharges({ serviceKey: selected.stableKey, moduleId: businessModuleId, regionId: input.coverageRegionId, now: input.now });
+      const { calculation: baseCalculation } = calculateMarketplaceCourierTariff({
         service: selected,
         parcel,
         distanceMeters: Math.max(1, Math.round(input.routeDistanceMeters)),
@@ -291,7 +301,9 @@ async function resolveRealProofDeliveryQuote(
         regionContext,
         tax: pricingConfig.tax,
         negotiatedRate,
+        configuredSurcharges,
       });
+      const calculation = withModuleDeliveryPricing(baseCalculation, modulePricing, pricingConfig.tax.enabled);
       return {
         feeZar: calculation.total.toFixed(2),
         quoteReference: `PROOF-COURIER-${selected.stableKey}-${selected.version}`,
@@ -313,27 +325,40 @@ async function resolveRealProofDeliveryQuote(
       (!v.effectiveTo || new Date(v.effectiveTo) > input.now),
   );
   if (hasActiveMatrix) {
+    const localitySetting = await tx.systemSetting.findUnique({ where: { key: "delivery.high_risk_areas" }, select: { type: true, value: true } });
+    const localityAreas = localitySetting?.type === "JSON" ? parseHighRiskAreas(localitySetting.value) : null;
+    // This capability proof has an actual collection address and representative
+    // route/region only, not a customer delivery address. Checkout checks both.
+    const matchedAreaIds = localityAreas ? evaluateLocalityCashRisk(input.pickupLocality, null, localityAreas).matchedAreaIds : [];
     const tariff = selectMarketplaceDeliveryPolicy(matrices, {
       sizeClass: parcel.sizeClass,
       distanceKm: Math.max(0.1, input.routeDistanceMeters / 1000),
       province: effectiveProvince,
       regionId: input.coverageRegionId,
       storeId: input.storeId,
-      highRisk: Number(regionRow?.highRiskSurcharge ?? 0) > 0,
+      highRisk: marketplaceMatrixHighRisk({
+        originRegionId: input.coverageRegionId, destinationRegionId: input.coverageRegionId,
+        highRiskRegionIds: await getHighRiskRegionIds(tx), matchedAreaIds,
+      }),
       now: input.now,
     });
-    const subtotal = new Prisma.Decimal(tariff.fee);
-    const taxRate = pricingConfig.tax.enabled ? pricingConfig.tax.rate : new Prisma.Decimal(0);
-    const taxAmount = subtotal
-      .mul(taxRate)
-      .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+    const configuredSurcharges = await activeCommercialSurcharges({ serviceKey: "MARKETPLACE_MATRIX", moduleId: businessModuleId, regionId: input.coverageRegionId, now: input.now });
+    const calculation = calculateMarketplaceMatrixFee({
+      base: new Prisma.Decimal(tariff.fee),
+      distanceKm: new Prisma.Decimal(input.routeDistanceMeters).div(1000),
+      surcharges: configuredSurcharges, modulePricing, tax: pricingConfig.tax,
+    });
     return {
-      feeZar: subtotal.add(taxAmount).toFixed(2),
+      feeZar: calculation.total.toFixed(2),
       quoteReference: `PROOF-MATRIX-${tariff.ruleKey}-${tariff.policyVersion}`,
       quoteVersion: String(tariff.policyVersion),
       serviceLevel: "STANDARD",
       tariffSource: "MARKETPLACE_DELIVERY_MATRIX",
     };
+  }
+
+  if (businessModuleId) {
+    throw new StoreCheckoutProofError("DELIVERY_TARIFF_UNAVAILABLE", "A mapped business module requires an applicable approved marketplace delivery tariff.", ["SERVICE_INACTIVE"]);
   }
 
   // Fallback ONLY to active DB services or explicit serviceCatalog passed from
@@ -589,7 +614,7 @@ export async function runDisposableStoreCheckoutEngineProof(
                 isQaAcceptance: true,
                 province: true,
                 commerceReadinessRevision: true,
-                defaultPickupAddress: { select: { id: true, province: true } },
+                defaultPickupAddress: { select: { id: true, province: true, city: true, suburb: true } },
               },
             });
             if (!store || !["PENDING", "ACTIVE"].includes(store.status)) {
@@ -688,7 +713,7 @@ export async function runDisposableStoreCheckoutEngineProof(
 
             return {
               summary: `Real offer ${selectedOffer.offerReference} (price ${selectedOffer.priceVersionReference}, ZAR ${selectedOffer.unitPriceZar}, plan ${activePlan.publicReference}) snapshotted at storeRev=${sourceCommerceReadinessRevision}, globalRev=${globalPolicyRevision}.`,
-              data: { selectedOffer, activePlan, pickupProvince },
+              data: { selectedOffer, activePlan, pickupProvince, pickupLocality: store.defaultPickupAddress },
             };
           });
 
@@ -716,6 +741,7 @@ export async function runDisposableStoreCheckoutEngineProof(
           const quoteOutcome = await resolveRealProofDeliveryQuote(tx, {
             storeId: input.storeId,
             pickupProvince: snapshot.pickupProvince,
+            pickupLocality: snapshot.pickupLocality,
             coverageRegionId: input.coverageRegionId,
             routeDistanceMeters: input.routeDistanceMeters,
             routeDurationSeconds: input.routeDurationSeconds ?? 600,
