@@ -1,3 +1,4 @@
+import { readCompanyContact } from "@/lib/public-site/company-contact.server";
 import { ContactPage } from "@/components/public-v2/contact";
 import { publicPageMetadata } from "@/lib/public-site/site-metadata";
 
@@ -8,6 +9,6 @@ export const metadata = publicPageMetadata({
 });
 
 export default async function ContactRoutePage({ searchParams }: { searchParams: Promise<{ enquiry?: string }> }) {
-  const { enquiry } = await searchParams;
-  return <ContactPage initialSpecialist={enquiry === "specialist_delivery"} />;
+  const [{ enquiry }, contact] = await Promise.all([searchParams, readCompanyContact()]);
+  return <ContactPage contact={contact} initialSpecialist={enquiry === "specialist_delivery"} />;
 }

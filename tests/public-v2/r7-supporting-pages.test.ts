@@ -204,8 +204,11 @@ describe("R7 supporting public pages", () => {
     expect(contactApi).toContain("checkIpRateLimit");
     expect(contactApi).toContain("ContactFormSchema");
     expect(contactValidation).toContain("ENQUIRY_TYPES");
-    expect(contactPage).toContain("mailto:info@ktcouriers.com");
-    expect(contactPage).not.toMatch(/tel:|support@|\b\d{3}[- )]/i);
+    expect(contactPage).toContain("mailto:${businessEmail}");
+    expect(contactPage).toContain("mailto:${supportEmail}");
+    expect(contactPage).toContain("telephoneNumbers.map");
+    expect(readSource("app/(public)/contact/page.tsx")).toContain("readCompanyContact()");
+    expect(contactPage).not.toMatch(/tel:\+?\d|support@|\b\d{3}[- )]/i);
   });
 
   it("keeps R7 media local, provisional, documented, and accessible", () => {

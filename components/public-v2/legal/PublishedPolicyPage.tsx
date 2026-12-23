@@ -1,3 +1,4 @@
+import { readCompanyContact } from "@/lib/public-site/company-contact.server";
 import { cache } from "react";
 import { connection } from "next/server";
 import Link from "next/link";
@@ -74,6 +75,7 @@ export async function publishedPolicyMetadata(id: PublicPolicyId) {
 export async function PublishedPolicyPage({ documentId }: { documentId: PublicPolicyId }) {
   const definition = publicPolicyDefinitions[documentId];
   const policy = await currentPolicy(documentId);
+  const supportEmail = policy ? null : (await readCompanyContact()).supportEmail;
   const copy = editorial[documentId];
   const sections = policy ? parsePublishedPolicy(policy.content) : [];
 
@@ -122,7 +124,7 @@ export async function PublishedPolicyPage({ documentId }: { documentId: PublicPo
           </div>
         </> : <section className={styles.unavailable}>
           <h2>This policy is not currently available online.</h2>
-          <p>For a copy of the applicable policy before placing an order or accepting any terms, contact KT Couriers at <a href="mailto:support@ktcouriers.com">support@ktcouriers.com</a>.</p>
+          <p>For a copy of the applicable policy before placing an order or accepting any terms, contact KT Couriers at <a href={`mailto:${supportEmail}`}>{supportEmail}</a>.</p>
         </section>}
 
         <section className={styles.contactStrip} aria-label="Policy assistance">

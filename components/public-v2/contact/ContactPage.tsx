@@ -5,7 +5,10 @@ import { ContactTopics } from "@/components/public-v3/editorial/ContactTopics";
 import { ContactForm } from "@/components/forms/ContactForm";
 import { publicBreadcrumbJsonLd } from "@/lib/public-services/public-breadcrumb-json-ld";
 import styles from "@/components/public-v3/editorial/editorial-pages.module.css";
-export function ContactPage({ initialSpecialist = false }: { initialSpecialist?: boolean } = {}) {
+import type { readCompanyContact } from "@/lib/public-site/company-contact.server";
+
+export function ContactPage({ initialSpecialist = false, contact }: { initialSpecialist?: boolean; contact: Awaited<ReturnType<typeof readCompanyContact>> }) {
+  const { businessEmail, supportEmail, telephoneNumbers } = contact;
   return (
     <EditorialMotion>
       <article className={styles.page}>
@@ -30,8 +33,8 @@ export function ContactPage({ initialSpecialist = false }: { initialSpecialist?:
                 A question about a delivery? A business ready for its next move?
                 Tell us what you have in mind.
               </p>
-              <a href="mailto:info@ktcouriers.com" className="kt-text-link">
-                info@ktcouriers.com ↗
+              <a href={`mailto:${businessEmail}`} className="kt-text-link">
+                {businessEmail} ↗
               </a>
             </div>
           </div>
@@ -61,6 +64,15 @@ export function ContactPage({ initialSpecialist = false }: { initialSpecialist?:
           <div className={styles.formLayout}>
             <div className={styles.formBody}>
               {initialSpecialist ? <ContactForm initialSpecialist /> : <ContactForm />}
+              <div className="mt-6 space-y-2 break-words text-sm">
+                <p>Order support <a className="underline" href={`mailto:${supportEmail}`}>{supportEmail}</a></p>
+                {telephoneNumbers.map(number => <p key={number}>
+                  <a className="underline" href={`tel:${number.replace(/[^+0-9]/g, "")}`}>{number}</a>
+                </p>)}
+                {contact.legalName && <p>{contact.legalName}</p>}
+                {contact.registrationNumber && <p>Company registration {contact.registrationNumber}</p>}
+                {contact.vatNumber && <p>VAT registration {contact.vatNumber}</p>}
+              </div>
               <p className={styles.privacy}>
                 Share only the information needed to help with your request.
                 Read our <Link href="/privacy-policy">Privacy Policy</Link>.
@@ -98,7 +110,7 @@ export function ContactPage({ initialSpecialist = false }: { initialSpecialist?:
               <p>
                 KT Couriers operates online and has no public walk-in office.
                 Use the enquiry form or email{" "}
-                <a href="mailto:info@ktcouriers.com">info@ktcouriers.com</a>.
+                <a href={`mailto:${businessEmail}`}>{businessEmail}</a>.
               </p>
             </details>
             <details>

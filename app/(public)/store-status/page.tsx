@@ -1,3 +1,4 @@
+import { readCompanyContact } from "@/lib/public-site/company-contact.server";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { Metadata } from "next";
@@ -8,6 +9,7 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Business account status | KT Couriers" };
 
 export default async function StoreStatusPage() {
+  const { supportEmail } = await readCompanyContact();
   const user = await getCurrentUser();
   if (!user) redirect("/login");
   if (user.role !== "STORE") redirect("/");
@@ -23,7 +25,7 @@ export default async function StoreStatusPage() {
         <p className="mt-3 whitespace-pre-wrap break-words">{restriction.reason ?? "An administrator reason is not available here. Contact KT Couriers support for details about the restriction."}</p>
         {restriction.recordedAt && <p className="mt-3 text-sm text-muted-foreground">Recorded {new Date(restriction.recordedAt).toLocaleString("en-ZA", { dateStyle: "medium", timeStyle: "short" })}</p>}
       </section>
-      <p className="mt-8 text-sm">For clarification or reinstatement, contact <a href="mailto:support@ktcouriers.com" className="underline underline-offset-4">support@ktcouriers.com</a>. Your existing business information has not been deleted.</p>
+      <p className="mt-8 text-sm">For clarification or reinstatement, contact <a href={`mailto:${supportEmail}`} className="underline underline-offset-4">{supportEmail}</a>. Your existing business information has not been deleted.</p>
     </main>
   );
 }

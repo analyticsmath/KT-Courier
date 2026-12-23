@@ -1,3 +1,4 @@
+import { readCompanyContact } from "@/lib/public-site/company-contact.server";
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { OperationalPanel } from "@/components/protected-v2";
@@ -32,7 +33,7 @@ export default async function RequestDeliveryPage({
       description={repeatPrefill ? "Review the copied details before requesting a new delivery." : "Enter the delivery details, then review the server-issued quote before you submit."}
     >
       <OperationalPanel title="Delivery request" description="Pricing, delivery-region checks, and submission remain server-authoritative.">
-      <PublicDeliveryQuoteForm signedIn
+      <PublicDeliveryQuoteForm supportEmail={(await readCompanyContact()).supportEmail} signedIn
         savedAddresses={savedAddresses}
         prefill={repeatPrefill}
       />

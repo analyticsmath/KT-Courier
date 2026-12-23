@@ -134,7 +134,7 @@ export function renderPlainTextNotification(title: string, body: string): string
 
 /** The same verified, escaped notification content gets a polished HTML view
  * at the delivery boundary; the immutable stored plain-text receipt is retained. */
-export function renderCanonicalEmail(opts: { title: string; body: string; actionRoute?: string | null }): string {
+export function renderCanonicalEmail(opts: { brand?: CompanyBrandSnapshot | null; title: string; body: string; actionRoute?: string | null }): string {
   const paragraphs = opts.body.split(/\n\s*\n/).filter(Boolean).map((paragraph) =>
     `<p style="margin:0 0 16px;">${escapeEmailHtml(paragraph).replace(/\n/g, "<br>")}</p>`
   ).join("");
@@ -142,6 +142,7 @@ export function renderCanonicalEmail(opts: { title: string; body: string; action
   const actionUrl = opts.actionRoute || trackingFallback;
   return renderEmailHtml({
     title: opts.title,
+    brand: opts.brand,
     body: paragraphs,
     actionUrl,
     actionLabel: actionUrl === "/track" ? "Track your delivery" : "View details",

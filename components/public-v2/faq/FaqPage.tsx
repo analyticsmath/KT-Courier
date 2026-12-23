@@ -1,16 +1,17 @@
 import Link from "next/link";
 import { publicBreadcrumbJsonLd } from "@/lib/public-services/public-breadcrumb-json-ld";
-import { publicFaqJsonLd } from "@/lib/public-faq/faqs";
+import { publicFaqJsonLd, faqContactSections } from "@/lib/public-faq/faqs";
 import { FaqInteractiveView } from "./FaqInteractiveView";
 import styles from "./faq-page.module.css";
 
-export function FaqPage() {
+export function FaqPage({ supportEmail }: { supportEmail: string }) {
+  const sections = faqContactSections(supportEmail);
   return (
     <article className={styles.faqRoot}>
       <script dangerouslySetInnerHTML={{ __html: publicBreadcrumbJsonLd([
         { label: "Home", href: "/" }, { label: "Frequently asked questions", href: "/faq" },
       ]) }} type="application/ld+json" />
-      <script dangerouslySetInnerHTML={{ __html: publicFaqJsonLd() }} type="application/ld+json" />
+      <script dangerouslySetInnerHTML={{ __html: publicFaqJsonLd(sections) }} type="application/ld+json" />
       <div className={styles.faqInner}>
         <Link href="/" className={styles.backLink}>← Back to KT Couriers</Link>
         <header className={styles.faqHero}>
@@ -23,7 +24,7 @@ export function FaqPage() {
             <Link href="/track">Track a delivery <span aria-hidden="true">↗</span></Link>
           </div>
         </header>
-        <FaqInteractiveView />
+        <FaqInteractiveView sections={sections} />
       </div>
     </article>
   );

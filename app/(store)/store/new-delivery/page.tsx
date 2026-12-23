@@ -1,3 +1,4 @@
+import { readCompanyContact } from "@/lib/public-site/company-contact.server";
 import { requireBusinessPage } from "@/lib/client-platform/business-auth";
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
@@ -89,7 +90,7 @@ export default async function StoreNewDeliveryPage({
           ) : <p>Ask the store owner or an employee with settings access to update the collection address.</p>}
         </section>
       ) : (
-        <PublicDeliveryQuoteForm
+        <PublicDeliveryQuoteForm supportEmail={(await readCompanyContact()).supportEmail}
           signedIn
           business
           storeContextId={pickupState?.store?.id ?? null}

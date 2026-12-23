@@ -45,6 +45,7 @@ type Quote = {
 };
 export function PublicDeliveryQuoteForm({
   signedIn = false,
+  supportEmail = "support@ktcouriers.com",
   business = false,
   storeContextId = null,
   bookingOnly = false,
@@ -55,6 +56,7 @@ export function PublicDeliveryQuoteForm({
   defaultPickup,
 }: {
   signedIn?: boolean;
+  supportEmail?: string;
   business?: boolean;
   storeContextId?: string | null;
   bookingOnly?: boolean;
@@ -470,7 +472,7 @@ export function PublicDeliveryQuoteForm({
             }}>
               Refresh delivery options
             </Button>
-            <p className="text-sm">For help, contact <a className="underline" href="mailto:support@ktcouriers.com">support@ktcouriers.com</a>.</p>
+            <p className="text-sm">For help, contact <a className="underline" href={`mailto:${supportEmail}`}>{supportEmail}</a>.</p>
           </div>
         )}
         <Button

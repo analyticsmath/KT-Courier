@@ -1,3 +1,4 @@
+import { readCompanyContact } from "@/lib/public-site/company-contact.server";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -93,7 +94,7 @@ export default async function CompleteParcelBookingPage({
           Start a new quote
         </Link>
       </div>
-      <PublicDeliveryQuoteForm
+      <PublicDeliveryQuoteForm supportEmail={(await readCompanyContact()).supportEmail}
         signedIn
         business={business}
         storeContextId={storePickup?.store?.id ?? null}

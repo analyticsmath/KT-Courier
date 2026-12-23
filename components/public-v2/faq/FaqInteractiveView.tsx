@@ -2,14 +2,14 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { publicFaqSections } from "@/lib/public-faq/faqs";
+import type { PublicFaqSection } from "@/lib/public-faq/faqs";
 import styles from "./faq-page.module.css";
 
-export function FaqInteractiveView() {
+export function FaqInteractiveView({ sections }: { sections: readonly PublicFaqSection[] }) {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedTopic, setSelectedTopic] = useState<string>("all");
 
-  const filteredSections = publicFaqSections
+  const filteredSections = sections
     .filter((section) => selectedTopic === "all" || section.id === selectedTopic)
     .map((section) => {
       const items = section.items.filter(
@@ -48,7 +48,7 @@ export function FaqInteractiveView() {
         >
           All Topics
         </button>
-        {publicFaqSections.map((section) => (
+        {sections.map((section) => (
           <button
             className={`${styles.topicButton} ${
               selectedTopic === section.id ? styles.topicButtonActive : ""

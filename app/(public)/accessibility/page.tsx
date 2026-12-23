@@ -1,3 +1,4 @@
+import { readCompanyContact } from "@/lib/public-site/company-contact.server";
 import { EditorialInformationPage } from "@/components/public-v2/legal/EditorialInformationPage";
 import { publicPageMetadata } from "@/lib/public-site/site-metadata";
 
@@ -8,7 +9,10 @@ export const metadata = publicPageMetadata({
   noindex: true,
 });
 
-export default function AccessibilityPage() {
+export const dynamic = "force-dynamic";
+
+export default async function AccessibilityPage() {
+  const { supportEmail } = await readCompanyContact();
   return <EditorialInformationPage
     title="Accessibility for everyone."
     introduction="KT Couriers aims to make its online services straightforward to use, whether you are requesting a delivery, managing an account or looking for information."
@@ -28,7 +32,7 @@ export default function AccessibilityPage() {
         "Some services may require account verification or additional information for operational or security reasons. If a step creates an access difficulty, tell us which task you were trying to complete.",
       ] },
       { id: "reporting-a-barrier", title: "Report an accessibility barrier", paragraphs: [
-        "If you encounter a barrier, email support@ktcouriers.com or use our contact form. Describe the page or process, what happened, the device or assistive technology you used if you are comfortable sharing it, and how we can contact you.",
+        `If you encounter a barrier, email ${supportEmail} or use our contact form. Describe the page or process, what happened, the device or assistive technology you used if you are comfortable sharing it, and how we can contact you.`,
         "Please do not include passwords, one-time passcodes, payment-card details or other sensitive credentials in an accessibility report.",
       ] },
       { id: "ongoing-improvement", title: "Ongoing improvement", paragraphs: [

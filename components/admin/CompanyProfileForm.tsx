@@ -214,7 +214,7 @@ export function CompanyProfileForm({
           />
         </div>
         <div>
-          <Label htmlFor="company-phones">Telephone numbers (comma-separated)</Label>
+          <Label htmlFor="company-phones">Public telephone numbers (comma-separated)</Label>
           <Input
             id="company-phones"
             disabled={!canManage}

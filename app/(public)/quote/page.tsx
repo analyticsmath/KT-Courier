@@ -1,3 +1,4 @@
+import { readCompanyContact } from "@/lib/public-site/company-contact.server";
 import { EditorialMotion } from "@/components/public-v3/redesign/EditorialMotion";
 import styles from "@/components/public-v3/foundation/utility-experience.module.css";
 import { getCurrentUser } from "@/lib/auth/current-user";
@@ -75,7 +76,7 @@ export default async function Page({
             </p>
           </header>
           <div className={`${styles.body} ${styles.quoteBody}`}>
-            <PublicDeliveryQuoteForm
+            <PublicDeliveryQuoteForm supportEmail={(await readCompanyContact()).supportEmail}
               signedIn={u?.role === "CUSTOMER" || u?.role === "STORE"}
               business={u?.role === "STORE"}
               storeContextId={pickupState?.store.id ?? null}

@@ -84,11 +84,20 @@ export const publicFaqSections = [
 
 export const allPublicFaqItems = publicFaqSections.flatMap((section) => section.items);
 
-export function publicFaqJsonLd(): string {
+export function faqContactSections(supportEmail: string): readonly PublicFaqSection[] {
+  return publicFaqSections.map(section => ({
+    ...section,
+    items: section.items.map(item => ({
+      ...item, answer: item.answer.replaceAll("support@ktcouriers.com", () => supportEmail),
+    })),
+  }));
+}
+
+export function publicFaqJsonLd(sections: readonly PublicFaqSection[] = publicFaqSections): string {
   return JSON.stringify({
     "@context": "https://schema.org",
     "@type": "FAQPage",
-    mainEntity: allPublicFaqItems.map((item) => ({
+    mainEntity: sections.flatMap(section => section.items).map((item) => ({
       "@type": "Question", name: item.question,
       acceptedAnswer: { "@type": "Answer", text: item.answer },
     })),
