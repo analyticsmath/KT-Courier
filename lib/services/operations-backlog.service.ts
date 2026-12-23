@@ -39,7 +39,7 @@ export async function getOperationsBacklogSnapshot(now = new Date()) {
     { id: "dispatch-candidates", label: "Unassigned dispatch candidates", description: "Stale confirmed or scheduled orders without an active assignment. Payment eligibility is checked separately before dispatch.", attentionAfterSeconds: unassignedMinutes * 60,
       query: async () => { const result = await prisma.order.aggregate({ where: { isQaAcceptance: false,
         status: { in: ["CONFIRMED", "PICKUP_SCHEDULED"] }, currentDriverProfileId: null, updatedAt: { lte: assignmentCutoff },
-        AND: [{ OR: [{ scheduledFor: null }, { scheduledFor: { lte: now } }] }],
+        AND: [{ OR: [{ marketplaceStoreOrderBridge: { isNot: null } }, { scheduledFor: null }, { scheduledFor: { lte: now } }] }],
         assignments: { none: { status: { in: ["ASSIGNED", "ACCEPTED"] }, OR: [{ status: "ACCEPTED" }, { status: "ASSIGNED", expiresAt: { gt: now } }, { status: "ASSIGNED", expiresAt: null }] } },
         OR: [{ marketplaceStoreOrderBridge: null }, { marketplaceStoreOrderBridge: { is: { storeOrder: { acceptanceStatus: "ACCEPTED" } } } }] },
         _count: { _all: true }, _min: { updatedAt: true } }); return { count: result._count._all, oldestAt: result._min.updatedAt }; } },

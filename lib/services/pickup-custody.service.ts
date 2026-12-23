@@ -1,4 +1,4 @@
-import { collectionFulfilmentBlock } from "./collection-slot-fulfilment";
+import { orderCollectionFulfilmentBlock } from "./collection-slot-fulfilment";
 import { recordAdminAlertIntentInTx } from "@/lib/notifications/admin-alert-dispatch.service";
 import { prisma } from "@/lib/db/prisma";
 import {
@@ -34,6 +34,7 @@ export const WORKBENCH_ASSIGNMENT_INCLUDE = {
       pickupAddress: true,
       dropoffAddress: true,
       deliveryRegion: { select: { name: true } },
+      marketplaceStoreOrderBridge: { select: { id: true } },
     },
   },
   operationalEvents: {
@@ -93,7 +94,7 @@ export async function assertPickupEligibility(
     };
   }
 
-  const scheduleBlock = collectionFulfilmentBlock(assignment.order.scheduledFor, "PICKUP");
+  const scheduleBlock = orderCollectionFulfilmentBlock(assignment.order, "PICKUP");
   if (scheduleBlock) return { ok: false, error: scheduleBlock };
   const orderStatus = assignment.order.status;
 

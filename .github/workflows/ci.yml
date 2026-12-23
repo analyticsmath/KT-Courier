@@ -196,6 +196,8 @@ jobs:
         run: npm run docker:config
 
       - name: Build Docker image
+        env:
+          KT_CONTAINER_BUILD_PROJECT_NAME: kt-couriers-ci-${{ github.run_id }}-container
         run: npm run docker:build
 
   migration-smoke:

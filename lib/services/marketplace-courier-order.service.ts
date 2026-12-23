@@ -137,7 +137,8 @@ export async function createMarketplaceCourierOrderFromFrozenEvidence(input: Rea
       orderNumber, source: OrderSource.STORE, status: OrderStatus.CONFIRMED, deliveryType: resolvedDeliveryType as any, currency: "ZAR",
       customerId: storeOrder.marketplaceOrder.customerUserId, storeId: storeOrder.storeId, pickupAddressId: pickupAddress.id, dropoffAddressId: dropoffAddress.id,
       recipientName: destination.recipientName, recipientEmail: checkout.contactSnapshot?.email ?? null, recipientPhone: checkout.contactSnapshot?.phone ?? null, parcelDescription: `Marketplace store order ${storeOrder.publicReference}`, parcelCount: 1,
-      scheduledFor: storeOrder.scheduledFulfilmentAt ?? null, priceEstimate: group.deliveryFee, pricingQuoteId: quote.id,
+      // The seller preparation ETA belongs to the store order, not a parcel capacity reservation.
+      scheduledFor: null, priceEstimate: group.deliveryFee, pricingQuoteId: quote.id,
       isQaAcceptance: Boolean((storeOrder as { isQaAcceptance?: boolean }).isQaAcceptance),
       qaAcceptanceRunId: (storeOrder as { qaAcceptanceRunId?: string | null }).qaAcceptanceRunId ?? null,
       pricingSubtotal: quote.subtotal, pricingTaxAmount: quote.taxAmount, pricingTaxRate: quote.taxRate,

@@ -1,4 +1,4 @@
-import { collectionFulfilmentBlock } from "./collection-slot-fulfilment";
+import { orderCollectionFulfilmentBlock } from "./collection-slot-fulfilment";
 import { settleParcelCouponInTx } from "@/lib/promotions/parcel-coupon.service";
 import { prisma } from "@/lib/db/prisma";
 import { appendOrderStatusChangedInTx } from "./notification-events.service";
@@ -106,8 +106,8 @@ export async function transitionOrderStatusInTx(
   }
 
   if (args.toStatus === OrderStatus.PICKED_UP) {
-    const schedule = await tx.order.findUnique({ where: { id: args.orderId }, select: { scheduledFor: true } });
-    const block = collectionFulfilmentBlock(schedule?.scheduledFor, "PICKUP");
+    const schedule = await tx.order.findUnique({ where: { id: args.orderId }, select: { scheduledFor: true, marketplaceStoreOrderBridge: { select: { id: true } } } });
+    const block = orderCollectionFulfilmentBlock(schedule, "PICKUP");
     if (block) throw new OrderTransitionError(block, "INVALID_TRANSITION", "COLLECTION_RESCHEDULE_REQUIRED");
   }
   if (isCourierProgressStatus(args.toStatus)) {
