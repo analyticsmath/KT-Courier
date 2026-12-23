@@ -195,7 +195,7 @@ export interface OrderDetailDto extends OrderSummaryDto {
   pickupAddress: AddressDto | null;
   dropoffAddress: AddressDto | null;
   customerNote: string | null;
-  adminNote: string | null;
+  collectionNotice?: string | null;
   statusHistory: OrderStatusHistoryDto[];
   customer: { id: string; email: string; name: string | null } | null;
   store: { id: string; name: string; slug: string } | null;
@@ -218,7 +218,6 @@ export function toOrderDetailDto(order: OrderWithFull): OrderDetailDto {
     pickupAddress: order.pickupAddress ? toAddressDto(order.pickupAddress) : null,
     dropoffAddress: order.dropoffAddress ? toAddressDto(order.dropoffAddress) : null,
     customerNote: order.customerNote,
-    adminNote: order.adminNote,
     // Public history: no internalNote, no actorName
     statusHistory: (order.statusHistory ?? []).map(toOrderStatusHistoryDto),
     customer: order.customer
@@ -233,6 +232,7 @@ export function toOrderDetailDto(order: OrderWithFull): OrderDetailDto {
 // ─── Admin order detail (includes internal notes + actor on history) ──────────
 
 export interface AdminOrderDetailDto extends Omit<OrderDetailDto, "statusHistory"> {
+  adminNote: string | null;
   statusHistory: AdminOrderStatusHistoryDto[];
 }
 
@@ -240,6 +240,7 @@ export function toAdminOrderDetailDto(order: OrderWithFull): AdminOrderDetailDto
   const base = toOrderDetailDto(order);
   return {
     ...base,
+    adminNote: order.adminNote,
     // Admin history: includes internalNote and actorName
     statusHistory: (order.statusHistory ?? []).map(toAdminOrderStatusHistoryDto),
   };

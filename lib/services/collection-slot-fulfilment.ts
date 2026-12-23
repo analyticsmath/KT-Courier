@@ -1,3 +1,4 @@
+import { formatDashboardDateTime } from "@/lib/dashboard-insights/dashboard-period";
 import { COLLECTION_SLOT_MS } from "@/lib/client-platform/collection-schedule";
 
 export function collectionFulfilmentBlock(scheduledFor: Date | null | undefined, action: "DISPATCH" | "PICKUP", now = new Date()) {
@@ -21,4 +22,26 @@ export function orderCollectionFulfilmentBlock(
 ) {
   if (order?.marketplaceStoreOrderBridge) return null;
   return collectionFulfilmentBlock(order?.scheduledFor, action, now);
+}
+
+type CollectionOrder = {
+  status: string;
+  scheduledFor: Date | null;
+  marketplaceStoreOrderBridge?: { id: string } | null;
+  custodyEstablishedAt?: Date | null;
+};
+
+export function canChangeCollection(order: CollectionOrder) {
+  return Boolean(order.scheduledFor && !order.custodyEstablishedAt && !order.marketplaceStoreOrderBridge &&
+    ["PENDING", "CONFIRMED", "PICKUP_SCHEDULED"].includes(order.status));
+}
+
+export function collectionBookingNotice(order: CollectionOrder, now = new Date()) {
+  if (!canChangeCollection(order) || !order.scheduledFor) return null;
+  if (orderCollectionFulfilmentBlock(order, "DISPATCH", now)) {
+    return order.status === "PENDING"
+      ? "The collection window expired. Payment does not reserve another slot. Contact KT Couriers to reschedule this booking."
+      : "The collection window expired. Dispatch is on hold until KT Couriers confirms a new slot. No repeat payment is required.";
+  }
+  return `Collection starts at ${formatDashboardDateTime(order.scheduledFor)}. The pickup window lasts 30 minutes.`;
 }

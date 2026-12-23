@@ -118,6 +118,8 @@ export type CustomerPaymentStatusDto = Readonly<{
 }>;
 
 export type CustomerPaymentPageDto = Readonly<{
+  collectionNotice?: string | null;
+  paymentDueAtIso?: string | null;
   /** Server-side checkout context. Do not forward internal IDs to the browser. */
   preparedPaymentId?: string;
   storeId?: string | null;

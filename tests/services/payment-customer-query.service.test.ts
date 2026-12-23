@@ -139,6 +139,14 @@ describe("multi-store parcel payments", () => {
     mocks.stores.mockResolvedValue([{ id: "store-a" }, { id: "store-b" }]);
     mocks.paymentFindUnique.mockResolvedValue({ ...payment, id: "payment-id", userId: "other-employee" });
   });
+  it("shows the original deadline and expired slot on an already prepared payment", async () => {
+    const paymentDueAt = new Date(Date.now() + 3_600_000);
+    mocks.orderFindFirst.mockResolvedValue({ id: "order-id", orderNumber: "KT-1", storeId: "store-a",
+      status: "PENDING", scheduledFor: new Date(0), paymentDueAt });
+    await expect(getCustomerPaymentPage(payer, "KT-1", "store-a")).resolves.toMatchObject({
+      paymentDueAtIso: paymentDueAt.toISOString(), collectionNotice: expect.stringContaining("reschedule"),
+    });
+  });
   it("keeps the authorized store context after payment preparation", async () => {
     await expect(getCustomerPaymentPage(payer, "KT-1", "store-a")).resolves.toMatchObject({
       storeId: "store-a", preparedPaymentId: "payment-id", canCheckout: true,

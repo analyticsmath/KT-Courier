@@ -1,3 +1,6 @@
+import { canChangeCollection, orderCollectionFulfilmentBlock } from "@/lib/services/collection-slot-fulfilment";
+import { formatDashboardDateTime } from "@/lib/dashboard-insights/dashboard-period";
+import { CancelAssignmentForm } from "@/components/admin/CancelAssignmentForm";
 import { CourierCollectionReschedule } from "@/components/admin/CourierCollectionReschedule";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -42,10 +45,11 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
   const order = await getAdminOrderDetail(id);
   if (!order) notFound();
 
-  const [canManageStatus, canAssign, canReassign, activeAssignment, assignmentHistory, operationalEvents] = await Promise.all([
+  const [canManageStatus, canAssign, canReassign, canUnassign, activeAssignment, assignmentHistory, operationalEvents] = await Promise.all([
     hasPermission({ userId: user.id, role: user.role, permissionKey: PERMISSIONS.ORDERS_STATUS_MANAGE }),
     hasPermission({ userId: user.id, role: user.role, permissionKey: PERMISSIONS.DISPATCH_ASSIGN }),
     hasPermission({ userId: user.id, role: user.role, permissionKey: PERMISSIONS.DISPATCH_REASSIGN }),
+    hasPermission({ userId: user.id, role: user.role, permissionKey: PERMISSIONS.DISPATCH_UNASSIGN }),
     getOrderActiveAssignment(id),
     getOrderAssignmentHistory(id),
     getOrderOperationalEvents(id),
@@ -65,7 +69,10 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
     prisma.driverReview.findUnique({ where: { orderId: id }, select: { rating: true, body: true, createdAt: true, driver: { select: { displayName: true, driverCode: true } } } }),
     prisma.shipmentPackagePolicyDeclaration.findUnique({ where: { orderId: id }, select: { classification: true, fragile: true, highValue: true, declaredValue: true, currency: true, packagingConfirmed: true, insuranceRequested: true, acceptedAt: true, policyVersion: { select: { stableKey: true, versionNumber: true } } } }),
   ]);
-  const eligible = canAssign || canReassign
+  const collection = { ...orderQa, scheduledFor: order.scheduledFor, status: order.status };
+  const changeable = orderQa && canChangeCollection(collection);
+  const collectionBlock = changeable && orderCollectionFulfilmentBlock(collection, "DISPATCH");
+  const eligible = !collectionBlock && (canAssign || canReassign)
     ? await listEligibleDrivers(order.deliveryRegionId ?? null, {
         orderId: order.id,
         isQaAcceptance: Boolean(orderQa?.isQaAcceptance),
@@ -129,7 +136,20 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
             codReadiness.reportedBy === user.id ? <p className="mt-3 text-sm">A different authorized cash reviewer must review this report.</p> : <CodDeliveryExceptionAction orderId={id} mode="review" evidence={[]} />
           ) : canManageStatus && isDeliveryAttemptEligible(order.status) && codReadiness.status === "READY_FOR_COLLECTION" && codReadiness.cashOutstanding !== "0.00" && codReadiness.reviewStatus !== "PHYSICAL_DELIVERY_VERIFIED" ? <CodDeliveryExceptionAction orderId={id} mode="report" evidence={deliveryEvidence.map(item => ({ reference: item.reference, label: item.driver }))} /> : null}
         </OperationalPanel> : null}
-        {canManageStatus && order.scheduledFor && !activeAssignment && orderQa && !orderQa.custodyEstablishedAt && !orderQa.marketplaceStoreOrderBridge && ["PENDING", "CONFIRMED", "PICKUP_SCHEDULED"].includes(order.status) && <OperationalPanel title="Reschedule collection"><CourierCollectionReschedule key={String(order.scheduledFor)} orderId={order.id} scheduledFor={new Date(order.scheduledFor).toISOString()} /></OperationalPanel>}
+        {changeable && order.scheduledFor && (
+          <OperationalPanel title="Scheduled collection">
+            <p>Collection starts at {formatDashboardDateTime(order.scheduledFor)}.</p>
+            {collectionBlock && <p role="status">{collectionBlock}</p>}
+            {activeAssignment ? (
+              <>
+                <p>Release the current driver assignment before changing the collection time. This keeps the booking and payment in place.</p>
+                {canUnassign && <CancelAssignmentForm orderId={id} assignmentId={activeAssignment.id} expectedVersion={activeAssignment.version} />}
+              </>
+            ) : canManageStatus ? (
+              <CourierCollectionReschedule key={String(order.scheduledFor)} orderId={order.id} scheduledFor={new Date(order.scheduledFor).toISOString()} />
+            ) : null}
+          </OperationalPanel>
+        )}
         <OperationalPanel title="Administrative state" tone="subtle"><dl className="eo-definition-list"><div><dt>Source</dt><dd>{order.source}</dd></div><div><dt>Region</dt><dd>{order.deliveryRegionName ?? "Not matched"}</dd></div><div><dt>Scheduled</dt><dd>{order.scheduledFor ? formatDateTime(order.scheduledFor) : "Not scheduled"}</dd></div>{order.paymentDueAt ? <div><dt>Payment deadline</dt><dd>{formatDateTime(order.paymentDueAt)}</dd></div> : null}</dl></OperationalPanel>
       </>}
     >
@@ -181,7 +201,7 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
           ) : null}
           {activeAssignment ? <div className="eo-assignment-summary"><div><strong>{activeAssignment.driverDisplayName ?? activeAssignment.driverCode}</strong><p>{activeAssignment.driverCode} · {activeAssignment.vehicleType ?? "Vehicle not recorded"}</p></div><ProtectedStatus {...(() => { const state = presentAssignmentStatus(activeAssignment.status); return { label: state.label, tone: state.tone }; })()} /></div> : <ProtectedState kind="unavailable" title="No active assignment" description="The order has no active assignment in the canonical dispatch projection." />}
           {!paymentReadiness.dispatchEligible && <p role="status" className="mt-4 text-sm font-medium text-[var(--eo-text-secondary)]">Dispatch is unavailable until the required digital payment or approved deposit is confirmed in the ledger (legacy historic full COD orders remain eligible).</p>}
-          <div className="mt-4"><AdminAssignmentActions orderId={id} assignment={activeAssignment ? { id: activeAssignment.id, driverProfileId: activeAssignment.driverProfileId, version: activeAssignment.version } : null} candidates={candidates} canAssign={canAssign && paymentReadiness.dispatchEligible} canReassign={canReassign && paymentReadiness.dispatchEligible} /></div>
+          <div className="mt-4"><AdminAssignmentActions orderId={id} assignment={activeAssignment ? { id: activeAssignment.id, driverProfileId: activeAssignment.driverProfileId, version: activeAssignment.version } : null} candidates={candidates} canAssign={canAssign && !collectionBlock && paymentReadiness.dispatchEligible} canReassign={canReassign && !collectionBlock && paymentReadiness.dispatchEligible} /></div>
           {!order.deliveryRegionId ? <p role="status" className="mt-3">This order has no matched delivery region. Resolve its coverage before assigning a driver.</p> : null}
           {eligible ? <div className="mt-4"><DispatchDriverReadiness drivers={eligible} /></div> : null}
           {assignmentHistory.length ? <ActivityTimeline ariaLabel="Assignment history" items={assignmentHistory.map((assignment) => { const state = presentAssignmentStatus(assignment.status); return { id: assignment.id, title: `${assignment.driverDisplayName ?? assignment.driverCode} — ${state.label}`, description: assignment.cancellationReason ?? assignment.rejectionReason ?? undefined, timestamp: formatDateTime(assignment.assignedAt), tone: state.tone }; })} /> : null}

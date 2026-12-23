@@ -663,6 +663,7 @@ export function PublicDeliveryQuoteForm({
                   <p className="text-sm">
                     30-minute windows on {quote.collectionSchedule.weekdays.map(day => ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][day - 1]).join(", ")}, {quote.collectionSchedule.opens}–{quote.collectionSchedule.closes} SAST.
                     Book at least {quote.collectionSchedule.leadHours} hours ahead and within {quote.collectionSchedule.advanceDays} days.
+                    The payment deadline is 24 hours after booking. Your pickup window ends 30 minutes after the selected time. If it passes before payment clears, KT Couriers must confirm another slot for the same booking.
                     Capacity and closure dates are checked before booking. The quoted tariff is unchanged.
                   </p>
                 ) : <p className="text-sm">Advance collection slots are not configured for this service. Leave the time blank to continue with the normal service turnaround.</p>}

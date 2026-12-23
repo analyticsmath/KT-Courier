@@ -1,3 +1,4 @@
+import { collectionBookingNotice } from "./collection-slot-fulfilment";
 import { prepareParcelHandlingDeclaration, persistParcelHandlingDeclaration } from "@/lib/services/parcel-handling.service";
 import { assertCollectionSlotAvailable } from "@/lib/client-platform/collection-schedule.server";
 import { getParcelCouponSnapshot, reserveParcelCouponInTx } from "@/lib/promotions/parcel-coupon.service";
@@ -65,6 +66,7 @@ import {
 // ─── Full include for order queries ──────────────────────────────────────────
 
 const ORDER_FULL_INCLUDE = {
+  marketplaceStoreOrderBridge: { select: { id: true } },
   pickupAddress: true,
   dropoffAddress: true,
   deliveryRegion: { select: { name: true } },
@@ -470,7 +472,7 @@ export async function getOrder(
     include: ORDER_FULL_INCLUDE,
   });
 
-  return order ? toOrderDetailDto(order) : null;
+  return order ? { ...toOrderDetailDto(order), collectionNotice: collectionBookingNotice(order) } : null;
 }
 
 // ─── Repeat delivery prefill (ownership enforced) ────────────────────────────

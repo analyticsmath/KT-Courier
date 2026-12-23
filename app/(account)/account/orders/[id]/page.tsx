@@ -53,6 +53,7 @@ export default async function AccountOrderDetailPage({
   return (
     <>
       <LiveDeliveryStatusRefresh active={shouldRefreshParcelStatus(order.status)} />
+      {order.collectionNotice && <p role="status" className="rounded-xl border p-4">{order.collectionNotice}</p>}
       <CustomerOrderDetail
         cancelAction={
           canCancel ? (

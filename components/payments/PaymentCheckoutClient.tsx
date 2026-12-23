@@ -1,7 +1,7 @@
 "use client";
 
 import { parcelWalletPreview } from "@/lib/payments/parcel-wallet-preview";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CustomerPaymentStatusDto } from "@/lib/dto/payment.dto";
 import { createPaymentOperationIdStore } from "@/lib/payments/client-operation";
 import { getCustomerPaymentStatusPresentation } from "@/lib/payment-presentation/payment-status";
@@ -18,6 +18,7 @@ export function PaymentCheckoutClient({
   orderId,
   orderReference,
   initialPayment,
+  paymentDueAtIso,
   payableAmount,
   walletAvailable,
   storeContextId,
@@ -26,6 +27,7 @@ export function PaymentCheckoutClient({
   orderId: string;
   orderReference: string;
   initialPayment: CustomerPaymentStatusDto | null;
+  paymentDueAtIso?: string | null;
   payableAmount?: string;
   walletAvailable?: string;
   storeContextId?: string;
@@ -47,7 +49,14 @@ export function PaymentCheckoutClient({
   const invalid = canUseWallet && !preview;
   const walletOnly = preview?.external === "0.00";
   const externalActive = channel === "CARD" ? provider.active : provider.eftActive === true;
-  const fundingAvailable = walletOnly || externalActive;
+  const [elapsedDeadline, setElapsedDeadline] = useState<string | null>(null);
+  useEffect(() => {
+    if (!paymentDueAtIso) return;
+    const timer = window.setTimeout(() => setElapsedDeadline(paymentDueAtIso), Math.max(0, Date.parse(paymentDueAtIso) - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [paymentDueAtIso]);
+  const deadlinePassed = Boolean(paymentDueAtIso && elapsedDeadline === paymentDueAtIso);
+  const fundingAvailable = !deadlinePassed && (walletOnly || externalActive);
   // Match the server: only uncharged or conclusively failed/expired payments
   // may reserve a new provider attempt. A pending customer action is unresolved.
   const terminal = payment && !["CREATED", "FAILED", "EXPIRED"].includes(payment.status);
@@ -101,6 +110,10 @@ export function PaymentCheckoutClient({
 
   async function startCheckout() {
     if (busy || checkingStatus || !fundingAvailable || terminal || invalid) return;
+    if (paymentDueAtIso && Date.now() >= Date.parse(paymentDueAtIso)) {
+      setElapsedDeadline(paymentDueAtIso);
+      return;
+    }
     setBusy(true);
     setError(null);
     setStatusNotice(null);
@@ -190,7 +203,10 @@ export function PaymentCheckoutClient({
           Check the latest status below.
         </p>
       )}
-      {canUseWallet && limits && (
+      {deadlinePassed && payment?.status !== "SUCCEEDED" && (
+        <p role="status">The payment deadline has passed. If you already paid, check the payment status before making a new booking.</p>
+      )}
+      {!deadlinePassed && canUseWallet && limits && (
         <div className="space-y-2 rounded-xl border border-[var(--kt-border-strong)] p-4 text-sm">
           <label htmlFor="parcel-wallet" className="block font-semibold">Use wallet balance (optional)</label>
           <p id="wallet-limit">Available R {walletAvailable}. Use up to R {limits.maximum} toward the amount due online.</p>

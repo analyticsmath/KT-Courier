@@ -1,3 +1,4 @@
+import { formatDashboardDateTime } from "@/lib/dashboard-insights/dashboard-period";
 import { evaluateLiveCommerceActivation } from "@/lib/runtime/commercial-release-authority.server";
 import { isCommercialOperationIncluded } from "@/lib/runtime/commercial-launch-profile";
 import type { Metadata } from "next";
@@ -131,6 +132,8 @@ export default async function OrderPaymentPage({
             <dd className="mt-1">Paystack</dd>
           </div>
         </dl>
+        {page.collectionNotice && <p role="status">{page.collectionNotice}</p>}
+        {page.paymentDueAtIso && <p>Payment deadline is {formatDashboardDateTime(page.paymentDueAtIso)}.</p>}
         {effectiveCanCheckout === false ? (
           <p role="status" className="text-sm">
             {effectiveBlockReason}
@@ -141,6 +144,7 @@ export default async function OrderPaymentPage({
             orderReference={page.orderReference}
             storeContextId={page.storeId ?? undefined}
             initialPayment={page.payment}
+            paymentDueAtIso={page.paymentDueAtIso}
             payableAmount={page.amount}
             walletAvailable={page.walletAvailable}
             provider={{

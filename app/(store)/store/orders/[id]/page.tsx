@@ -1,3 +1,4 @@
+import { formatDashboardDateTime } from "@/lib/dashboard-insights/dashboard-period";
 import { Conversations } from "@/components/forms/Conversations";
 import { CourierTrackingMap } from "@/components/maps/CourierTrackingMap";
 import { getPublicPodForOrder } from "@/lib/services/proof-of-delivery.service";
@@ -147,7 +148,7 @@ export default async function StoreOrderDetailPage({
               <dt className="font-semibold text-[var(--eo-text-muted)]">
                 Scheduled for
               </dt>
-              <dd className="mt-1">{formatDateTime(order.scheduledFor)}</dd>
+              <dd className="mt-1">{order.collectionNotice ?? formatDashboardDateTime(order.scheduledFor)}</dd>
             </div>
           ) : null}
         </dl>

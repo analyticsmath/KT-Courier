@@ -1,3 +1,4 @@
+import { collectionBookingNotice, orderCollectionFulfilmentBlock } from "@/lib/services/collection-slot-fulfilment";
 import { COLLECTION_SLOT_MS } from "@/lib/client-platform/collection-schedule";
 import type { Prisma } from "@prisma/client";
 import { hasVerifiedRecoveryReceiptForNotification } from "@/lib/payments/verified-parcel-receipt";
@@ -87,7 +88,7 @@ export async function resolveRequiredDomainPayload(db: Prisma.TransactionClient,
         orderNumber: true,
         status: true,
         paymentDueAt: true,
-        scheduledFor: true,
+        scheduledFor: true, custodyEstablishedAt: true, marketplaceStoreOrderBridge: { select: { id: true } },
         payments: {
           where: {
             subjectType: "COURIER_ORDER", status: "SUCCEEDED", successLedgerJournalId: { not: null },
@@ -167,7 +168,11 @@ export async function resolveRequiredDomainPayload(db: Prisma.TransactionClient,
       }
       const split = await describeCourierOrderPaymentSplitFromDb(db, order.id).catch(() => null);
       if (!split) return invalid();
-      return { ...recipient, acceptanceSummary: split.acceptanceBody };
+      const notice = collectionBookingNotice(order);
+      const acceptanceSummary = notice && orderCollectionFulfilmentBlock(order, "DISPATCH")
+        ? `Your parcel order ${order.orderNumber} was accepted. ${notice}`
+        : split.acceptanceBody;
+      return { ...recipient, acceptanceSummary };
     }
     if (intent.eventType === "COURIER_PAYMENT_FAILED") {
       const historyId = typeof raw.sourceEventId === "string" ? raw.sourceEventId : null;

@@ -1,3 +1,4 @@
+import { collectionBookingNotice } from "./collection-slot-fulfilment";
 import { prisma } from "@/lib/db/prisma";
 import { membershipAllows } from "@/lib/client-platform/store-permissions";
 import type {
@@ -285,6 +286,8 @@ export async function getCustomerPaymentPage(
       orderNumber: true,
       storeId: true,
       priceEstimate: true,
+      scheduledFor: true, status: true, paymentDueAt: true, custodyEstablishedAt: true,
+      marketplaceStoreOrderBridge: { select: { id: true } },
       isQaAcceptance: true,
       cashOnDelivery: {
         select: {
@@ -300,6 +303,10 @@ export async function getCustomerPaymentPage(
   if (order.storeId) {
     await assertStoreOrderPaymentVisibility(payer.id, order.storeId, explicitStoreId);
   }
+  const timing = {
+    collectionNotice: collectionBookingNotice(order),
+    paymentDueAtIso: order.status === "PENDING" ? order.paymentDueAt?.toISOString() ?? null : null,
+  };
   const payment = await prisma.payment.findUnique({
     where: { orderId: order.id },
     include: { order: { select: { orderNumber: true } } },
@@ -308,6 +315,7 @@ export async function getCustomerPaymentPage(
     const isStoreAuthorized = Boolean(order.storeId);
     const canCheckout = isStoreAuthorized || payment.userId === payer.id;
     return Object.freeze({
+      ...timing,
       orderId: order.id,
       orderReference: order.orderNumber,
       isQaAcceptance: order.isQaAcceptance,
@@ -324,6 +332,7 @@ export async function getCustomerPaymentPage(
   }
   if (order.cashOnDelivery?.policyMode === "FULL_COD")
     return Object.freeze({
+      ...timing,
       orderId: order.id,
       orderReference: order.orderNumber,
       isQaAcceptance: order.isQaAcceptance,
@@ -346,6 +355,7 @@ export async function getCustomerPaymentPage(
       )
     )
       return Object.freeze({
+        ...timing,
         orderId: order.id,
         orderReference: order.orderNumber,
         isQaAcceptance: order.isQaAcceptance,
@@ -365,6 +375,7 @@ export async function getCustomerPaymentPage(
     );
   }
   return Object.freeze({
+    ...timing,
     orderId: order.id,
     orderReference: order.orderNumber,
     isQaAcceptance: order.isQaAcceptance,
