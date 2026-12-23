@@ -45,7 +45,7 @@ export default async function AccountOrderDetailPage({
       select: { rating: true, body: true },
     }),
     getOrderDocumentAvailability(order.id),
-    listTrackingShareGrants({ user, orderId: order.id }).catch(() => ({ grants: [] })),
+    listTrackingShareGrants({ user, orderId: order.id }).catch(() => ({ grants: [], hasMore: false })),
     user.role === "CUSTOMER" && ["DELIVERED", "COMPLETED"].includes(order.status)
       ? prisma.order.findFirst({ where: { id: order.id, ...eligibleCourierReviewOrder(user.id) }, select: { id: true } }) : Promise.resolve(null),
   ]);
@@ -65,11 +65,13 @@ export default async function AccountOrderDetailPage({
         }
         documentsSection={
           <OrderShipmentDocumentsPanel
+            orderStatus={order.status}
             orderId={order.id}
             orderNumber={order.orderNumber}
             viewerRole="CUSTOMER"
             availability={documentAvailability}
             initialGrants={grantsResult.grants}
+            hasOlderGrants={grantsResult.hasMore}
           />
         }
         order={order}

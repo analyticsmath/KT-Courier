@@ -53,9 +53,11 @@ export default async function StoreOrderDetailPage({
   const canChat = access.owner || membershipAllows(access.permissions, "chat");
   const canTrackDelivery = access.owner || membershipAllows(access.permissions, "deliveries");
   const [pod, documentAvailability, grantsResult] = await Promise.all([
-    ["DELIVERED", "COMPLETED"].includes(order.status) ? getPublicPodForOrder(order.id) : Promise.resolve(null),
-    getOrderDocumentAvailability(order.id),
-    listTrackingShareGrants({ user, orderId: order.id, explicitStoreId: access.store.id }).catch(() => ({ grants: [] })),
+    canTrackDelivery && ["DELIVERED", "COMPLETED"].includes(order.status) ? getPublicPodForOrder(order.id) : Promise.resolve(null),
+    canTrackDelivery ? getOrderDocumentAvailability(order.id) : Promise.resolve(null),
+    canTrackDelivery
+      ? listTrackingShareGrants({ user, orderId: order.id, explicitStoreId: access.store.id }).catch(() => ({ grants: [], hasMore: false }))
+      : Promise.resolve({ grants: [], hasMore: false }),
   ]);
   const canCancel = CUSTOMER_CANCELLABLE_STATUSES.includes(
     order.status as (typeof CUSTOMER_CANCELLABLE_STATUSES)[number],
@@ -190,14 +192,16 @@ export default async function StoreOrderDetailPage({
           <p className="mt-3 text-xs text-[var(--eo-text-secondary)]">Live driver location is no longer shared after delivery.</p>
         </OperationalPanel>
       )}
-      <OrderShipmentDocumentsPanel
+      {documentAvailability && <OrderShipmentDocumentsPanel
+        orderStatus={order.status}
         orderId={order.id}
         orderNumber={order.orderNumber}
         viewerRole="STORE"
         explicitStoreId={access.store.id}
         availability={documentAvailability}
         initialGrants={grantsResult.grants}
-      />
+        hasOlderGrants={grantsResult.hasMore}
+      />}
       {canChat && (
         <OperationalPanel title="Delivery chat">
           <Conversations scope="STORE" deliveryOrderId={order.id} storeContextId={access.store.id} />

@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { downloadAuthorizedPdfBlob } from "@/lib/shipment-documents/client-download";
@@ -10,23 +10,62 @@ import type { TrackingGrantMetadataDto } from "@/lib/tracking/recipient-access.s
 interface OrderShipmentDocumentsPanelProps {
   orderId: string;
   orderNumber: string;
+  orderStatus: string;
   viewerRole: "CUSTOMER" | "STORE" | "ADMIN" | "DRIVER";
   explicitStoreId?: string | null;
   availability: OrderDocumentAvailabilitySummary;
   initialGrants?: TrackingGrantMetadataDto[];
+  hasOlderGrants?: boolean;
 }
 
-export function OrderShipmentDocumentsPanel({
+export function OrderShipmentDocumentsPanel(props: OrderShipmentDocumentsPanelProps) {
+  // A one-time URL belongs only to this shipment in this workspace.
+  return <ShipmentDocuments key={`${props.viewerRole}:${props.explicitStoreId ?? ""}:${props.orderId}`} {...props} />;
+}
+
+const noGrants: TrackingGrantMetadataDto[] = [];
+
+function ShipmentDocuments({
   orderId,
   orderNumber,
   viewerRole,
   explicitStoreId,
   availability,
-  initialGrants = [],
+  orderStatus,
+  initialGrants = noGrants,
+  hasOlderGrants = false,
 }: OrderShipmentDocumentsPanelProps) {
   const router = useRouter();
-  const [grants, setGrants] = useState<TrackingGrantMetadataDto[]>(initialGrants);
-  const [freshShareUrl, setFreshShareUrl] = useState<string | null>(null);
+  const [history, setHistory] = useState<{ grants: TrackingGrantMetadataDto[]; hasMore: boolean } | null>(null);
+  const older = history?.grants ?? noGrants;
+  const cursor = older.at(-1)?.id ?? initialGrants.at(-1)?.id;
+  const [issued, setIssued] = useState<TrackingGrantMetadataDto[]>([]);
+  const [revoked, setRevoked] = useState<ReadonlySet<string>>(new Set());
+  const [expiredThrough, setExpiredThrough] = useState(0);
+  const [fresh, setFresh] = useState<{ id: string; url: string } | null>(null);
+  const grants = useMemo(() => {
+    // Server refreshes can include changes from another tab. Preserve local
+    // revocations and prefer newer server metadata over a just-issued copy.
+    const rows = new Map([...issued, ...initialGrants].map(grant => [grant.id, grant]));
+    for (const row of older) if (!rows.has(row.id)) rows.set(row.id, row);
+    return [...rows.values()].map(grant => ({
+      ...grant,
+      active: grant.active && !revoked.has(grant.id) && Date.parse(grant.expiresAtIso) > expiredThrough,
+    }));
+  }, [issued, initialGrants, older, revoked, expiredThrough]);
+  useEffect(() => {
+    const active = grants.filter(grant => grant.active);
+    if (!active.length) return;
+    const nextExpiry = Math.min(...active.map(grant => Date.parse(grant.expiresAtIso)));
+    const expire = () => setExpiredThrough(now => Math.max(now, Date.now()));
+    const timer = window.setTimeout(expire, Math.max(0, Math.min(2_147_483_647, nextExpiry - Date.now() + 1)));
+    document.addEventListener("visibilitychange", expire);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", expire);
+    };
+  }, [grants]);
+  const freshShareUrl = fresh && grants.some(grant => grant.id === fresh.id && grant.active) ? fresh.url : null;
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -104,6 +143,25 @@ export function OrderShipmentDocumentsPanel({
     }
   }
 
+  async function loadOlderLinks() {
+    if (!cursor || busyAction) return;
+    setBusyAction("older");
+    setErrorMessage(null);
+    try {
+      const query = new URLSearchParams({ beforeId: cursor });
+      if (explicitStoreId) query.set("storeId", explicitStoreId);
+      const response = await fetch(`/api/orders/${encodeURIComponent(orderId)}/tracking-grants?${query}`, { cache: "no-store" });
+      if (!response.ok) throw new Error();
+      const page = await response.json();
+      if (!Array.isArray(page?.grants) || typeof page.hasMore !== "boolean") throw new Error();
+      setHistory({ grants: [...older, ...page.grants], hasMore: page.hasMore });
+    } catch {
+      setErrorMessage("Unable to load older tracking links. Refresh and try again.");
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
   async function createTrackingLink() {
     setBusyAction("create-grant");
     setErrorMessage(null);
@@ -127,9 +185,9 @@ export function OrderShipmentDocumentsPanel({
         setErrorMessage(body?.error ?? "Could not create a recipient tracking link.");
         return;
       }
-      setGrants((prev) => [body.grant!, ...prev]);
-      setFreshShareUrl(body.shareUrl);
-      setStatusMessage("Status-only recipient tracking link created. Copy and share it securely now.");
+      setIssued((prev) => [body.grant!, ...prev]);
+      setFresh({ id: body.grant.id, url: body.shareUrl });
+      setStatusMessage(null);
     } catch {
       setErrorMessage("Failed to create tracking link. Please retry.");
     } finally {
@@ -155,17 +213,13 @@ export function OrderShipmentDocumentsPanel({
         setErrorMessage(body?.error ?? "Unable to revoke tracking link.");
         return;
       }
-      if (body?.revoked) {
-        setGrants((prev) =>
-          prev.map((g) =>
-            g.id === grantId
-              ? { ...g, active: false, revokedAtIso: new Date().toISOString() }
-              : g,
-          ),
-        );
-        setFreshShareUrl(null);
-        setStatusMessage("Recipient tracking link revoked.");
+      if (typeof body?.revoked !== "boolean") {
+        setErrorMessage("Could not confirm whether this link was revoked. Refresh before sharing.");
+        return;
       }
+      setRevoked(previous => new Set([...previous, grantId]));
+      setFresh(current => current?.id === grantId ? null : current);
+      setStatusMessage(body.revoked ? "Recipient tracking link revoked." : "This tracking link is no longer active.");
     } catch {
       setErrorMessage("Network error revoking tracking link.");
     } finally {
@@ -399,20 +453,20 @@ export function OrderShipmentDocumentsPanel({
                 Share a revocable 14-day link showing parcel status &amp; general areas only (no street addresses, live GPS, money, OTPs, or PDFs).
               </p>
             </div>
-            <button
+            {orderStatus === "CANCELLED" ? <p className="text-xs">New links are unavailable for cancelled shipments.</p> : <button
               type="button"
               disabled={busyAction !== null}
               onClick={() => void createTrackingLink()}
               className="inline-flex min-h-10 items-center rounded-lg border border-slate-300 bg-slate-900 px-3.5 text-xs font-semibold text-white hover:bg-slate-800"
             >
               {busyAction === "create-grant" ? "Creating link…" : "Create tracking link"}
-            </button>
+            </button>}
           </div>
 
           {freshShareUrl && (
             <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 space-y-2">
               <p className="text-xs font-semibold text-blue-950">
-                Copy this tracking link now — for security, the full token is shown only once:
+                Copy this link now. You can only see the full link here after creating it.
               </p>
               <div className="flex flex-wrap items-center gap-2">
                 <input ref={shareUrlField} aria-label="One-time recipient tracking link" readOnly value={freshShareUrl}
@@ -452,6 +506,12 @@ export function OrderShipmentDocumentsPanel({
                 </li>
               ))}
             </ul>
+          )}
+          {cursor && (history?.hasMore ?? hasOlderGrants) && (
+            <button type="button" onClick={() => void loadOlderLinks()} disabled={busyAction !== null}
+              className="rounded border border-slate-300 px-3 py-2 text-sm font-semibold">
+              {busyAction === "older" ? "Loading…" : "Show older tracking links"}
+            </button>
           )}
         </div>
       )}

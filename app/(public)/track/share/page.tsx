@@ -17,13 +17,17 @@ export default async function SharedTrackingPage({
   searchParams: Promise<{ g?: string }>;
 }) {
   const { g } = await searchParams;
-  const projection = await readTrackingGrantFromRequestCookies(g ?? null);
+  // A new fragment link has no grant reference until exchange. Never render
+  // an earlier parcel from this browser's cookie while verifying a new link.
+  const grantRef = typeof g === "string" && g.trim() ? g : null;
+  const projection = grantRef ? await readTrackingGrantFromRequestCookies(grantRef) : null;
 
   return (
     <main className="mx-auto max-w-5xl px-4 pb-20 pt-24 sm:px-6">
       <TrackingShareClient
+        key={grantRef ?? "exchange"}
         initialProjection={projection}
-        expectedGrantRef={g ?? null}
+        expectedGrantRef={grantRef}
       />
     </main>
   );

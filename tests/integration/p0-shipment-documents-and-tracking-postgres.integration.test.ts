@@ -954,12 +954,28 @@ describe("P0 Shipment Documents, CompanyProfile SAVEPOINT, POD & Scoped Tracking
     expect(serialized).not.toContain("180.00");
     expect(serialized).not.toContain("-26.205");
 
-    const rev = await revokeTrackingShareGrant({
-      user: custOwner,
-      orderId: order.id,
-      grantRef: issued.grant.grantRef,
+    // A still-active older link must remain revocable beyond a full page,
+    // even when many grants share a timestamp.
+    await prisma.shipmentTrackingGrant.createMany({ data: Array.from({ length: 25 }, () => ({
+      orderId: order.id, grantRef: randomUUID(), scope: "STATUS_ONLY" as const,
+      tokenSha256: randomUUID().replaceAll("-", "") + randomUUID().replaceAll("-", ""),
+      issuedAt: new Date(dbGrant.issuedAt.getTime() + 1), expiresAt: dbGrant.expiresAt,
+    })) });
+    const first = await listTrackingShareGrants({ user: custOwner, orderId: order.id });
+    expect(first.hasMore).toBe(true);
+    expect(first.grants).toHaveLength(25);
+    const older = await listTrackingShareGrants({ user: custOwner, orderId: order.id, beforeId: first.grants.at(-1)!.id });
+    expect(older.hasMore).toBe(false);
+    expect(older.grants.map(row => row.id)).toEqual([issued.grant.id]);
+    await expect(listTrackingShareGrants({ user: custOwner, orderId: order.id, beforeId: "not-this-order" }))
+      .rejects.toMatchObject({ statusCode: 404 });
+    const revoke = (reason: string) => revokeTrackingShareGrant({
+      user: custOwner, orderId: order.id, grantRef: issued.grant.grantRef, reason,
     });
-    expect(rev.revoked).toBe(true);
+    const revocations = await Promise.all([revoke("First caller"), revoke("Second caller")]);
+    expect(revocations.filter(row => row.revoked)).toHaveLength(1);
+    const saved = await prisma.shipmentTrackingGrant.findUniqueOrThrow({ where: { id: issued.grant.id } });
+    expect(saved.revokeReason).toBe(revocations[0].revoked ? "First caller" : "Second caller");
     expect(await verifyAndResolveTrackingToken(rawToken, issued.grant.grantRef)).toBeNull();
   });
 });

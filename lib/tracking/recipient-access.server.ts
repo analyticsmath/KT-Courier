@@ -74,7 +74,8 @@ export async function listTrackingShareGrants(args: {
   user: AuthenticatedUser | null;
   orderId: string;
   explicitStoreId?: string | null;
-}): Promise<{ context: AuthorizedShipmentOrderContext; grants: TrackingGrantMetadataDto[] }> {
+  beforeId?: string | null;
+}): Promise<{ context: AuthorizedShipmentOrderContext; grants: TrackingGrantMetadataDto[]; hasMore: boolean }> {
   const context = await authorizeShipmentDocumentAccess({
     user: args.user,
     orderId: args.orderId,
@@ -83,10 +84,23 @@ export async function listTrackingShareGrants(args: {
   });
 
   const now = new Date();
+  const before = args.beforeId ? await prisma.shipmentTrackingGrant.findFirst({
+    where: { orderId: context.orderId, id: args.beforeId },
+    select: { issuedAt: true, id: true },
+  }) : null;
+  if (args.beforeId && !before) {
+    throw new ShipmentDocumentError("DOCUMENT_NOT_FOUND", 404, "Previous tracking link not found for this shipment.");
+  }
   const rows = await prisma.shipmentTrackingGrant.findMany({
-    where: { orderId: context.orderId },
-    orderBy: [{ issuedAt: "desc" }],
-    take: 25,
+    where: {
+      orderId: context.orderId,
+      ...(before ? { OR: [
+        { issuedAt: { lt: before.issuedAt } },
+        { issuedAt: before.issuedAt, id: { lt: before.id } },
+      ] } : {}),
+    },
+    orderBy: [{ issuedAt: "desc" }, { id: "desc" }],
+    take: 26,
     select: {
       id: true,
       grantRef: true,
@@ -99,7 +113,8 @@ export async function listTrackingShareGrants(args: {
 
   return {
     context,
-    grants: rows.map((row) => toGrantDto(row, now)),
+    grants: rows.slice(0, 25).map((row) => toGrantDto(row, now)),
+    hasMore: rows.length > 25,
   };
 }
 
@@ -207,8 +222,10 @@ export async function revokeTrackingShareGrant(args: {
     return { revoked: false, grantRef: null };
   }
 
-  await prisma.shipmentTrackingGrant.update({
-    where: { id: target.id },
+  // Two authorized viewers may revoke at once. Preserve the first recorded
+  // revocation time, actor and reason, even if both read an active grant.
+  const result = await prisma.shipmentTrackingGrant.updateMany({
+    where: { id: target.id, orderId: context.orderId, revokedAt: null },
     data: {
       revokedAt: new Date(),
       revokedByUserId: context.actorUserId,
@@ -216,7 +233,7 @@ export async function revokeTrackingShareGrant(args: {
     },
   });
 
-  return { revoked: true, grantRef: target.grantRef };
+  return { revoked: result.count === 1, grantRef: target.grantRef };
 }
 
 export async function verifyAndResolveTrackingToken(

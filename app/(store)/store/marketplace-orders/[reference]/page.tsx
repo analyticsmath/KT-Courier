@@ -49,13 +49,13 @@ export default async function MarketplaceStoreOrderPage({
   const courier = bridge?.courierOrder?.storeId === access.store.id ? bridge.courierOrder : null;
   const canTrack = access.owner || membershipAllows(access.permissions, "deliveries");
   const [pod, courierDocuments, grantsResult] = await Promise.all([
-    courier && ["DELIVERED", "COMPLETED"].includes(courier.status)
+    canTrack && courier && ["DELIVERED", "COMPLETED"].includes(courier.status)
       ? getPublicPodForOrder(courier.id)
       : Promise.resolve(null),
-    courier ? getOrderDocumentAvailability(courier.id) : Promise.resolve(null),
-    courier
-      ? listTrackingShareGrants({ user, orderId: courier.id, explicitStoreId: access.store.id }).catch(() => ({ grants: [] }))
-      : Promise.resolve({ grants: [] }),
+    canTrack && courier ? getOrderDocumentAvailability(courier.id) : Promise.resolve(null),
+    canTrack && courier
+      ? listTrackingShareGrants({ user, orderId: courier.id, explicitStoreId: access.store.id }).catch(() => ({ grants: [], hasMore: false }))
+      : Promise.resolve({ grants: [], hasMore: false }),
   ]);
   const replacements = await prisma.storeCatalogOffer.findMany({ where: { storeId: access.store.id, status: "ACTIVE", publicationStatus: "PUBLISHED" }, select: { publicReference: true, product: { select: { title: true } }, variant: { select: { publicReference: true, title: true } } }, orderBy: { publicReference: "asc" }, take: 100 });
 
@@ -94,12 +94,14 @@ export default async function MarketplaceStoreOrderPage({
           {courierDocuments && (
             <div className="mt-4">
               <OrderShipmentDocumentsPanel
+                orderStatus={courier.status}
                 orderId={courier.id}
                 orderNumber={courier.orderNumber}
                 viewerRole="STORE"
                 explicitStoreId={access.store.id}
                 availability={courierDocuments}
                 initialGrants={grantsResult.grants}
+                hasOlderGrants={grantsResult.hasMore}
               />
             </div>
           )}

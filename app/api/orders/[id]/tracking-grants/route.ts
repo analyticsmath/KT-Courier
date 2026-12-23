@@ -51,15 +51,20 @@ export async function GET(
 
   const { id } = await params;
   const explicitStoreId = request.nextUrl.searchParams.get("storeId");
+  const beforeId = request.nextUrl.searchParams.get("beforeId");
+  if (beforeId !== null && !z.string().min(4).max(80).safeParse(beforeId).success) {
+    return unprocessable("Invalid tracking link cursor.");
+  }
 
   try {
-    const { grants } = await listTrackingShareGrants({
+    const { grants, hasMore } = await listTrackingShareGrants({
       user,
       orderId: id,
+      beforeId,
       explicitStoreId,
     });
     return NextResponse.json(
-      { grants },
+      { grants, hasMore },
       {
         status: 200,
         headers: {

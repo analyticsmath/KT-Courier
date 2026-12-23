@@ -102,6 +102,10 @@ export async function DELETE(request: NextRequest) {
     { cleared: true },
     { status: 200, headers: { "Cache-Control": "private, no-store, max-age=0" } },
   );
-  response.cookies.delete(TRACKING_SHARE_COOKIE_NAME);
+  // Match the original cookie path. Expiring a root cookie leaves /track intact.
+  response.cookies.set(TRACKING_SHARE_COOKIE_NAME, "", {
+    ...trackingShareCookieOptions(new Date(0)),
+    maxAge: 0,
+  });
   return response;
 }

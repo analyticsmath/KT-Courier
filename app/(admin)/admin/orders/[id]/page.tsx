@@ -1,3 +1,5 @@
+import { LiveDeliveryStatusRefresh } from "@/components/tracking/LiveDeliveryStatusRefresh";
+import { shouldRefreshParcelStatus } from "@/lib/tracking/delivery-status-refresh";
 import { canChangeCollection, orderCollectionFulfilmentBlock } from "@/lib/services/collection-slot-fulfilment";
 import { formatDashboardDateTime } from "@/lib/dashboard-insights/dashboard-period";
 import { CancelAssignmentForm } from "@/components/admin/CancelAssignmentForm";
@@ -63,7 +65,7 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
     getCourierPaymentReadiness(id),
     getAdminCodDeliveryReadiness(user, id),
     getOrderDocumentAvailability(id),
-    listTrackingShareGrants({ user, orderId: id }).catch(() => ({ grants: [] })),
+    listTrackingShareGrants({ user, orderId: id }).catch(() => ({ grants: [], hasMore: false })),
     prisma.order.findUnique({ where: { id }, select: { isQaAcceptance: true, qaAcceptanceRunId: true, custodyEstablishedAt: true, marketplaceStoreOrderBridge: { select: { id: true } } } }),
     prisma.deliveryReview.findUnique({ where: { orderId: id }, select: { rating: true, body: true, createdAt: true, response: true } }),
     prisma.driverReview.findUnique({ where: { orderId: id }, select: { rating: true, body: true, createdAt: true, driver: { select: { displayName: true, driverCode: true } } } }),
@@ -83,6 +85,7 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
   const orderState = presentOrderStatus(order.status);
 
   return <ProtectedPageFrame>
+    <LiveDeliveryStatusRefresh active={shouldRefreshParcelStatus(order.status)} />
     <ProtectedPageHeader eyebrow="Courier order" title={order.orderNumber} description={`${order.deliveryType.replaceAll("_", " ")} · created ${formatDateTime(order.createdAt)}`} breadcrumbs={[{ label: "Orders", href: "/admin/orders" }, { label: order.orderNumber }]} actions={<Link className="eo-inline-action" href="/admin/orders">Back to queue</Link>} />
     {orderQa?.isQaAcceptance ? (
       <QaSandboxBanner
@@ -177,11 +180,13 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
           </dl>
         </OperationalPanel>}
         <OrderShipmentDocumentsPanel
+          orderStatus={order.status}
           orderId={id}
           orderNumber={order.orderNumber}
           viewerRole="ADMIN"
           availability={documentAvailability}
           initialGrants={grantsResult.grants}
+          hasOlderGrants={grantsResult.hasMore}
         />
 
         <OperationalPanel title="Assignment" description="Eligibility, region compatibility, availability, audit, and version conflicts remain server-authoritative.">

@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { LiveDeliveryStatusRefresh } from "@/components/tracking/LiveDeliveryStatusRefresh";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { PublicTrackingStatusProjection } from "@/lib/shipment-documents/contracts";
@@ -37,71 +38,84 @@ export function TrackingShareClient({
   expectedGrantRef,
 }: TrackingShareClientProps) {
   const router = useRouter();
-  const attemptedExchange = useRef(false);
-  const [exchangedProjection, setExchangedProjection] = useState<
-    PublicTrackingStatusProjection | null | undefined
-  >(undefined);
   const [exchanging, setExchanging] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [clearing, setClearing] = useState(false);
-  const projection = exchangedProjection !== undefined ? exchangedProjection : initialProjection;
+  const [unavailable, setUnavailable] = useState(false);
+  // Never pin the exchange response over a later server refresh or revocation.
+  const projection = !unavailable && initialProjection?.grantRef === expectedGrantRef ? initialProjection : null;
+  const expiresAt = projection?.expiresAtIso;
+  useEffect(() => {
+    if (!expiresAt) return;
+    const end = Date.parse(expiresAt);
+    let timer: number;
+    const check = () => {
+      window.clearTimeout(timer);
+      const remaining = end - Date.now();
+      if (!(remaining > 0)) setUnavailable(true);
+      else timer = window.setTimeout(check, Math.min(remaining, 2_147_483_647));
+    };
+    timer = window.setTimeout(check, 0);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      document.removeEventListener("visibilitychange", check);
+      window.clearTimeout(timer);
+    };
+  }, [expiresAt]);
 
   useEffect(() => {
-    if (attemptedExchange.current) return;
-    const rawToken = readTokenFromWindow();
-    if (!rawToken) return;
-
-    attemptedExchange.current = true;
-    let cancelled = false;
-
-    // Strip raw share secret from browser URL immediately so it never remains in
-    // browser history, screenshots, or Referer headers.
-    if (typeof window !== "undefined") {
-      const cleanUrl = expectedGrantRef
-        ? `/track/share?g=${encodeURIComponent(expectedGrantRef)}`
-        : "/track/share";
-      window.history.replaceState(null, "", cleanUrl);
-    }
-
-    Promise.resolve()
-      .then(async () => {
-        if (cancelled) return;
-        setExchanging(true);
-        setErrorMessage(null);
+    let disposed = false;
+    let request: AbortController | undefined;
+    async function exchange() {
+      if (disposed) return;
+      const rawToken = readTokenFromWindow();
+      if (!rawToken) return;
+      request?.abort();
+      const controller = new AbortController();
+      request = controller;
+      const cleanPath = expectedGrantRef ? `/track/share?g=${encodeURIComponent(expectedGrantRef)}` : "/track/share";
+      window.history.replaceState(null, "", cleanPath);
+      setExchanging(true);
+      setErrorMessage(null);
+      const timeout = window.setTimeout(() => controller.abort(), 15_000);
+      try {
         const res = await fetch("/api/track/share/exchange", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
           body: JSON.stringify({ token: rawToken }),
         });
-        const data = (await res.json().catch(() => null)) as {
-          ok?: boolean;
-          redirectPath?: string;
-          tracking?: PublicTrackingStatusProjection;
-          error?: string;
-        } | null;
-
-        if (cancelled) return;
-        if (!res.ok || !data?.ok || !data.tracking) {
-          setExchangedProjection(null);
-          setErrorMessage(data?.error ?? GENERIC_TRACKING_LINK_ERROR);
-          return;
+        const data = await res.json();
+        if (disposed || request !== controller) return;
+        const ref = data?.tracking?.grantRef;
+        if (!res.ok || !data?.ok || typeof ref !== "string" || !ref || controller.signal.aborted) {
+          throw new Error(GENERIC_TRACKING_LINK_ERROR);
         }
-
-        setExchangedProjection(data.tracking);
-        if (data.redirectPath && typeof window !== "undefined") {
-          window.history.replaceState(null, "", data.redirectPath);
+        // Navigate to the non-secret reference. The server validates the
+        // scoped cookie again before displaying any delivery details.
+        router.replace(`/track/share?g=${encodeURIComponent(ref)}`);
+        if (expectedGrantRef === ref) {
+          setUnavailable(false);
+          setExchanging(false);
+          router.refresh();
         }
-        router.refresh();
-      })
-      .catch(() => {
-        if (!cancelled) setErrorMessage(GENERIC_TRACKING_LINK_ERROR);
-      })
-      .finally(() => {
-        if (!cancelled) setExchanging(false);
-      });
-
+      } catch {
+        if (disposed || request !== controller) return;
+        setUnavailable(true);
+        setExchanging(false);
+        setErrorMessage(GENERIC_TRACKING_LINK_ERROR);
+      } finally {
+        window.clearTimeout(timeout);
+      }
+    }
+    // Let a Strict Mode setup/cleanup cycle finish before consuming the
+    // one-time fragment. Support opening another link in this same tab.
+    void Promise.resolve().then(exchange);
+    window.addEventListener("hashchange", exchange);
     return () => {
-      cancelled = true;
+      disposed = true;
+      request?.abort();
+      window.removeEventListener("hashchange", exchange);
     };
   }, [expectedGrantRef, router]);
 
@@ -109,13 +123,13 @@ export function TrackingShareClient({
     if (clearing) return;
     setClearing(true);
     try {
-      await fetch("/api/track/share/exchange", { method: "DELETE" });
-      setExchangedProjection(null);
+      const response = await fetch("/api/track/share/exchange", { method: "DELETE" });
+      if (!response.ok || (await response.json())?.cleared !== true) throw new Error();
+      setUnavailable(true);
       setErrorMessage("Shared tracking session cleared on this browser.");
-      if (typeof window !== "undefined") {
-        window.history.replaceState(null, "", "/track/share");
-      }
-      router.refresh();
+      window.history.replaceState(null, "", "/track/share");
+    } catch {
+      setErrorMessage("Could not clear tracking access. Please try again.");
     } finally {
       setClearing(false);
     }
@@ -170,6 +184,8 @@ export function TrackingShareClient({
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
+      <LiveDeliveryStatusRefresh active />
+      {errorMessage && <p role="alert">{errorMessage}</p>}
       <div className="rounded-2xl border border-slate-200 bg-white p-6 md:p-8 shadow-sm">
         <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-5">
           <div>
