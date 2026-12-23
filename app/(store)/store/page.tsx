@@ -1,3 +1,4 @@
+import { StoreProfileReview } from "@/components/store/StoreProfileReview";
 import { WorkspaceRefresh } from "@/components/protected-v2/studio/WorkspaceRefresh";
 import { requireBusinessPage } from "@/lib/client-platform/business-auth";
 import type { Metadata } from "next";
@@ -29,7 +30,7 @@ export default async function StoreDashboardPage({
 }: {
   searchParams: Promise<{ period?: string | string[] }>;
 }) {
-  await requireBusinessPage("/store");
+  const access = await requireBusinessPage("/store");
   const user = await getCurrentUser();
   if (!user) redirect("/login");
   const period = parseDashboardPeriod(
@@ -89,6 +90,7 @@ export default async function StoreDashboardPage({
               nonWithdrawable
             />
           ) : null}
+          {access.owner && <StoreProfileReview storeId={store.id} userId={access.user.id} />}
           <StoreOnboardingStatusBanner storeId={store.id} onboarding={onboarding} />
         </>
       }

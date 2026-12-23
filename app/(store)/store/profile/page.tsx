@@ -1,3 +1,4 @@
+import { StoreProfileReview } from "@/components/store/StoreProfileReview";
 import { StoreSellingTerritoryEditor } from "@/components/store/StoreSellingTerritoryEditor";
 import { readStoreTerritory } from "@/lib/services/store-selling-territory.service";
 import { StoreBrandingUploader } from "@/components/store/StoreBrandingUploader";
@@ -65,6 +66,7 @@ export default async function StoreProfilePage({ searchParams }: { searchParams?
         title="Store settings"
         description="Update your store information, contact details, photos and collection address."
       />
+      {access.owner && <StoreProfileReview storeId={context} userId={access.user.id} />}
       <StoreOnboardingStatusBanner storeId={context} onboarding={onboarding} />
       <OperationalPanel title="Your profile image">
         <ProfileAvatar hasAvatar={!!avatar?.avatarMediaReference} />

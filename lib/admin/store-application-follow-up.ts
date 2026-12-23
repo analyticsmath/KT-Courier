@@ -1,3 +1,7 @@
+import { recordAdminAlertIntentInTx } from "@/lib/notifications/admin-alert-dispatch.service";
+import { hasCompleteStoreBusinessContact } from "@/lib/storefront/store-business-contact";
+import { parseStoreOperatingHours } from "@/lib/qa-acceptance/operating-hours";
+import { completeStorePickupAddress, selectStorePickupCandidate } from "@/lib/marketplace-checkout/store-pickup-selection";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
@@ -6,18 +10,23 @@ const ENTITY = "StoreApplicationFollowUp";
 export const STORE_CONTACT_STATUSES = ["NOT_CONTACTED", "CONTACTED", "AWAITING_OWNER", "FOLLOW_UP_REQUIRED", "READY_FOR_REVIEW"] as const;
 const statuses = z.enum(STORE_CONTACT_STATUSES);
 const channels = z.enum(["EMAIL", "PHONE", "DASHBOARD", "OTHER"]);
+const requestedItem = z.enum(["CONTACT", "HOURS", "PICKUP"]);
+export const OwnerReviewRequestSchema = z.object({
+  submitStoreProfile: z.object({ expectedEventId: z.string().min(1).max(100).nullable() }).strict(),
+}).strict();
 const base = { expectedEventId: z.string().min(1).max(100).nullable() };
 export const StoreApplicationFollowUpSchema = z.object({ onboardingFollowUp: z.discriminatedUnion("action", [
   z.object({ ...base, action: z.literal("CLAIM") }).strict(),
   z.object({ ...base, action: z.literal("RELEASE") }).strict(),
   z.object({ ...base, action: z.literal("CONTACT"), status: statuses, channel: channels, note: z.string().trim().min(3).max(500) }).strict(),
+  z.object({ ...base, action: z.literal("REQUEST_CORRECTION"), item: requestedItem }).strict(),
 ]) }).strict();
 type Command = z.infer<typeof StoreApplicationFollowUpSchema>["onboardingFollowUp"];
-const stateSchema = z.object({ assignedToUserId: z.string().nullable(), contactStatus: statuses, channel: channels.nullable(), _note: z.string().nullable() });
+const stateSchema = z.object({ assignedToUserId: z.string().nullable(), contactStatus: statuses, channel: channels.nullable(), _note: z.string().nullable(), requestedItem: requestedItem.optional(), submittedAt: z.iso.datetime().optional() });
 type State = Omit<z.infer<typeof stateSchema>, "_note"> & { note: string | null };
 const emptyState: State = { assignedToUserId: null, contactStatus: "NOT_CONTACTED", channel: null, note: null };
 export class StoreApplicationFollowUpError extends Error {
-  constructor(readonly code: "STORE_MISSING" | "FOLLOW_UP_CHANGED" | "FOLLOW_UP_ASSIGNED" | "FOLLOW_UP_HISTORY_INVALID", message: string) { super(message); }
+  constructor(readonly code: "STORE_MISSING" | "FOLLOW_UP_CHANGED" | "FOLLOW_UP_ASSIGNED" | "FOLLOW_UP_HISTORY_INVALID" | "PROFILE_INCOMPLETE" | "OWNER_REQUIRED", message: string) { super(message); }
 }
 function readState(metadata: unknown): State {
   const parsed = stateSchema.safeParse(metadata);
@@ -50,14 +59,17 @@ export async function saveStoreApplicationFollowUp(storeId: string, actor: { id:
         throw new StoreApplicationFollowUpError("FOLLOW_UP_ASSIGNED", "Another administrator owns this follow-up. Ask them or a Super Admin to release it.");
       }
       next = { ...current, assignedToUserId: command.action === "CLAIM" ? actor.id : null, channel: null, note: null };
+    } else if (command.action === "REQUEST_CORRECTION") {
+      next = { ...current, contactStatus: "AWAITING_OWNER", channel: "DASHBOARD", requestedItem: command.item, note: null };
     } else {
       next = { ...current, contactStatus: command.status, channel: command.channel, note: command.note };
+      if (command.status !== "AWAITING_OWNER") delete next.requestedItem;
     }
     const createdAt = new Date(Math.max(Date.now(), (prior?.createdAt.getTime() ?? 0) + 1));
     const { note, ...snapshot } = next;
     // General administrative activity DTOs strip underscore-prefixed metadata.
     // The note is displayed only in the store dossier under store-read access.
-    const event = await tx.adminActivityLog.create({ data: { actorUserId: actor.id, action: "UPDATE", entityType: ENTITY, entityId: storeId, message: command.action === "CLAIM" ? "Follow-up assigned" : command.action === "RELEASE" ? "Follow-up released" : "Owner contact recorded", metadata: { ...snapshot, _note: note }, createdAt }, select: { id: true } });
+    const event = await tx.adminActivityLog.create({ data: { actorUserId: actor.id, action: "UPDATE", entityType: ENTITY, entityId: storeId, message: command.action === "CLAIM" ? "Follow-up assigned" : command.action === "RELEASE" ? "Follow-up released" : command.action === "REQUEST_CORRECTION" ? "Profile correction requested" : "Owner contact recorded", metadata: { ...snapshot, _note: note }, createdAt }, select: { id: true } });
     return { lastEventId: event.id };
   });
 }
@@ -75,4 +87,73 @@ export async function readStoreApplicationFollowUpSummaries(storeIds: readonly s
     const state = readState(row.metadata);
     return [row.entityId, { assigned: Boolean(state.assignedToUserId), contactStatus: state.contactStatus }] as const;
   }));
+}
+
+// Only these predefined tasks and the owner's submission timestamp cross the
+// dashboard boundary. Contact notes and reviewer identity remain private.
+export async function readOwnerReviewRequest(storeId: string, userId: string) {
+  const store = await prisma.store.findFirst({
+    where: { id: storeId, ownerUserId: userId, status: { in: ["PENDING", "ACTIVE"] } },
+    select: { status: true },
+  });
+  if (!store) return null;
+  const prior = await prisma.adminActivityLog.findFirst({ ...query(storeId), select: { id: true, metadata: true } });
+  const state = prior ? readState(prior.metadata) : emptyState;
+  if (store.status !== "PENDING" && !state.requestedItem) return null;
+  return {
+    expectedEventId: prior?.id ?? null,
+    requestedItem: state.requestedItem ?? null,
+    submittedAt: state.submittedAt ?? null,
+  };
+}
+
+export async function submitStoreProfileForReview(storeId: string, userId: string, expectedEventId: string | null) {
+  return prisma.$transaction(async tx => {
+    await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "Store" WHERE "id" = ${storeId} FOR UPDATE`);
+    const store = await tx.store.findFirst({
+      where: { id: storeId, ownerUserId: userId, status: { in: ["PENDING", "ACTIVE"] } },
+      select: {
+        id: true, name: true, status: true, contactName: true, contactEmail: true, contactPhone: true,
+        operatingHours: true, defaultPickupAddress: true, savedAddresses: { where: { type: "PICKUP" } },
+        ownerUser: { select: { status: true, emailVerifiedAt: true } },
+      },
+    });
+    if (!store || store.ownerUser?.status !== "ACTIVE") {
+      throw new StoreApplicationFollowUpError("OWNER_REQUIRED", "Only the active owner can submit this store.");
+    }
+    const previous = await tx.adminActivityLog.findFirst(query(storeId));
+    const state = previous ? readState(previous.metadata) : emptyState;
+    if ((previous?.id ?? null) !== expectedEventId ||
+        (!state.requestedItem && (store.status !== "PENDING" || state.submittedAt))) {
+      throw new StoreApplicationFollowUpError("FOLLOW_UP_CHANGED", "The review has changed. Reload the store to see its current status.");
+    }
+
+    const missing: string[] = [];
+    if (!store.ownerUser.emailVerifiedAt) missing.push("verify your login email");
+    if (!hasCompleteStoreBusinessContact(store)) missing.push("save a contact person, business email and phone");
+    if (!parseStoreOperatingHours(store.operatingHours)) missing.push("save your trading and collection hours");
+    const pickup = selectStorePickupCandidate(store.id, store.defaultPickupAddress, store.savedAddresses);
+    if (!completeStorePickupAddress(pickup)) missing.push("confirm the pickup street, suburb, city, province, postal code and map pin");
+    if (missing.length) {
+      throw new StoreApplicationFollowUpError("PROFILE_INCOMPLETE", "Before submitting, please " + missing.join(", then ") + ".");
+    }
+
+    const createdAt = new Date(Math.max(Date.now(), (previous?.createdAt.getTime() ?? 0) + 1));
+    const submittedAt = createdAt.toISOString();
+    const event = await tx.adminActivityLog.create({
+      data: {
+        actorUserId: userId, action: "UPDATE", entityType: ENTITY, entityId: storeId, createdAt,
+        message: state.requestedItem ? "Owner returned profile for review" : "Owner submitted business profile",
+        metadata: { assignedToUserId: state.assignedToUserId, contactStatus: "READY_FOR_REVIEW", channel: "DASHBOARD", _note: null, submittedAt },
+      },
+      select: { id: true },
+    });
+    await recordAdminAlertIntentInTx(tx, {
+      eventType: "NEW_STORE_APPLICATION", aggregateReference: `profile-review:${event.id}`,
+      title: "Store profile ready for review",
+      summary: `${store.name} submitted contact details, trading hours and a collection address for review.`,
+      adminPath: `/admin/stores/${store.id}`, metadata: { storeId: store.id },
+    });
+    return { submittedAt };
+  });
 }

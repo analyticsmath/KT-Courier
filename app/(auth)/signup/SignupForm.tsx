@@ -190,6 +190,11 @@ export function SignupForm({ promotersOpen = false, agreement = null }: { promot
             <button type="button" onClick={() => { setSkipPromoter(true); setRootError(""); }}>Continue without referral</button>
           </div>
         )}
+        {accountType === "store" && (
+          <p className={styles.accountChoiceText}>
+            This creates a business draft. Verify your email, then save your contact details, trading hours and mapped pickup address in Store settings and submit the profile for review. Selling online also requires seller verification, an approved product with stock and checkout certification.
+          </p>
+        )}
         <AuthErrorSummary fieldErrors={fieldErrors} message={rootError} />
         {(accountType === "customer" || accountType === "store") && <AuthTextField
           id="referral_code" name="referralCode" label="Referral code (optional)"

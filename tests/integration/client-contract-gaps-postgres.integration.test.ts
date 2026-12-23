@@ -24,7 +24,7 @@ import { listStores } from "@/lib/services/admin-stores.service";
 import { submitProductReview } from "@/lib/client-platform/product-reviews.service";
 import { AdvertisingProductionLockedError } from "@/lib/advertising/production-lock";
 
-import { readStoreApplicationFollowUp, readStoreApplicationFollowUpSummaries, saveStoreApplicationFollowUp } from "@/lib/admin/store-application-follow-up";
+import { readOwnerReviewRequest, submitStoreProfileForReview, readStoreApplicationFollowUp, readStoreApplicationFollowUpSummaries, saveStoreApplicationFollowUp } from "@/lib/admin/store-application-follow-up";
 import { hasCompleteStoreBusinessContact } from "@/lib/storefront/store-business-contact";
 import { readStoreReadinessCensus } from "@/lib/admin/store-readiness-census";
 import { activePublicStoreDocumentSql, storeBusinessContactConfiguredSql, storeOperatingHoursConfiguredSql } from "@/lib/storefront/sql-store-publication";
@@ -73,6 +73,38 @@ describe("Section 4 functional gaps verified against isolated PostgreSQL", () =>
       expect(saved).toMatchObject({ lastEventId: current.lastEventId, assignedToUserId: initial.assignedToUserId, contactStatus: "AWAITING_OWNER" });
       expect(saved.history).toHaveLength(2);
       expect((await readStoreApplicationFollowUpSummaries([store.id])).get(store.id)).toEqual({ assigned: true, contactStatus: "AWAITING_OWNER" });
+      const correction = await saveStoreApplicationFollowUp(store.id, first, {
+        action: "REQUEST_CORRECTION", item: "PICKUP", expectedEventId: current.lastEventId,
+      });
+      expect(await readOwnerReviewRequest(store.id, owner.id)).toEqual({
+        expectedEventId: correction.lastEventId, requestedItem: "PICKUP", submittedAt: null,
+      });
+      expect(await readOwnerReviewRequest(store.id, second.id)).toBeNull();
+      const submit = (userId: string) => submitStoreProfileForReview(store.id, userId, correction.lastEventId);
+      await expect(submit(second.id)).rejects.toMatchObject({ code: "OWNER_REQUIRED" });
+      await expect(submit(owner.id)).rejects.toMatchObject({ code: "PROFILE_INCOMPLETE" });
+      await prisma.user.update({ where: { id: owner.id }, data: { emailVerifiedAt: new Date() } });
+      await prisma.store.update({ where: { id: store.id }, data: {
+        contactName: "Store contact", contactEmail: owner.email, contactPhone: "0115550123",
+        operatingHours: DEFAULT_STORE_OPERATING_HOURS,
+      } });
+      await expect(submit(owner.id)).rejects.toThrow("map pin");
+      await prisma.address.create({ data: {
+        type: "PICKUP", storeId: store.id, line1: "12 Test Road", suburb: "Marshalltown",
+        city: "Johannesburg", province: "Gauteng", postalCode: "2001", latitude: -26.2, longitude: 28.04,
+      } });
+      const sent = await Promise.allSettled([submit(owner.id), submit(owner.id)]);
+      expect(sent.filter(result => result.status === "fulfilled")).toHaveLength(1);
+      expect(sent.find(result => result.status === "rejected")).toMatchObject({ reason: { code: "FOLLOW_UP_CHANGED" } });
+      const reviewed = await readStoreApplicationFollowUp(store.id);
+      expect(reviewed).toMatchObject({ assignedToUserId: initial.assignedToUserId, contactStatus: "READY_FOR_REVIEW" });
+      expect(await readOwnerReviewRequest(store.id, owner.id)).toEqual({
+        requestedItem: null, expectedEventId: reviewed.lastEventId, submittedAt: expect.any(String),
+      });
+      expect(await prisma.notificationEventIntent.count({ where: {
+        eventType: "NEW_STORE_APPLICATION", aggregateReference: `profile-review:${reviewed.lastEventId}`,
+      } })).toBe(1);
+      await prisma.notificationEventIntent.deleteMany({ where: { aggregateReference: `profile-review:${reviewed.lastEventId}` } });
       expect((await prisma.store.findUniqueOrThrow({ where: { id: store.id } })).status).toBe("PENDING");
     } finally {
       await prisma.adminActivityLog.deleteMany({ where: { entityType: "StoreApplicationFollowUp", entityId: store.id } });

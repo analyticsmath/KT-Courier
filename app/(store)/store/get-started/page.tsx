@@ -1,3 +1,4 @@
+import { StoreProfileReview } from "@/components/store/StoreProfileReview";
 import { scopeStoreHref } from "@/lib/client-platform/store-context-links";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -29,6 +30,7 @@ export default async function StoreGetStartedPage() {
           </Link>
         }
       />
+      {access.owner && <StoreProfileReview storeId={access.store.id} userId={access.user.id} />}
       {onboarding ? (
         <StoreOnboardingCockpit storeId={access.store.id} onboarding={onboarding} />
       ) : (

@@ -1,3 +1,4 @@
+import { OwnerReviewRequestSchema, StoreApplicationFollowUpError, submitStoreProfileForReview } from "@/lib/admin/store-application-follow-up";
 import { requireBusinessApi } from "@/lib/client-platform/business-auth";
 import { type NextRequest } from "next/server";
 import { getCurrentUser } from "@/lib/auth/current-user";
@@ -5,7 +6,7 @@ import {
   getStoreProfile,
   updateStoreProfile,
 } from "@/lib/services/profiles.service";
-import { ok, unauthorized, unprocessable, serverError } from "@/lib/api/response";
+import { ok, conflict, forbidden, unauthorized, unprocessable, serverError } from "@/lib/api/response";
 import { StoreProfileUpdateSchema } from "@/lib/validation/profile";
 import { formatZodErrors } from "@/lib/validation/auth";
 
@@ -38,6 +39,18 @@ export async function PATCH(req: NextRequest) {
     body = await req.json();
   } catch {
     return unprocessable("Invalid request body.");
+  }
+
+  if (body && typeof body === "object" && "submitStoreProfile" in body) {
+    const request = OwnerReviewRequestSchema.safeParse(body);
+    if (!storeId || !request.success) return unprocessable("Select a store and reload its review status.");
+    try {
+      return ok(await submitStoreProfileForReview(storeId, session.id, request.data.submitStoreProfile.expectedEventId));
+    } catch (error) {
+      if (!(error instanceof StoreApplicationFollowUpError)) return serverError();
+      if (error.code === "OWNER_REQUIRED") return forbidden(error.message);
+      return error.code === "PROFILE_INCOMPLETE" ? unprocessable(error.message) : conflict(error.message);
+    }
   }
 
   const parsed = StoreProfileUpdateSchema.safeParse(body);
