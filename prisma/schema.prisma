@@ -15419,6 +15419,11 @@ enum SellerStorefrontBannerStatus {
   REJECTED
   WITHDRAWN
 }
+enum SellerStorefrontBannerPlacement {
+  STOREFRONT_HEADER
+  AFTER_CATALOG
+}
+
 model SellerStorefrontBanner {
   id String @id @default(cuid())
   publicReference String @unique
@@ -15426,6 +15431,7 @@ model SellerStorefrontBanner {
   assetId String
   altText String
   productReference String?
+  placement SellerStorefrontBannerPlacement @default(STOREFRONT_HEADER)
   startsAt DateTime
   endsAt DateTime
   status SellerStorefrontBannerStatus @default(SUBMITTED)
@@ -15440,5 +15446,6 @@ model SellerStorefrontBanner {
   store Store @relation(fields: [storeId], references: [id], onDelete: Restrict)
   asset CatalogMediaAsset @relation(fields: [assetId], references: [id], onDelete: Restrict)
   @@index([storeId, status, startsAt, endsAt])
+  @@index([storeId, placement, status, startsAt, endsAt], map: "SellerStorefrontBanner_placement_schedule_idx")
   @@index([assetId, status])
 }

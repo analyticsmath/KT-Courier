@@ -5,7 +5,7 @@ import { publicSellerBanner, reviewSellerBanner, sellerBannerAction, submitSelle
 import { assertCatalogMediaPurposeForOwner, assertCatalogMediaPurposeRole } from "@/lib/catalog/media/catalog-media-policy";
 const startsAt = new Date("2099-03-01T00:00:00Z"), endsAt = new Date("2099-04-01T00:00:00Z");
 const asset = { id: "asset", publicReference: "CMA-BANNER", purpose: "STORE_PROMOTIONAL_BANNER", ownerType: "STORE", ownerStoreId: "store", status: "READY", privacyInspectionPassed: true };
-const initial = { id: "banner", storeId: "store", publicReference: "banner-ref", asset, store: { name: "Store", slug: "store-slug" }, altText: "Spring deals", productReference: null, startsAt, endsAt, status: "APPROVED", version: 2, reviewedAt: new Date(), submittedByUserId: "maker", reviewReason: null };
+const initial = { id: "banner", storeId: "store", publicReference: "banner-ref", asset, store: { name: "Store", slug: "store-slug" }, altText: "Spring deals", productReference: null, placement: "STOREFRONT_HEADER", startsAt, endsAt, status: "APPROVED", version: 2, reviewedAt: new Date(), submittedByUserId: "maker", reviewReason: null };
 function setup() {
   const tx = {
     $queryRaw: vi.fn().mockResolvedValue([{storeId:"store"}]),
@@ -42,12 +42,16 @@ describe("merchant banner publication and moderation", () => {
     await expect(sellerBannerAction("store", action, db)).rejects.toMatchObject({code:"SELLER_BANNER_CONFLICT"});
     tx.sellerStorefrontBanner.findFirst.mockResolvedValue(null);
     expect(await sellerBannerAction("store", action, db)).toMatchObject({status:"ACTIVE",version:3});
+    expect(tx.sellerStorefrontBanner.findFirst).toHaveBeenCalledWith(expect.objectContaining({where:expect.objectContaining({placement:"STOREFRONT_HEADER"})}));
   });
   it("returns only active in-window artwork with current public store and eligible asset", async () => {
     const { tx } = setup(), db = tx as unknown as Prisma.TransactionClient;
     tx.sellerStorefrontBanner.findFirst.mockResolvedValue({...initial,status:"ACTIVE"});
     expect(await publicSellerBanner("store-slug", db, startsAt)).toMatchObject({assetReference:asset.publicReference, href:"/shop/stores/store-slug", altText:"Spring deals"});
-    expect(tx.sellerStorefrontBanner.findFirst).toHaveBeenCalledWith(expect.objectContaining({where:{storeId:"store",status:"ACTIVE",reviewedAt:{not:null},startsAt:{lte:startsAt},endsAt:{gt:startsAt}}}));
+    expect(tx.sellerStorefrontBanner.findFirst).toHaveBeenCalledWith(expect.objectContaining({where:{storeId:"store",placement:"STOREFRONT_HEADER",status:"ACTIVE",reviewedAt:{not:null},startsAt:{lte:startsAt},endsAt:{gt:startsAt}}}));
+    tx.sellerStorefrontBanner.findFirst.mockResolvedValue({...initial,status:"ACTIVE",placement:"AFTER_CATALOG"});
+    expect(await publicSellerBanner("store-slug", db, startsAt, "AFTER_CATALOG")).toMatchObject({assetReference:asset.publicReference});
+    expect(tx.sellerStorefrontBanner.findFirst).toHaveBeenLastCalledWith(expect.objectContaining({where:expect.objectContaining({placement:"AFTER_CATALOG"})}));
     tx.sellerStorefrontBanner.findFirst.mockResolvedValue({...initial,asset:{...asset,status:"ARCHIVED"}});
     expect(await publicSellerBanner("store-slug", db, startsAt)).toBeNull();
     tx.$queryRaw.mockResolvedValue([]);

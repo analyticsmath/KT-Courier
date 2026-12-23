@@ -48,7 +48,7 @@ export default async function StorePage({
   if (!storeSlug) notFound();
   const store = await getStorefrontStore(storeSlug, { includeProducts: false });
   if (!store) notFound();
-  const banner = await publicSellerBanner(store.slug);
+  const [banner, afterCatalogueBanner] = await Promise.all([publicSellerBanner(store.slug), publicSellerBanner(store.slug, undefined, undefined, "AFTER_CATALOG")]);
   const requested = parseMarketplaceSearchParams(await searchParams);
   const filters = { ...requested, store: store.slug };
   const result = await new StorefrontSearchService(new PostgresStorefrontSearchAdapter()).search(filters);
@@ -57,12 +57,7 @@ export default async function StorePage({
     <main className={styles.commerceRoot} id="storefront-content">
       {/* Branded Store Hero */}
       <StoreHero store={store} />
-      {banner && <section aria-label="Store promotion" className="mx-auto my-5 max-w-6xl px-4">
-        <a href={banner.href} className="block overflow-hidden rounded-xl border">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={`/api/catalog/media/${banner.assetReference}`} alt={banner.altText} className="h-auto w-full object-contain" loading="lazy" />
-        </a>
-      </section>}
+      {banner && <StorePromotionBanner banner={banner} />}
 
       {/* Scoped Store Catalog Results */}
       <CommerceResultsLayout
@@ -81,6 +76,17 @@ export default async function StorePage({
         titleAs="h2"
         title="Store Catalog"
       />
+      {afterCatalogueBanner && <StorePromotionBanner banner={afterCatalogueBanner} />}
     </main>
   );
+}
+
+
+function StorePromotionBanner({ banner }: { banner: NonNullable<Awaited<ReturnType<typeof publicSellerBanner>>> }) {
+  return <section aria-label="Store promotion" className="mx-auto my-5 max-w-6xl px-4">
+    <a href={banner.href} className="block overflow-hidden rounded-xl border">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={`/api/catalog/media/${banner.assetReference}`} alt={banner.altText} className="h-auto w-full object-contain" loading="lazy" />
+    </a>
+  </section>;
 }
