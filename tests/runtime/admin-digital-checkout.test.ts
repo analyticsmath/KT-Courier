@@ -27,6 +27,7 @@ const fixture = vi.hoisted(() => {
   };
   return { data, db, audit, actor };
 });
+vi.mock("@/lib/services/parcel-handling.service", () => ({ effectiveParcelHandlingPolicy: async () => null }));
 vi.mock("@/lib/db/prisma", () => ({ prisma: fixture.db }));
 vi.mock("@/lib/auth/admin-api", () => ({ requireAdminApiPermission: async () => ({ user: fixture.actor }) }));
 vi.mock("@/lib/client-platform/api", () => ({
@@ -35,8 +36,8 @@ vi.mock("@/lib/client-platform/api", () => ({
 }));
 vi.mock("@/lib/security/safe-remote-url", () => ({ assertSafeRemoteUrl: async (url: string) => new URL(url) }));
 
-const request = (action = "ENABLE_DIGITAL", expectedVersion = 0) => POST(new Request("https://ktcouriers.example/api/admin/production-readiness/control", {
-  method: "POST", body: JSON.stringify({ action, expectedVersion, scopeVersion: 0, reason: "Owner selected checkout" }),
+const request = (action = "ENABLE_DIGITAL", expectedVersion = 0, scopeVersion = 0) => POST(new Request("https://ktcouriers.example/api/admin/production-readiness/control", {
+  method: "POST", body: JSON.stringify({ action, expectedVersion, scopeVersion, reason: "Owner selected checkout" }),
 }) as NextRequest);
 const authority = vi.fn();
 const db = fixture.db as never;
@@ -85,6 +86,23 @@ describe("Owner-operated production checkout", () => {
     for (const marketplaceChannel of ["COD", "EFT"] as const)
       expect(await newCommerceAdmissionBlockReason("MARKETPLACE_CHECKOUT", { db, marketplaceChannel })).toBe("COMMERCIAL_OPERATION_OUTSIDE_RELEASE_SCOPE");
     expect(authority.mock.calls.every(([url]) => String(url).endsWith("/authorizations/verify"))).toBe(true);
+  });
+  it("leaves a first core proposal untouched, invalidates on change and never adopts a revoked scope", async () => {
+    const draft = {
+      status: "DRAFT_REQUESTED", mode: "CORE_LAUNCH_V1", version: 1,
+      excludedCapabilities: ["ADVERTISING", "PROMOTERS", "SUBSCRIPTIONS"],
+      requestedAt: "2026-10-01T01:00:00Z", requestedByUserId: "maker", reason: "Review core services",
+      approvedAt: null, approvedByUserId: null, approvalNote: null, revokedAt: null, revokedByUserId: null,
+    };
+    fixture.data.set(GOVERNED_COMMERCIAL_LAUNCH_SCOPE_KEY, draft);
+    expect((await request()).status).toBe(409);
+    expect((await request("ENABLE_DIGITAL", 0, 1)).status).toBe(200);
+    expect(await readCheckoutControlPanel()).toMatchObject({ parcelOpen: true, shopOpen: true });
+    expect(fixture.data.get(GOVERNED_COMMERCIAL_LAUNCH_SCOPE_KEY)).toEqual(draft);
+    fixture.data.set(GOVERNED_COMMERCIAL_LAUNCH_SCOPE_KEY, { ...draft, status: "REVOKED", version: 2 });
+    expect(await readCheckoutControlPanel()).toMatchObject({ canEnableDigital: false, parcelOpen: false, shopOpen: false });
+    expect((await request("ENABLE_DIGITAL", 1, 2)).status).toBe(409);
+    expect(await newCommerceAdmissionBlockReason("PARCEL_CARD_CHECKOUT", { db, expectedScopeVersion: 1 })).toBe("RELEASE_AUTHORIZATION_SCOPE_MISMATCH");
   });
   it("respects a concurrent pause and allows recovery of an existing payment", async () => {
     expect((await request()).status).toBe(200);

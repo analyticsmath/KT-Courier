@@ -77,6 +77,9 @@ export async function newCommerceAdmissionBlockReason(
   }
   const scope = await readGovernedCommercialLaunchScope({ db: options.db });
   if (scope.readAvailable === false) return "RELEASE_AUTHORIZATION_SCOPE_UNAVAILABLE";
+  const requestedScope = options.admission?.launchScopeVersion ?? options.expectedScopeVersion;
+  if (control.digitalCheckout && requestedScope === control.digitalCheckout.scopeVersion &&
+      requestedScope !== scope.version) return "RELEASE_AUTHORIZATION_SCOPE_MISMATCH";
   if (control.digitalCheckout && scope.version === control.digitalCheckout.scopeVersion) {
     if (!hasCurrentDigitalControl(control, scope, env)) return "DIGITAL_CONFIG_CHANGED";
     if (options.marketplaceChannel || operation === "COD" || operation === "PARCEL_EFT_CHECKOUT" ||

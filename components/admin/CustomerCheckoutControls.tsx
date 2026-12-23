@@ -76,6 +76,10 @@ export function CustomerCheckoutControls({ panel, canManage, owner }: {
       </div>)}
     </dl>
     <p className="text-sm">{checkoutHelp(panel, owner)}</p>
+    {panel.parcelContentsReady !== true && <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+      {panel.parcelContentsReady === null ? "Parcel contents settings could not be checked." : "Parcel quotes are available. Booking needs a current list of permitted contents."}
+      {" "}<Link className="underline" href="/admin/shipping-package-policies">Review parcel contents</Link>
+    </p>}
     <div className="flex flex-wrap items-center gap-4 text-sm">
       {showAction && <button type="button" onClick={update} disabled={busy} className="min-h-11 rounded-lg bg-[var(--kt-brand-navy)] px-4 font-semibold text-white disabled:opacity-60">
         {saving ? "Saving…" : label}

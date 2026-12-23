@@ -11,7 +11,7 @@ const api = vi.fn();
 let root: Root;
 let host: HTMLDivElement;
 const initial: CheckoutPanel = {
-  canEnableDigital: true, shopIncluded: true, parcelOpen: false, shopOpen: false,
+  parcelContentsReady: true, canEnableDigital: true, shopIncluded: true, parcelOpen: false, shopOpen: false,
   version: 3, scopeVersion: 0, paused: false, unavailable: false, reason: "RELEASE_AUTHORIZATION_NOT_FOUND",
 };
 async function render(changes: Partial<CheckoutPanel> = {}, owner = true, canManage = true) {
@@ -45,7 +45,8 @@ it("shows the effective result only after refresh, independently of test uploads
   expect(button("Pause new orders")).toBeTruthy();
 });
 it("prevents a misleading enable button for non-owners and reports stale changes", async () => {
-  await render({}, false);
+  await render({ parcelContentsReady: false }, false);
+  expect(host.textContent).toContain("Review parcel contents");
   expect(button("Enable live checkout")).toBeUndefined();
   await render({ canEnableDigital: false, paused: true, reason: "COMMERCIAL_ACTIVATION_PAUSED" }, false, false);
   expect(button("Resume checkout")).toBeUndefined();

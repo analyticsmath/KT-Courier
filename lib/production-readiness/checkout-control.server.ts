@@ -1,3 +1,5 @@
+import { effectiveParcelHandlingPolicy } from "@/lib/services/parcel-handling.service";
+import { parcelClassifications } from "@/lib/commercial/parcel-handling-contract";
 import { readGovernedCommerceControlState, readGovernedCommercialLaunchScope } from "@/lib/governance/commercial-scope";
 import { resolvePaystackConfiguration } from "@/lib/payments/providers/paystack/paystack-config";
 import { evaluateCommerceActivation } from "@/lib/runtime/commerce-activation";
@@ -8,10 +10,11 @@ import { isCommercialOperationIncluded } from "@/lib/runtime/commercial-launch-p
 // This small projection also powers the action endpoint. The control must
 // remain available when unrelated reports or external diagnostic probes fail.
 export async function readCheckoutControlPanel() {
-  const [control, scope, releaseAuthorization] = await Promise.all([
+  const [control, scope, releaseAuthorization, parcelPolicy] = await Promise.all([
     readGovernedCommerceControlState(),
     readGovernedCommercialLaunchScope(),
     resolveVerifiedCommercialReleaseAuthorization({ bypassCache: true }).catch(() => null),
+    effectiveParcelHandlingPolicy().catch(() => undefined),
   ]);
   const activation = evaluateCommerceActivation(process.env, {
     releaseAuthorization, governedControlPaused: control.paused,
@@ -32,6 +35,7 @@ export async function readCheckoutControlPanel() {
     paused: control.paused,
     unavailable,
     parcelOpen,
+    parcelContentsReady: parcelPolicy === undefined ? null : parcelClassifications(parcelPolicy?.packagingRequirements).length > 0,
     shopOpen,
     shopIncluded: isCommercialOperationIncluded("MARKETPLACE_CHECKOUT"),
     canEnableDigital,

@@ -25,7 +25,11 @@ export function supportsDigitalScope(scope: GovernedCommercialLaunchScopeState, 
   if (scope.readAvailable === false) return false;
   const profile = resolveCommercialLaunchProfile(env);
   if (profile === "CORE_PLATFORM") {
-    return scope.status === "DEFAULT_CORE_LAUNCH_V1" || (scope.approved && scope.mode === "CORE_LAUNCH_V1");
+    // An initial proposal for optional programmes leaves the default core
+    // services in effect. Do not approve that proposal or undo a revocation.
+    const initialProposal = scope.status === "DRAFT_REQUESTED" && scope.version === 1;
+    return scope.mode === "CORE_LAUNCH_V1" &&
+      (scope.status === "DEFAULT_CORE_LAUNCH_V1" || initialProposal || scope.approved);
   }
   return profile !== "INVALID" && scope.approved && scope.mode === profile;
 }
