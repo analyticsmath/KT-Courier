@@ -1,5 +1,11 @@
 import { Prisma } from "@prisma/client";
 
+// Ledger posting normalizes the complete source key, including the namespace.
+// Normalize the expected key only. A malformed stored source must never match.
+export function managedMarketingRevenueSource(requestReference: string): string {
+  return `mm_revenue:${requestReference}`.toUpperCase();
+}
+
 const journalFields = {
   id: true, reference: true, correlationId: true, sourceReference: true, currency: true, type: true,
   totalDebits: true, totalCredits: true, reversalOfJournalId: true, reversalJournal: { select: { id: true } },
@@ -65,7 +71,7 @@ export function isCurrentMarketingFunding(
     request.ledgerJournalId === revenue.id && receipt.id !== revenue.id &&
     receipt.currency === "ZAR" && revenue.currency === "ZAR" &&
     receipt.correlationId === payment.publicReference && revenue.correlationId === payment.publicReference &&
-    revenue.sourceReference === `mm_revenue:${request.publicReference}` &&
+    revenue.sourceReference === managedMarketingRevenueSource(request.publicReference) &&
     receipt.type === "EXTERNAL_PAYMENT_RECEIPT" && revenue.type === "ACCOUNT_TRANSFER" &&
     receipt.totalDebits.equals(gross) && receipt.totalCredits.equals(gross) &&
     revenue.totalDebits.equals(gross) && revenue.totalCredits.equals(gross) &&

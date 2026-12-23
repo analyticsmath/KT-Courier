@@ -62,6 +62,7 @@ describe("Phase B managed-marketing revenue/reporting PostgreSQL production-serv
     expect(results[0].id).toBe(results[1].id);
     const evidence = await prisma.managedMarketingBillingEvidence.findUniqueOrThrow({ where: { paymentId: payment.id }, include: { revenueLedgerJournal: { include: { entries: true } } } });
     expect(evidence.revenueAmount.toFixed(2)).toBe("100.00"); expect(evidence.taxAmount.toFixed(2)).toBe("15.00"); expect(evidence.revenueLedgerJournal.totalDebits.equals(evidence.revenueLedgerJournal.totalCredits)).toBe(true);
+    expect(evidence.revenueLedgerJournal.sourceReference).toBe(`MM_REVENUE:${request.publicReference.toUpperCase()}`);
     expect(evidence.revenueLedgerJournal.entries.find(entry => entry.direction === "DEBIT")?.accountId).toBe(held.id);
     await service.scheduleRequest(admin(), request.publicReference, `${marker}-SCHEDULE`);
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -109,6 +110,9 @@ describe("Phase B managed-marketing revenue/reporting PostgreSQL production-serv
     expect(recognized.taxAmount.toFixed(2)).toBe("15.00");
     expect((await prisma.payment.findUniqueOrThrow({ where: { id: payment.id } })).successWebhookEventId).toBeNull();
     expect(await prisma.paymentWebhookEvent.count({ where: { paymentId: payment.id } })).toBe(0);
+    await expect(service.scheduleRequest(admin(), request.publicReference, `${tag}-SCHEDULE`))
+      .resolves.toMatchObject({ status: "SCHEDULED" });
+    expect((await service.getOwnReport(storeActor(), request.publicReference)).commercial.reconciliationStatus).toBe("RECONCILED");
   });
 
   it("orders performance records by recordedAt DESC in request queries", async () => {
