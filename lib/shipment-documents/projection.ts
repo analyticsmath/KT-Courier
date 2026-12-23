@@ -287,16 +287,7 @@ export interface DocumentOrderRecord {
   } | null;
 }
 
-export function buildWaybillPayload(args: {
-  order: DocumentOrderRecord;
-  issuer: IssuerIdentitySnapshot;
-  documentRef: string;
-  revision: number;
-  issuedAt: Date;
-}): ShipmentWaybillPayload {
-  const { order, issuer, documentRef, revision, issuedAt } = args;
-  const confirmedEntry = order.statusHistory.find((entry) => entry.status === "CONFIRMED");
-
+export function projectWaybillPaymentSummary(order: DocumentOrderRecord): ShipmentWaybillPayload["paymentSummary"] {
   let mode = "DIGITAL_ONLY";
   let modeLabel = "Prepaid Online";
   let paymentStateLabel = "Confirmed";
@@ -355,6 +346,21 @@ export function buildWaybillPayload(args: {
       paymentStateLabel = "Paid in full";
     }
   }
+
+  return {
+    mode, modeLabel, currency: order.currency, totalZar, depositPaidZar, cashDueOnDeliveryZar, paymentStateLabel,
+  };
+}
+
+export function buildWaybillPayload(args: {
+  order: DocumentOrderRecord;
+  issuer: IssuerIdentitySnapshot;
+  documentRef: string;
+  revision: number;
+  issuedAt: Date;
+}): ShipmentWaybillPayload {
+  const { order, issuer, documentRef, revision, issuedAt } = args;
+  const confirmedEntry = order.statusHistory.find((entry) => entry.status === "CONFIRMED");
 
   const pricingSnapshot = asRecord(order.pricingSnapshot);
   const pricingInput = asRecord(pricingSnapshot.input);
@@ -442,15 +448,7 @@ export function buildWaybillPayload(args: {
     recipientPhone,
     pickup: projectSafeAddress(order.pickupAddress),
     dropoff: projectSafeAddress(order.dropoffAddress),
-    paymentSummary: {
-      mode,
-      modeLabel,
-      currency: order.currency,
-      totalZar,
-      depositPaidZar,
-      cashDueOnDeliveryZar,
-      paymentStateLabel,
-    },
+    paymentSummary: projectWaybillPaymentSummary(order),
     trackingUrl: canonicalTrackingUrl(order.orderNumber),
     issuer,
     ...(order.isQaAcceptance ? { isQaAcceptance: true } : {}),
@@ -582,11 +580,7 @@ export function sanitizePayloadForViewerRole<
       senderEmailMaskedOrSafe: null,
       paymentSummary: {
         ...payload.paymentSummary,
-        totalZar:
-          payload.paymentSummary.cashDueOnDeliveryZar &&
-          Number(payload.paymentSummary.cashDueOnDeliveryZar) > 0
-            ? payload.paymentSummary.totalZar
-            : null,
+        totalZar: null,
         depositPaidZar: null,
       },
     };

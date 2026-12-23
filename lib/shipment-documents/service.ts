@@ -24,7 +24,9 @@ import {
 import {
   buildPodPayload,
   buildWaybillPayload,
+  canonicalJsonStringify,
   computePayloadSha256,
+  projectWaybillPaymentSummary,
   extractIssuerSnapshot,
   sanitizePayloadForViewerRole,
   type DocumentOrderRecord,
@@ -244,7 +246,15 @@ export async function issueShipmentDocumentInTx(
     );
   }
 
-  if (existingIssued && !args.allowSupersede) {
+  // The issued snapshot predates cash collection. Compare only the verified
+  // COD facts, so ordinary status changes or a repeat download do not reissue.
+  // This also repairs old split amounts on the next authorised print.
+  const cashFactsChanged = Boolean(
+    existingIssued && args.type === "WAYBILL" && order.cashOnDelivery &&
+    canonicalJsonStringify((existingIssued.payloadSnapshot as unknown as ShipmentWaybillPayload | null)?.paymentSummary)
+      !== canonicalJsonStringify(projectWaybillPaymentSummary(order)),
+  );
+  if (existingIssued && !args.allowSupersede && !cashFactsChanged) {
     return {
       documentId: existingIssued.id,
       documentRef: existingIssued.documentRef,
@@ -341,7 +351,8 @@ export async function issueShipmentDocumentInTx(
       issuedByRole: args.actorRole ?? null,
       issuedAt,
       supersedesId: existingIssued?.id ?? null,
-      revisionReason: args.revisionReason?.slice(0, 300) ?? null,
+      revisionReason: args.revisionReason?.slice(0, 300) ??
+        (cashFactsChanged ? "Verified COD payment or collection details changed" : null),
     },
   });
 

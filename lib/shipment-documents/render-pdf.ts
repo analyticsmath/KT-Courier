@@ -733,7 +733,7 @@ function renderWaybillContent(ctx: PdfContext, payload: ShipmentWaybillPayload) 
   if (payload.paymentSummary.cashDueOnDeliveryZar !== null) {
     drawKeyValueRow(
       ctx,
-      "Cash due at delivery",
+      "Cash due at issue",
       `${payload.paymentSummary.currency} ${payload.paymentSummary.cashDueOnDeliveryZar}`,
       {
         mono: true,

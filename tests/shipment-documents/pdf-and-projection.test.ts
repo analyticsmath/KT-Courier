@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { PDFDocument } from "pdf-lib";
 import { Byte, Encoder } from "@nuintun/qrcode";
 import {
@@ -14,6 +14,14 @@ import {
   type DocumentOrderRecord,
 } from "@/lib/shipment-documents/projection";
 import { renderShipmentDocumentPdf } from "@/lib/shipment-documents/render-pdf";
+
+import { issueShipmentDocumentInTx } from "@/lib/shipment-documents/service";
+import { getCourierPaymentReadiness } from "@/lib/services/courier-payment-readiness.service";
+
+vi.mock("@/lib/services/courier-payment-readiness.service", () => ({ getCourierPaymentReadiness: vi.fn() }));
+vi.mock("@/lib/services/company-profile.service", () => ({
+  captureIssuerSnapshotInTx: async () => ({ id: "issuer", companyProfileVersionId: "cpv_test_1", issuerSnapshot: TEST_ISSUER }),
+}));
 
 const TEST_ISSUER: IssuerIdentitySnapshot = {
   companyProfileVersionId: "cpv_test_1",
@@ -242,6 +250,45 @@ describe("Shipment Document Projections & Server A4 PDF Rendering", () => {
     expect(project("RECONCILED", "126.00", "126.00").paymentStateLabel).toContain("collected and reconciled");
     expect(project("COLLECTED", "120.01").cashDueOnDeliveryZar).toBe("5.99");
     expect(project("RECONCILED", "126.00", "100.00").paymentStateLabel).toContain("reconciliation pending");
+  });
+
+  it("retires stale collection instructions once per verified cash change, even on a lazy print", async () => {
+    const order = makeOrder({ status: "IN_TRANSIT" });
+    const cod = order.cashOnDelivery!;
+    const first = buildWaybillPayload({ order, issuer: TEST_ISSUER, documentRef: "WB-1", revision: 1, issuedAt: new Date() });
+    expect(sanitizePayloadForViewerRole(first, "DRIVER").paymentSummary).toMatchObject({
+      totalZar: null, depositPaidZar: null, cashDueOnDeliveryZar: "90.00",
+    });
+    let active = { id: "original", revision: 1, status: "ISSUED", payloadSnapshot: first };
+    const create = vi.fn(async ({ data }) => (active = { ...data, id: "doc-" + data.revision }));
+    const update = vi.fn();
+    const tx = {
+      $queryRaw: vi.fn(), order: { findUnique: async () => order },
+      shipmentDocument: { findFirst: async () => active, create, update },
+    } as unknown as Parameters<typeof issueShipmentDocumentInTx>[0];
+    const print = () => issueShipmentDocumentInTx(tx, { type: "WAYBILL", orderId: order.id });
+    const readiness = vi.mocked(getCourierPaymentReadiness);
+    const verify = (status: string) => readiness.mockResolvedValue({
+      status, dispatchEligible: true,
+    } as Awaited<ReturnType<typeof getCourierPaymentReadiness>>);
+    verify("DEPOSIT_PAID_CASH_DUE");
+    await expect(print()).resolves.toMatchObject({ revision: 1, created: false });
+    cod.status = "COLLECTED";
+    cod.cashCollected = cod.cashObligation;
+    verify("CASH_COLLECTED");
+    await expect(print()).resolves.toMatchObject({ revision: 2, supersededPrevious: true });
+    expect(active).toMatchObject({ supersedesId: "original", revisionReason: expect.stringContaining("COD"),
+      payloadSnapshot: { paymentSummary: { cashDueOnDeliveryZar: "0.00", paymentStateLabel: expect.stringContaining("pending") } } });
+    await expect(print()).resolves.toMatchObject({ revision: 2, created: false });
+    cod.status = "RECONCILED";
+    cod.cashReconciled = cod.cashCollected;
+    verify("CASH_RECONCILED");
+    await expect(print()).resolves.toMatchObject({ revision: 3, supersededPrevious: true });
+    await expect(print()).resolves.toMatchObject({ revision: 3, created: false });
+    expect(active.payloadSnapshot.paymentSummary.paymentStateLabel).toContain("collected and reconciled");
+    expect(first.paymentSummary.cashDueOnDeliveryZar).toBe("90.00");
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(update).toHaveBeenCalledTimes(2);
   });
 
   it("strips private sender email & prepaid fee markup for DRIVER role on Waybill", () => {
