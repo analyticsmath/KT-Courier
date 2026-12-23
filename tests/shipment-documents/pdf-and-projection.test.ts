@@ -225,6 +225,25 @@ describe("Shipment Document Projections & Server A4 PDF Rendering", () => {
     expect(Buffer.from(manualBytes.subarray(0, 5)).toString("ascii")).toBe("%PDF-");
   });
 
+  it("uses frozen COD amounts rather than a presumed 50/50 split and distinguishes collection from reconciliation", () => {
+    const order = makeOrder();
+    const decimal = (amount: string) => ({ toFixed: () => amount });
+    const cod = { ...order.cashOnDelivery!, digitalRequired: decimal("54.00"), digitalPaid: decimal("54.00"),
+      cashObligation: decimal("126.00"), cashCollected: decimal("126.00"), cashReconciled: decimal("0.00") };
+    const project = (status: string, cashCollected = "126.00", cashReconciled = "0.00") =>
+      buildWaybillPayload({ order: makeOrder({ cashOnDelivery: { ...cod, status,
+        cashCollected: decimal(cashCollected), cashReconciled: decimal(cashReconciled) } }),
+        issuer: TEST_ISSUER, documentRef: "WB-TEST", revision: 1, issuedAt: new Date() }).paymentSummary;
+    expect(project("READY_FOR_COLLECTION", "0.00")).toMatchObject({
+      modeLabel: "Online Deposit + Driver Cash", depositPaidZar: "54.00", cashDueOnDeliveryZar: "126.00",
+    });
+    expect(project("COLLECTED").paymentStateLabel).toContain("reconciliation pending");
+    expect(project("UNDER_RECONCILIATION").paymentStateLabel).toContain("reconciliation pending");
+    expect(project("RECONCILED", "126.00", "126.00").paymentStateLabel).toContain("collected and reconciled");
+    expect(project("COLLECTED", "120.01").cashDueOnDeliveryZar).toBe("5.99");
+    expect(project("RECONCILED", "126.00", "100.00").paymentStateLabel).toContain("reconciliation pending");
+  });
+
   it("strips private sender email & prepaid fee markup for DRIVER role on Waybill", () => {
     const order = makeOrder({ cashOnDelivery: null });
     const waybill = buildWaybillPayload({

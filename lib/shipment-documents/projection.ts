@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { Decimal } from "@prisma/client/runtime/library";
 import {
   canonicalTrackingUrl,
   formatSastAndUtc,
@@ -257,6 +258,8 @@ export interface DocumentOrderRecord {
     digitalPaid: { toFixed(digits: number): string };
     cashObligation: { toFixed(digits: number): string };
     cashCollected: { toFixed(digits: number): string };
+    cashReconciled?: { toFixed(digits: number): string };
+    digitalRequired?: { toFixed(digits: number): string };
   } | null;
   payments: Array<{
     status: string;
@@ -304,27 +307,35 @@ export function buildWaybillPayload(args: {
   if (order.cashOnDelivery) {
     totalZar = order.cashOnDelivery.authoritativePayable.toFixed(2);
     depositPaidZar = order.cashOnDelivery.digitalPaid.toFixed(2);
-    const remainingCash = Math.max(
-      0,
-      Number(order.cashOnDelivery.cashObligation.toFixed(2)) -
-        Number(order.cashOnDelivery.cashCollected.toFixed(2)),
-    );
+    const cod = order.cashOnDelivery;
+    const due = new Decimal(cod.cashObligation.toFixed(2));
+    const collected = new Decimal(cod.cashCollected.toFixed(2));
+    const remainingCash = Decimal.max(0, due.minus(collected));
     cashDueOnDeliveryZar = remainingCash.toFixed(2);
-
-    if (order.cashOnDelivery.policyMode === "FULL_COD") {
-      mode = "FULL_COD";
-      modeLabel = "Approved Historical Full COD";
-      paymentStateLabel =
-        order.cashOnDelivery.status === "COLLECTED" || order.cashOnDelivery.status === "RECONCILED"
-          ? `Cash Collected (${order.currency} ${order.cashOnDelivery.cashCollected.toFixed(2)})`
-          : `Collect ${order.currency} ${cashDueOnDeliveryZar} cash at delivery`;
+    const reconciled = cod.cashReconciled
+      ? new Decimal(cod.cashReconciled.toFixed(2))
+      : null;
+    const currency = order.currency;
+    mode = cod.policyMode === "FULL_COD" ? "FULL_COD" : "DEPOSIT_PLUS_COD";
+    modeLabel = mode === "FULL_COD" ? "Approved Historical Full COD" : "Online Deposit + Driver Cash";
+    const paid = new Decimal(depositPaidZar);
+    const required = cod.digitalRequired
+      ? new Decimal(cod.digitalRequired.toFixed(2))
+      : Decimal.max(0, new Decimal(totalZar).minus(due));
+    if (cod.status === "CANCELLED") {
+      paymentStateLabel = "Cash collection cancelled";
+    } else if (cod.status === "DISPUTED" || cod.status === "COLLECTION_FAILED") {
+      paymentStateLabel = "Cash collection requires review";
+    } else if (cod.status === "RECONCILED" && reconciled?.gte(due) && collected.gte(due)) {
+      paymentStateLabel = "Driver cash collected and reconciled";
+    } else if (remainingCash.eq(0)) {
+      paymentStateLabel = "Driver cash collected; bank reconciliation pending";
+    } else if (collected.gt(0)) {
+      paymentStateLabel = `Partial cash collected · ${currency} ${cashDueOnDeliveryZar} outstanding`;
+    } else if (paid.lt(required)) {
+      paymentStateLabel = "Online deposit not fully confirmed";
     } else {
-      mode = "DEPOSIT_PLUS_COD";
-      modeLabel = "50% Deposit Online + 50% Driver Cash";
-      paymentStateLabel =
-        order.cashOnDelivery.status === "COLLECTED" || order.cashOnDelivery.status === "RECONCILED"
-          ? "Deposit Paid & Driver Cash Settled"
-          : `Deposit Paid · Collect ${order.currency} ${cashDueOnDeliveryZar} cash at delivery`;
+      paymentStateLabel = `Collect ${currency} ${cashDueOnDeliveryZar} cash at delivery`;
     }
   } else if (order.marketplaceStoreOrderBridge?.storeOrder?.publicReference) {
     mode = "MARKETPLACE_SETTLED";

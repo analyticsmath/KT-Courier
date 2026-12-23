@@ -31,7 +31,16 @@ describe("client-listed high-risk locality controls for cash", () => {
     expect(evaluateLocalityCashRisk(loc("Hillbrow"), loc("Rosebank"), INITIAL_HIGH_RISK_AREAS)).toMatchObject({ restrictCash: true, matchedAreaIds: ["jhb-hillbrow"], reviewRequired: false });
     expect(evaluateLocalityCashRisk(loc("Rosebank"), loc("Sunnyside", "Pretoria"), INITIAL_HIGH_RISK_AREAS)).toMatchObject({ restrictCash: true, matchedAreaIds: ["pta-sunnyside"], reviewRequired: false });
     expect(evaluateLocalityCashRisk(loc("Rosebank"), loc("Bryanston"), INITIAL_HIGH_RISK_AREAS)).toMatchObject({ restrictCash: false, matchedAreaIds: [], reviewRequired: false });
-    expect(evaluateLocalityCashRisk(loc("Hillbrow", "Pretoria"), loc("Rosebank"), INITIAL_HIGH_RISK_AREAS).restrictCash).toBe(false);
+    expect(evaluateLocalityCashRisk(loc("Hillbrow", "Pretoria"), loc("Rosebank"), INITIAL_HIGH_RISK_AREAS).reviewRequired).toBe(true);
+    for (const city of ["City of Tshwane", "City of Tshwane Metropolitan Municipality", "Tshwane Metropolitan Municipality"]) {
+      expect(evaluateLocalityCashRisk(loc("Sunnyside", city), loc("Rosebank"), INITIAL_HIGH_RISK_AREAS)).toMatchObject({ restrictCash: true, matchedAreaIds: ["pta-sunnyside"] });
+      expect(evaluateLocalityCashRisk(loc("Waterkloof", city), loc("Rosebank"), INITIAL_HIGH_RISK_AREAS).restrictCash).toBe(false);
+    }
+    for (const suburb of ["Orlando East", "Orlando West"]) {
+      expect(evaluateLocalityCashRisk(loc(suburb, "Soweto"), loc("Rosebank"), INITIAL_HIGH_RISK_AREAS)).toMatchObject({ restrictCash: true, reviewRequired: true });
+    }
+    const edited = parseHighRiskAreas(INITIAL_HIGH_RISK_AREAS.map(area => area.id === "jhb-orlando" ? { ...area, reviewSuburbs: [] } : area))!;
+    expect(evaluateLocalityCashRisk(loc("Orlando East", "Soweto"), loc("Rosebank"), edited).restrictCash).toBe(false);
     expect(evaluateLocalityCashRisk(loc("Mamelodi", "Pretoria"), loc("Rosebank"), INITIAL_HIGH_RISK_AREAS)).toMatchObject({ restrictCash: true, reviewRequired: true });
     expect(evaluateLocalityCashRisk(loc("Soshanguve", "Pretoria"), loc("Rosebank"), INITIAL_HIGH_RISK_AREAS).restrictCash).toBe(true);
     expect(evaluateLocalityCashRisk(null, loc("Rosebank"), INITIAL_HIGH_RISK_AREAS).reviewRequired).toBe(true);

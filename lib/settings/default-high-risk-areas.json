@@ -12,7 +12,8 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": []
   },
   {
     "id": "jhb-hillbrow",
@@ -26,7 +27,8 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": []
   },
   {
     "id": "jhb-yeoville",
@@ -40,7 +42,8 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": []
   },
   {
     "id": "jhb-berea",
@@ -54,7 +57,8 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": []
   },
   {
     "id": "jhb-doornfontein",
@@ -68,7 +72,8 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": []
   },
   {
     "id": "jhb-alexandra",
@@ -84,7 +89,8 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": []
   },
   {
     "id": "jhb-tembisa",
@@ -100,7 +106,8 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": []
   },
   {
     "id": "jhb-diepsloot",
@@ -115,7 +122,8 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": []
   },
   {
     "id": "jhb-orange-farm",
@@ -130,7 +138,8 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": []
   },
   {
     "id": "jhb-jabulani",
@@ -145,7 +154,10 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": [
+      "Soweto"
+    ]
   },
   {
     "id": "jhb-orlando",
@@ -160,7 +172,12 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": [
+      "Orlando East",
+      "Orlando West",
+      "Soweto"
+    ]
   },
   {
     "id": "jhb-meadowlands",
@@ -175,7 +192,10 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": [
+      "Soweto"
+    ]
   },
   {
     "id": "jhb-eldorado-park",
@@ -190,7 +210,10 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": [
+      "Soweto"
+    ]
   },
   {
     "id": "jhb-booysens",
@@ -204,7 +227,8 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": []
   },
   {
     "id": "jhb-jeppestown",
@@ -218,7 +242,8 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": []
   },
   {
     "id": "jhb-city-deep",
@@ -232,7 +257,8 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": []
   },
   {
     "id": "pta-hammanskraal",
@@ -248,7 +274,8 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": []
   },
   {
     "id": "pta-ramotse",
@@ -264,7 +291,8 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": []
   },
   {
     "id": "pta-marokolong",
@@ -280,7 +308,8 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": []
   },
   {
     "id": "pta-babelegi-industrial",
@@ -297,7 +326,8 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": []
   },
   {
     "id": "pta-temba",
@@ -313,7 +343,8 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": []
   },
   {
     "id": "pta-kudube",
@@ -329,7 +360,8 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": []
   },
   {
     "id": "pta-stinkwater",
@@ -344,7 +376,8 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": []
   },
   {
     "id": "pta-suurman",
@@ -359,7 +392,8 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": []
   },
   {
     "id": "pta-carousel-view",
@@ -374,7 +408,8 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": []
   },
   {
     "id": "pta-majaneng",
@@ -389,7 +424,8 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": []
   },
   {
     "id": "pta-soshanguve-south",
@@ -405,7 +441,10 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": [
+      "Soshanguve"
+    ]
   },
   {
     "id": "pta-rietgat",
@@ -421,7 +460,10 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": [
+      "Soshanguve"
+    ]
   },
   {
     "id": "pta-mabopane-central",
@@ -437,7 +479,10 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": [
+      "Mabopane"
+    ]
   },
   {
     "id": "pta-lebanon",
@@ -453,7 +498,10 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": [
+      "Mabopane"
+    ]
   },
   {
     "id": "pta-winterveld",
@@ -468,7 +516,8 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": []
   },
   {
     "id": "pta-ga-rankuwa-industrial",
@@ -484,7 +533,10 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": [
+      "Ga-Rankuwa"
+    ]
   },
   {
     "id": "pta-ga-rankuwa-zone-15",
@@ -501,7 +553,10 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": [
+      "Ga-Rankuwa"
+    ]
   },
   {
     "id": "pta-rosslyn-outer-industrial",
@@ -517,7 +572,10 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": [
+      "Rosslyn"
+    ]
   },
   {
     "id": "pta-pretoria-central",
@@ -533,7 +591,8 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": []
   },
   {
     "id": "pta-sunnyside",
@@ -548,7 +607,8 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": []
   },
   {
     "id": "pta-atteridgeville",
@@ -563,7 +623,8 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": []
   },
   {
     "id": "pta-lotus-gardens",
@@ -578,7 +639,8 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": []
   },
   {
     "id": "pta-mamelodi-east",
@@ -594,7 +656,10 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": [
+      "Mamelodi"
+    ]
   },
   {
     "id": "pta-mamelodi-west",
@@ -610,7 +675,10 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": [
+      "Mamelodi"
+    ]
   },
   {
     "id": "pta-soshanguve-new-extensions",
@@ -626,7 +694,10 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": [
+      "Soshanguve"
+    ]
   },
   {
     "id": "pta-rosslyn-informal-layouts",
@@ -642,6 +713,9 @@
     ],
     "province": "Gauteng",
     "notes": "",
-    "active": true
+    "active": true,
+    "reviewSuburbs": [
+      "Rosslyn"
+    ]
   }
 ]

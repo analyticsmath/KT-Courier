@@ -12,6 +12,7 @@ type EditableLocality = {
   province: HighRiskArea["province"];
   name: string;
   suburbsText: string;
+  reviewSuburbsText: string;
   citiesText: string;
   notes: string;
   active: boolean;
@@ -24,6 +25,7 @@ function toEditable(areas: readonly HighRiskArea[]): EditableLocality[] {
     province: area.province,
     name: area.name,
     suburbsText: area.suburbs.join(", "),
+    reviewSuburbsText: (area.reviewSuburbs ?? []).join(", "),
     citiesText: area.cities.join(", "),
     notes: area.notes,
     active: area.active,
@@ -81,6 +83,7 @@ export function HighRiskAreasEditor({
           province: "Gauteng",
           name: defaultName,
           suburbsText: "Suburb Name",
+          reviewSuburbsText: "",
           citiesText: "Johannesburg",
           notes: "Cash on delivery disabled pending security risk review.",
           active: true,
@@ -104,6 +107,7 @@ export function HighRiskAreasEditor({
       municipality: row.municipality,
       name: row.name.trim(),
       suburbs: row.suburbsText.split(",").map((s) => s.trim()).filter(Boolean),
+      reviewSuburbs: row.reviewSuburbsText.split(",").map(s => s.trim()).filter(Boolean),
       cities: row.citiesText.split(",").map((s) => s.trim()).filter(Boolean),
       province: row.province,
       notes: row.notes.trim(),
@@ -188,6 +192,15 @@ export function HighRiskAreasEditor({
                   value={row.suburbsText}
                   onChange={(e) => updateRow(index, { suburbsText: e.target.value })}
                 />
+              </div>
+
+              <div>
+                <label htmlFor={`hra-review-suburbs-${index}`} className="block text-xs font-semibold text-slate-700 mb-1">
+                  Uncertain locality labels (digital only until verified)
+                </label>
+                <Input id={`hra-review-suburbs-${index}`} value={row.reviewSuburbsText}
+                  placeholder="Comma-separated provider names"
+                  onChange={e => updateRow(index, { reviewSuburbsText: e.target.value })} />
               </div>
 
               <div>

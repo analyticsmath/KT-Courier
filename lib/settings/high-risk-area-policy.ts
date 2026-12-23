@@ -7,6 +7,7 @@ const RiskAreaSchema = z.object({
   municipality: z.string().trim().min(2).max(130),
   name: z.string().trim().min(2).max(130),
   suburbs: z.array(z.string().trim().min(2).max(130)).min(1).max(12),
+  reviewSuburbs: z.array(z.string().trim().min(2).max(130)).max(24).optional(),
   cities: z.array(z.string().trim().min(2).max(130)).min(1).max(12),
   province: z.enum(PROVINCES),
   notes: z.string().trim().max(1000),
@@ -28,7 +29,13 @@ export function parseHighRiskAreas(raw: unknown): readonly HighRiskArea[] | null
     if (ids.has(area.id)) return null;
     ids.add(area.id);
   }
-  return Object.freeze(parsed.data.map(item => Object.freeze(item)));
+  // Older persisted inventories lacked the ambiguity field; inherit the
+  // original review-only aliases by identity until an administrator saves an
+  // explicit list (including an empty list). Never reset their other edits.
+  return Object.freeze(parsed.data.map(item => Object.freeze({
+    ...item,
+    reviewSuburbs: item.reviewSuburbs ?? seed.find(area => area.id === item.id)?.reviewSuburbs ?? [],
+  })));
 }
 
 /** Seeded from the client's list. These are textual area indicators, NOT
@@ -53,16 +60,12 @@ const normalizeLocality = (value: string | null | undefined) => {
     "city of johannesburg metropolitan municipality": "johannesburg",
     "johannesburg metropolitan municipality": "johannesburg",
     "thembisa": "tembisa",
+    "city of tshwane": "tshwane",
+    "city of tshwane metropolitan municipality": "tshwane",
+    "tshwane metropolitan municipality": "tshwane",
   };
   return aliases[key] ?? key;
 };
-
-// A provider may only know the broad district and not which named extension.
-// In that case exclude physical cash until collection/dropoff is verified.
-const AMBIGUOUS_PARENT_DISTRICTS = new Set([
-  "soshanguve", "mabopane", "rosslyn", "ga rankuwa",
-  "mamelodi", "soweto",
-]);
 
 export type HighRiskAreaResult = Readonly<{
   matchedAreaIds: readonly string[];
@@ -97,7 +100,13 @@ export function evaluateLocalityCashRisk(
       && a.suburbs.some(value => normalizeLocality(value) === suburb)
       && a.cities.some(value => normalizeLocality(value) === city));
     for (const area of found) matched.add(area.id);
-    if (!found.length && province === "gauteng" && AMBIGUOUS_PARENT_DISTRICTS.has(suburb)) reviewRequired = true;
+    if (!found.length && provinceAreas.some(a => a.active &&
+      ((a.reviewSuburbs ?? []).some(value => normalizeLocality(value) === suburb) ||
+        a.suburbs.some(value => normalizeLocality(value) === suburb)))) {
+      // A named risk locality paired with a contradictory city, or a broad
+      // provider label, is not proof that cash is safe.
+      reviewRequired = true;
+    }
   }
   return Object.freeze({
     matchedAreaIds: Object.freeze([...matched].sort()),

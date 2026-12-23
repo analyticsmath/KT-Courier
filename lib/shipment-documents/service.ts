@@ -91,6 +91,8 @@ const DOCUMENT_ORDER_SELECT = Prisma.validator<Prisma.OrderSelect>()({
       status: true,
       authoritativePayable: true,
       digitalPaid: true,
+      digitalRequired: true,
+      cashReconciled: true,
       cashObligation: true,
       cashCollected: true,
     },
