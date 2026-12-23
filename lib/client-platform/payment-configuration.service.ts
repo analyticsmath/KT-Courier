@@ -1,3 +1,5 @@
+import { activeMarketplaceDeliveryMatrix } from "@/lib/marketplace-checkout/delivery-policy";
+import { listDeliveryMatrices } from "@/lib/marketplace-checkout/delivery-policy-configuration";
 import { validCodDepositShare } from "@/lib/payments/cod-deposit-share";
 import { DRIVER_CASH_SETTLEMENT_TIMING } from "@/lib/services/driver-cash-overdue-policy";
 import { Prisma } from "@prisma/client";
@@ -28,7 +30,7 @@ export const PaymentConfigurationSchema = z
     businessModuleId: z.string().cuid().nullable().optional(),
     deliveryServiceId: z
       .string()
-      .regex(/^CLIENT_[A-Z0-9_]{2,40}$/)
+      .regex(/^(?:CLIENT_[A-Z0-9_]{2,40}|MARKETPLACE_MATRIX)$/)
       .nullable(),
     provinces: z
       .array(z.enum(PROVINCES))
@@ -73,6 +75,8 @@ export const PaymentConfigurationSchema = z
         code: "custom",
         message: "A deposit percentage applies only to deposit-plus-cash.",
       });
+    if (v.deliveryServiceId === "MARKETPLACE_MATRIX" && v.orderType !== "STORE_MARKETPLACE")
+      c.addIssue({ code: "custom", path: ["deliveryServiceId"], message: "The fee matrix applies only to marketplace purchases." });
     if (v.orderId && v.orderType === "STORE_MARKETPLACE")
       c.addIssue({ code: "custom", path: ["orderId"], message: "Marketplace payment policies apply to new checkouts, not individual delivery orders." });
     if (v.orderId && !v.storeId)
@@ -216,7 +220,11 @@ async function saveReviewedPaymentConfiguration(
             422,
           );
       }
-      if (
+      if (input.deliveryServiceId === "MARKETPLACE_MATRIX") {
+        if (input.active && !activeMarketplaceDeliveryMatrix(await listDeliveryMatrices(tx), new Date())) {
+          throw new PlatformError("PAYMENT_SERVICE_UNAVAILABLE", "Activate an independently approved marketplace fee matrix first.", 422);
+        }
+      } else if (
         input.deliveryServiceId &&
         !(await tx.deliveryServiceDefinition.findFirst({
           where: {

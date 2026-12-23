@@ -1,5 +1,6 @@
 "use client";
 import { DRIVER_CASH_SETTLEMENT_TIMING } from "@/lib/services/driver-cash-overdue-policy";
+import Link from "next/link";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { PROVINCES } from "@/lib/client-platform/contracts";
@@ -103,7 +104,7 @@ export function PaymentPolicyConfiguration({ data }: { data: Data }) {
             <input type="hidden" name="storeId" value={editing.storeId ?? ""} />
           )}
         </div>
-        <div><Label htmlFor="policy-module">Business module scope</Label><select id="policy-module" name="businessModuleId" defaultValue={editing?.businessModuleId ?? ""} disabled={busy || !!editing} className="w-full min-h-12 border-b"><option value="">All modules (general policy)</option>{data.modules.map(module => <option key={module.id} value={module.id}>{module.displayName}</option>)}</select>{editing && <input type="hidden" name="businessModuleId" value={editing.businessModuleId ?? ""} />}<a href="/admin/business-modules" className="underline text-xs">Manage business modules</a></div>
+        <div><Label htmlFor="policy-module">Business module scope</Label><select id="policy-module" name="businessModuleId" defaultValue={editing?.businessModuleId ?? ""} disabled={busy || !!editing} className="w-full min-h-12 border-b"><option value="">All modules (general policy)</option>{data.modules.map(module => <option key={module.id} value={module.id}>{module.displayName}</option>)}</select>{editing && <input type="hidden" name="businessModuleId" value={editing.businessModuleId ?? ""} />}<Link href="/admin/business-modules" className="underline text-xs">Manage business modules</Link></div>
         <div>
           <Label htmlFor="policy-mode">Payment method</Label>
           <select
@@ -134,6 +135,7 @@ export function PaymentPolicyConfiguration({ data }: { data: Data }) {
         <div>
           <Label htmlFor="policy-service">Service</Label>
           <select
+            key={orderType}
             id="policy-service"
             name="service"
             defaultValue={editing?.deliveryServiceId ?? ""}
@@ -141,6 +143,7 @@ export function PaymentPolicyConfiguration({ data }: { data: Data }) {
             className="w-full min-h-12 border-b"
           >
             <option value="">All services</option>
+            {orderType === "STORE_MARKETPLACE" && <option value="MARKETPLACE_MATRIX">Marketplace fee matrix</option>}
             {data.services.map((s) => (
               <option key={s.stableKey} value={s.stableKey}>
                 {s.displayName}

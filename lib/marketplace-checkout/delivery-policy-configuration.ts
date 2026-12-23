@@ -8,7 +8,7 @@ const prefix = "production_marketplace_delivery_matrix_v";
 export const DeliveryMatrixDraftSchema = MarketplaceDeliveryMatrixSchema.safeExtend({ expectedVersion: z.number().int().nonnegative(), reason: z.string().trim().min(10).max(500) });
 export const DeliveryMatrixActionSchema = z.object({ version: z.number().int().positive(), expectedUpdatedAt: z.iso.datetime(), action: z.enum(["APPROVE", "ACTIVATE", "RETIRE"]), reason: z.string().trim().min(10).max(500) }).strict();
 
-export async function listDeliveryMatrices(db = prisma) {
+export async function listDeliveryMatrices(db: Pick<Prisma.TransactionClient, "systemSetting"> = prisma) {
   const rows = await db.systemSetting.findMany({ where: { key: { startsWith: prefix } }, orderBy: { createdAt: "desc" } });
   return rows.map((r) => ({ ...DeliveryPolicyVersionSchema.parse(r.value), updatedAt: r.updatedAt.toISOString() }));
 }

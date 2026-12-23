@@ -31,11 +31,15 @@ export const DeliveryPolicyVersionSchema = MarketplaceDeliveryMatrixSchema.safeE
 });
 export type DeliveryPolicyContext = { sizeClass: "SMALL" | "MEDIUM" | "LARGE" | null; distanceKm: number; province: string; regionId: string; storeId: string; highRisk: boolean; now?: Date };
 
+export function activeMarketplaceDeliveryMatrix(versions: readonly DeliveryPolicyVersion[], now: Date) {
+  const candidates = versions.filter((v) => v.status === "ACTIVE" && v.approvedAt && v.approvedByUserId && v.approvedByUserId !== v.createdByUserId && new Date(v.effectiveFrom) <= now && (!v.effectiveTo || new Date(v.effectiveTo) > now));
+  return candidates.sort((a, b) => b.version - a.version)[0];
+}
+
 export function selectMarketplaceDeliveryPolicy(versions: DeliveryPolicyVersion[], context: DeliveryPolicyContext) {
   const now = context.now ?? new Date();
   if (!Number.isFinite(context.distanceKm) || context.distanceKm < 0) throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "Verified route distance is required.");
-  const candidates = versions.filter((v) => v.status === "ACTIVE" && v.approvedAt && v.approvedByUserId && v.approvedByUserId !== v.createdByUserId && new Date(v.effectiveFrom) <= now && (!v.effectiveTo || new Date(v.effectiveTo) > now));
-  const current = candidates.sort((a, b) => b.version - a.version)[0];
+  const current = activeMarketplaceDeliveryMatrix(versions, now);
   if (!current) throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "Marketplace delivery pricing awaits an approved production matrix. Please contact support.");
   const ranked = current.rules.filter((r) => (r.sizeClass === "ANY" || r.sizeClass === context.sizeClass) && context.distanceKm >= r.minDistanceKm && context.distanceKm < r.maxDistanceKm && (!r.province || r.province === context.province) && (!r.regionId || r.regionId === context.regionId) && (!r.storeId || r.storeId === context.storeId)).map((rule) => ({ rule, rank: (rule.storeId ? 8 : 0) + (rule.regionId ? 4 : 0) + (rule.province ? 2 : 0) + (rule.sizeClass !== "ANY" ? 1 : 0) })).sort((a, b) => b.rank - a.rank);
   if (!ranked.length) throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "No approved marketplace delivery tariff applies to this parcel and route.");

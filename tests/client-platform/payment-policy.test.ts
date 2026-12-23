@@ -9,7 +9,7 @@ const db = vi.hoisted(() => ({
     create: vi.fn(),
     findUnique: vi.fn(),
   },
-  systemSetting: { findUnique: vi.fn() },
+  systemSetting: { findUnique: vi.fn(), findMany: vi.fn() },
   store: { findUnique: vi.fn() },
   deliveryServiceDefinition: { findFirst: vi.fn() },
   deliveryRegion: { findFirst: vi.fn(), findMany: vi.fn() },
@@ -259,6 +259,30 @@ describe("scoped cash payment policies", () => {
     db.paymentMethodPolicy.findMany.mockResolvedValue([historical, { ...canonical, versionNumber: 1 }]);
     await expect(resolvePaymentPolicy({ storeId: base.storeId, orderType: "STORE_MARKETPLACE" }))
       .rejects.toMatchObject({ code: "PAYMENT_POLICY_CONFLICT" });
+  });
+  it("restricts matrix deposits to single-store marketplace policies with active approved pricing", async () => {
+    const matrix = { ...input, orderType: "STORE_MARKETPLACE" as const, deliveryServiceId: "MARKETPLACE_MATRIX", expectedVersion: 0 };
+    for (const orderType of ["PARCEL_DOCUMENT", null]) {
+      expect(PaymentConfigurationSchema.safeParse({ ...matrix, orderType }).success).toBe(false);
+    }
+    expect(PaymentConfigurationSchema.safeParse({ ...matrix, storeId: null }).success).toBe(false);
+    db.paymentMethodPolicy.findMany.mockResolvedValue([]);
+    db.systemSetting.findMany.mockResolvedValueOnce([]);
+    await expect(savePaymentConfiguration(actor, matrix)).rejects.toMatchObject({ code: "PAYMENT_SERVICE_UNAVAILABLE" });
+    const start = "2025-01-01T00:00:00.000Z";
+    const value = {
+      version: 5, status: "ACTIVE", createdByUserId: "maker", approvedByUserId: "reviewer", approvedAt: start,
+      effectiveFrom: start, effectiveTo: null, rules: [{ key: "LOCAL", sizeClass: "ANY", minDistanceKm: 0, maxDistanceKm: 30,
+        province: "Gauteng", regionId: null, storeId: null, fee: "90.00", highRiskSurcharge: "0.00", minimumFee: "90.00", maximumFee: null }],
+    };
+    db.systemSetting.findMany.mockResolvedValueOnce([{ value: { ...value, approvedByUserId: "maker" }, updatedAt: new Date() }]);
+    await expect(savePaymentConfiguration(actor, matrix)).rejects.toMatchObject({ code: "PAYMENT_SERVICE_UNAVAILABLE" });
+    db.systemSetting.findMany.mockResolvedValueOnce([{ value, updatedAt: new Date() }]);
+    await savePaymentConfiguration(actor, matrix);
+    expect(db.paymentMethodPolicy.create.mock.calls[0][0].data).toMatchObject({
+      orderType: "STORE_MARKETPLACE", deliveryServiceId: "MARKETPLACE_MATRIX", storeId: base.storeId, status: "INACTIVE",
+    });
+    expect(db.deliveryServiceDefinition.findFirst).not.toHaveBeenCalled();
   });
   it("allows marketplace checkout scope without allowing personal or per-order marketplace cash policies", () => {
     const marketplace = { ...input, orderType: "STORE_MARKETPLACE" };

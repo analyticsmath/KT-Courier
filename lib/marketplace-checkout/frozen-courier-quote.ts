@@ -17,8 +17,15 @@ export function isFrozenCourierQuote(input: { quote: { id: string; currency: str
 /** Tariff selection uses a versioned service definition, not the legacy
  * DeliveryType enum used by the core courier database. */
 export function frozenCourierServiceScope(quote: { calculationVersion?: string; ruleSnapshot?: unknown; deliveryType?: string | null } | null | undefined) {
-  const rules = quote?.ruleSnapshot as { serviceDefinitionId?: string; serviceKey?: string; serviceVersion?: number; businessModuleId?: string | null } | null;
+  const rules = quote?.ruleSnapshot as { policyAuthority?: string; policyVersion?: number; serviceDefinitionId?: string; serviceKey?: string; serviceVersion?: number; businessModuleId?: string | null } | null;
   const moduleScope = rules?.businessModuleId ? { businessModuleId: rules.businessModuleId } : {};
+  // Matrix quotes have no DeliveryServiceDefinition. Never use a parcel
+  // delivery type as authority for a matrix-funded marketplace cash sale.
+  if (quote?.calculationVersion === "marketplace-matrix-v1" &&
+      rules?.policyAuthority === "marketplace_delivery_matrix" &&
+      Number.isSafeInteger(rules.policyVersion) && Number(rules.policyVersion) > 0) {
+    return { ...moduleScope, deliveryServiceId: "MARKETPLACE_MATRIX", deliveryServiceKey: "MARKETPLACE_MATRIX", version: undefined };
+  }
   if (quote?.calculationVersion === "marketplace-courier-tariff-v1" && rules?.serviceDefinitionId && rules.serviceKey && Number.isInteger(rules.serviceVersion)) {
     return { ...moduleScope, deliveryServiceId: rules.serviceDefinitionId, deliveryServiceKey: rules.serviceKey, version: rules.serviceVersion };
   }
