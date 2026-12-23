@@ -1,3 +1,5 @@
+import type { Prisma } from "@prisma/client";
+import { readPublicStoreIds } from "@/lib/storefront/sql-store-publication";
 import { prisma } from "@/lib/db/prisma";
 import { inspectStoreCertificationReview, storeCertificationReviewSelect } from "./store-certification-review";
 
@@ -14,6 +16,7 @@ export type StorefrontEligibilityDiagnostic = Readonly<{
     certificationExpired: number;
     projectionMissingOrInactive: number;
     zeroPublishedOffers: number;
+    excludedByPublicQuery: number;
   }>;
   sampleStores: ReadonlyArray<
     Readonly<{
@@ -30,7 +33,7 @@ export async function diagnoseStorefrontProjectionEligibility(
   db: unknown = prisma,
   now = new Date(),
 ): Promise<StorefrontEligibilityDiagnostic | null> {
-  const client = db as {
+  const client = db as Pick<Prisma.TransactionClient, "$queryRaw"> & {
     store?: {
       findMany?: (args: unknown) => Promise<
         Array<{
@@ -89,6 +92,12 @@ export async function diagnoseStorefrontProjectionEligibility(
     return null;
   }
 
+  // Report unavailable diagnostics separately from a confirmed empty directory.
+  const candidates = stores.filter(s => s.status === "ACTIVE" && !s.isQaAcceptance &&
+    s.storefrontDocument?.publicStatus === "ACTIVE" && s.checkoutCertification).map(s => s.id);
+  const visible = await readPublicStoreIds(client, candidates).catch(() => null);
+  if (!visible) return null;
+  let excludedByPublicQuery = 0;
   let activeDbStores = 0;
   let nonQaActiveStores = 0;
   const publiclyCertifiedStoreIds: string[] = [];
@@ -145,6 +154,10 @@ export async function diagnoseStorefrontProjectionEligibility(
       reasons.push("ZERO_PUBLISHED_OFFERS");
     }
 
+    if (!reasons.length && !visible.has(store.id)) {
+      excludedByPublicQuery++;
+      reasons.push("PUBLIC_CHECKOUT_EVIDENCE_CHANGED");
+    }
     if (reasons.length === 0) {
       publiclyCertifiedStoreIds.push(store.id);
     } else if (sampleStores.length < 10) {
@@ -159,13 +172,14 @@ export async function diagnoseStorefrontProjectionEligibility(
 
   const publiclyCertifiedActiveStores = publiclyCertifiedStoreIds.length;
   const publicProductDocumentsActive = publiclyCertifiedActiveStores > 0 && typeof client.storefrontProductDocument?.count === "function"
-    ? await client.storefrontProductDocument.count({ where: { publicStatus: "ACTIVE", storeId: { in: publiclyCertifiedStoreIds } } }).catch(() => 0)
+    ? await client.storefrontProductDocument.count({ where: { status: "ACTIVE", searchable: true, storeId: { in: publiclyCertifiedStoreIds } } }).catch(() => null)
     : 0;
 
+  if (publicProductDocumentsActive === null) return null;
   const summary =
     nonQaActiveStores === publiclyCertifiedActiveStores
       ? `${publiclyCertifiedActiveStores}/${nonQaActiveStores} non-QA active stores are publicly certified and projected.`
-      : `${nonQaActiveStores} active non-QA DB stores vs ${publiclyCertifiedActiveStores} publicly certified stores: ${missingCertification} missing StoreCheckoutCertification, ${certificationNotApproved} pending/unapproved certification, ${certificationSelfApproved} missing independent approval, ${certificationExpired} expired certification, ${projectionMissingOrInactive} missing/inactive StorefrontStoreDocument, ${zeroPublishedOffers} with zero published offers.`;
+      : `${nonQaActiveStores} active non-QA DB stores vs ${publiclyCertifiedActiveStores} publicly certified stores: ${missingCertification} missing StoreCheckoutCertification, ${certificationNotApproved} pending/unapproved certification, ${certificationSelfApproved} missing independent approval, ${certificationExpired} expired certification, ${projectionMissingOrInactive} missing/inactive StorefrontStoreDocument, ${zeroPublishedOffers} with zero published offers, ${excludedByPublicQuery} excluded by current checkout evidence.`;
 
   return Object.freeze({
     totalStores: stores.length,
@@ -180,6 +194,7 @@ export async function diagnoseStorefrontProjectionEligibility(
       certificationExpired,
       projectionMissingOrInactive,
       zeroPublishedOffers,
+      excludedByPublicQuery,
     }),
     sampleStores,
     summary,

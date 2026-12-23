@@ -406,7 +406,10 @@ export function ProductionReadinessBoard({
                         </span>
                       ) : (
                         <span className={`inline-block rounded px-2 py-0.5 font-semibold ${row.eligibleForLiveUse ? "bg-[#edf7f0] text-[#236547]" : "bg-[#fff2e7] text-[#875224]"}`}>
-                          {row.eligibleForLiveUse ? "ELIGIBLE" : "BLOCKED"}
+                          {row.eligibleForLiveUse ? "ELIGIBLE"
+                            : row.key === "PAYSTACK_CARD" && commerceActivation?.adminDigitalCheckout &&
+                              (commerceActivation.parcelCardAllowed || commerceActivation.storeCardAllowed)
+                              ? "Card checkout enabled · Full certification pending" : "BLOCKED"}
                         </span>
                       )}
                     </td>

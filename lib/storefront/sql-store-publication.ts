@@ -306,6 +306,21 @@ export const activePublicStoreDocumentSql = Prisma.sql`
   )
 `;
 
+/** Read the same eligible publications as the public directory. A cached
+ * ACTIVE document alone is insufficient after a price, stock or policy change. */
+export async function readPublicStoreIds(db: Pick<Prisma.TransactionClient, "$queryRaw">, ids: readonly string[]) {
+  const publicIds = new Set<string>();
+  for (let start = 0; start < ids.length; start += 250) {
+    const rows = await db.$queryRaw<{ storeId: string }[]>(Prisma.sql`
+      SELECT "storeId" FROM "StorefrontStoreDocument"
+      WHERE "storeId" IN (${Prisma.join(ids.slice(start, start + 250))})
+        AND "publicStatus" = 'ACTIVE' AND ${activePublicStoreDocumentSql}
+    `);
+    for (const row of rows) publicIds.add(row.storeId);
+  }
+  return publicIds;
+}
+
 /** Only use in a query FROM "StorefrontProductDocument" (unaliased). */
 export const activePublicProductDocumentSql = Prisma.sql`
   EXISTS (

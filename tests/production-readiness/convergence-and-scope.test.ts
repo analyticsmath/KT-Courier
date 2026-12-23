@@ -129,6 +129,7 @@ describe("P3-FIX-04 & §8 Convergence DTO, Storefront Eligibility Diagnostics, a
           },
         ]),
       },
+      $queryRaw: vi.fn(async () => [{ storeId: "st-ok" }]),
       storefrontProductDocument: {
         count: vi.fn(async () => 12),
       },
@@ -140,7 +141,7 @@ describe("P3-FIX-04 & §8 Convergence DTO, Storefront Eligibility Diagnostics, a
     expect(diag?.nonQaActiveStores).toBe(3);
     expect(diag?.publiclyCertifiedActiveStores).toBe(1);
     expect(diag?.publicProductDocumentsActive).toBe(12);
-    expect(mockDb.storefrontProductDocument.count).toHaveBeenCalledWith({ where: { publicStatus: "ACTIVE", storeId: { in: ["st-ok"] } } });
+    expect(mockDb.storefrontProductDocument.count).toHaveBeenCalledWith({ where: { status: "ACTIVE", searchable: true, storeId: { in: ["st-ok"] } } });
     expect(diag?.blockingReasons).toEqual({
       missingCertification: 1,
       certificationNotApproved: 1,
@@ -148,8 +149,19 @@ describe("P3-FIX-04 & §8 Convergence DTO, Storefront Eligibility Diagnostics, a
       certificationExpired: 0,
       projectionMissingOrInactive: 2,
       zeroPublishedOffers: 0,
+      excludedByPublicQuery: 0,
     });
     expect(diag?.summary).toContain("3 active non-QA DB stores vs 1 publicly certified stores");
+
+    mockDb.$queryRaw.mockResolvedValueOnce([]);
+    const stale = await diagnoseStorefrontProjectionEligibility(mockDb, now);
+    expect(stale?.publiclyCertifiedActiveStores).toBe(0);
+    expect(stale?.blockingReasons.excludedByPublicQuery).toBe(1);
+    expect(mockDb.storefrontProductDocument.count).toHaveBeenCalledTimes(1);
+    mockDb.$queryRaw.mockRejectedValueOnce(new Error("unavailable"));
+    expect(await diagnoseStorefrontProjectionEligibility(mockDb, now)).toBeNull();
+    mockDb.storefrontProductDocument.count.mockRejectedValueOnce(new Error("unavailable"));
+    expect(await diagnoseStorefrontProjectionEligibility(mockDb, now)).toBeNull();
   });
 
   it("reconciles dynamic excluded capability keys and builds actionable closure plan", () => {

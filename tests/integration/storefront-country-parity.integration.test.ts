@@ -19,7 +19,7 @@ vi.mock("@/lib/maps/geocode.service", async (importOriginal) => {
 
 import { prisma } from "@/lib/db/prisma";
 import { isSafeLocalTestDatabaseUrl } from "@/lib/testing/safe-postgres-validator";
-import { setStoreStatus } from "@/lib/services/admin-stores.service";
+import { listStores, setStoreStatus } from "@/lib/services/admin-stores.service";
 import {
   activateCommissionPlan,
   approveCommissionPlan,
@@ -827,6 +827,9 @@ describe("P1: Merchant pickup country-code parity & negative controls on real Po
       const offer = await prisma.storeCatalogOffer.findFirstOrThrow({ where: { storeId: s.storeId } });
       await prisma.storeCatalogOffer.update({ where: { id: offer.id }, data: { minimumQuantity: 9 } });
       expect(await counts()).toEqual({ published: 1, searchable: 1, current: 1, sellable: 0 });
+      const blocked = await listStores({ search: s.storeSlug, checkoutBlocked: true, page: 1, pageSize: 10 });
+      expect(blocked.data.find(row => row.id === s.storeId)?.checkoutBlockers)
+        .toContain("No current offer has enough stock at an active location for its minimum quantity");
       await assertPublicStorefrontVisibility(s, false);
       await rebuildStorefrontStoreDocument(s.storeId);
       expect(await prisma.storefrontStoreDocument.findUniqueOrThrow({ where: { storeId: s.storeId } }))

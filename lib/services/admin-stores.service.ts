@@ -1,4 +1,5 @@
-import { hasCompleteStoreBusinessContact } from "@/lib/storefront/store-business-contact";
+import { getStoreCommissionReadinessBatch } from "@/lib/admin/store-commission-readiness";
+import { noStoreOffers, readPublicStoreIds, readStoreOfferCounts } from "@/lib/storefront/sql-store-publication";
 import { Prisma } from "@prisma/client";
 import { parseStoreOperatingHours, type StoreOperatingHours } from "@/lib/qa-acceptance/operating-hours";
 import { prisma } from "@/lib/db/prisma";
@@ -12,7 +13,7 @@ import {
 import type { StoreStatus } from "@/types/db";
 import { selectStorePickupCandidate } from "@/lib/marketplace-checkout/store-pickup-selection";
 import { describeStoreCollectionEvidence, type StoreCollectionEvidenceSummary } from "@/lib/admin/store-pickup-readiness";
-import { describeStoreCheckoutBlockers } from "@/lib/admin/store-checkout-blockers";
+import { classifyCensusStore } from "@/lib/admin/store-readiness-census";
 import { getGlobalCommercePolicyRevision } from "@/lib/admin/commerce-readiness-revision";
 
 // ─── List ─────────────────────────────────────────────────────────────────────
@@ -60,9 +61,9 @@ export async function listStores(
       include: {
         ownerUser: true,
         defaultPickupAddress: true,
-        savedAddresses: { where: { type: "PICKUP" } },
+        savedAddresses: { where: { type: "PICKUP" }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
         checkoutCertification: true,
-        storefrontDocument: { select: { publishedOfferCount: true, publicStatus: true } },
+        storefrontDocument: { select: { storePublicReference: true, indexedAt: true, publishedOfferCount: true, publicStatus: true } },
       },
     }),
     prisma.store.count({ where }),
@@ -70,7 +71,7 @@ export async function listStores(
 
   const now = new Date();
   const storeIds = stores.map((store) => store.id);
-  const [sellerIdentities, activeOperationalPolicy, commissionPlans, currentGlobalPolicyRevision, publishedProductCounts] = await Promise.all([
+  const [sellerIdentities, activeOperationalPolicy, commissionPlans, currentGlobalPolicyRevision, products, publicIds] = await Promise.all([
     storeIds.length > 0 && prisma.storeSellerLegalIdentity?.findMany
       ? prisma.storeSellerLegalIdentity.findMany({
           where: {
@@ -92,62 +93,27 @@ export async function listStores(
           select: { id: true },
         })
       : Promise.resolve(undefined),
-    storeIds.length > 0 && prisma.commissionPlan?.findMany
-      ? prisma.commissionPlan.findMany({
-          where: {
-            subjectType: "MARKETPLACE_STORE_ORDER",
-            scopeKey: { in: storeIds.map((storeId) => `STORE:${storeId}`) },
-            currency: "ZAR",
-            status: "ACTIVE",
-            approvedAt: { not: null },
-            effectiveFrom: { lte: now },
-            OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: now } }],
-          },
-          select: { scopeKey: true },
-        })
-      : Promise.resolve([]),
-    typeof (prisma as unknown as { systemSetting?: { findUnique?: unknown } }).systemSetting?.findUnique === "function"
-      ? getGlobalCommercePolicyRevision(prisma)
-      : Promise.resolve(1),
-    // A missing store projection is not evidence of a missing catalogue.
-    // Read the actual product documents even before store publication.
-    storeIds.length > 0 && prisma.storefrontProductDocument?.groupBy
-      ? prisma.storefrontProductDocument.groupBy({
-          by: ["storeId"],
-          where: { storeId: { in: storeIds }, status: "ACTIVE" },
-          _count: { _all: true },
-        })
-      : Promise.resolve(null),
+    getStoreCommissionReadinessBatch(storeIds, prisma, now),
+    getGlobalCommercePolicyRevision(prisma),
+    readStoreOfferCounts(prisma, storeIds),
+    readPublicStoreIds(prisma, storeIds),
   ]);
   const approvedIdentityStoreIds = new Set(
     (sellerIdentities ?? []).map((item) => item.storeId),
   );
-  const activeCommissionPlanScopes = new Set(
-    (commissionPlans ?? []).map((item) => item.scopeKey),
-  );
-  const hasActiveOperationalPolicy = Boolean(activeOperationalPolicy);
-  const productsByStore = new Map((publishedProductCounts ?? []).map(row => [row.storeId, row._count._all]));
   const mapped = stores.map((store) => {
     const pickup = selectStorePickupCandidate(store.id, store.defaultPickupAddress, store.savedAddresses);
-    const checkoutBlockers = describeStoreCheckoutBlockers({
-        status: store.status,
-        name: store.name,
-        publishedOfferCount: publishedProductCounts === null ? (store.storefrontDocument?.publishedOfferCount ?? 0) : (productsByStore.get(store.id) ?? 0),
-        pickup,
-        certification: store.checkoutCertification,
-        operatingHoursConfigured: Boolean(parseStoreOperatingHours(store.operatingHours)),
-        businessContactReady: hasCompleteStoreBusinessContact(store),
-        hasApprovedSellerIdentity: approvedIdentityStoreIds.has(store.id),
-        hasActiveOperationalPolicy,
-        hasActiveCommissionPlan: activeCommissionPlanScopes.has(`STORE:${store.id}`),
-        storeCommerceReadinessRevision: store.commerceReadinessRevision ?? 1,
-        currentGlobalPolicyRevision,
-        isQaAcceptanceStore: Boolean(store.isQaAcceptance),
-        now,
-      });
-    if (store.status === "ACTIVE" && !store.isQaAcceptance && store.storefrontDocument?.publicStatus !== "ACTIVE") {
-      checkoutBlockers.push("Public storefront projection missing or inactive");
-    }
+    const agreement = commissionPlans.get(store.id);
+    const { blockers: checkoutBlockers } = classifyCensusStore(store, {
+      identity: approvedIdentityStoreIds.has(store.id),
+      operationalPolicy: Boolean(activeOperationalPolicy),
+      commission: agreement?.ready === true,
+      commissionStatus: agreement?.status ?? "MISSING",
+      globalRevision: currentGlobalPolicyRevision,
+      offers: products.get(store.id) ?? noStoreOffers,
+      discoverable: publicIds.has(store.id),
+      now,
+    });
     return {
       ...toAdminStoreListItem(store),
       isQaAcceptance: Boolean(store.isQaAcceptance),

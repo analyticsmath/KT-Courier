@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { MarketplaceAvailability } from "@/components/admin/MarketplaceAvailability";
 import { ProductionReadinessBoard } from "@/components/admin/ProductionReadinessBoard";
 import type { CapabilityMatrixEntry } from "@/lib/production-readiness/capability-matrix.service";
 
@@ -87,5 +88,30 @@ describe("ProductionReadinessBoard capability matrix scope presentation", () => 
     expect(html).toContain('href="#module-subscriptions"');
     expect(html).toContain('href="#module-promoters"');
     expect(html).toContain('href="#module-advertising"');
+  });
+});
+
+describe("Public marketplace status", () => {
+  it("distinguishes unavailable data, pending applicants, hidden stores and public offers", () => {
+    const view = (counts: Parameters<typeof MarketplaceAvailability>[0]["counts"]) =>
+      renderToStaticMarkup(createElement(MarketplaceAvailability, { counts }));
+    expect(view(null)).toContain("could not be checked");
+    expect(view({ nonQaActiveStores: 0, publiclyCertifiedActiveStores: 0 })).toContain("status=PENDING");
+    const none = view({ nonQaActiveStores: 39, publiclyCertifiedActiveStores: 0 });
+    expect(none).toContain("None of the 39 active stores");
+    expect(none).toContain("status=CHECKOUT_BLOCKED");
+    expect(view({ nonQaActiveStores: 39, publiclyCertifiedActiveStores: 2 })).toContain("2 of 39");
+  });
+
+  it("shows active card checkout while the broader certification is outstanding", () => {
+    const html = renderToStaticMarkup(createElement(ProductionReadinessBoard, {
+      capabilities: [],
+      capabilityMatrix: [{ key: "PAYSTACK_CARD", label: "Paystack Card Checkout", eligibleForLiveUse: false,
+        lastBlockerCode: "CURRENT_RELEASE_CI_CERTIFICATION_REQUIRED" } as CapabilityMatrixEntry],
+      commerceActivation: { adminDigitalCheckout: true, parcelCardAllowed: true } as never,
+    }));
+    expect(html).toContain("Card checkout enabled");
+    expect(html).toContain("CURRENT_RELEASE_CI_CERTIFICATION_REQUIRED");
+    expect(html).toContain("In-scope eligible: 0 / 1");
   });
 });

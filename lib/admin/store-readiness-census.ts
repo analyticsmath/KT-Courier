@@ -8,7 +8,7 @@ import { describeStoreCheckoutBlockers } from "./store-checkout-blockers";
 import { describeStoreCollectionEvidence } from "./store-pickup-readiness";
 import { selectStorePickupCandidate } from "@/lib/marketplace-checkout/store-pickup-selection";
 import { parseStoreOperatingHours } from "@/lib/qa-acceptance/operating-hours";
-import { activePublicStoreDocumentSql, readStoreOfferCounts, noStoreOffers, type StoreOfferCounts } from "@/lib/storefront/sql-store-publication";
+import { readPublicStoreIds, readStoreOfferCounts, noStoreOffers, type StoreOfferCounts } from "@/lib/storefront/sql-store-publication";
 
 const storeSelect = {
   id: true, slug: true, name: true, status: true, isQaAcceptance: true,
@@ -118,15 +118,14 @@ export async function readStoreReadinessCensus(input: { filter: CensusFilter; pa
       if (!stores.length) break;
       cursor = stores.at(-1)!.id;
       const ids = stores.map(store => store.id);
-      const [identities, commissionPlans, products, publicRows, followUps] = await Promise.all([
+      const [identities, commissionPlans, products, publicIds, followUps] = await Promise.all([
         tx.storeSellerLegalIdentity.findMany({ where: { storeId: { in: ids }, status: "APPROVED", effectiveFrom: { lte: now }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: now } }] }, select: { storeId: true } }),
         getStoreCommissionReadinessBatch(ids, tx, now),
         readStoreOfferCounts(tx, ids),
-        tx.$queryRaw<{ storeId: string }[]>(Prisma.sql`SELECT "storeId" FROM "StorefrontStoreDocument" WHERE "storeId" IN (${Prisma.join(ids)}) AND "publicStatus" = 'ACTIVE' AND "publishedOfferCount" > 0 AND ${activePublicStoreDocumentSql}`),
+        readPublicStoreIds(tx, ids),
         readStoreApplicationFollowUpSummaries(ids, tx),
       ]);
       const identityIds = new Set(identities.map(row => row.storeId));
-      const publicIds = new Set(publicRows.map(row => row.storeId));
       for (const store of stores) {
         const row = classifyCensusStore(store, { identity: identityIds.has(store.id), operationalPolicy: Boolean(operationalPolicy), commission: commissionPlans.get(store.id)?.ready === true, commissionStatus: commissionPlans.get(store.id)?.status ?? "MISSING", globalRevision, offers: products.get(store.id) ?? noStoreOffers, discoverable: publicIds.has(store.id), now, followUp: followUps.get(store.id) });
         counts.total++;

@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { MarketplaceAvailability } from "@/components/admin/MarketplaceAvailability";
 import { CustomerCheckoutControls } from "@/components/admin/CustomerCheckoutControls";
 import { readCheckoutControlPanel } from "@/lib/production-readiness/checkout-control.server";
 import { requireAdminPagePermission } from "@/lib/auth/guards";
@@ -47,6 +48,7 @@ async function ServiceDetails({ userId, canManage }: { userId: string; canManage
   const { parcelEngineering } = matrix;
   return <OperationalPanel>
     <div className="space-y-5">
+      <MarketplaceAvailability counts={matrix.storefrontEligibility} />
       <details>
         <summary className="cursor-pointer py-3 font-semibold">Automated tests</summary>
       <section aria-labelledby="parcel-engineering-heading" className="mb-8 space-y-4 rounded-xl border border-[var(--kt-border)] bg-white p-5">
