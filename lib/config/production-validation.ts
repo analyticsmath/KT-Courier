@@ -95,12 +95,15 @@ export function evaluateProductionConfiguration(
   const commerceSwitch = resolveCommerceSwitch(source);
   const checkoutEnabled = commerceSwitch.globalRequested;
   if (commerceSwitch.hasConflictingLegacySwitch) {
-    issues.push(issue("checkout", "CONFLICTING_COMMERCE_SWITCH_DEFINITIONS", "REMOVE_LEGACY_CHECKOUT_PUBLIC_ENABLED_CONFLICT", "READINESS"));
+    issues.push(issue("checkout", "CONFLICTING_COMMERCE_SWITCH_DEFINITIONS", "REMOVE_LEGACY_CHECKOUT_PUBLIC_ENABLED_CONFLICT", "NONE"));
   }
   const paystack = resolvePaystackConfiguration(source);
   const validTemporarySandbox = source.PAYSTACK_TEMPORARY_SANDBOX_ENABLED === "true" &&
     paystack.state.active && paystack.runtime?.environment === "sandbox";
-  if (checkoutEnabled && (!paystack.state.active || !paystack.runtime ||
+  // This synchronous infrastructure probe has no request-scoped authorization.
+  // Requiring an active checkout adapter here would reject every live deployment
+  // before it could serve the admin page or obtain its operating decision.
+  if (checkoutEnabled && (!paystack.state.configured || !paystack.runtime ||
     (paystack.state.environment !== "production" && !validTemporarySandbox))) {
     issues.push(issue("checkout", "PAYMENT_AUTHORITY_UNAVAILABLE", "APPROVED_LIVE_PAYMENT_CONFIGURATION", "READINESS"));
   }

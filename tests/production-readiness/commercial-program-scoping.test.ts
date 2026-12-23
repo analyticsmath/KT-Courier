@@ -95,7 +95,7 @@ describe("Commercial Program Readiness Scoping", () => {
   it("does not label missing evidence as belonging to the deployed release", async () => {
     vi.stubEnv("RAILWAY_GIT_COMMIT_SHA", "a".repeat(40));
     try {
-      const entry = (await getProductionReadiness()).capabilities.find(c => c.key === "payment_integration_acceptance");
+      const entry = (await getProductionReadiness()).liveAcceptanceChecks.find(c => c.key === "payment_integration_acceptance");
       expect(entry).toMatchObject({ status: "BLOCKED_LIVE_ACCEPTANCE", evidence: { evidenceStatus: "MISSING", currentRelease: false } });
     } finally { vi.unstubAllEnvs(); }
   });

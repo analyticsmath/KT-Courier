@@ -47,13 +47,13 @@ describe("workflow engineering readiness policy", () => {
     expect(hasCompleteEngineeringCertification({ ...complete, ci: { ...complete.ci, jobs: complete.ci.jobs.slice(1) } })).toBe(false);
     expect(hasCompleteEngineeringCertification({ ...complete, ci: { ...complete.ci, conclusion: "failure" } })).toBe(false);
   });
-  it("verifies exactly six software gates while retaining unmodified live acceptance and unrelated gates", () => {
+  it("uses the payment and ledger suite without requiring a real charge or rewriting observations", () => {
     const other = capability("payment_integration_acceptance", "BLOCKED_LIVE_ACCEPTANCE", "EVIDENCE_RELEASE_SHA_MISMATCH", "Provider proof needed", "FINANCE");
     const out = projectWorkflowEngineeringReadiness([...entries, other], report, sha);
-    expect(out.capabilities.filter(x => x.status === "READY")).toHaveLength(6);
-    expect(out.capabilities[6]).toEqual(other);
-    expect(out.liveAcceptanceChecks).toEqual(entries);
-    expect(out.capabilities.slice(0, 6).every(x => x.reasonCode === "EXACT_SHA_WORKFLOW_ENGINEERING_VERIFIED" && x.evidence?.liveAcceptanceInferred === false)).toBe(true);
+    expect(out.capabilities.filter(x => x.status === "READY")).toHaveLength(7);
+    expect(out.capabilities[6]).toMatchObject({ key: "payment_integration_workflow_engineering", status: "READY" });
+    expect(out.liveAcceptanceChecks).toEqual([...entries, other]);
+    expect(out.capabilities.every(x => x.reasonCode === "EXACT_SHA_WORKFLOW_ENGINEERING_VERIFIED" && x.evidence?.liveAcceptanceInferred === false)).toBe(true);
   });
   it("fails closed for mismatched SHA, incomplete certification, failed group or revoked live evidence", () => {
     expect(projectWorkflowEngineeringReadiness(entries, report, "b".repeat(40)).capabilities.every(x => x.status !== "READY")).toBe(true);

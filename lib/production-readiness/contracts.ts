@@ -29,6 +29,7 @@ export const PRODUCTION_READINESS_CAPABILITY_ROUTES: Readonly<Record<string, { h
   driver_onboarding_acceptance: { href: "/admin/production-readiness#acceptance-evidence", label: "Record acceptance" },
   driver_gps_acceptance: { href: "/admin/production-readiness#acceptance-evidence", label: "Record acceptance" },
   pod_otp_acceptance: { href: "/admin/production-readiness#acceptance-evidence", label: "Record acceptance" },
+  payment_integration_workflow_engineering: { href: "/admin/payment-providers", label: "Provider diagnostics" },
   payment_integration_acceptance: { href: "/admin/production-readiness#acceptance-evidence", label: "Record acceptance" },
   settlement_acceptance: { href: "/admin/production-readiness#acceptance-evidence", label: "Record acceptance" },
   refund_acceptance: { href: "/admin/production-readiness#acceptance-evidence", label: "Record acceptance" },

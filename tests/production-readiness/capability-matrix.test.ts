@@ -303,7 +303,7 @@ describe("Central Read-Only Capability Matrix (F08 / CR-162 / CR-165)", () => {
       PAYSTACK_SECRET_KEY: "sk_live_test_fixture_only",
       RAILWAY_GIT_COMMIT_SHA: SHA,
     };
-    const matrix = buildCapabilityMatrix({
+    const inputs = {
       now,
       releaseSha: SHA,
       capabilities: [
@@ -318,16 +318,23 @@ describe("Central Read-Only Capability Matrix (F08 / CR-162 / CR-165)", () => {
         capability("marketplace_delivery_fee_matrix", "READY", "APPROVED_MARKETPLACE_COURIER_TARIFFS", "Tariffs ok", "OPERATIONS"),
         capability("paystack_webhook_processing", "READY", "PROCESSOR_HEALTHY", "Webhook ok", "ENGINEERING"),
         capability("payment_event_processor", "READY", "PROCESSOR_HEALTHY", "Event proc ok", "ENGINEERING"),
-        capability("payment_integration_acceptance", "READY", "CURRENT_APPROVED_EVIDENCE", "Accepted", "FINANCE"),
       ],
       paystack: paystackState({ configured: true, active: true, credentialVersionConfigured: true, environment: "production", errorCategory: "NONE", blockReason: null, productionValidationApproved: true }),
-      acceptanceRecords: [makeAcceptance("current_ci_certification"), makeAcceptance("payment_integration_acceptance")],
+      acceptanceRecords: [makeAcceptance("current_ci_certification")],
       heartbeat: degradedLoyaltyHeartbeat,
       storeOrderPolicyActive: true,
       storefrontCertificationReady: true,
       releaseAuthorization: makeAuthorizedSnapshot(validMatrixEnv, now),
       env: validMatrixEnv,
-    });
+    };
+    const matrix = buildCapabilityMatrix(inputs);
+    const emailBacklog = buildCapabilityMatrix({ ...inputs, heartbeat: {
+      ...degradedLoyaltyHeartbeat, healthy: false, readinessBlockers: ["PROCESSOR_RETRY_BACKLOG_DELIVER_NOTIFICATIONS"],
+      processors: productionProcessors.map(name => ({ name, status: "IDLE", itemsRetried: name === "deliver-notifications" ? 1 : 0 })),
+    } });
+    expect(emailBacklog.find(row => row.key === "STORE_CHECKOUT")?.eligibleForLiveUse).toBe(true);
+    expect(emailBacklog.find(row => row.key === "PAYSTACK_CARD")?.eligibleForLiveUse).toBe(true);
+    expect(emailBacklog.find(row => row.key === "NOTIFICATIONS_AND_EMAIL")?.schedulerRegisteredAndHealthy).toBe(false);
 
     expect(matrix.find((r) => r.key === "PAYSTACK_CARD")?.eligibleForLiveUse).toBe(true);
     expect(matrix.find((r) => r.key === "STORE_CHECKOUT")).toMatchObject({

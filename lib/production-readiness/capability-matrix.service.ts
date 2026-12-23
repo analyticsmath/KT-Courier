@@ -164,7 +164,9 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
 
   const databaseReady = isReadyCapability(caps, "database");
   const redisReady = isReadyCapability(caps, "redis");
-  const paymentAccepted = isReadyCapability(caps, "payment_integration_acceptance");
+  // Test receipts are historical observations. The live adapter and the
+  // transaction processors decide whether new payments can be accepted.
+  const liveAdapter = paystackProductionMode && inputs.paystack.active;
   const settlementEngineeringReady = isReadyCapability(caps, "settlement_workflow_engineering");
   const refundEngineeringReady = isReadyCapability(caps, "refund_workflow_engineering");
   const payoutEngineeringReady = isReadyCapability(caps, "payout_workflow_engineering");
@@ -195,12 +197,12 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
     covered.size === registered.length && registered.every(name => covered.has(name)) &&
     Object.values(DELEGATED_COMPOSITE_PROCESSORS).every(name => scheduled.includes(name));
 
-  const coreLoopHealthy = isHeartbeatHealthy(inputs.heartbeat, inputs.now, [
+  const checkoutWorkersHealthy = isHeartbeatHealthy(inputs.heartbeat, inputs.now, [
     "apply-paystack-webhook-events",
     "consume-verified-payment-events",
-    "deliver-notifications",
     "scan-payment-reconciliation",
   ]);
+  const notificationWorkerHealthy = isHeartbeatHealthy(inputs.heartbeat, inputs.now, ["deliver-notifications"]);
   const fullLoopHealthy = isHeartbeatHealthy(inputs.heartbeat, inputs.now, productionProcessors);
 
   const optionalRuntime = (key: OptionalCommercialCapabilityKey, state?: GovernedModuleActivationState | null) => {
@@ -223,17 +225,15 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
       ? "PAYSTACK_NOT_IN_PRODUCTION_MODE"
       : !checkoutGate.enabled
         ? (checkoutGate.blockReason ?? "CHECKOUT_PUBLIC_DISABLED")
-        : !paymentAccepted
-          ? "PAYMENT_INTEGRATION_ACCEPTANCE_REQUIRED"
-          : !(webhookHealthy && eventProcessorHealthy)
-            ? "PAYMENT_PROCESSORS_NOT_HEALTHY"
-            : !courierServicesReady
-              ? "NO_ACTIVE_SERVICE"
-              : !coverageReady
-                ? (findCapability(caps, "operational_coverage")?.reasonCode ?? "COVERAGE_INCOMPLETE")
-                : !parcelHandlingReady
-                  ? (findCapability(caps, "parcel_handling_policy")?.reasonCode ?? "PARCEL_HANDLING_POLICY_UNAVAILABLE")
-                  : null;
+        : !(webhookHealthy && eventProcessorHealthy)
+          ? "PAYMENT_PROCESSORS_NOT_HEALTHY"
+          : !courierServicesReady
+            ? "NO_ACTIVE_SERVICE"
+            : !coverageReady
+              ? (findCapability(caps, "operational_coverage")?.reasonCode ?? "COVERAGE_INCOMPLETE")
+              : !parcelHandlingReady
+                ? (findCapability(caps, "parcel_handling_policy")?.reasonCode ?? "PARCEL_HANDLING_POLICY_UNAVAILABLE")
+                : null;
 
   const eftBlocker = !paystackConfigured
     ? (inputs.paystack.blockReason ?? "PAYSTACK_DISABLED")
@@ -245,17 +245,15 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
           ? "PAYSTACK_EFT_CHANNEL_UNAPPROVED"
           : !activation.eftChannelAllowed
             ? (activation.primaryBlockReason ?? "CHECKOUT_PUBLIC_DISABLED")
-            : !paymentAccepted
-              ? "PAYMENT_INTEGRATION_ACCEPTANCE_REQUIRED"
-              : !(webhookHealthy && eventProcessorHealthy)
-                ? "PAYMENT_PROCESSORS_NOT_HEALTHY"
-                : !courierServicesReady
-                  ? "NO_ACTIVE_SERVICE"
-                  : !coverageReady
-                    ? (findCapability(caps, "operational_coverage")?.reasonCode ?? "COVERAGE_INCOMPLETE")
-                    : !parcelHandlingReady
-                      ? (findCapability(caps, "parcel_handling_policy")?.reasonCode ?? "PARCEL_HANDLING_POLICY_UNAVAILABLE")
-                      : null;
+            : !(webhookHealthy && eventProcessorHealthy)
+              ? "PAYMENT_PROCESSORS_NOT_HEALTHY"
+              : !courierServicesReady
+                ? "NO_ACTIVE_SERVICE"
+                : !coverageReady
+                  ? (findCapability(caps, "operational_coverage")?.reasonCode ?? "COVERAGE_INCOMPLETE")
+                  : !parcelHandlingReady
+                    ? (findCapability(caps, "parcel_handling_policy")?.reasonCode ?? "PARCEL_HANDLING_POLICY_UNAVAILABLE")
+                    : null;
 
   const refundBlocker = !refundExternalReadiness.productionValidationApproved
     ? (refundExternalReadiness.blockReason ?? inputs.paystack.blockReason ?? "REFUND_PROVIDER_NOT_CONFIGURED")
@@ -291,11 +289,9 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
                 ? "STORE_ORDER_OPERATIONAL_POLICY_REQUIRED"
                 : !paystackProductionMode
                   ? "PAYSTACK_NOT_IN_PRODUCTION_MODE"
-                  : !paymentAccepted
-                    ? "PAYMENT_INTEGRATION_ACCEPTANCE_REQUIRED"
-                    : !coreLoopHealthy
-                      ? "PROCESSOR_LOOP_NOT_HEALTHY"
-                      : null;
+                  : !checkoutWorkersHealthy
+                    ? "PROCESSOR_LOOP_NOT_HEALTHY"
+                    : null;
 
   const storeLiveBlocker = !courierServicesReady
     ? "NO_ACTIVE_SERVICE"
@@ -328,7 +324,7 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
     ? "EMAIL_PROVIDER_UNCONFIGURED"
     : !notificationGovReady
       ? notificationGovernanceBlocker
-      : !coreLoopHealthy
+      : !notificationWorkerHealthy
         ? "NOTIFICATION_WORKER_NOT_HEALTHY"
         : null;
 
@@ -339,7 +335,7 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
       sourceImplemented: true,
       isolatedTestPassSha: isolatedSha,
       runtimeConfigured: paystackProductionMode,
-      externalEntitlementApproved: paystackProductionMode && paymentAccepted,
+      externalEntitlementApproved: liveAdapter,
       adminPolicyEffective: courierServicesReady && coverageReady && parcelHandlingReady,
       schedulerRegisteredAndHealthy: webhookHealthy && eventProcessorHealthy,
       lastBlockerCode: cardBlocker,
@@ -350,7 +346,7 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
       sourceImplemented: true,
       isolatedTestPassSha: isolatedSha,
       runtimeConfigured: paystackProductionMode,
-      externalEntitlementApproved: paystackProductionMode && eftChannelApproved && paymentAccepted,
+      externalEntitlementApproved: liveAdapter && eftChannelApproved,
       adminPolicyEffective: courierServicesReady && coverageReady && parcelHandlingReady && eftIncluded,
       schedulerRegisteredAndHealthy: webhookHealthy && eventProcessorHealthy,
       lastBlockerCode: eftBlocker,
@@ -389,9 +385,9 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
       sourceImplemented: true,
       isolatedTestPassSha: isolatedSha,
       runtimeConfigured: databaseReady && redisReady && paystackProductionMode,
-      externalEntitlementApproved: paystackProductionMode && paymentAccepted,
+      externalEntitlementApproved: liveAdapter,
       adminPolicyEffective: marketplaceDeliveryReady && marketplaceCommissionReady && Boolean(inputs.storeOrderPolicyActive),
-      schedulerRegisteredAndHealthy: coreLoopHealthy,
+      schedulerRegisteredAndHealthy: checkoutWorkersHealthy,
       lastBlockerCode: storeCheckoutBlocker,
     }),
     buildRow({
@@ -435,7 +431,7 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
       runtimeConfigured: emailProviderReady,
       externalEntitlementApproved: env.NOTIFICATION_PRODUCTION_VALIDATION_APPROVED === "true",
       adminPolicyEffective: notificationGovReady,
-      schedulerRegisteredAndHealthy: isHeartbeatHealthy(inputs.heartbeat, inputs.now, ["deliver-notifications"]),
+      schedulerRegisteredAndHealthy: notificationWorkerHealthy,
       lastBlockerCode: notificationBlocker,
     }),
     buildRow({

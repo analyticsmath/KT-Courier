@@ -56,6 +56,20 @@ describe("Phase 5 production readiness", () => {
     expect(assessment.issues).toContainEqual(expect.objectContaining({ capability: "private_media", reasonCode: "PRIVATE_MEDIA_STORAGE_UNCONFIGURED", blocks: "READINESS" }));
   });
 
+  it("checks live provider configuration independently of checkout authorization", () => {
+    const env = { ...productionBase, KT_DATABASE_CLASSIFICATION: "production",
+      CHECKOUT_PUBLIC_ENABLED: "true", PAYSTACK_MODE: "live",
+      PAYMENT_APP_ORIGIN: "https://ktcouriers.example", PAYSTACK_SECRET_KEY: "sk_live_fixture_for_static_probe" };
+    const checkoutIssues = (input: typeof env) => evaluateProductionConfiguration(input).issues.filter(item => item.capability === "checkout");
+    expect(checkoutIssues(env)).toEqual([]);
+    // Legacy values cannot veto the explicit canonical switch during a rollout.
+    expect(evaluateProductionConfiguration({ ...env, KT_COMMERCE_ENABLED: "true", CHECKOUT_PUBLIC_ENABLED: "false" }).issues)
+      .toContainEqual(expect.objectContaining({ reasonCode: "CONFLICTING_COMMERCE_SWITCH_DEFINITIONS", blocks: "NONE" }));
+    for (const change of [{ PAYSTACK_SECRET_KEY: "" }, { PAYSTACK_MODE: "test" }, { PAYMENT_APP_ORIGIN: "http://localhost" }]) {
+      expect(checkoutIssues({ ...env, ...change })).toContainEqual(expect.objectContaining({ reasonCode: "PAYMENT_AUTHORITY_UNAVAILABLE" }));
+    }
+  });
+
   it("uses only the canonical readiness-lock state vocabulary", () => {
     const allowed: ReadinessLockState[] = ["READY", "SOURCE_COMPLETE_FINAL_VALIDATION_PENDING", "CREDENTIAL_PENDING", "INFRASTRUCTURE_PENDING", "PROVIDER_APPROVAL_PENDING", "DISABLED_BY_POLICY", "DEGRADED", "UNAVAILABLE"];
     for (const record of getReadinessLockRegistry()) expect(allowed).toContain(record.state);

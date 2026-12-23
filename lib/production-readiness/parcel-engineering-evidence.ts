@@ -99,6 +99,7 @@ type Report = ParcelEngineeringReport;
 // and production operating authorization separate; never write an APPROVED
 // commercial acceptance record from engineering evidence.
 const workflowGates = {
+  payment_integration_acceptance: "payment_ledger",
   driver_onboarding_acceptance: "driver_onboarding",
   driver_gps_acceptance: "driver_gps",
   pod_otp_acceptance: "pickup_pod",
