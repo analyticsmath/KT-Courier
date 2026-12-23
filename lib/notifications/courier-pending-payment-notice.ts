@@ -9,13 +9,21 @@ export async function lockCourierPaymentNotice(db: NoticeDb, orderId: string) {
   if (db.$executeRaw) await db.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${"courier-payment-notice:" + orderId})::bigint)`);
 }
 
-export async function supersedeCourierPaymentNotice(db: NoticeDb, orderId: string) {
+export function supersedeCourierPaymentNotice(db: NoticeDb, orderId: string) {
+  return supersedeNotices(db, orderId, ["COURIER_BOOKING_PENDING_PAYMENT", "COURIER_PAYMENT_FAILED"], "PAYMENT_REQUEST_SUPERSEDED");
+}
+
+export function supersedeCollectionNotice(db: NoticeDb, orderId: string) {
+  return supersedeNotices(db, orderId, ["COURIER_COLLECTION_RESCHEDULED"], "COLLECTION_SLOT_SUPERSEDED");
+}
+
+async function supersedeNotices(db: NoticeDb, orderId: string, eventTypes: string[], reason: string) {
   if (!db.notificationSourceReceipt || !db.notificationMessage || !db.notificationInboxItem || !db.notificationDelivery) return;
   await lockCourierPaymentNotice(db, orderId);
   const receipts = await db.notificationSourceReceipt.findMany({
     where: {
       sourceAuthority: "COURIER_ORDER", aggregateReference: orderId,
-      sourceEventType: { in: ["COURIER_BOOKING_PENDING_PAYMENT", "COURIER_PAYMENT_FAILED"] },
+      sourceEventType: { in: eventTypes },
     },
     select: { id: true },
   });
@@ -29,5 +37,5 @@ export async function supersedeCourierPaymentNotice(db: NoticeDb, orderId: strin
   const now = new Date();
   await db.notificationMessage.updateMany({ where: { id: { in: messageIds }, status: { in: ["CREATED", "FANOUT_COMPLETED"] } }, data: { status: "SUPERSEDED" } });
   await db.notificationInboxItem.updateMany({ where: { messageId: { in: messageIds }, state: { not: "ARCHIVED" } }, data: { state: "ARCHIVED", archivedAt: now, expiresAt: now } });
-  await db.notificationDelivery.updateMany({ where: { messageId: { in: messageIds }, status: { in: ["PENDING", "QUEUED", "FAILED_RETRYABLE"] } }, data: { status: "SUPPRESSED", eligibilityReason: "PAYMENT_REQUEST_SUPERSEDED" } });
+  await db.notificationDelivery.updateMany({ where: { messageId: { in: messageIds }, status: { in: ["PENDING", "QUEUED", "FAILED_RETRYABLE"] } }, data: { status: "SUPPRESSED", eligibilityReason: reason } });
 }

@@ -192,7 +192,14 @@ export async function resolveRequiredDomainPayload(db: Prisma.TransactionClient,
       requireOperation(intent, `courier-collection-rescheduled:${raw.sourceEventId}`);
       const history = await db.orderStatusHistory.findUnique({ where: { id: raw.sourceEventId } });
       if (!history || history.orderId !== order.id || history.note !== "Collection rescheduled to " + raw.scheduledFor) return invalid();
-      if (!["PENDING", "CONFIRMED", "PICKUP_SCHEDULED"].includes(order.status) ||
+      // Rescheduling A → B → A must not revive a delayed notification for
+      // the first A. A matching time alone cannot identify the current change.
+      const latestChange = await db.notificationEventIntent.findFirst({
+        where: { sourceAuthority: "COURIER_ORDER", eventType: intent.eventType, aggregateReference: order.id },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { operationId: true },
+      });
+      if (latestChange?.operationId !== intent.operationId ||
+          !["PENDING", "CONFIRMED", "PICKUP_SCHEDULED"].includes(order.status) ||
           !order.scheduledFor || order.scheduledFor.toISOString() !== raw.scheduledFor ||
           order.scheduledFor.getTime() + COLLECTION_SLOT_MS <= Date.now()) {
         throw new NotificationPolicyError("CLIENT_NOTIFICATION_EVENT_SUPERSEDED");

@@ -41,7 +41,7 @@ export async function publishCustomerOrderIntent(db: Prisma.TransactionClient, i
   if (!Array.isArray(channels) || !channels.length || channels.some((channel) => !["IN_APP", "EMAIL"].includes(channel))) throw new NotificationPolicyError("CLIENT_NOTIFICATION_CHANNEL_NOT_SUPPORTED");
   const authority = createNotificationAuthority(db, new Map());
   const isPaymentRequest = intent.sourceAuthority === "COURIER_ORDER" && ["COURIER_BOOKING_PENDING_PAYMENT", "COURIER_PAYMENT_FAILED"].includes(intent.eventType);
-  if (isPaymentRequest) {
+  if (isPaymentRequest || (intent.sourceAuthority === "COURIER_ORDER" && intent.eventType === "COURIER_COLLECTION_RESCHEDULED")) {
     await lockCourierPaymentNotice(db, intent.aggregateReference);
   }
   const previous = await db.notificationSourceReceipt.findUnique({ where: {

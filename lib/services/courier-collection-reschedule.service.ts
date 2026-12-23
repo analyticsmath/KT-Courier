@@ -1,3 +1,4 @@
+import { supersedeCollectionNotice } from "@/lib/notifications/courier-pending-payment-notice";
 import { canChangeCollection } from "./collection-slot-fulfilment";
 import { Prisma } from "@prisma/client";
 import { issueShipmentDocumentInTx } from "@/lib/shipment-documents/service";
@@ -36,6 +37,8 @@ export async function rescheduleCourierCollection(input: { orderId: string; acto
     const version = await tx.deliveryServiceDefinition.findFirst({ where: { stableKey: rule.serviceKey, status: "ACTIVE", effectiveFrom: { lte: now }, OR: [{ effectiveTo: null }, { effectiveTo: { gt: now } }] }, select: { id: true }, orderBy: { versionNumber: "desc" } });
     if (!version) throw new PricingError("COLLECTION_SCHEDULE_UNAVAILABLE", "The service has no current collection policy.", 409);
     await assertCollectionSlotAvailable(tx, { originRegionId: order.pricingQuote.originRegionId, ruleSnapshot: { ...rule, configurationId: version.id } }, input.scheduledFor, order.isQaAcceptance, now);
+    // A pending payment request still applies when its pickup time changes.
+    await supersedeCollectionNotice(tx, order.id);
     await tx.order.update({ where: { id: order.id }, data: { scheduledFor: input.scheduledFor } });
     const evidence = await tx.orderStatusHistory.create({ data: { orderId: order.id, status: order.status, actorUserId: input.actorUserId,
       note: "Collection rescheduled to " + input.scheduledFor.toISOString(), internalNote: input.reason } });

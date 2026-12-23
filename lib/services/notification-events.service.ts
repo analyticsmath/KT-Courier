@@ -8,7 +8,7 @@ import { prisma } from "@/lib/db/prisma";
 import type { Prisma } from "@/types/db";
 import { OrderStatus } from "@/types/db";
 import { NotificationPolicyError } from "@/lib/notifications/contracts";
-import { supersedeCourierPaymentNotice } from "@/lib/notifications/courier-pending-payment-notice";
+import { supersedeCollectionNotice, supersedeCourierPaymentNotice } from "@/lib/notifications/courier-pending-payment-notice";
 import { toInputJsonObject } from "@/lib/json/input-json";
 
 async function append(eventType: string, aggregateReference: string, operationId: string, safePayload: Record<string, unknown>, db: Pick<Prisma.TransactionClient, "notificationEventIntent"> = prisma) {
@@ -141,6 +141,7 @@ export async function appendCourierUnpaidCancelledInTx(
   order: { id: string; orderNumber: string; reasonCode?: string },
 ) {
   await supersedeCourierPaymentNotice(db, order.id);
+  await supersedeCollectionNotice(db, order.id);
   await appendAuthorityIntent(
     "COURIER_ORDER",
     "COURIER_UNPAID_CANCELLED",
@@ -159,6 +160,7 @@ export async function appendOrderStatusChangedInTx(db: Pick<Prisma.TransactionCl
   const snapshot = order.pricingSnapshot;
   if (snapshot && typeof snapshot === "object" && "marketplaceStoreOrderReference" in snapshot) return;
   if (order.status === "CANCELLED") await supersedeCourierPaymentNotice(db, order.id);
+  if (!["PENDING", "CONFIRMED", "PICKUP_SCHEDULED"].includes(order.status)) await supersedeCollectionNotice(db, order.id);
   await append("ORDER_STATUS_CHANGED", order.id, `legacy-order-status-history:${historyId}`, { orderNumber: order.orderNumber, status: order.status, source: order.source }, db);
 }
 

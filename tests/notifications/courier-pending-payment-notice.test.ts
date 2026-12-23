@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { resolveRequiredDomainPayload } from "@/lib/notifications/required-domain-payload";
-import { supersedeCourierPaymentNotice } from "@/lib/notifications/courier-pending-payment-notice";
+import { supersedeCollectionNotice, supersedeCourierPaymentNotice } from "@/lib/notifications/courier-pending-payment-notice";
 import { currentRequiredSourceRecipient } from "@/lib/notifications/current-source-recipient";
 
 const event = {
@@ -15,7 +15,7 @@ function fixture(order: unknown, intent: typeof event & { safePayload: { schedul
     orderStatusHistory: { findUnique: vi.fn().mockResolvedValue({ orderId: "order", note: "Collection rescheduled to " + intent.safePayload.scheduledFor }) },
     notificationSourceReceipt: { findUnique: vi.fn().mockResolvedValue({ sourceAuthority: intent.sourceAuthority,
       sourceEventType: intent.eventType, aggregateReference: intent.aggregateReference, sourceEventId: intent.operationId }) },
-    notificationEventIntent: { findUnique: vi.fn().mockResolvedValue(intent) },
+    notificationEventIntent: { findUnique: vi.fn().mockResolvedValue(intent), findFirst: vi.fn().mockResolvedValue(intent) },
   } as never;
 }
 
@@ -79,6 +79,31 @@ describe("retry requests and updated collection slots", () => {
     const db = fixture({ ...pending(), ...state }, failed);
     await expect(resolveRequiredDomainPayload(db, failed)).rejects.toMatchObject({ code: "CLIENT_NOTIFICATION_EVENT_SUPERSEDED" });
     expect(await currentRequiredSourceRecipient(db, "receipt", "buyer")).toBe(false);
+  });
+  it("archives stale collection instructions without suppressing an outstanding payment request", async () => {
+    const db = {
+      $executeRaw: vi.fn(),
+      notificationSourceReceipt: { findMany: vi.fn().mockResolvedValue([{ id: "old" }]) },
+      notificationMessage: { findMany: vi.fn().mockResolvedValue([{ id: "changed" }]), updateMany: vi.fn() },
+      notificationInboxItem: { updateMany: vi.fn() }, notificationDelivery: { updateMany: vi.fn() },
+    };
+    await supersedeCollectionNotice(db as never, "order");
+    expect(db.notificationSourceReceipt.findMany.mock.calls[0][0].where).toEqual({
+      sourceAuthority: "COURIER_ORDER", aggregateReference: "order", sourceEventType: { in: ["COURIER_COLLECTION_RESCHEDULED"] },
+    });
+    expect(db.notificationInboxItem.updateMany.mock.calls[0][0].data.state).toBe("ARCHIVED");
+    expect(db.notificationDelivery.updateMany.mock.calls[0][0]).toMatchObject({
+      where: { messageId: { in: ["changed"] }, status: { in: ["PENDING", "QUEUED", "FAILED_RETRYABLE"] } },
+      data: { status: "SUPPRESSED", eligibilityReason: "COLLECTION_SLOT_SUPERSEDED" },
+    });
+  });
+  it("does not revive an old reschedule when the same clock time is selected again", async () => {
+    const scheduledFor = new Date(Date.now() + 3_600_000);
+    const notice = { ...event, eventType: "COURIER_COLLECTION_RESCHEDULED", operationId: "courier-collection-rescheduled:first",
+      safePayload: { scheduledFor: scheduledFor.toISOString(), sourceEventId: "first" } };
+    const db = fixture({ ...pending(), scheduledFor }, notice) as { notificationEventIntent: { findFirst: ReturnType<typeof vi.fn> } };
+    db.notificationEventIntent.findFirst.mockResolvedValue({ operationId: "courier-collection-rescheduled:third" });
+    expect(await currentRequiredSourceRecipient(db as never, "receipt", "buyer")).toBe(false);
   });
   it("expires changed slots at the end of the window or when the parcel progresses", async () => {
     const scheduledFor = new Date(Date.now() + 3_600_000);
