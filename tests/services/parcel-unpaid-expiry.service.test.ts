@@ -227,7 +227,63 @@ describe("24-hour unpaid parcel expiry processor (EXP-01..07)", () => {
     expect(mocks.transition).not.toHaveBeenCalled();
   });
 
-  it.each(["RESERVED", "REQUESTING", "PROCESSING", "UNKNOWN", "FAILED"] as const)("holds unresolved %s attempts or a pending webhook during expiry", async (attemptStatus) => {
+  it.each([
+    ["SKIPPED", "REQUIRES_ACTION", "REQUIRES_ACTION"],
+    ["PENDING", "REQUIRES_ACTION", "REQUIRES_ACTION"],
+    ["TIMEOUT", "CREATED", "REQUIRES_ACTION"],
+    ["SKIPPED", "PROVIDER_PENDING", null],
+    ["SKIPPED", "PROCESSING", null],
+  ] as const)("holds overdue production charges on %s (%s, %s)", async (outcome, status, attemptStatus) => {
+    const payment = {
+      id: "p-open", status, reconciliationStatus: "CLEAR",
+      metadata: { walletSplit: true, walletAmount: "20.00" },
+      attempts: attemptStatus ? [{
+        id: "att-open", status: attemptStatus, expiresAt: pastDue,
+        providerEnvironment: "LIVE", merchantReference: "ref-open",
+      }] : [],
+    };
+    const order = {
+      id: "o-open", orderNumber: "KT-OPEN", paymentDueAt: pastDue,
+      status: OrderStatus.PENDING, assignments: [], payments: [payment],
+    };
+    mocks.findMany.mockResolvedValue([order]);
+    mocks.orderFindUnique.mockResolvedValue(order);
+    if (outcome === "TIMEOUT") mocks.recover.mockRejectedValueOnce(new Error("timeout"));
+    else mocks.recover.mockResolvedValue({ recovered: false, outcome });
+
+    const result = await expireUnpaidCourierOrdersBatch({ now });
+    expect(result).toMatchObject({ itemsRetried: 1, itemsCompleted: 0 });
+    expect(mocks.recordAlert).toHaveBeenCalledWith(txMock, expect.objectContaining({
+      eventType: "PAYMENT_RECONCILIATION_ALERT", aggregateReference: "parcel-expiry-hold:o-open",
+    }));
+    expect(mocks.transition).not.toHaveBeenCalled();
+    expect(mocks.releaseWallet).not.toHaveBeenCalled();
+    expect(mocks.paymentAttemptUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.paymentUpdate).not.toHaveBeenCalled();
+    expect(mocks.unpaidNotif).not.toHaveBeenCalled();
+  });
+
+  it("expires a failed charge only after Verify persisted the terminal failure", async () => {
+    mocks.findMany.mockResolvedValue([{
+      id: "o-declined", paymentDueAt: pastDue,
+      payments: [{ id: "p-declined", status: "REQUIRES_ACTION", attempts: [{ status: "REQUIRES_ACTION" }] }],
+    }]);
+    mocks.recover.mockResolvedValue({ recovered: false, outcome: "FAILED_VIA_VERIFY" });
+    mocks.orderFindUnique.mockResolvedValue({
+      id: "o-declined", orderNumber: "KT-DECLINED", paymentDueAt: pastDue,
+      status: OrderStatus.PENDING, assignments: [],
+      payments: [{ id: "p-declined", status: "FAILED", attempts: [{ status: "FAILED" }] }],
+    });
+    const result = await expireUnpaidCourierOrdersBatch({ now });
+    expect(result.itemsCompleted).toBe(1);
+    expect(mocks.paymentUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: "EXPIRED" }),
+    }));
+    expect(mocks.transition).toHaveBeenCalledTimes(1);
+    expect(mocks.unpaidNotif).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["RESERVED", "REQUESTING", "PROCESSING", "UNKNOWN", "SUCCEEDED", "FAILED"] as const)("holds unresolved %s attempts or a pending webhook during expiry", async (attemptStatus) => {
     // FAILED is normally cancellable, but a verified webhook waiting to post
     // changes that. Check pending events regardless of the Verify API result.
     if (attemptStatus === "FAILED") {
@@ -251,7 +307,7 @@ describe("24-hour unpaid parcel expiry processor (EXP-01..07)", () => {
       payments: [
         {
           id: "pay-p1",
-          status: "PROCESSING",
+          status: attemptStatus === "FAILED" ? "FAILED" : "CREATED",
           reconciliationStatus: "CLEAR",
           successLedgerJournalId: null,
           metadata: null,

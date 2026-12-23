@@ -115,13 +115,11 @@ export async function expireUnpaidCourierOrdersBatch(options?: {
     const latestPayment = candidate.payments[0] ?? null;
 
     // 1. Bounded external Paystack Verify recovery strictly OUTSIDE any DB row lock
-    let externalOutcome: string | null = null;
     if (latestPayment && (latestPayment.attempts.length > 0 || ["CREATED", "REQUIRES_ACTION", "PROCESSING"].includes(latestPayment.status))) {
       const recovery = await recoverPendingPaystackPaymentForPaymentId(latestPayment.id, {
         trigger: "expire_unpaid_preflight",
         clientOverride: options?.clientOverride,
       }).catch(() => null);
-      externalOutcome = recovery?.outcome ?? null;
       if (recovery?.recovered) {
         itemsSkipped += 1;
         continue;
@@ -162,9 +160,7 @@ export async function expireUnpaidCourierOrdersBatch(options?: {
                       select: {
                         id: true,
                         status: true,
-                        expiresAt: true,
                         merchantReference: true,
-                        providerEnvironment: true,
                       },
                     },
                   },
@@ -209,7 +205,7 @@ export async function expireUnpaidCourierOrdersBatch(options?: {
             }
 
             const merchantRefs = (payment?.attempts ?? [])
-              .map((a) => (a as { merchantReference?: string | null }).merchantReference)
+              .map((a) => a.merchantReference)
               .filter((ref): ref is string => typeof ref === "string" && ref.length > 0);
             const pendingWebhookCount =
               merchantRefs.length > 0 &&
@@ -222,29 +218,23 @@ export async function expireUnpaidCourierOrdersBatch(options?: {
                     },
                   })
                 : 0;
-            const isQaOrderOrPayment = Boolean(
-              (order as { isQaAcceptance?: boolean }).isQaAcceptance ||
-                (payment as { isQaAcceptance?: boolean } | null)?.isQaAcceptance,
+            // A local redirect expiry is not a provider decline. Verify writes a
+            // terminal failure before we acquire this lock. Until then keep
+            // the order and any wallet reservation intact, even during outages.
+            const awaitingResolution = payment && (
+              !["CREATED", "FAILED", "EXPIRED", "CANCELLED"].includes(payment.status) ||
+              payment.attempts.some((a) => !["FAILED", "EXPIRED", "CANCELLED"].includes(a.status))
             );
-
-            const hasAmbiguousAttempt = Boolean(
-              pendingWebhookCount > 0 ||
-                payment?.attempts.some(
-                  (a) =>
-                    a.status === "RESERVED" ||
-                    a.status === "REQUESTING" ||
-                    a.status === "PROCESSING" ||
-                    a.status === "UNKNOWN" ||
-                    (a.status === "REQUIRES_ACTION" &&
-                      externalOutcome === "PENDING" &&
-                      (!a.expiresAt || a.expiresAt > now)) ||
-                    (a.status === "REQUIRES_ACTION" &&
-                      externalOutcome === "SKIPPED" &&
-                      (!a.expiresAt || a.expiresAt > now) &&
-                      (isQaOrderOrPayment || (a as { providerEnvironment?: string }).providerEnvironment === "SANDBOX")),
-                ),
-            );
-            if (hasAmbiguousAttempt) {
+            if (pendingWebhookCount > 0 || awaitingResolution) {
+              await recordAdminAlertIntentInTx(tx, {
+                eventType: "PAYMENT_RECONCILIATION_ALERT",
+                aggregateReference: `parcel-expiry-hold:${order.id}`,
+                title: `Overdue parcel awaiting payment verification (${order.orderNumber})`,
+                summary: "The payment deadline passed with an unresolved charge. Check payment reconciliation before cancellation or release of wallet funds.",
+                adminPath: `/admin/orders/${order.id}`,
+                relatedOrderId: order.id,
+                metadata: { orderNumber: order.orderNumber, paymentDueAt: order.paymentDueAt.toISOString() },
+              });
               return { kind: "RETRIED" as const };
             }
 
@@ -272,61 +262,29 @@ export async function expireUnpaidCourierOrdersBatch(options?: {
                 : {};
             let releasedWalletJournalId: string | null = null;
             if (payment && paymentMeta.walletSplit === true && typeof paymentMeta.walletAmount === "string") {
-              // Ensure stale REQUIRES_ACTION attempt won't block split-wallet release if verify saw failed/expired or no attempt ambiguity
-              await tx.paymentAttempt.updateMany({
-                where: {
-                  paymentId: payment.id,
-                  status: "REQUIRES_ACTION",
-                },
-                data: {
-                  status: "EXPIRED",
-                  completedAt: now,
-                  failureCode: UNPAID_PARCEL_EXPIRY_REASON_CODE,
-                  failureMessage: expiryReason,
-                  version: { increment: 1 },
-                },
-              });
-              if (["REQUIRES_ACTION", "PROCESSING", "PROVIDER_PENDING"].includes(payment.status)) {
-                await tx.payment.update({
-                  where: { id: payment.id },
-                  data: { status: "EXPIRED", version: { increment: 1 } },
-                });
-              }
               const released = await releaseParcelOrderWalletReservationWithinTransaction(tx, {
                 orderId: order.id,
                 reason: expiryReason,
               });
               releasedWalletJournalId = released.journalId;
-            } else if (payment && ["CREATED", "REQUIRES_ACTION", "FAILED"].includes(payment.status)) {
-              await tx.paymentAttempt.updateMany({
-                where: { paymentId: payment.id, status: "REQUIRES_ACTION" },
+            } else if (payment && ["CREATED", "FAILED"].includes(payment.status)) {
+              await tx.payment.update({
+                where: { id: payment.id },
                 data: {
                   status: "EXPIRED",
-                  completedAt: now,
-                  failureCode: UNPAID_PARCEL_EXPIRY_REASON_CODE,
-                  failureMessage: expiryReason,
                   version: { increment: 1 },
                 },
               });
-              if (payment.status !== "CANCELLED") {
-                await tx.payment.update({
-                  where: { id: payment.id },
-                  data: {
-                    status: "EXPIRED",
-                    version: { increment: 1 },
-                  },
-                });
-                await tx.paymentStatusHistory.create({
-                  data: {
-                    paymentId: payment.id,
-                    fromStatus: payment.status,
-                    toStatus: "EXPIRED",
-                    reasonCode: UNPAID_PARCEL_EXPIRY_REASON_CODE,
-                    actorType: "SYSTEM",
-                    metadata: { paymentDueAt: order.paymentDueAt.toISOString() },
-                  },
-                });
-              }
+              await tx.paymentStatusHistory.create({
+                data: {
+                  paymentId: payment.id,
+                  fromStatus: payment.status,
+                  toStatus: "EXPIRED",
+                  reasonCode: UNPAID_PARCEL_EXPIRY_REASON_CODE,
+                  actorType: "SYSTEM",
+                  metadata: { paymentDueAt: order.paymentDueAt.toISOString() },
+                },
+              });
             }
 
             await transitionOrderStatusInTx(tx, {
