@@ -7,7 +7,6 @@ const dependencies = vi.hoisted(() => ({
   operationalPolicyFindFirst: vi.fn(),
   commissionPlanFindMany: vi.fn(),
   systemSettingFindUnique: vi.fn(),
-  storeCatalogOfferCount: vi.fn(),
   queryRaw: vi.fn(),
   storeUpsert: vi.fn(),
   projectionFindUnique: vi.fn(),
@@ -26,7 +25,6 @@ vi.mock("@/lib/db/prisma", () => ({
         commissionPlan: { findMany: dependencies.commissionPlanFindMany },
         subscriptionEntitlementGrant: { findFirst: async () => null },
         systemSetting: { findUnique: dependencies.systemSettingFindUnique },
-        storeCatalogOffer: { count: dependencies.storeCatalogOfferCount },
         $queryRaw: dependencies.queryRaw,
         storefrontStoreDocument: { upsert: dependencies.storeUpsert, findUnique: dependencies.projectionFindUnique },
       }),
@@ -37,7 +35,6 @@ vi.mock("@/lib/db/prisma", () => ({
     commissionPlan: { findMany: dependencies.commissionPlanFindMany },
         subscriptionEntitlementGrant: { findFirst: async () => null },
     systemSetting: { findUnique: dependencies.systemSettingFindUnique },
-    storeCatalogOffer: { count: dependencies.storeCatalogOfferCount },
     $queryRaw: dependencies.queryRaw,
     storefrontStoreDocument: { upsert: dependencies.storeUpsert, findUnique: dependencies.projectionFindUnique },
   },
@@ -73,6 +70,7 @@ const validCert = () => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  dependencies.queryRaw.mockResolvedValue([{ categoryPublicReference: "CC-1", fulfilmentMode: "COURIER_DELIVERY", stocked: true }]);
   dependencies.certificationFindUnique.mockResolvedValue(null);
   dependencies.projectionFindUnique.mockResolvedValue(null);
   dependencies.sellerIdentityFindFirst.mockResolvedValue({
@@ -87,13 +85,12 @@ beforeEach(() => {
   });
   dependencies.commissionPlanFindMany.mockResolvedValue([{ id: "cp-1", publicReference: "CP-1", versionNumber: 1, subjectType: "MARKETPLACE_STORE_ORDER", scopeKey: "STORE:store", status: "ACTIVE", currency: "ZAR", basisType: "ORDER_SUBTOTAL", calculationVersion: "v1", createdByUserId: "maker", approvedByUserId: "checker", approvedAt: new Date(Date.now()-60000), effectiveFrom: new Date(Date.now()-60000), effectiveUntil: null, rules: [{ id: "rule", allocationType: "PLATFORM_COMMISSION_REVENUE", beneficiaryType: "PLATFORM", calculationMethod: "PERCENTAGE_BPS", rateBasisPoints: 800 }] }]);
   dependencies.systemSettingFindUnique.mockResolvedValue({ value: { version: 1 } });
-  dependencies.storeCatalogOfferCount.mockResolvedValue(1);
 });
 
 test("store service publishes a privacy-minimised projection only with a complete saved pickup AND reviewed checkout", async () => {
   dependencies.certificationFindUnique.mockResolvedValue(validCert());
   dependencies.storeFindUnique.mockResolvedValue({ id: "store", slug: "tea-store", name: "Tea Store", operatingHours: DEFAULT_STORE_OPERATING_HOURS, contactName: "Fixture contact", contactPhone: "+27820001234", contactEmail: "fixture@example.test", status: "ACTIVE", commerceReadinessRevision: 1, updatedAt: new Date(), defaultPickupAddress: pickup, savedAddresses: [pickup] });
-  dependencies.queryRaw.mockResolvedValue([{ categoryPublicReference: "CC-1", fulfilmentMode: "COURIER_DELIVERY" }]);
+  dependencies.queryRaw.mockResolvedValue([{ categoryPublicReference: "CC-1", fulfilmentMode: "COURIER_DELIVERY", stocked: true }]);
   await rebuildStorefrontStoreDocument("store");
   const create = dependencies.storeUpsert.mock.calls[0][0].create;
   expect(create).toMatchObject({ publicStatus: "ACTIVE", publishedOfferCount: 1 });
@@ -102,7 +99,7 @@ test("store service publishes a privacy-minimised projection only with a complet
 
 test("store service keeps a store with no saved pickup out of the public storefront", async () => {
   dependencies.storeFindUnique.mockResolvedValue({ id: "store", slug: "tea-store", name: "Tea Store", operatingHours: DEFAULT_STORE_OPERATING_HOURS, contactName: "Fixture contact", contactPhone: "+27820001234", contactEmail: "fixture@example.test", status: "ACTIVE", commerceReadinessRevision: 1, updatedAt: new Date(), defaultPickupAddress: null, savedAddresses: [] });
-  dependencies.queryRaw.mockResolvedValue([{ categoryPublicReference: "CC-1", fulfilmentMode: "COURIER_DELIVERY" }]);
+  dependencies.queryRaw.mockResolvedValue([{ categoryPublicReference: "CC-1", fulfilmentMode: "COURIER_DELIVERY", stocked: true }]);
   dependencies.storeUpsert.mockClear();
   await rebuildStorefrontStoreDocument("store");
   expect(dependencies.storeUpsert.mock.calls[0][0].create).toMatchObject({ publicStatus: "INELIGIBLE", publishedOfferCount: 1 });
@@ -110,14 +107,14 @@ test("store service keeps a store with no saved pickup out of the public storefr
 
 test("legacy ACTIVE with a complete pickup still cannot be publicly Live without independent checkout approval", async () => {
   dependencies.storeFindUnique.mockResolvedValue({ id: "store", slug: "tea-store", name: "Tea Store", operatingHours: DEFAULT_STORE_OPERATING_HOURS, contactName: "Fixture contact", contactPhone: "+27820001234", contactEmail: "fixture@example.test", status: "ACTIVE", commerceReadinessRevision: 1, updatedAt: new Date(), defaultPickupAddress: pickup, savedAddresses: [pickup] });
-  dependencies.queryRaw.mockResolvedValue([{ categoryPublicReference: "CC-1", fulfilmentMode: "COURIER_DELIVERY" }]);
+  dependencies.queryRaw.mockResolvedValue([{ categoryPublicReference: "CC-1", fulfilmentMode: "COURIER_DELIVERY", stocked: true }]);
   await rebuildStorefrontStoreDocument("store");
   expect(dependencies.storeUpsert.mock.calls[0][0].create).toMatchObject({ publicStatus: "INELIGIBLE" });
 });
 
 test("expired independent checkout certification cannot republish merchant as Live", async () => {
   dependencies.storeFindUnique.mockResolvedValue({ id: "store", slug: "tea-store", name: "Tea Store", operatingHours: DEFAULT_STORE_OPERATING_HOURS, contactName: "Fixture contact", contactPhone: "+27820001234", contactEmail: "fixture@example.test", status: "ACTIVE", commerceReadinessRevision: 1, updatedAt: new Date(), defaultPickupAddress: pickup, savedAddresses: [pickup] });
-  dependencies.queryRaw.mockResolvedValue([{ categoryPublicReference: "CC-1", fulfilmentMode: "COURIER_DELIVERY" }]);
+  dependencies.queryRaw.mockResolvedValue([{ categoryPublicReference: "CC-1", fulfilmentMode: "COURIER_DELIVERY", stocked: true }]);
   dependencies.certificationFindUnique.mockResolvedValue({
     ...validCert(),
     approvedAt: new Date(Date.now() - 86_400_000),
@@ -129,7 +126,7 @@ test("expired independent checkout certification cannot republish merchant as Li
 
 test("store service keeps a store ineligible when approved seller identity or active operational policy is missing", async () => {
   dependencies.storeFindUnique.mockResolvedValue({ id: "store", slug: "tea-store", name: "Tea Store", operatingHours: DEFAULT_STORE_OPERATING_HOURS, contactName: "Fixture contact", contactPhone: "+27820001234", contactEmail: "fixture@example.test", status: "ACTIVE", commerceReadinessRevision: 1, updatedAt: new Date(), defaultPickupAddress: pickup, savedAddresses: [pickup] });
-  dependencies.queryRaw.mockResolvedValue([{ categoryPublicReference: "CC-1", fulfilmentMode: "COURIER_DELIVERY" }]);
+  dependencies.queryRaw.mockResolvedValue([{ categoryPublicReference: "CC-1", fulfilmentMode: "COURIER_DELIVERY", stocked: true }]);
   dependencies.certificationFindUnique.mockResolvedValue(validCert());
 
   dependencies.sellerIdentityFindFirst.mockResolvedValueOnce(null);
@@ -144,7 +141,7 @@ test("store service keeps a store ineligible when approved seller identity or ac
 
 test("store service marks store ineligible on revision drift, missing commission plan, or zero sellable offers", async () => {
   dependencies.storeFindUnique.mockResolvedValue({ id: "store", slug: "tea-store", name: "Tea Store", operatingHours: DEFAULT_STORE_OPERATING_HOURS, contactName: "Fixture contact", contactPhone: "+27820001234", contactEmail: "fixture@example.test", status: "ACTIVE", commerceReadinessRevision: 2, updatedAt: new Date(), defaultPickupAddress: pickup, savedAddresses: [pickup] });
-  dependencies.queryRaw.mockResolvedValue([{ categoryPublicReference: "CC-1", fulfilmentMode: "COURIER_DELIVERY" }]);
+  dependencies.queryRaw.mockResolvedValue([{ categoryPublicReference: "CC-1", fulfilmentMode: "COURIER_DELIVERY", stocked: true }]);
   dependencies.certificationFindUnique.mockResolvedValue(validCert());
   await rebuildStorefrontStoreDocument("store");
   expect(dependencies.storeUpsert.mock.calls[0][0].create).toMatchObject({ publicStatus: "INELIGIBLE" });
@@ -156,7 +153,7 @@ test("store service marks store ineligible on revision drift, missing commission
   expect(dependencies.storeUpsert.mock.calls[0][0].create).toMatchObject({ publicStatus: "INELIGIBLE" });
 
   dependencies.storeUpsert.mockClear();
-  dependencies.storeCatalogOfferCount.mockResolvedValueOnce(0);
+  dependencies.queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([{ categoryPublicReference: "CC-1", fulfilmentMode: "COURIER_DELIVERY", stocked: false }]);
   await rebuildStorefrontStoreDocument("store");
   expect(dependencies.storeUpsert.mock.calls[0][0].create).toMatchObject({ publicStatus: "INELIGIBLE" });
 });

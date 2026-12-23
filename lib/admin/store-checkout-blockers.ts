@@ -1,3 +1,4 @@
+import type { StoreOfferCounts } from "@/lib/storefront/sql-store-publication";
 import { pickupCertificationFingerprint } from "@/lib/admin/store-checkout-certification.service";
 import { REAL_CHECKOUT_PROOF_EVIDENCE_TYPE } from "@/lib/admin/store-checkout-proof-constants";
 import { describeStoreCollectionEvidence } from "@/lib/admin/store-pickup-readiness";
@@ -12,6 +13,7 @@ export type AdminStoreCheckoutFacts = Readonly<{
   status: string;
   name: string;
   publishedOfferCount: number;
+  offerCounts?: StoreOfferCounts;
   pickup: StorePickupAddressCandidate | null;
   certification: PublicStoreCheckoutCertificate | null;
   operatingHoursConfigured: boolean;
@@ -35,8 +37,10 @@ export function describeStoreCheckoutBlockers(input: AdminStoreCheckoutFacts): s
   if (!input.name.trim()) blockers.push("Store name missing");
   if (!input.operatingHoursConfigured) blockers.push("Valid trading and collection hours required");
   if (!input.businessContactReady) blockers.push("Business contact name, valid email and phone are required");
-  if (!Number.isSafeInteger(input.publishedOfferCount) || input.publishedOfferCount < 1) {
-    blockers.push("No published products available");
+  const counts = input.offerCounts;
+  const sellableCount = counts?.sellable ?? input.publishedOfferCount;
+  if (!Number.isSafeInteger(sellableCount) || sellableCount < 1) {
+    blockers.push(offerReadinessReason(counts));
   }
   if (input.hasApprovedSellerIdentity !== true) {
     blockers.push("Approved legal seller identity missing or expired");
@@ -97,7 +101,7 @@ export function describeStoreCheckoutBlockers(input: AdminStoreCheckoutFacts): s
   if (!isStorePubliclyCheckoutReady({
     status: input.status,
     name: input.name,
-    documentsCount: input.publishedOfferCount,
+    documentsCount: sellableCount,
     pickup: input.pickup,
     certification: input.certification,
     operatingHoursConfigured: input.operatingHoursConfigured,
@@ -113,4 +117,12 @@ export function describeStoreCheckoutBlockers(input: AdminStoreCheckoutFacts): s
     blockers.push("Reconfirm the saved pickup against current approved checkout evidence");
   }
   return blockers;
+}
+
+export function offerReadinessReason(counts?: StoreOfferCounts): string {
+  if (!counts?.published) return "No published products available";
+  if (!counts.searchable) return "No active searchable product documents";
+  if (!counts.current) return "No searchable offer matches its current price and enabled category module";
+  if (!counts.sellable) return "No current offer has enough stock at an active location for its minimum quantity";
+  return "At least one offer meets pricing and stock requirements";
 }

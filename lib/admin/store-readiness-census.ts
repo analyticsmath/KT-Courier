@@ -8,7 +8,7 @@ import { describeStoreCheckoutBlockers } from "./store-checkout-blockers";
 import { describeStoreCollectionEvidence } from "./store-pickup-readiness";
 import { selectStorePickupCandidate } from "@/lib/marketplace-checkout/store-pickup-selection";
 import { parseStoreOperatingHours } from "@/lib/qa-acceptance/operating-hours";
-import { activePublicStoreDocumentSql } from "@/lib/storefront/sql-store-publication";
+import { activePublicStoreDocumentSql, readStoreOfferCounts, noStoreOffers, type StoreOfferCounts } from "@/lib/storefront/sql-store-publication";
 
 const storeSelect = {
   id: true, slug: true, name: true, status: true, isQaAcceptance: true,
@@ -24,11 +24,11 @@ type CensusStore = Prisma.StoreGetPayload<{ select: typeof storeSelect }>;
 export type CensusFilter = "ALL" | "EXCEPTIONS" | "PUBLIC" | "QA" | "DISABLED" | "FOLLOW_UP_DUE";
 export type CensusRow = {
   storeId: string; reference: string; slug: string; status: string; isQa: boolean;
-  publicDiscoverable: boolean; certificationAt: string | null; projectionAt: string | null;
+  offers: StoreOfferCounts; publicDiscoverable: boolean; certificationAt: string | null; projectionAt: string | null;
   nextContactDate: string | null; followUpDue: boolean;
   contactStatus: string; outreachStatus: string; followUpAssigned: boolean; blockers: string[]; repairHref: string;
 };
-type Facts = { identity: boolean; operationalPolicy: boolean; commission: boolean; commissionStatus?: StoreCommissionReadiness["status"]; globalRevision: number; documentCount: number; discoverable: boolean; now: Date; followUp?: { assigned: boolean; contactStatus: string; nextContactDate?: string } };
+type Facts = { identity: boolean; operationalPolicy: boolean; commission: boolean; commissionStatus?: StoreCommissionReadiness["status"]; globalRevision: number; offers: StoreOfferCounts; discoverable: boolean; now: Date; followUp?: { assigned: boolean; contactStatus: string; nextContactDate?: string } };
 
 /** Same collection selection and readiness reasons used by the operator cockpit.
  * Public discoverability is separately read from the exact SQL authority, not
@@ -39,7 +39,7 @@ export function classifyCensusStore(store: CensusStore, facts: Facts): CensusRow
   const collection = describeStoreCollectionEvidence(pickup);
   const contactReady = hasCompleteStoreBusinessContact(store);
   const blockers = describeStoreCheckoutBlockers({
-    status: store.status, name: store.name, publishedOfferCount: facts.documentCount,
+    status: store.status, name: store.name, publishedOfferCount: facts.offers.published, offerCounts: facts.offers,
     pickup, certification: store.checkoutCertification,
     operatingHoursConfigured: Boolean(parseStoreOperatingHours(store.operatingHours)),
     businessContactReady: contactReady, hasApprovedSellerIdentity: facts.identity,
@@ -70,7 +70,7 @@ export function classifyCensusStore(store: CensusStore, facts: Facts): CensusRow
   if (facts.discoverable && blockers.length) blockers.push("Public query and operator readiness differ; reconcile before declaring readiness");
   return {
     storeId: store.id, reference: store.storefrontDocument?.storePublicReference ?? store.id, slug: store.slug, status: store.status,
-    isQa: store.isQaAcceptance, publicDiscoverable: facts.discoverable,
+    isQa: store.isQaAcceptance, offers: facts.offers, publicDiscoverable: facts.discoverable,
     certificationAt: store.checkoutCertification?.approvedAt?.toISOString() ?? store.checkoutCertification?.preparedAt.toISOString() ?? null,
     projectionAt: store.storefrontDocument?.indexedAt.toISOString() ?? null,
     contactStatus: !contactReady ? "BUSINESS_CONTACT_MISSING" : !store.ownerUser ? "OWNER_NOT_LINKED" : store.ownerUser.emailVerifiedAt ? "OWNER_EMAIL_VERIFIED" : "OWNER_EMAIL_NOT_VERIFIED",
@@ -121,15 +121,14 @@ export async function readStoreReadinessCensus(input: { filter: CensusFilter; pa
       const [identities, commissionPlans, products, publicRows, followUps] = await Promise.all([
         tx.storeSellerLegalIdentity.findMany({ where: { storeId: { in: ids }, status: "APPROVED", effectiveFrom: { lte: now }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: now } }] }, select: { storeId: true } }),
         getStoreCommissionReadinessBatch(ids, tx, now),
-        tx.storefrontProductDocument.groupBy({ by: ["storeId"], where: { storeId: { in: ids }, status: "ACTIVE", searchable: true }, _count: { _all: true } }),
+        readStoreOfferCounts(tx, ids),
         tx.$queryRaw<{ storeId: string }[]>(Prisma.sql`SELECT "storeId" FROM "StorefrontStoreDocument" WHERE "storeId" IN (${Prisma.join(ids)}) AND "publicStatus" = 'ACTIVE' AND "publishedOfferCount" > 0 AND ${activePublicStoreDocumentSql}`),
         readStoreApplicationFollowUpSummaries(ids, tx),
       ]);
       const identityIds = new Set(identities.map(row => row.storeId));
-      const productsById = new Map(products.map(row => [row.storeId, row._count._all]));
       const publicIds = new Set(publicRows.map(row => row.storeId));
       for (const store of stores) {
-        const row = classifyCensusStore(store, { identity: identityIds.has(store.id), operationalPolicy: Boolean(operationalPolicy), commission: commissionPlans.get(store.id)?.ready === true, commissionStatus: commissionPlans.get(store.id)?.status ?? "MISSING", globalRevision, documentCount: productsById.get(store.id) ?? 0, discoverable: publicIds.has(store.id), now, followUp: followUps.get(store.id) });
+        const row = classifyCensusStore(store, { identity: identityIds.has(store.id), operationalPolicy: Boolean(operationalPolicy), commission: commissionPlans.get(store.id)?.ready === true, commissionStatus: commissionPlans.get(store.id)?.status ?? "MISSING", globalRevision, offers: products.get(store.id) ?? noStoreOffers, discoverable: publicIds.has(store.id), now, followUp: followUps.get(store.id) });
         counts.total++;
         if (row.isQa) counts.qa++;
         else if (row.status === "DISABLED") counts.disabled++;
@@ -161,7 +160,7 @@ export function storeReadinessCensusCsv(rows: readonly CensusRow[], asOf: string
     const raw = String(value ?? "");
     return '"' + (/^[\s]*[=+@-]/.test(raw) || /^[\t\r\n]/.test(raw) ? "'" + raw : raw).replaceAll('"','""') + '"';
   };
-  const header = ["checked_at","store_reference","store_id","slug","account_status","qa","public_discoverable","contact_status","outreach_status","follow_up_assigned","last_certification","last_projection","blockers","repair_path","next_contact_sast","follow_up_due"];
-  const values = rows.map(row => [asOf,row.reference,row.storeId,row.slug,row.status,row.isQa,row.publicDiscoverable,row.contactStatus,row.outreachStatus,row.followUpAssigned,row.certificationAt,row.projectionAt,row.blockers.join("; "),row.repairHref,row.nextContactDate,row.followUpDue]);
+  const header = ["checked_at","store_reference","store_id","slug","account_status","qa","public_discoverable","contact_status","outreach_status","follow_up_assigned","last_certification","last_projection","blockers","repair_path","next_contact_sast","follow_up_due","published_offers","searchable_documents","current_offers","stock_ready_offers"];
+  const values = rows.map(row => [asOf,row.reference,row.storeId,row.slug,row.status,row.isQa,row.publicDiscoverable,row.contactStatus,row.outreachStatus,row.followUpAssigned,row.certificationAt,row.projectionAt,row.blockers.join("; "),row.repairHref,row.nextContactDate,row.followUpDue,row.offers.published,row.offers.searchable,row.offers.current,row.offers.sellable]);
   return [header,...values].map(row => row.map(cell).join(",")).join("\r\n") + "\r\n";
 }

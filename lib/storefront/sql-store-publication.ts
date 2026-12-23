@@ -39,6 +39,77 @@ export const storeBusinessContactConfiguredSql = Prisma.sql`
   AND regexp_replace(COALESCE(store."contactPhone", ''), '[^0-9]', '', 'g') ~ '^[0-9]{7,15}$'
 `;
 
+// All counts and eligibility checks must apply to the SAME linked offer.
+// A searchable document and an unrelated stocked offer cannot open a store.
+const offerEvidenceJoins = Prisma.sql`
+    LEFT JOIN "StoreOfferPriceVersion" price ON price."id" = offer."currentPriceVersionId"
+    INNER JOIN "CatalogProduct" product ON product."id" = offer."productId"
+    INNER JOIN "CatalogCategory" category ON category."id" = product."primaryCategoryId"
+    LEFT JOIN "BusinessModule" module ON module."id" = category."businessModuleId"
+    LEFT JOIN "CatalogInventoryItem" inv ON inv."offerId" = offer."id"
+`;
+
+const publishedOffer = Prisma.sql`offer."status" = 'ACTIVE' AND offer."publicationStatus" = 'PUBLISHED'`;
+const currentPublishedOffer = Prisma.sql`(
+      ${publishedOffer}
+      AND price."offerId" = offer."id"
+      AND (category."businessModuleId" IS NULL OR
+        (module."enabled" = true AND module."publicEnabled" = true AND module."archivedAt" IS NULL AND module."kind" IN ('MARKETPLACE', 'HYBRID')))
+      AND price."status" = 'ACTIVE'
+      AND price."effectiveFrom" <= CURRENT_TIMESTAMP
+      AND (price."effectiveUntil" IS NULL OR price."effectiveUntil" > CURRENT_TIMESTAMP)
+)`;
+const minimumAvailableStock = Prisma.sql`(
+        inv."trackingMode" = 'UNTRACKED'
+        OR EXISTS (
+          SELECT 1
+          FROM "CatalogInventoryLevel" lvl
+          INNER JOIN "InventoryLocation" loc ON loc."id" = lvl."locationId"
+          WHERE lvl."inventoryItemId" = inv."id"
+            AND loc."status" = 'ACTIVE'
+            AND lvl."available" >= GREATEST(1, CEIL(offer."minimumQuantity")::int)
+        )
+)`;
+
+export type StoreOfferCounts = Readonly<{ published: number; searchable: number; current: number; sellable: number }>;
+export const noStoreOffers: StoreOfferCounts = Object.freeze({ published: 0, searchable: 0, current: 0, sellable: 0 });
+
+export async function readStoreOfferCounts(db: Pick<Prisma.TransactionClient, "$queryRaw">, storeIds: readonly string[]) {
+  if (!storeIds.length) return new Map<string, StoreOfferCounts>();
+  const rows = await db.$queryRaw<Array<StoreOfferCounts & { storeId: string }>>(Prisma.sql`
+    SELECT "storeId",
+      (COUNT(DISTINCT "offerId") FILTER (WHERE published))::int AS "published",
+      COUNT(DISTINCT "documentId")::int AS "searchable",
+      (COUNT(DISTINCT "offerId") FILTER (WHERE linked))::int AS "current",
+      (COUNT(DISTINCT "offerId") FILTER (WHERE linked AND stocked))::int AS "sellable"
+    FROM (
+      SELECT offer."storeId", offer."id" AS "offerId", doc."id" AS "documentId",
+        (${publishedOffer}) AS published,
+        (doc."priceVersionId" = offer."currentPriceVersionId" AND ${currentPublishedOffer}) AS linked,
+        ${minimumAvailableStock} AS stocked
+      FROM "StoreCatalogOffer" offer
+      ${offerEvidenceJoins}
+      LEFT JOIN "StorefrontProductDocument" doc
+        ON doc."offerId" = offer."id" AND doc."storeId" = offer."storeId"
+        AND doc."status" = 'ACTIVE' AND doc."searchable" = true
+      WHERE offer."storeId" IN (${Prisma.join([...storeIds])})
+    ) evidence GROUP BY "storeId"
+  `);
+  return new Map(rows.map(({ storeId, ...counts }) => [storeId, counts]));
+}
+
+export function projectionOfferRows(storeId: string) {
+  return Prisma.sql`
+    SELECT doc."categoryPublicReference", doc."fulfilmentMode", ${minimumAvailableStock} AS stocked
+    FROM "StorefrontProductDocument" doc
+    JOIN "StoreCatalogOffer" offer ON offer."id" = doc."offerId" AND offer."storeId" = doc."storeId"
+    ${offerEvidenceJoins}
+    WHERE doc."storeId" = ${storeId} AND doc."status" = 'ACTIVE' AND doc."searchable" = true
+      AND doc."priceVersionId" = offer."currentPriceVersionId"
+      AND ${currentPublishedOffer}
+  `;
+}
+
 const approvedCheckoutEvidence = Prisma.sql`
   BTRIM(store."name") <> ''
   AND (${storeBusinessContactConfiguredSql})
@@ -85,33 +156,14 @@ const approvedCheckoutEvidence = Prisma.sql`
     SELECT 1
     FROM "StorefrontProductDocument" doc
     INNER JOIN "StoreCatalogOffer" offer ON offer."id" = doc."offerId"
-    INNER JOIN "StoreOfferPriceVersion" price ON price."id" = offer."currentPriceVersionId"
-    INNER JOIN "CatalogProduct" product ON product."id" = offer."productId"
-    INNER JOIN "CatalogCategory" category ON category."id" = product."primaryCategoryId"
-    LEFT JOIN "BusinessModule" module ON module."id" = category."businessModuleId"
-    LEFT JOIN "CatalogInventoryItem" inv ON inv."offerId" = offer."id"
+    ${offerEvidenceJoins}
     WHERE doc."storeId" = store."id"
       AND doc."status" = 'ACTIVE'
       AND doc."searchable" = true
       AND offer."storeId" = store."id"
-      AND offer."status" = 'ACTIVE'
-      AND offer."publicationStatus" = 'PUBLISHED'
-      AND (category."businessModuleId" IS NULL OR
-        (module."enabled" = true AND module."publicEnabled" = true AND module."archivedAt" IS NULL AND module."kind" IN ('MARKETPLACE', 'HYBRID')))
-      AND price."status" = 'ACTIVE'
-      AND price."effectiveFrom" <= CURRENT_TIMESTAMP
-      AND (price."effectiveUntil" IS NULL OR price."effectiveUntil" > CURRENT_TIMESTAMP)
-      AND (
-        inv."trackingMode" = 'UNTRACKED'
-        OR EXISTS (
-          SELECT 1
-          FROM "CatalogInventoryLevel" lvl
-          INNER JOIN "InventoryLocation" loc ON loc."id" = lvl."locationId"
-          WHERE lvl."inventoryItemId" = inv."id"
-            AND loc."status" = 'ACTIVE'
-            AND lvl."available" >= GREATEST(1, CEIL(offer."minimumQuantity")::int)
-        )
-      )
+      AND doc."priceVersionId" = offer."currentPriceVersionId"
+      AND ${currentPublishedOffer}
+      AND ${minimumAvailableStock}
   )
   AND EXISTS (
     SELECT 1 FROM "Address" pickup
@@ -258,13 +310,11 @@ export const activePublicStoreDocumentSql = Prisma.sql`
 export const activePublicProductDocumentSql = Prisma.sql`
   EXISTS (
     SELECT 1 FROM "StoreCatalogOffer" offer
-    JOIN "CatalogProduct" product ON product."id" = offer."productId"
-    JOIN "CatalogCategory" category ON category."id" = product."primaryCategoryId"
-    LEFT JOIN "BusinessModule" module ON module."id" = category."businessModuleId"
+    ${offerEvidenceJoins}
     WHERE offer."id" = "StorefrontProductDocument"."offerId"
       AND offer."storeId" = "StorefrontProductDocument"."storeId"
-      AND (category."businessModuleId" IS NULL OR
-        (module."enabled" = true AND module."publicEnabled" = true AND module."archivedAt" IS NULL AND module."kind" IN ('MARKETPLACE', 'HYBRID')))
+      AND offer."currentPriceVersionId" = "StorefrontProductDocument"."priceVersionId"
+      AND ${currentPublishedOffer}
   )
   AND EXISTS (
     SELECT 1 FROM "StorefrontStoreDocument" public_store

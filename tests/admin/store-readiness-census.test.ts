@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db/prisma";
 
 type Store = Parameters<typeof classifyCensusStore>[0];
 const now = new Date("2026-12-23T10:00:00Z");
-const facts = { identity: false, operationalPolicy: false, commission: false, globalRevision: 1, documentCount: 0, discoverable: false, now };
+const facts = { identity: false, operationalPolicy: false, commission: false, globalRevision: 1, offers: { published: 0, searchable: 0, current: 0, sellable: 0 }, discoverable: false, now };
 const createStore = (id: string, overrides: Partial<Store> = {}) => ({
   id, slug: id, name: "Fixture", status: "PENDING", isQaAcceptance: false,
   contactName: "Fixture contact", contactEmail: "private-fixture@example.test", contactPhone: "+27820001234", addressLine1: "private fixture address",
@@ -33,6 +33,18 @@ describe("fleet-wide store readiness census", () => {
       const row = classifyCensusStore(createStore("s1"), { ...facts, commissionStatus });
       expect(row.blockers).toContain(reason);
     }
+  });
+  it.each([
+    [{ published: 2, searchable: 0, current: 0, sellable: 0 }, "No active searchable product documents"],
+    [{ published: 2, searchable: 1, current: 0, sellable: 0 }, "No searchable offer matches its current price and enabled category module"],
+    [{ published: 2, searchable: 3, current: 1, sellable: 0 }, "No current offer has enough stock at an active location for its minimum quantity"],
+  ] as const)("reports the precise catalogue blocker and exports the same evidence for %j", (offers, reason) => {
+    const row = classifyCensusStore(createStore("s1"), { ...facts, offers });
+    expect(row.blockers).toContain(reason);
+    expect(row.blockers).not.toContain("No published products available");
+    expect(storeReadinessCensusCsv([row], now.toISOString())).toContain(
+      `"${offers.published}","${offers.searchable}","${offers.current}","${offers.sellable}"`
+    );
   });
   it("does not mix QA or disabled accounts into the commercial exception count", () => {
     const qa = classifyCensusStore(createStore("qa", { isQaAcceptance: true }), facts);
@@ -80,7 +92,6 @@ describe("fleet-wide store readiness census", () => {
       storeSellerLegalIdentity: { findMany: vi.fn().mockResolvedValue([]) },
       commissionPlan: { findMany: vi.fn().mockResolvedValue([]) },
       subscriptionEntitlementGrant: { findMany: vi.fn().mockResolvedValue([]) },
-      storefrontProductDocument: { groupBy: vi.fn().mockResolvedValue([]) },
       $queryRaw: vi.fn().mockResolvedValue([]),
     };
     const transaction = vi.spyOn(prisma, "$transaction").mockImplementation((async (fn: (client: unknown) => Promise<unknown>) => fn(tx)) as never);

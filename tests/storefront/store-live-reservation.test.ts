@@ -7,6 +7,10 @@ describe("reservation-aware store checkout capability", () => {
   it("does not count reserved stock for public listing or a new review", () => {
     const where = sellableStoreOfferWhere("store-a", at);
     expect(where.storeId).toBe("store-a");
+    expect(where.currentPriceVersion).toEqual({
+      status: "ACTIVE", effectiveFrom: { lte: at }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: at } }],
+    });
+    expect(where).not.toHaveProperty("priceVersions");
     expect(where.OR).toHaveLength(2);
     expect(JSON.stringify(where)).not.toContain("marketplaceReservationItems");
     expect(where.OR?.[1]).toEqual({ inventoryItem: { levels: { some: { available: { gte: 1 }, location: { status: "ACTIVE" } } } } });

@@ -66,11 +66,11 @@ export function sellableStoreOfferWhere(storeId: string, at: Date, hold?: Accept
       { businessModule: { enabled: true, publicEnabled: true, archivedAt: null, kind: { in: ["MARKETPLACE", "HYBRID"] } } },
     ] } },
     currentPriceVersionId: { not: null },
-    priceVersions: { some: {
+    currentPriceVersion: {
       status: "ACTIVE",
       effectiveFrom: { lte: at },
       OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: at } }],
-    } },
+    },
     OR: inventory,
   };
 }

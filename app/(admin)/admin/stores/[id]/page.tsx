@@ -1,7 +1,7 @@
 import { hasCompleteStoreBusinessContact } from "@/lib/storefront/store-business-contact";
 import Link from "next/link";
 import { Prisma } from "@prisma/client";
-import { activePublicStoreDocumentSql } from "@/lib/storefront/sql-store-publication";
+import { activePublicStoreDocumentSql, readStoreOfferCounts, noStoreOffers } from "@/lib/storefront/sql-store-publication";
 import { evaluateLiveCommerceActivation } from "@/lib/runtime/commercial-release-authority.server";
 import { pickupCertificationFingerprint } from "@/lib/admin/store-checkout-certification.service";
 import type { Metadata } from "next";
@@ -18,7 +18,7 @@ import { readStoreApplicationFollowUp } from "@/lib/admin/store-application-foll
 import { StoreApplicationFollowUpPanel } from "@/components/admin/StoreApplicationFollowUpPanel";
 import { StoreBusinessContactEditor } from "@/components/admin/StoreBusinessContactEditor";
 import { StoreOperatingHoursEditor } from "@/components/admin/StoreOperatingHoursEditor";
-import { formatStoreOperatingHoursSummary } from "@/lib/qa-acceptance/operating-hours";
+import { formatStoreOperatingHoursSummary, parseStoreOperatingHours } from "@/lib/qa-acceptance/operating-hours";
 import { StoreAccountApproval } from "@/components/admin/StoreAccountApproval";
 import { StoreAccountStatusActions } from "@/components/admin/StoreAccountStatusActions";
 import { StoreCheckoutCertificationPanel } from "@/components/admin/StoreCheckoutCertificationPanel";
@@ -29,7 +29,7 @@ import { ProtectedPageFrame } from "@/components/protected-v2/surfaces/Protected
 import { ProtectedPageHeader } from "@/components/protected-v2/surfaces/ProtectedPageHeader";
 import { OperationalPanel } from "@/components/protected-v2/surfaces/OperationalPanel";
 import { getGlobalCommercePolicyRevision } from "@/lib/admin/commerce-readiness-revision";
-import { describeStoreCheckoutBlockers } from "@/lib/admin/store-checkout-blockers";
+import { describeStoreCheckoutBlockers, offerReadinessReason } from "@/lib/admin/store-checkout-blockers";
 import { REAL_CHECKOUT_PROOF_EVIDENCE_TYPE } from "@/lib/admin/store-checkout-engine-proof.service";
 import { classifySellerRegistration } from "@/lib/admin/seller-identity-display";
 import { QaSandboxBanner } from "@/components/qa-acceptance/QaSandboxBanner";
@@ -63,9 +63,9 @@ export default async function AdminStoreDossier({ params }: { params: Promise<{ 
   const canOperateCertification = canApprove && canReadOrders;
   const isCertifiableStatus = store.status === "PENDING" || store.status === "ACTIVE";
   const now = new Date();
-  const [storefront, publishedOfferCount, catalogOfferCount, legalSeller, negotiatedRateCount, commissionReadiness, certification, pickupState, globalPolicyRevision, activeOperationalPolicy, qaStoreFlag, offerDiagnostics, publicRows, activation, sellerStatus] = await Promise.all([
+  const [storefront, countsByStore, catalogOfferCount, legalSeller, negotiatedRateCount, commissionReadiness, certification, pickupState, globalPolicyRevision, activeOperationalPolicy, qaStoreFlag, offerDiagnostics, publicRows, activation, sellerStatus] = await Promise.all([
     prisma.storefrontStoreDocument.findUnique({ where: { storeId: id }, select: { publicStatus: true, publishedOfferCount: true, indexedAt: true } }),
-    prisma.storefrontProductDocument.count({ where: { storeId: id, status: "ACTIVE", searchable: true } }),
+    readStoreOfferCounts(prisma, [id]),
     prisma.storeCatalogOffer.count({ where: { storeId: id } }),
     canReviewSeller ? prisma.storeSellerLegalIdentity.findFirst({ where: { storeId: id, status: "APPROVED", effectiveFrom: { lte: now }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: now } }] }, orderBy: { effectiveFrom: "desc" }, select: { legalName: true, tradingName: true, registrationReference: true, vatRegistrationStatus: true, identityVersion: true } }) : Promise.resolve(null),
     canManagePricing ? prisma.personalizedDeliveryRate.count({ where: { ownerType: "STORE", ownerId: id, status: "ACTIVE" } }) : Promise.resolve(0),
@@ -99,6 +99,8 @@ export default async function AdminStoreDossier({ params }: { params: Promise<{ 
     evaluateLiveCommerceActivation(process.env).catch(() => null),
     prisma.storeSellerLegalIdentity.findFirst({ where: { storeId: id, status: "APPROVED", effectiveFrom: { lte: now }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: now } }] }, select: { id: true } }),
   ]);
+  const offerCounts = countsByStore.get(id) ?? noStoreOffers;
+  const publishedOfferCount = offerCounts.published;
   const owner = store.ownerUser;
   const pickupCandidate = pickupState?.pickupAddress ?? null;
   const hasActiveOperationalPolicy = Boolean(activeOperationalPolicy);
@@ -108,10 +110,10 @@ export default async function AdminStoreDossier({ params }: { params: Promise<{ 
   const blockers = describeStoreCheckoutBlockers({
     status: store.status,
     name: store.name,
-    publishedOfferCount,
+    publishedOfferCount, offerCounts,
     pickup: pickupCandidate,
     certification,
-    operatingHoursConfigured: Boolean(store.operatingHours),
+    operatingHoursConfigured: Boolean(parseStoreOperatingHours(store.operatingHours)),
     businessContactReady: hasCompleteStoreBusinessContact(store),
     hasApprovedSellerIdentity,
     hasActiveOperationalPolicy,
@@ -181,10 +183,10 @@ export default async function AdminStoreDossier({ params }: { params: Promise<{ 
       key: "catalog",
       category: "CATALOG",
       title: "Sellable Catalog Offers",
-      ready: publishedOfferCount > 0,
-      explanation: publishedOfferCount > 0
-        ? `${publishedOfferCount} active, searchable product offer(s) with valid pricing and inventory.`
-        : "Zero published offers. A store must have at least one sellable offer to appear in storefront.",
+      ready: offerCounts.sellable > 0,
+      explanation: offerCounts.sellable > 0
+        ? `${offerCounts.sellable} searchable offer(s) have a current price and enough stock for the minimum quantity.`
+        : offerReadinessReason(offerCounts),
       actionHref: `/admin/stores/${encodeURIComponent(id)}#offer-diagnostics`,
       actionLabel: "Inspect Catalog",
     },
@@ -221,7 +223,7 @@ export default async function AdminStoreDossier({ params }: { params: Promise<{ 
     hasBusinessContact: hasCompleteStoreBusinessContact(store),
     hasPickupAddress: store.pickupReadiness.checkoutPickupConfigured && store.pickupReadiness.missing.length === 0,
     hasApprovedSellerIdentity,
-    publishedOfferCount,
+    publishedOfferCount: offerCounts.sellable,
     storefrontActive: storefront?.publicStatus === "ACTIVE",
   });
   return <ProtectedPageFrame>
@@ -381,6 +383,9 @@ export default async function AdminStoreDossier({ params }: { params: Promise<{ 
         {fact("VAT registration", !canReviewSeller ? "Restricted" : legalSeller?.vatRegistrationStatus)}
         {fact("Catalog offers", String(catalogOfferCount))}
         {fact("Published offers", String(publishedOfferCount))}
+        {fact("Searchable documents", String(offerCounts.searchable))}
+        {fact("Current searchable offers", String(offerCounts.current))}
+        {fact("Offers with sufficient stock", String(offerCounts.sellable))}
         {fact("Public storefront status", storefront?.publicStatus ?? "Not projected")}
         {fact("Delivery orders recorded", String(store.orderCount))}
       </dl>

@@ -1,6 +1,6 @@
 import { hasCompleteStoreBusinessContact } from "@/lib/storefront/store-business-contact";
 import { parseStoreOperatingHours } from "@/lib/qa-acceptance/operating-hours";
-import { sellableStoreOfferWhere } from "@/lib/storefront/store-live-authority";
+import { projectionOfferRows } from "@/lib/storefront/sql-store-publication";
 import { recordStoreInitialReadinessNoticeInTx, recordStoreReadinessLossInTx } from "@/lib/notifications/store-readiness-notice";
 import { describeStoreCheckoutBlockers } from "@/lib/admin/store-checkout-blockers";
 import { getStoreCommissionReadiness } from "@/lib/admin/store-commission-readiness";
@@ -29,10 +29,9 @@ export async function rebuildStorefrontStoreDocument(storeId: string, transactio
       systemSetting?: { findUnique?: unknown };
       commissionPlan?: Prisma.TransactionClient["commissionPlan"];
       subscriptionEntitlementGrant?: Prisma.TransactionClient["subscriptionEntitlementGrant"];
-      storeCatalogOffer?: Prisma.TransactionClient["storeCatalogOffer"];
     };
-    const [documents, storeMedia, checkoutCertification, sellerIdentity, operationalPolicy, commissionPlan, globalPolicyRevision, sellableOfferCount] = await Promise.all([
-      tx.$queryRaw<Array<{ categoryPublicReference: string; fulfilmentMode: string }>>`SELECT "categoryPublicReference", "fulfilmentMode" FROM "StorefrontProductDocument" WHERE "storeId" = ${store.id} AND "status" = 'ACTIVE'`,
+    const [documents, storeMedia, checkoutCertification, sellerIdentity, operationalPolicy, commissionPlan, globalPolicyRevision] = await Promise.all([
+      tx.$queryRaw<Array<{ categoryPublicReference: string; fulfilmentMode: string; stocked: boolean | null }>>(projectionOfferRows(store.id)),
       tx.catalogMediaAsset?.findMany
         ? tx.catalogMediaAsset.findMany({
             where: {
@@ -85,17 +84,13 @@ export async function rebuildStorefrontStoreDocument(storeId: string, transactio
       typeof txWithOptional.systemSetting?.findUnique === "function"
         ? getGlobalCommercePolicyRevision(tx)
         : Promise.resolve(0),
-      typeof txWithOptional.storeCatalogOffer?.count === "function"
-        ? txWithOptional.storeCatalogOffer.count({ where: sellableStoreOfferWhere(store.id, now) })
-        : Promise.resolve(null),
     ]);
 
     const logoAsset = storeMedia.find((m) => m.purpose === "STORE_LOGO") ?? storeMedia.find((m) => m.purpose === "BRAND_LOGO");
     const heroAsset = storeMedia.find((m) => m.purpose === "STORE_HERO");
 
     const pickup = selectStorePickupAddress(store.id, store.defaultPickupAddress, store.savedAddresses);
-    const effectiveDocumentsCount =
-      sellableOfferCount === null ? documents.length : Math.min(documents.length, sellableOfferCount);
+    const effectiveDocumentsCount = documents.filter(document => document.stocked === true).length;
     const readiness = {
       status: store.status,
       name: store.name,

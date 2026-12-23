@@ -1,3 +1,4 @@
+import { readStoreOfferCounts } from "@/lib/storefront/sql-store-publication";
 import { DEFAULT_STORE_OPERATING_HOURS } from "@/lib/qa-acceptance/operating-hours";
 import { createHash, randomUUID } from "node:crypto";
 import sharp from "sharp";
@@ -817,6 +818,21 @@ describe("P1: Merchant pickup country-code parity & negative controls on real Po
   });
 
   describe("Negative controls, boundary inputs, history fallback, and drift invalidation", () => {
+    it("distinguishes a searchable publication from stock sufficient for the minimum order", async () => {
+      const s = await createEligibleStoreBase({ country: "ZA" });
+      await persistEngineProofCertificationSnapshot(s);
+      const counts = async () => (await readStoreOfferCounts(prisma, [s.storeId])).get(s.storeId);
+      expect(await counts()).toEqual({ published: 1, searchable: 1, current: 1, sellable: 1 });
+      // The fixture has eight units. The document remains searchable in the index.
+      const offer = await prisma.storeCatalogOffer.findFirstOrThrow({ where: { storeId: s.storeId } });
+      await prisma.storeCatalogOffer.update({ where: { id: offer.id }, data: { minimumQuantity: 9 } });
+      expect(await counts()).toEqual({ published: 1, searchable: 1, current: 1, sellable: 0 });
+      await assertPublicStorefrontVisibility(s, false);
+      await rebuildStorefrontStoreDocument(s.storeId);
+      expect(await prisma.storefrontStoreDocument.findUniqueOrThrow({ where: { storeId: s.storeId } }))
+        .toMatchObject({ publicStatus: "INELIGIBLE" });
+    }, 90_000);
+
     it("hides only the store with invalidated or QA-only source evidence even while its cached document is active", async () => {
       const first = await createEligibleStoreBase({ country: "ZA" });
       const unrelated = await createEligibleStoreBase({ country: "ZA" });
