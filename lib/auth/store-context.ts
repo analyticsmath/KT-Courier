@@ -15,39 +15,40 @@ export interface StoreActorContext {
   staffAuthorizationStatus: "ENFORCED";
 }
 
-/**
- * Resolves the Store record owned by a given user ID.
- * User.id is distinct from Store.id. Store.ownerUserId links User.id to Store.id.
- */
+type StoreDb = PrismaClient | Prisma.TransactionClient;
+
+/** A selection identifies the workspace only. Resolve the relationship and
+ * permissions together so ambiguous ownership cannot fall through to staff. */
+async function selectedRelationship(userId: string, db: StoreDb) {
+  const storeId = await requestStoreContextId();
+  const owned = await db.store.findMany({
+    where: { ownerUserId: userId, ...(storeId ? { id: storeId } : {}) }, take: 2,
+  });
+  if (owned.length > 1) return null;
+  const ownerStore = owned[0];
+  if (ownerStore && ["SUSPENDED", "DISABLED"].includes(ownerStore.status)) return null;
+  if (ownerStore && storeId) return { store: ownerStore, owner: true, permissions: ["*"] };
+  const memberships = await db.storeEmployeeMembership.findMany({
+    where: {
+      userId, status: "ACTIVE", store: { status: "ACTIVE" },
+      ...(storeId ? { storeId } : ownerStore ? { storeId: { not: ownerStore.id } } : {}),
+    },
+    include: { store: true }, take: 2,
+  });
+  if (ownerStore) return memberships.length ? null : { store: ownerStore, owner: true, permissions: ["*"] };
+  if (memberships.length !== 1) return null;
+  const { store, permissions } = memberships[0];
+  return { store, owner: false, permissions: Array.isArray(permissions) ? permissions.filter((p): p is string => typeof p === "string") : [] };
+}
+
 export async function getStoreForUser(
   userId: string,
-  db: PrismaClient | Prisma.TransactionClient = prisma,
+  db: StoreDb = prisma,
   section?: import("@/lib/client-platform/store-permissions").StoreModule,
 ): Promise<Store | null> {
   try {
-    const explicitStoreId = await requestStoreContextId();
-    if (explicitStoreId) {
-      const owner = await db.store.findFirst({where:{id:explicitStoreId,ownerUserId:userId,status:{notIn:["SUSPENDED","DISABLED"]}}});
-      if(owner) return owner;
-      if (!section) return null;
-      const member = await db.storeEmployeeMembership.findFirst({where:{storeId:explicitStoreId,userId,status:"ACTIVE",store:{status:"ACTIVE"}},include:{store:true}});
-      return member && membershipAllows(member.permissions,section) ? member.store : null;
-    }
-    const owned = await db.store.findMany({
-      where: { ownerUserId: userId },
-      take: 2,
-    });
-    if (owned.length) return owned.length === 1 ? owned[0] : null;
-    if (!section) return null;
-    const rows = await db.storeEmployeeMembership.findMany({
-      where: { userId, status: "ACTIVE", store: { status: "ACTIVE" } },
-      include: { store: true },
-      take: 2,
-    });
-    return rows.length === 1 &&
-      membershipAllows(rows[0].permissions, section)
-      ? rows[0].store
-      : null;
+    const access = await selectedRelationship(userId, db);
+    return access && (access.owner || (section && membershipAllows(access.permissions, section))) ? access.store : null;
   } catch {
     return null;
   }
@@ -80,38 +81,14 @@ export async function resolveStoreActorContext(
   )
     return null;
 
-  const explicitStoreId = await requestStoreContextId();
-  const owned = await getStoreForUser(user.id, db);
-  const memberships = owned
-    ? []
-    : await db.storeEmployeeMembership.findMany({
-        where: {
-          userId: user.id,
-          ...(explicitStoreId ? {storeId:explicitStoreId} : {}),
-          status: "ACTIVE",
-          store: { status: "ACTIVE" },
-        },
-        include: { store: true },
-        take: 2,
-      });
-  const store =
-    owned ?? (memberships.length === 1 ? memberships[0].store : null);
-  if (!store || !store.ownerUserId) return null;
-
+  const access = await selectedRelationship(user.id, db);
+  if (!access?.store.ownerUserId) return null;
   return {
-    storeId: store.id,
-    relationship: store.ownerUserId === user.id ? "OWNER" : "EMPLOYEE",
-    permissions:
-      store.ownerUserId === user.id
-        ? ["*"]
-        : (((
-            await db.storeEmployeeMembership.findFirst({
-              where: { storeId: store.id, userId: user.id, status: "ACTIVE" },
-              select: { permissions: true },
-            })
-          )?.permissions as string[]) ?? []),
-    storeStatus: store.status,
-    ownerUserId: store.ownerUserId,
+    storeId: access.store.id,
+    relationship: access.owner ? "OWNER" : "EMPLOYEE",
+    permissions: access.permissions,
+    storeStatus: access.store.status,
+    ownerUserId: access.store.ownerUserId,
     staffAuthorizationStatus: "ENFORCED",
   };
 }
