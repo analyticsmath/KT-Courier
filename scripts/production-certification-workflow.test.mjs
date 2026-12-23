@@ -537,6 +537,8 @@ test("storefront integration stays on a strict disposable PostgreSQL service and
   const sha = "d".repeat(40);
   const tree = "e".repeat(40);
   const storefrontConfig = POSTGRES18_COMPATIBILITY_STAGES.storefront;
+  const testsPerFile = Math.floor(storefrontConfig.expectedTests / storefrontConfig.expectedFiles.length);
+  const remainder = storefrontConfig.expectedTests % storefrontConfig.expectedFiles.length;
   assert.equal(REQUIRED_CI_STOREFRONT_INTEGRATION.expectedTests, storefrontConfig.expectedTests);
   assert.equal(REQUIRED_CI_STOREFRONT_INTEGRATION.expectedFiles, storefrontConfig.expectedFiles.length);
   const report = {
@@ -548,7 +550,7 @@ test("storefront integration stays on a strict disposable PostgreSQL service and
     testResults: storefrontConfig.expectedFiles.map((file, fileIndex) => ({
       name: "D:/isolated/tests/integration/" + file,
       status: "passed",
-      assertionResults: Array.from({ length: fileIndex < 5 ? 4 : 3 }, (_, testIndex) => ({ fullName: "Storefront invariant " + fileIndex + "/" + testIndex, status: "passed" })),
+      assertionResults: Array.from({ length: testsPerFile + (fileIndex < remainder ? 1 : 0) }, (_, testIndex) => ({ fullName: "Storefront invariant " + fileIndex + "/" + testIndex, status: "passed" })),
     })),
   };
   const receipt = {
@@ -574,6 +576,9 @@ test("storefront integration stays on a strict disposable PostgreSQL service and
   };
   assert.equal(validateCiStorefrontIntegrationReceipt(receipt, sha, tree), receipt);
   assert.equal(validateCiStorefrontIntegrationReport(receipt, report).testsPassed, storefrontConfig.expectedTests);
+  const oldInventory = structuredClone(report);
+  oldInventory.testResults[0].assertionResults.pop();
+  assert.throws(() => validateCiStorefrontIntegrationReport(receipt, oldInventory), /inventory/i);
   const remoteDatabase = structuredClone(receipt);
   remoteDatabase.environment.databaseHostClass = "configured-non-loopback";
   assert.throws(() => validateCiStorefrontIntegrationReceipt(remoteDatabase, sha, tree), /loopback/i);
@@ -673,7 +678,7 @@ test("PostgreSQL 18 payment and storefront evidence runs inside the modernized C
 
   const expectations = [
     ["postgres18PaymentFoundation", "paymentFoundation", "test:integration:payment-foundation", 12, 4],
-    ["postgres18Storefront", "storefront", "test:integration:storefront", 38, 11],
+    ["postgres18Storefront", "storefront", "test:integration:storefront", 39, 11],
   ];
   for (const [stageName, compatibilityStage, command, tests, files] of expectations) {
     const stageConfig = POSTGRES18_COMPATIBILITY_STAGES[compatibilityStage];
