@@ -258,6 +258,7 @@ export async function resolveDeliveryService(stableKey: string, now?: Date): Pro
 // ─── 4. Business Module Authority ──────────────────────────────────────────
 
 export interface ActiveBusinessModule {
+  updatedAt: string;
   id: string;
   code: string;
   displayName: string;
@@ -283,6 +284,7 @@ export async function getActiveBusinessModules(): Promise<ActiveBusinessModule[]
     displayName: m.displayName,
     kind: m.kind,
     sortOrder: m.sortOrder,
+    updatedAt: m.updatedAt.toISOString(),
     storeOnboardingEnabled: m.storeOnboardingEnabled,
     commercialPolicy: m.commercialPolicy,
   }));

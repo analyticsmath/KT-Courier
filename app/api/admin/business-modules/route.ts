@@ -5,10 +5,10 @@ import { prisma } from "@/lib/db/prisma";
 import { requireAdminApiPermission } from "@/lib/auth/admin-api";
 import { PERMISSIONS } from "@/lib/auth/permission-keys";
 import { enforceSameOriginRequest } from "@/lib/security/request-origin";
-import { ModulePricePolicySchema } from "@/lib/commercial/module-price-policy";
+import { ModuleCommercialPolicySchema } from "@/lib/commercial/module-price-policy";
 import { bumpGlobalCommercePolicyRevision } from "@/lib/admin/commerce-readiness-revision";
 const schema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("SAVE"), id: z.string().cuid().optional(), expectedUpdatedAt: z.iso.datetime().optional(), code: z.string().regex(/^[A-Z][A-Z0-9_]{2,40}$/), displayName: z.string().trim().min(2).max(100), kind: z.enum(["COURIER","MARKETPLACE","HYBRID"]), enabled: z.boolean(), publicEnabled: z.boolean(), storeOnboardingEnabled: z.boolean(), commercialPolicy: ModulePricePolicySchema.nullable().optional(), reason: z.string().trim().min(10).max(300) }).strict(),
+  z.object({ action: z.literal("SAVE"), id: z.string().cuid().optional(), expectedUpdatedAt: z.iso.datetime().optional(), code: z.string().regex(/^[A-Z][A-Z0-9_]{2,40}$/), displayName: z.string().trim().min(2).max(100), kind: z.enum(["COURIER","MARKETPLACE","HYBRID"]), enabled: z.boolean(), publicEnabled: z.boolean(), storeOnboardingEnabled: z.boolean(), commercialPolicy: ModuleCommercialPolicySchema.nullable().optional(), reason: z.string().trim().min(10).max(300) }).strict(),
   z.object({ action: z.literal("SAVE_SURCHARGE"), stableKey: z.string().regex(/^[A-Z][A-Z0-9_]{2,60}$/), expectedVersion: z.number().int().nonnegative(), moduleId: z.string().cuid(), serviceKey: z.string().regex(/^(CLIENT_[A-Z0-9_]{2,40}|MARKETPLACE_MATRIX)$/).nullable(), regionId: z.string().cuid().nullable(), calculationType:z.enum(["FIXED","PERCENTAGE"]), value:z.string().regex(/^\d{1,8}(\.\d{1,4})?$/), enabled:z.boolean(), customerMessage:z.string().trim().min(3).max(160), reason:z.string().trim().min(10).max(300) }).strict(),
   z.object({ action: z.literal("MAP_CATEGORY"), categoryId: z.string().cuid(), expectedVersion: z.number().int().positive(), moduleId: z.string().cuid().nullable(), reason: z.string().trim().min(10).max(300) }).strict(),
 ]);
@@ -17,6 +17,9 @@ export async function POST(request: NextRequest) {
   const auth = await requireAdminApiPermission(PERMISSIONS.COMMERCIAL_CONFIGURATION_MANAGE, {request}); if(auth.response) return auth.response;
   const input = schema.safeParse(await request.json().catch(()=>null)); if(!input.success) return NextResponse.json({ error: "Check module code, configuration and reason." }, { status:422 });
   const data = input.data;
+  if (data.action === "SAVE" && data.kind === "COURIER" && data.commercialPolicy?.sellerCommissionBps !== undefined) {
+    return NextResponse.json({ error: "Seller commission applies only to marketplace or hybrid modules." }, { status: 422 });
+  }
   try {
     await prisma.$transaction(async tx => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"business-module-governance"}))`;

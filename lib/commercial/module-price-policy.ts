@@ -17,6 +17,12 @@ export const ModulePricePolicySchema = z.object({
     ctx.addIssue({ code: "custom", path: ["maximumDeliveryFeeZar"], message: "Maximum fee must not be lower than the minimum." });
   }
 });
+// A seller rate can seed an agreement, but is never part of the buyer's
+// pricing evidence or an automatic deduction from money already committed.
+export const ModuleCommercialPolicySchema = ModulePricePolicySchema.safeExtend({
+  sellerCommissionBps: z.number().int().min(800).max(1000).optional(),
+});
+export type ModuleCommercialPolicy = z.infer<typeof ModuleCommercialPolicySchema>;
 export type ModulePricePolicy = z.infer<typeof ModulePricePolicySchema>;
 export type ModulePriceSnapshot = Readonly<{ moduleId: string; moduleCode: string; updatedAt: string; policy: ModulePricePolicy }>;
 
@@ -25,9 +31,12 @@ export async function currentModulePricePolicy(moduleId: string | null | undefin
   const moduleRecord = await database.businessModule.findFirst({ where: { id: moduleId, enabled: true, publicEnabled: true, archivedAt: null }, select: { id: true, code: true, updatedAt: true, commercialPolicy: true } });
   if (!moduleRecord) throw new PricingError("BUSINESS_MODULE_UNAVAILABLE", "This commercial module is no longer available. Request a new quote.", 409);
   if (moduleRecord.commercialPolicy == null) return null;
-  const parsed = ModulePricePolicySchema.safeParse(moduleRecord.commercialPolicy);
+  const parsed = ModuleCommercialPolicySchema.safeParse(moduleRecord.commercialPolicy);
   if (!parsed.success) throw new PricingError("BUSINESS_MODULE_PRICING_INVALID", "Module pricing requires an approved configuration. Contact operations.", 409);
-  return { moduleId: moduleRecord.id, moduleCode: moduleRecord.code, updatedAt: moduleRecord.updatedAt.toISOString(), policy: parsed.data };
+  const { additionalPerKmZar, minimumDeliveryFeeZar, maximumDeliveryFeeZar, message } = parsed.data;
+  if (additionalPerKmZar === null && minimumDeliveryFeeZar === null && maximumDeliveryFeeZar === null) return null;
+  return { moduleId: moduleRecord.id, moduleCode: moduleRecord.code, updatedAt: moduleRecord.updatedAt.toISOString(),
+    policy: { additionalPerKmZar, minimumDeliveryFeeZar, maximumDeliveryFeeZar, message } };
 }
 
 /** Explicit additive module rate, then floor, then hard quote ceiling.

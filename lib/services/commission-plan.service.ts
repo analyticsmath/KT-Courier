@@ -1,3 +1,4 @@
+import { ModuleCommercialPolicySchema } from "@/lib/commercial/module-price-policy";
 import { isActualProductionInstance } from "@/lib/promotions/production-lock";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
@@ -103,17 +104,42 @@ function normalizedDraft(input: PlanDraftInput) {
 
 const planInclude = { rules: { orderBy: { priority: "asc" as const } }, createdBy: { select: { id: true, name: true, email: true } }, submittedBy: { select: { id: true, name: true, email: true } }, approvedBy: { select: { id: true, name: true, email: true } } } satisfies Prisma.CommissionPlanInclude;
 
-export type CommissionPlanDraftCommand = PlanDraftInput & Readonly<{ actorUserId: string; operationId: string }>;
+export type CommissionPlanDraftCommand = PlanDraftInput & Readonly<{
+  actorUserId: string; operationId: string; moduleSource?: { id: string; updatedAt: string };
+}>;
 
 /** Reuses canonical validation when an audited initializer already owns the transaction. */
 export async function createCommissionPlanDraftInTransaction(tx: Prisma.TransactionClient, input: CommissionPlanDraftCommand) {
   const draft = normalizedDraft(input);
+  let source = null;
+  if (input.moduleSource) {
+    if (draft.subjectType !== "MARKETPLACE_STORE_ORDER") throw new CommissionError("COMMISSION_INVALID_PLAN", "Only marketplace seller agreements can use module rates.");
+    assertNegotiatedStoreCommission(input);
+    const record = await tx.businessModule.findFirst({
+      where: {
+        id: input.moduleSource.id, archivedAt: null, enabled: true, publicEnabled: true,
+        kind: { in: ["HYBRID", "MARKETPLACE"] },
+      },
+      select: { code: true, updatedAt: true, commercialPolicy: true },
+    });
+    const bps = ModuleCommercialPolicySchema.safeParse(record?.commercialPolicy).data?.sellerCommissionBps;
+    if (!record || record.updatedAt.toISOString() !== input.moduleSource.updatedAt || !bps || bps !== draft.rules[0].rateBasisPoints) {
+      throw new CommissionError("COMMISSION_INVALID_PLAN", "The selected module rate is unavailable or changed. Refresh the commission plans page and review the rate.");
+    }
+    source = { moduleId: input.moduleSource.id, moduleCode: record.code, moduleUpdatedAt: input.moduleSource.updatedAt, rateBasisPoints: bps };
+  }
   if (draft.subjectType === "MARKETPLACE_STORE_ORDER") {
     const store = await tx.store.findUnique({ where: { id: draft.scopeKey.slice("STORE:".length) }, select: { id: true, status: true } });
     if (!store || !["PENDING", "ACTIVE"].includes(store.status)) throw new CommissionError("COMMISSION_INVALID_PLAN", "The commission scope must identify a pending or active marketplace store.");
   }
   const latest = await tx.commissionPlan.aggregate({ where: { subjectType: draft.subjectType, scopeKey: draft.scopeKey, currency: "ZAR" }, _max: { versionNumber: true } });
-  return tx.commissionPlan.create({ data: { publicReference: ref("CP"), subjectType: draft.subjectType, scopeKey: draft.scopeKey, currency: "ZAR", versionNumber: (latest._max.versionNumber ?? 0) + 1, status: "DRAFT", basisType: draft.basisType, effectiveFrom: draft.effectiveFrom, effectiveUntil: draft.effectiveUntil, createdByUserId: input.actorUserId, calculationVersion: draft.calculationVersion, rules: { create: draft.rules }, statusHistory: { create: { fromStatus: null, toStatus: "DRAFT", actorUserId: input.actorUserId, operationId: input.operationId, reasonCode: "PLAN_CREATED" } } }, include: planInclude });
+  const created = await tx.commissionPlan.create({ data: { publicReference: ref("CP"), subjectType: draft.subjectType, scopeKey: draft.scopeKey, currency: "ZAR", versionNumber: (latest._max.versionNumber ?? 0) + 1, status: "DRAFT", basisType: draft.basisType, effectiveFrom: draft.effectiveFrom, effectiveUntil: draft.effectiveUntil, createdByUserId: input.actorUserId, calculationVersion: draft.calculationVersion, rules: { create: draft.rules }, statusHistory: { create: { fromStatus: null, toStatus: "DRAFT", actorUserId: input.actorUserId, operationId: input.operationId, reasonCode: "PLAN_CREATED" } } }, include: planInclude });
+  if (source) await tx.adminActivityLog.create({ data: {
+    actorUserId: input.actorUserId, action: "CREATE", entityType: "CommissionPlan", entityId: created.id,
+    message: "Seller agreement drafted from the selected business module rate.",
+    metadata: { ...source, scopeKey: draft.scopeKey, operationId: input.operationId },
+  } });
+  return created;
 }
 
 export async function createCommissionPlan(input: CommissionPlanDraftCommand) {
