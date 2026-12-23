@@ -1,4 +1,5 @@
 "use client";
+import { currentStoreScopedHref } from "@/lib/client-platform/store-context-links";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Input } from "@/components/ui/Input";
@@ -44,9 +45,9 @@ export function PromotionDraftForm({
         categoryIds: f.getAll("categoryIds").map(String),
       };
       const r = await fetch(
-        initial
+        currentStoreScopedHref(initial
           ? `/api/store/promotions/${encodeURIComponent(initial.reference)}`
-          : "/api/store/promotions",
+          : "/api/store/promotions"),
         {
           method: initial ? "PATCH" : "POST",
           headers: { "Content-Type": "application/json" },
@@ -57,7 +58,7 @@ export function PromotionDraftForm({
       );
       const b = await r.json();
       if (!r.ok) throw Error(b.error ?? "Could not save promotion.");
-      router.push(`/store/promotions/${encodeURIComponent(b.reference)}`);
+      router.push(currentStoreScopedHref(`/store/promotions/${encodeURIComponent(b.reference)}`));
       router.refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save promotion.");
@@ -257,7 +258,7 @@ export function PromotionSubmitButton({
           setError("");
           try {
             const r = await fetch(
-              `/api/store/promotions/${encodeURIComponent(reference)}/submit`,
+              currentStoreScopedHref(`/api/store/promotions/${encodeURIComponent(reference)}/submit`),
               {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },

@@ -1,3 +1,4 @@
+import { scopeStoreHref } from "@/lib/client-platform/store-context-links";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireBusinessPage } from "@/lib/client-platform/business-auth";
@@ -33,7 +34,7 @@ export async function BusinessPromotionFinancialView({
         }
         description={`${data.name} · version ${data.version}`}
       />
-      <Link href={`/store/promotions/${reference}`}>Back to campaign</Link>
+      <Link href={scopeStoreHref(`/store/promotions/${reference}`, a.store.id)}>Back to campaign</Link>
       <OperationalPanel
         title={
           section === "budget" ? "Recorded budget" : "Latest 200 redemptions"

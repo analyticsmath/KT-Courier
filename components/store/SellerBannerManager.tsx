@@ -1,4 +1,5 @@
 "use client";
+import { scopeStoreHref } from "@/lib/client-platform/store-context-links";
 import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { SellerBannerPlacement } from "@/lib/promotions/seller-storefront-banner.service";
@@ -6,11 +7,11 @@ type Banner = { reference: string; storeName: string; assetReference: string; ar
 const sast = (v: string) => new Date(v).toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg", dateStyle: "medium", timeStyle: "short" });
 const inputStyle = "block w-full rounded border px-3 py-2";
 const buttonStyle = "rounded border px-3 py-2 font-medium";
-export function SellerBannerManager({ initial, admin = false, canReview = false, products = [] }: { initial: Banner[]; admin?: boolean; canReview?: boolean; products?: { productPublicReference: string; title: string }[] }) {
+export function SellerBannerManager({ initial, admin = false, canReview = false, products = [], storeId }: { storeId?: string; initial: Banner[]; admin?: boolean; canReview?: boolean; products?: { productPublicReference: string; title: string }[] }) {
   const [rows, setRows] = useState(initial), [asset, setAsset] = useState(""), [alt, setAlt] = useState(""), [product, setProduct] = useState(""), [placement, setPlacement] = useState<SellerBannerPlacement>("STOREFRONT_HEADER"), [start, setStart] = useState(""), [end, setEnd] = useState(""), [reason, setReason] = useState<Record<string,string>>({}), [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");
   const submitOperation = useRef<string|null>(null);
-  const base = admin ? "/api/admin/store-banners" : "/api/store/banners";
-  const preview = (ref: string) => base + "?assetReference=" + encodeURIComponent(ref);
+  const base = admin ? "/api/admin/store-banners" : scopeStoreHref("/api/store/banners", storeId);
+  const preview = (ref: string) => base + (base.includes("?") ? "&" : "?") + "assetReference=" + encodeURIComponent(ref);
   function replace(row: Banner) { setRows(old => [row, ...old.filter(x => x.reference !== row.reference)]); }
   async function request(method: string, body: unknown) {
     const r = await fetch(base, { method, headers: {"Content-Type":"application/json"}, body: JSON.stringify(body) }); const json = await r.json();

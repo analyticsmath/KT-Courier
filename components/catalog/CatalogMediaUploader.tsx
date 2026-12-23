@@ -1,6 +1,6 @@
 "use client";
 
-import { currentStoreScopedHref } from "@/lib/client-platform/store-context-links";
+import { currentStoreScopedHref, scopeStoreHref } from "@/lib/client-platform/store-context-links";
 
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
@@ -25,7 +25,7 @@ type SafeAsset = { publicReference: string; status: string; purpose: "PRODUCT_IM
 const MAX_BYTES = 8 * 1024 * 1024;
 const ALLOWED_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
-export function CatalogMediaUploader({ value, onChange, productOnly = false, excludedReferences = [] }: { value: CatalogMediaDraft[]; onChange: (value: CatalogMediaDraft[]) => void; productOnly?: boolean; excludedReferences?: string[] }) {
+export function CatalogMediaUploader({ value, onChange, productOnly = false, excludedReferences = [], storeId }: { storeId?: string; value: CatalogMediaDraft[]; onChange: (value: CatalogMediaDraft[]) => void; productOnly?: boolean; excludedReferences?: string[] }) {
   const [available, setAvailable] = useState<SafeAsset[]>([]);
   const [phase, setPhase] = useState<"IDLE" | "CREATING_INTENT" | "UPLOADING" | "VALIDATING">("IDLE");
   const [progress, setProgress] = useState(0);
@@ -38,13 +38,13 @@ export function CatalogMediaUploader({ value, onChange, productOnly = false, exc
 
   useEffect(() => {
     let active = true;
-    void fetch(currentStoreScopedHref("/api/store/catalog/media"), { cache: "no-store" }).then(async (response) => {
+    void fetch(storeId ? scopeStoreHref("/api/store/catalog/media", storeId) : currentStoreScopedHref("/api/store/catalog/media"), { cache: "no-store" }).then(async (response) => {
       if (!response.ok) return;
       const body = await response.json() as { assets?: SafeAsset[] };
       if (active) setAvailable((body.assets ?? []).filter((asset) => asset.status === "READY"));
     });
     return () => { active = false; };
-  }, []);
+  }, [storeId]);
 
   async function upload(file: File) {
     setError(null);
@@ -68,7 +68,7 @@ export function CatalogMediaUploader({ value, onChange, productOnly = false, exc
       form.set("file", file);
       form.set("purpose", uploadPurpose);
       setPhase("UPLOADING"); setProgress(35);
-      const completeResponse = await fetch(currentStoreScopedHref("/api/store/catalog/media/normalized"), { method: "POST", headers: { "X-Catalog-Operation-Id": retryOperation.current.id }, body: form });
+      const completeResponse = await fetch(storeId ? scopeStoreHref("/api/store/catalog/media/normalized", storeId) : currentStoreScopedHref("/api/store/catalog/media/normalized"), { method: "POST", headers: { "X-Catalog-Operation-Id": retryOperation.current.id }, body: form });
       setPhase("VALIDATING"); setProgress(75);
       const completeBody = await completeResponse.json() as { asset?: SafeAsset; error?: string };
       if (!completeResponse.ok || completeBody.asset?.status !== "READY" || !completeBody.asset.mimeType || !completeBody.asset.byteSize || !completeBody.asset.width || !completeBody.asset.height) throw new Error(completeBody.error ?? "Image did not reach READY validation state.");
@@ -111,13 +111,13 @@ export function CatalogMediaUploader({ value, onChange, productOnly = false, exc
 
     {selectable.some((asset) => !value.some((item) => item.assetPublicReference === asset.publicReference)) ? <div><h3 className="text-sm font-black">READY media already owned by this store</h3><div className="mt-2 flex flex-wrap gap-2">{selectable.filter((asset) => !value.some((item) => item.assetPublicReference === asset.publicReference)).map((asset) => <Button key={asset.publicReference} type="button" variant="secondary" className="h-auto min-h-44 w-full sm:w-64 whitespace-normal py-3" aria-label={`Select ${asset.publicReference}`} onClick={() => addReadyAsset(asset)}><span className="flex max-w-full sm:max-w-64 flex-col items-center gap-2">
       {/* eslint-disable-next-line @next/next/no-img-element -- Authenticated store preview must remain private and uncached. */}
-      <img src={`/api/store/catalog/media/${encodeURIComponent(asset.publicReference)}/content`} alt="Store product image preview" loading="lazy" className="h-28 w-28 rounded-lg object-contain" />
+      <img src={scopeStoreHref(`/api/store/catalog/media/${encodeURIComponent(asset.publicReference)}/content`, storeId)} alt="Store product image preview" loading="lazy" className="h-28 w-28 rounded-lg object-contain" />
       <span className="break-all text-xs">Select {asset.publicReference}</span>
     </span></Button>)}</div></div> : null}
 
     <div aria-live="polite"><h3 className="text-sm font-black">Draft associations</h3>{value.length === 0 ? <p className="mt-2 text-sm text-[var(--kt-text-muted)]">No new image is selected. Saved product photos remain attached.</p> : <ol className="mt-3 space-y-4">{value.map((item, index) => <li key={item.assetPublicReference} className="rounded-xl border border-[var(--kt-soft-border)] p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div>
       {/* eslint-disable-next-line @next/next/no-img-element -- Authenticated store preview must remain private and uncached. */}
-      <img src={`/api/store/catalog/media/${encodeURIComponent(item.assetPublicReference)}/content`} alt={item.altText || "Selected product image preview"} className="mb-2 h-32 w-32 rounded-lg object-contain" />
+      <img src={scopeStoreHref(`/api/store/catalog/media/${encodeURIComponent(item.assetPublicReference)}/content`, storeId)} alt={item.altText || "Selected product image preview"} className="mb-2 h-32 w-32 rounded-lg object-contain" />
       <p className="font-mono text-xs font-bold">{item.assetPublicReference}</p><p className="mt-1 text-xs text-[var(--kt-text-muted)]">{item.mimeType} · {item.width} × {item.height} · {Math.ceil(item.byteSize / 1024)} KiB · READY</p></div><Button type="button" variant="ghost" onClick={() => onChange(value.filter((_, itemIndex) => itemIndex !== index))}>Remove from draft</Button></div><div className="mt-4 grid gap-3 md:grid-cols-2"><div><label htmlFor={`catalog-media-alt-${index}`} className="text-sm font-bold">Alt text</label><Input id={`catalog-media-alt-${index}`} value={item.altText} maxLength={240} onChange={(event) => update(index, { altText: event.target.value })} /></div><div><label htmlFor={`catalog-media-association-${index}`} className="text-sm font-bold">Association</label><Select id={`catalog-media-association-${index}`} value={item.variantAssociation} disabled={productOnly && item.variantAssociation === "DEFAULT"} onChange={(event) => update(index, { variantAssociation: event.target.value as "PRODUCT" | "DEFAULT" })} options={productOnly ? [{ value: "PRODUCT", label: "Shared product gallery" }, ...(item.variantAssociation === "DEFAULT" ? [{ value: "DEFAULT", label: "Remove this Default variant image" }] : [])] : [{ value: "PRODUCT", label: "Product gallery" }, { value: "DEFAULT", label: "Default variant" }]} /></div></div><div className="mt-3 flex flex-wrap items-center gap-2"><label className="inline-flex min-h-11 items-center gap-2"><input type="radio" name="catalog-primary-image" checked={item.primary} disabled={item.variantAssociation === "DEFAULT"} onChange={() => update(index, { primary: true, variantAssociation: "PRODUCT" })} /> Primary image</label><Button type="button" variant="secondary" disabled={index === 0} onClick={() => move(index, -1)} aria-label={`Move ${item.assetPublicReference} earlier`}>Move earlier</Button><Button type="button" variant="secondary" disabled={index === value.length - 1} onClick={() => move(index, 1)} aria-label={`Move ${item.assetPublicReference} later`}>Move later</Button></div></li>)}</ol>}</div>
   </div>;
 }

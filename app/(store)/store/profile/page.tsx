@@ -65,7 +65,7 @@ export default async function StoreProfilePage({ searchParams }: { searchParams?
         title="Store settings"
         description="Update your store information, contact details, photos and collection address."
       />
-      <StoreOnboardingStatusBanner onboarding={onboarding} />
+      <StoreOnboardingStatusBanner storeId={context} onboarding={onboarding} />
       <OperationalPanel title="Your profile image">
         <ProfileAvatar hasAvatar={!!avatar?.avatarMediaReference} />
       </OperationalPanel>

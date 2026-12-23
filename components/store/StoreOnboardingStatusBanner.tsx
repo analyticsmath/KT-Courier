@@ -1,11 +1,14 @@
+import { scopeStoreHref } from "@/lib/client-platform/store-context-links";
 import Link from "next/link";
 import { ProtectedStatus } from "@/components/protected-v2/feedback/ProtectedStatus";
 import type { StoreOnboardingProjection } from "@/lib/services/store-onboarding.service";
 
 export function StoreOnboardingStatusBanner({
   onboarding,
+  storeId,
   compact = false,
 }: {
+  storeId?: string;
   onboarding: StoreOnboardingProjection | null;
   compact?: boolean;
 }) {
@@ -50,14 +53,14 @@ export function StoreOnboardingStatusBanner({
           {onboarding.nextAction.actor === "OWNER" ? (
             <Link
               className="inline-flex min-h-11 items-center rounded-[var(--eo-radius-control)] bg-[var(--eo-signal)] px-4 text-sm font-semibold text-white"
-              href={onboarding.nextAction.href}
+              href={scopeStoreHref(onboarding.nextAction.href, storeId)}
             >
               {onboarding.nextAction.label}
             </Link>
           ) : null}
           <Link
             className="inline-flex min-h-11 items-center rounded-[var(--eo-radius-control)] border border-[var(--eo-line-strong)] px-4 text-sm font-semibold text-[var(--eo-text)]"
-            href="/store/get-started"
+            href={scopeStoreHref("/store/get-started", storeId)}
           >
             {onboarding.readyForCheckout ? "Shop checklist" : "Get started checklist"}
           </Link>

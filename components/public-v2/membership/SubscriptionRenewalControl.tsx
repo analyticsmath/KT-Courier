@@ -1,4 +1,5 @@
 "use client";
+import { scopeStoreHref } from "@/lib/client-platform/store-context-links";
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
@@ -17,7 +18,7 @@ export function SubscriptionRenewalControl({ reference, storeId, version, status
     operation.current ??= crypto.randomUUID();
     try {
       const base = storeId ? "/api/store/subscription/" : "/api/subscriptions/customer/";
-      const response = await fetch(base + encodeURIComponent(reference) + "/" + action, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ operationId: operation.current, expectedVersion: version, acknowledged: true }) });
+      const response = await fetch(scopeStoreHref(base + encodeURIComponent(reference) + "/" + action, storeId), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ operationId: operation.current, expectedVersion: version, acknowledged: true }) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Membership change was not completed.");
       setDone(true); setConfirm(false); router.refresh();

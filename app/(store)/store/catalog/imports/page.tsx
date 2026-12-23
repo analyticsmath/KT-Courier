@@ -25,7 +25,7 @@ export default async function StoreCatalogImportsPage() {
         description="Upload a CSV, review each row and create private product drafts."
       />
       <StoreCatalogNavigation storeId={store.id} />
-      {manage.allowed && <ProductCsvImport types={types.map(type => ({ id: type.id, name: `${type.name} (v${type.versionNumber})` }))} categories={categories} initialJobs={JSON.parse(JSON.stringify(imports))} />}
+      {manage.allowed && <ProductCsvImport storeId={store.id} key={store.id} types={types.map(type => ({ id: type.id, name: `${type.name} (v${type.versionNumber})` }))} categories={categories} initialJobs={JSON.parse(JSON.stringify(imports))} />}
       <OperationalPanel title="Import safeguards" padding="compact">
         <p className="text-sm text-[var(--eo-text-secondary)]">
           Imports create product identities only. Add photos, offers, prices and stock before submitting them for review. To record received stock, use

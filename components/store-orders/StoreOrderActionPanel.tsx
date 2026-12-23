@@ -1,4 +1,5 @@
 "use client";
+import { currentStoreScopedHref } from "@/lib/client-platform/store-context-links";
 import { useState } from "react";
 
 function operationId() { return crypto.randomUUID(); }
@@ -6,7 +7,7 @@ function operationId() { return crypto.randomUUID(); }
 export function StoreOrderActionPanel({ reference, acceptanceStatus, preparationStatus }: Readonly<{ reference: string; acceptanceStatus: string; preparationStatus: string }>) {
   const [message, setMessage] = useState<string | null>(null);
   async function run(action: string, fields: Record<string, unknown> = {}) {
-    setMessage(null); const response = await fetch(`/api/store/orders/${encodeURIComponent(reference)}/actions`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, operationId: operationId(), ...fields }) });
+    setMessage(null); const response = await fetch(currentStoreScopedHref(`/api/store/orders/${encodeURIComponent(reference)}/actions`), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, operationId: operationId(), ...fields }) });
     const body = await response.json().catch(() => ({})); setMessage(response.ok ? "Action recorded. Refresh to see the authoritative status." : body.error ?? "Action could not be completed.");
   }
   return <section className="rounded-2xl border border-[var(--kt-soft-border)] bg-white p-4" aria-labelledby="store-order-actions">

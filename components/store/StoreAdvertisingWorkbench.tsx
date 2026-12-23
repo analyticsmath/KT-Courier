@@ -1,6 +1,6 @@
 "use client";
 
-import { currentStoreScopedHref } from "@/lib/client-platform/store-context-links";
+import { currentStoreScopedHref, scopeStoreHref } from "@/lib/client-platform/store-context-links";
 
 import React, { useState } from "react";
 import Link from "next/link";
@@ -111,6 +111,7 @@ export interface CampaignReportData {
 }
 
 interface StoreAdvertisingWorkbenchProps {
+  storeId?: string;
   initialPackages: MarketingPackageItem[];
   initialRequests: MarketingRequestItem[];
   entitledMedia?: EntitledStoreMediaItem[];
@@ -123,6 +124,7 @@ function makeOperationId(prefix: string): string {
 }
 
 export function StoreAdvertisingWorkbench({
+  storeId,
   initialPackages,
   initialRequests,
   entitledMedia = [],
@@ -861,7 +863,7 @@ export function StoreAdvertisingWorkbench({
                                 </>
                               ) : (
                                 <span style={{ fontSize: "0.7rem", color: "#c5221f", fontStyle: "italic" }}>
-                                  No entitled media assets available. Ask your authorized artwork team to <Link href="/store/marketing-media" className="underline">upload campaign artwork</Link> first.
+                                  No entitled media assets available. Ask your authorized artwork team to <Link href={scopeStoreHref("/store/marketing-media", storeId)} className="underline">upload campaign artwork</Link> first.
                                 </span>
                               )}
                             </div>

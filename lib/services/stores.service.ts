@@ -1,3 +1,4 @@
+import { storeAccess } from "@/lib/client-platform/store-access";
 import { prisma } from "@/lib/db/prisma";
 
 export async function getStoreByOwner(userId: string) {
@@ -8,18 +9,13 @@ export async function getStoreByOwner(userId: string) {
 }
 
 export async function getStoreDashboardData(userId: string) {
-  const [user, store, orderCount] = await Promise.all([
+  const { store } = await storeAccess(userId);
+  const [user, orderCount] = await Promise.all([
     prisma.user.findUnique({
       where: { id: userId },
       include: { storeProfile: true },
     }),
-    prisma.store.findFirst({
-      where: { ownerUserId: userId },
-      orderBy: { createdAt: "asc" },
-    }),
-    prisma.order.count({
-      where: { store: { ownerUserId: userId } },
-    }),
+    prisma.order.count({ where: { storeId: store.id } }),
   ]);
 
   return { user, store, orderCount };

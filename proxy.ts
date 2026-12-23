@@ -47,10 +47,13 @@ export function sanitizeReturnUrl(url: string | null | undefined): string {
   return trimmed;
 }
 
+function isStoreWorkspacePath(pathname: string): boolean {
+  return pathname === "/store" || pathname.startsWith("/store/") || pathname === "/api/store" || pathname.startsWith("/api/store/");
+}
 function buildForwardedRequestHeaders(request: NextRequest, pathname: string): Headers {
   const requestHeaders = new Headers(request.headers);
   requestHeaders.delete("x-kt-store-context");
-  if (pathname === "/store" || pathname.startsWith("/store/") || pathname.startsWith("/api/store/")) {
+  if (isStoreWorkspacePath(pathname)) {
     const storeId = request.nextUrl.searchParams.get("storeId")?.trim();
     if (storeId) {
       requestHeaders.set("x-kt-store-context", storeId);
@@ -65,6 +68,12 @@ function buildForwardedRequestHeaders(request: NextRequest, pathname: string): H
  */
 export function proxy(request: NextRequest): NextResponse {
   const { pathname } = request.nextUrl;
+  if (isStoreWorkspacePath(pathname)) {
+    const contexts = request.nextUrl.searchParams.getAll("storeId");
+    if (contexts.length > 1 || (contexts.length === 1 && !contexts[0].trim())) {
+      return NextResponse.json({ error: "Select a single business workspace." }, { status: 409, headers: { "Cache-Control": "no-store" } });
+    }
+  }
 
   if (process.env.VERCEL === "1") {
     try {
@@ -91,7 +100,9 @@ export function proxy(request: NextRequest): NextResponse {
 
   // API and Webhook routes handle their own protocol-specific authentication
   if (pathname.startsWith("/api/")) {
-    return NextResponse.next();
+    // APIs still own authentication; the trusted workspace header must also
+    // be rebuilt at the Railway origin and not accepted from the browser.
+    return NextResponse.next({ request: { headers: buildForwardedRequestHeaders(request, pathname) } });
   }
 
   // Legacy role-specific login aliases are not real pages. Normalize them

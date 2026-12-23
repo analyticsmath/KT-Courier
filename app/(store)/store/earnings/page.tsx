@@ -1,3 +1,4 @@
+import { scopeStoreHref } from "@/lib/client-platform/store-context-links";
 import { requireBusinessPage } from "@/lib/client-platform/business-auth";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -20,7 +21,7 @@ import { QaSandboxBanner } from "@/components/qa-acceptance/QaSandboxBanner";
 import { resolveQaPrincipalForUser } from "@/lib/qa-acceptance/access";
 
 export default async function StoreEarningsPage() {
-  await requireBusinessPage("/store/earnings");
+  const access = await requireBusinessPage("/store/earnings");
   const user = await getCurrentUser();
   if (!user) redirect("/login");
   const [data, qaContext] = await Promise.all([
@@ -33,7 +34,7 @@ export default async function StoreEarningsPage() {
     }),
     resolveQaPrincipalForUser(user.id).catch(() => null),
   ]);
-  if (!data) return <StoreEarningsUnavailable />;
+  if (!data) return <StoreEarningsUnavailable storeId={access.store.id} />;
   const [summary, earnings] = data;
   return (
     <ProtectedPageFrame>
@@ -92,7 +93,7 @@ export default async function StoreEarningsPage() {
                 cell: ({ earning }) => (
                   <Link
                     className="font-mono font-semibold"
-                    href={`/store/earnings/${earning.publicReference}`}
+                    href={scopeStoreHref(`/store/earnings/${earning.publicReference}`, access.store.id)}
                   >
                     {earning.publicReference}
                   </Link>

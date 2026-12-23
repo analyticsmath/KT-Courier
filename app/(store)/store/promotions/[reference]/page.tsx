@@ -1,3 +1,4 @@
+import { scopeStoreHref } from "@/lib/client-platform/store-context-links";
 import Link from "next/link";
 import { requireBusinessPage } from "@/lib/client-platform/business-auth";
 import {
@@ -38,9 +39,9 @@ export default async function Page({
         description={`${c.status.replaceAll("_", " ")} · ${c.reference}`}
       />
       <nav className="flex flex-wrap gap-5" aria-label="Campaign">
-        <Link href="/store/promotions">Back to promotions</Link>
-        <Link href={`/store/promotions/${reference}/budget`}>Budget</Link>
-        <Link href={`/store/promotions/${reference}/redemptions`}>
+        <Link href={scopeStoreHref("/store/promotions", a.store.id)}>Back to promotions</Link>
+        <Link href={scopeStoreHref(`/store/promotions/${reference}/budget`, a.store.id)}>Budget</Link>
+        <Link href={scopeStoreHref(`/store/promotions/${reference}/redemptions`, a.store.id)}>
           Redemptions
         </Link>
       </nav>

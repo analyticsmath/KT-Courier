@@ -1,6 +1,6 @@
 "use client";
 
-import { currentStoreScopedHref } from "@/lib/client-platform/store-context-links";
+import { currentStoreScopedHref, scopeStoreHref } from "@/lib/client-platform/store-context-links";
 import { useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -9,7 +9,7 @@ import { Select } from "@/components/ui/Select";
 
 type Row = { rowNumber: number; status: string; normalizedPayload: unknown; errorCodes: unknown; resultingProductId?: string | null };
 type Job = { publicReference: string; status: string; validRows: number; invalidRows: number; totalRows: number; rows: Row[] };
-export function ProductCsvImport({ types, categories, initialJobs }: { types: { id: string; name: string }[]; categories: { id: string; path: string }[]; initialJobs: Job[] }) {
+export function ProductCsvImport({ types, categories, initialJobs, storeId }: { storeId?: string; types: { id: string; name: string }[]; categories: { id: string; path: string }[]; initialJobs: Job[] }) {
   const router = useRouter();
   const operation = useRef("");
   const [file, setFile] = useState<File | null>(null);
@@ -65,7 +65,7 @@ export function ProductCsvImport({ types, categories, initialJobs }: { types: { 
     </fieldset>
     <Button type="button" disabled={busy || (!file && !pastedCsv.trim()) || !type || !category} onClick={() => void preview()}>{busy ? "Processing import…" : "Upload and preview rows"}</Button>
     <p role="status">{status}</p><p role="alert" className="text-sm text-red-600">{error}</p>
-    {selected && <div className="space-y-3"><h3 className="font-semibold">{selected.publicReference} · {selected.status.replaceAll("_", " ")}</h3><p>{selected.validRows} valid · {selected.invalidRows} invalid · {selected.totalRows} total</p><ul aria-label="Product import preview" className="space-y-3">{selected.rows.map(row => { const title = row.normalizedPayload && typeof row.normalizedPayload === "object" && "title" in row.normalizedPayload ? String(row.normalizedPayload.title) : "Product"; return <li key={row.rowNumber} className="break-words rounded-lg border p-3"><strong>Row {row.rowNumber}: {title}</strong><p>{row.status}</p>{Array.isArray(row.errorCodes) && row.errorCodes.length > 0 && <ul>{row.errorCodes.map((issue, i) => <li key={i}>{String(issue)}</li>)}</ul>}{row.resultingProductId && <Link className="underline" href="/store/catalog/products">Review saved product drafts</Link>}</li>; })}</ul>{selected.status === "VALIDATED" && !selected.invalidRows && <Button type="button" disabled={busy} onClick={() => void apply(selected)}>Create {selected.totalRows} unpublished drafts</Button>}</div>}
+    {selected && <div className="space-y-3"><h3 className="font-semibold">{selected.publicReference} · {selected.status.replaceAll("_", " ")}</h3><p>{selected.validRows} valid · {selected.invalidRows} invalid · {selected.totalRows} total</p><ul aria-label="Product import preview" className="space-y-3">{selected.rows.map(row => { const title = row.normalizedPayload && typeof row.normalizedPayload === "object" && "title" in row.normalizedPayload ? String(row.normalizedPayload.title) : "Product"; return <li key={row.rowNumber} className="break-words rounded-lg border p-3"><strong>Row {row.rowNumber}: {title}</strong><p>{row.status}</p>{Array.isArray(row.errorCodes) && row.errorCodes.length > 0 && <ul>{row.errorCodes.map((issue, i) => <li key={i}>{String(issue)}</li>)}</ul>}{row.resultingProductId && <Link className="underline" href={scopeStoreHref("/store/catalog/products", storeId)}>Review saved product drafts</Link>}</li>; })}</ul>{selected.status === "VALIDATED" && !selected.invalidRows && <Button type="button" disabled={busy} onClick={() => void apply(selected)}>Create {selected.totalRows} unpublished drafts</Button>}</div>}
     {!job && initialJobs.filter(item => ["UPLOADED", "VALIDATED"].includes(item.status)).map(item => <div key={item.publicReference} className="space-y-2 rounded-lg border p-3"><p className="break-all">Saved preview: {item.publicReference}</p><Button type="button" variant="secondary" disabled={busy} onClick={() => { void (async () => { setBusy(true); setError(""); try { const result = item.status === "UPLOADED" ? await request(`/api/store/catalog/imports/${item.publicReference}/validate`, { operationId: `${item.publicReference}:validate` }) : item; setJob(result); setStatus("Review these saved rows before applying."); } catch (failure) { setError(failure instanceof Error ? failure.message : "Preview could not be loaded."); } finally { setBusy(false); } })(); }}>Review saved import</Button></div>)}
   </section>;
 }

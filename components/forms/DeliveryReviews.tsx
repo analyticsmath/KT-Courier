@@ -1,4 +1,5 @@
 "use client";
+import { currentStoreScopedHref } from "@/lib/client-platform/store-context-links";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
@@ -110,7 +111,7 @@ export function DeliveryReviews({
   async function respond(id: string) {
     setBusy(id);
     try {
-      const r = await fetch(`/api/store/reviews/${id}/response`, {
+      const r = await fetch(currentStoreScopedHref(`/api/store/reviews/${id}/response`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ type: kind, response: reply[id] ?? reviews.find(review => review.id === id)?.response ?? "" }),

@@ -21,6 +21,10 @@ export async function requireSubscriptionCustomer(request: NextRequest) {
 export async function requireSubscriptionStoreActor(request: NextRequest, storeId: string, permission = "store_subscriptions.read") {
   const user = await getCurrentUser();
   if (!user) return { response: subscriptionJson({ error: "Store membership access requires authentication." }, 401), user: null } as const;
+  const workspaceIds = request.nextUrl?.searchParams.getAll("storeId") ?? [];
+  if (workspaceIds.length > 1 || (workspaceIds.length === 1 && workspaceIds[0] !== storeId)) {
+    return { response: subscriptionJson({ error: "Membership does not belong to this business workspace." }, 404), user: null } as const;
+  }
   const database = prisma as any;
   const [store, override, authority] = await Promise.all([
     database.store.findUnique({ where: { id: storeId }, select: { ownerUserId: true } }),

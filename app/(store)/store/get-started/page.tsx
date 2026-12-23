@@ -1,3 +1,4 @@
+import { scopeStoreHref } from "@/lib/client-platform/store-context-links";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { requireBusinessPage } from "@/lib/client-platform/business-auth";
@@ -22,14 +23,14 @@ export default async function StoreGetStartedPage() {
         actions={
           <Link
             className="inline-flex min-h-11 items-center rounded-[var(--eo-radius-control)] border border-[var(--eo-line-strong)] px-4 text-sm font-semibold"
-            href="/store/catalog/products/new"
+            href={scopeStoreHref("/store/catalog/products/new", access.store.id)}
           >
             Add product
           </Link>
         }
       />
       {onboarding ? (
-        <StoreOnboardingCockpit onboarding={onboarding} />
+        <StoreOnboardingCockpit storeId={access.store.id} onboarding={onboarding} />
       ) : (
         <ProtectedState
           kind="unavailable"

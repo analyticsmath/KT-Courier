@@ -78,6 +78,7 @@ export default async function StoreDashboardPage({
   const queue = marketplaceQueue as StoreFulfilmentQueue;
   return (
     <StoreOverviewPage
+      storeId={store.id}
       onboardingBanner={
         <>
           {qaPrincipal ? (
@@ -88,7 +89,7 @@ export default async function StoreDashboardPage({
               nonWithdrawable
             />
           ) : null}
-          <StoreOnboardingStatusBanner onboarding={onboarding} />
+          <StoreOnboardingStatusBanner storeId={store.id} onboarding={onboarding} />
         </>
       }
       storeName={store?.name ?? storeUser?.name ?? user.name ?? "Store"}

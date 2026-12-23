@@ -1,4 +1,5 @@
 "use client";
+import { scopeStoreHref } from "@/lib/client-platform/store-context-links";
 
 import { useState } from "react";
 import Link from "next/link";
@@ -18,7 +19,7 @@ export function SubscriptionCheckoutForm({ planReference, storeId }: { planRefer
   const [operationId, setOperationId] = useState("");
   const base = storeId ? "/api/store/subscription" : "/api/subscriptions/customer";
   const post = async (path: string, body: Record<string, unknown>) => {
-    const response = await fetch(base + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, ...(storeId ? { storeId } : {}) }) });
+    const response = await fetch(scopeStoreHref(base + path, storeId), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, ...(storeId ? { storeId } : {}) }) });
     const result = await response.json();
     if (!response.ok) throw Error(response.status === 401 ? "Please sign in to continue." : typeof result.error === "string" ? result.error : "Your request could not be completed. Please try again.");
     return result;

@@ -43,7 +43,7 @@ export default async function StoreCatalogPage() {
         }
       />
       <StoreCatalogNavigation storeId={store.id} />
-      <StoreOnboardingStatusBanner onboarding={onboarding} compact />
+      <StoreOnboardingStatusBanner storeId={store.id} onboarding={onboarding} compact />
       {store.status === "PENDING" ? (
         <div role="status" className="rounded-[var(--eo-radius-panel)] border border-[var(--eo-border)] p-4 text-sm text-[var(--eo-text-secondary)]">
           Business verification is pending. You can prepare product drafts, images, prices and stock now. Products become public only after the business is approved and the catalog passes moderation and publication checks.
@@ -53,7 +53,7 @@ export default async function StoreCatalogPage() {
         <div role="status" className="rounded-[var(--eo-radius-panel)] border border-[var(--eo-border)] p-4 text-sm text-[var(--eo-text-secondary)]">
           <p className="font-semibold text-[var(--eo-text)]">Marketplace checkout setup is awaiting KT Couriers approval.</p>
           <p className="mt-2">You can continue preparing and publishing approved products, but customers cannot finish purchasing from this store until KT Couriers activates the independently reviewed store commission agreement. No commission is deducted without an approved policy.</p>
-          <Link className="mt-3 inline-block font-semibold underline underline-offset-4" href="/store/support">Request checkout activation from KT Couriers support</Link>
+          <Link className="mt-3 inline-block font-semibold underline underline-offset-4" href={scopeStoreHref("/store/support", store.id)}>Request checkout activation from KT Couriers support</Link>
         </div>
       ) : null}
       <div

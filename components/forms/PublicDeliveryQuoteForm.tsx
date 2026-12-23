@@ -1,4 +1,5 @@
 "use client";
+import { scopeStoreHref } from "@/lib/client-platform/store-context-links";
 import { ParcelHandlingFields, useParcelHandling } from "@/components/forms/ParcelHandlingFields";
 import { collectionSlot, type CollectionSchedule } from "@/lib/client-platform/collection-schedule";
 import { parseJohannesburgLocalTime } from "@/lib/dashboard-insights/dashboard-period";
@@ -269,7 +270,7 @@ export function PublicDeliveryQuoteForm({
             <p className="font-semibold">Saved, mapped store collection address</p>
             <p className="mt-2">{[value.line1, resolveStorePickupSuburb(value), value.city, value.province, value.postalCode].filter(Boolean).join(", ")}</p>
             <p className="mt-2">For security, this address is fixed for the quotation. Update your store profile to change the collection location. A location change may require checkout recertification.</p>
-            <Link href="/store/profile#pickup-address" className="mt-2 inline-block font-semibold underline">Manage store pickup</Link>
+            <Link href={scopeStoreHref("/store/profile#pickup-address", storeContextId)} className="mt-2 inline-block font-semibold underline">Manage store pickup</Link>
           </div>
         </fieldset>
       );
@@ -485,7 +486,7 @@ export function PublicDeliveryQuoteForm({
             <p className="font-semibold">Delivery quotation could not be completed</p>
             <p>{error}</p>
             {(errorCode === "STORE_PICKUP_CHANGED" || errorCode === "STORE_PICKUP_NOT_CONFIGURED") && business && (
-              <p>Store collection addresses must be verified separately. <Link href="/store/profile#pickup-address" className="font-semibold underline">Confirm your saved store pickup</Link> and then request another quote.</p>
+              <p>Store collection addresses must be verified separately. <Link href={scopeStoreHref("/store/profile#pickup-address", storeContextId)} className="font-semibold underline">Confirm your saved store pickup</Link> and then request another quote.</p>
             )}
             {(errorCode === "COVERAGE_UNAVAILABLE" || errorCode === "COVERAGE_DISTANCE_EXCEEDED") && (
               <p>Only active delivery areas and supported routes can be quoted. <Link href="/coverage-areas" className="underline">Check delivery coverage</Link> or contact operations.</p>

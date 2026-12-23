@@ -26,7 +26,7 @@ export function DashboardPeriodControl({
         return (
           <Link
             key={value}
-            href={`${href}?period=${value}`}
+            href={`${href}${href.includes("?") ? "&" : "?"}period=${value}`}
             className={`${styles.periodLink} ${isActive ? styles.periodActive : ""}`}
             aria-current={isActive ? "page" : undefined}
           >

@@ -259,6 +259,8 @@ export default async function StoreAdvertisingPage() {
       />
       {(access.owner || membershipAllows(access.permissions, "marketing.artwork")) && <OperationalPanel title="Campaign artwork"><MarketingArtworkUpload/></OperationalPanel>}
       <StoreAdvertisingWorkbench
+        storeId={store.id}
+        key={store.id}
         initialPackages={initialPackages}
         initialRequests={initialRequests}
         entitledMedia={entitledMedia}

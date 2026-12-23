@@ -2,16 +2,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ requireRole: vi.fn(), requireAdminPagePermission: vi.fn(), hasPermission: vi.fn(), count: vi.fn(), findMany: vi.fn(), dispatch: vi.fn(), exceptions: vi.fn(), groupBy: vi.fn(), storeAccess: vi.fn() }));
 vi.mock("server-only", () => ({}));
-vi.mock("@/lib/auth/guards", () => ({ requireRole: mocks.requireRole, requireAdminPagePermission: mocks.requireAdminPagePermission }));
+vi.mock("@/lib/auth/guards", () => ({ requireRole: mocks.requireRole, requireAuth: mocks.requireRole, requireAdminPagePermission: mocks.requireAdminPagePermission }));
 vi.mock("@/lib/auth/permissions", () => ({ hasPermission: mocks.hasPermission }));
-vi.mock("@/lib/db/prisma", () => ({ prisma: { order: { count: mocks.count, findMany: mocks.findMany, groupBy: mocks.groupBy }, store: { count: mocks.count }, driverProfile: { groupBy: mocks.groupBy }, deliveryRegion: { findMany: mocks.findMany } } }));
+vi.mock("@/lib/db/prisma", () => ({ prisma: { order: { count: mocks.count, findMany: mocks.findMany, groupBy: mocks.groupBy }, store: { count: mocks.count }, marketplaceStoreOrder: { count: mocks.count, findMany: mocks.findMany }, driverProfile: { groupBy: mocks.groupBy }, deliveryRegion: { findMany: mocks.findMany } } }));
 vi.mock("@/lib/services/admin-dispatch.service", () => ({ getDispatchBoardData: mocks.dispatch }));
 vi.mock("@/lib/services/admin-pickup-operations.service", () => ({ listPickupExceptions: mocks.exceptions }));
 vi.mock("@/lib/services/admin-delivery-exceptions.service", () => ({ listDeliveryExceptions: mocks.exceptions }));
 
 vi.mock("@/lib/client-platform/store-access", () => ({ storeAccess: mocks.storeAccess }));
 import { getDriverDirectoryInsights } from "@/lib/dashboard-insights/driver-directory-insights";
-import { getStoreCourierInsights, getStoreCourierBreakdown } from "@/lib/dashboard-insights/store-dashboard-insights";
+import { getStoreCourierInsights, getStoreCourierBreakdown, getStoreDashboardInsights } from "@/lib/dashboard-insights/store-dashboard-insights";
 import { getCustomerDashboardInsights, getCustomerDashboardBreakdown } from "@/lib/dashboard-insights/customer-dashboard-insights";
 import { getAdminDesk } from "@/lib/dashboard-insights/admin-desk";
 import { PERMISSIONS } from "@/lib/auth/permission-keys";
@@ -47,6 +47,13 @@ describe("dashboard query authority", () => {
     mocks.requireAdminPagePermission.mockResolvedValueOnce({ id: "limited", role: "ADMIN" }).mockRejectedValueOnce(new Error("order access denied"));
     await expect(getAdminDashboardInsights("TODAY")).rejects.toThrow("order access denied");
     expect(mocks.count).not.toHaveBeenCalled(); expect(mocks.findMany).not.toHaveBeenCalled();
+  });
+  it("scopes marketplace dashboard analytics to the selected authorized business, not the first owned store", async () => {
+    mocks.requireRole.mockResolvedValue({ id: "owner-with-two-stores", role: "CUSTOMER" });
+    mocks.storeAccess.mockResolvedValue({ store: { id: "selected-store" } });
+    await getStoreDashboardInsights("7_DAYS");
+    expect(mocks.storeAccess).toHaveBeenCalledWith("owner-with-two-stores", "orders");
+    for (const [query] of [...mocks.count.mock.calls, ...mocks.findMany.mock.calls]) expect(query.where.storeId).toBe("selected-store");
   });
   it("scopes vendor courier analytics through the same authorized business context as its order list", async () => {
     mocks.requireRole.mockResolvedValue({ id: "employee-a", role: "STORE" });

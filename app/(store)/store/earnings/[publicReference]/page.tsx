@@ -1,3 +1,4 @@
+import { scopeStoreHref } from "@/lib/client-platform/store-context-links";
 import { requireBusinessPage } from "@/lib/client-platform/business-auth";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -16,7 +17,7 @@ export default async function StoreEarningDetailPage({
 }: {
   params: Promise<{ publicReference: string }>;
 }) {
-  await requireBusinessPage("/store/earnings/[publicReference]");
+  const access = await requireBusinessPage("/store/earnings/[publicReference]");
   const user = await getCurrentUser();
   if (!user) redirect("/login");
   const { publicReference } = await params;
@@ -24,13 +25,13 @@ export default async function StoreEarningDetailPage({
     if (error instanceof StoreEarningError && error.code === "STORE_EARNING_FORBIDDEN") return undefined;
     throw error;
   });
-  if (earning === undefined) return <StoreEarningsUnavailable />;
+  if (earning === undefined) return <StoreEarningsUnavailable storeId={access.store.id} />;
   if (!earning) notFound();
   return (
     <ProtectedPageFrame>
       <ProtectedPageHeader
         breadcrumbs={[
-          { label: "Earnings", href: "/store/earnings" },
+          { label: "Earnings", href: scopeStoreHref("/store/earnings", access.store.id) },
           { label: earning.publicReference },
         ]}
         title="Earning record"
@@ -38,7 +39,7 @@ export default async function StoreEarningDetailPage({
         actions={
           <Link
             className="inline-flex min-h-11 items-center rounded-[var(--eo-radius-control)] border border-[var(--eo-line-strong)] px-3 text-sm font-semibold"
-            href="/store/earnings"
+            href={scopeStoreHref("/store/earnings", access.store.id)}
           >
             Back to earnings
           </Link>

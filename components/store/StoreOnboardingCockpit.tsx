@@ -1,3 +1,4 @@
+import { scopeStoreHref } from "@/lib/client-platform/store-context-links";
 import Link from "next/link";
 import { ProtectedStatus, type ProtectedStatusTone } from "@/components/protected-v2/feedback/ProtectedStatus";
 import {
@@ -39,7 +40,9 @@ function stageStatusMeta(status: StoreOnboardingStageStatus): {
 
 export function StoreOnboardingCockpit({
   onboarding,
+  storeId,
 }: {
+  storeId?: string;
   onboarding: StoreOnboardingProjection;
 }) {
   return (
@@ -57,14 +60,14 @@ export function StoreOnboardingCockpit({
             {onboarding.nextAction.actor === "OWNER" ? (
               <Link
                 className="inline-flex min-h-11 items-center rounded-[var(--eo-radius-control)] bg-[var(--eo-signal)] px-4 text-sm font-semibold text-white"
-                href={onboarding.nextAction.href}
+                href={scopeStoreHref(onboarding.nextAction.href, storeId)}
               >
                 {onboarding.nextAction.label}
               </Link>
             ) : (
               <Link
                 className="inline-flex min-h-11 items-center rounded-[var(--eo-radius-control)] border border-[var(--eo-line-strong)] px-4 text-sm font-semibold text-[var(--eo-text)]"
-                href={onboarding.nextAction.href}
+                href={scopeStoreHref(onboarding.nextAction.href, storeId)}
               >
                 {onboarding.nextAction.label}
               </Link>
@@ -204,7 +207,7 @@ export function StoreOnboardingCockpit({
                   </div>
                   <Link
                     className="inline-flex min-h-11 shrink-0 items-center rounded-[var(--eo-radius-control)] border border-[var(--eo-line-strong)] px-4 text-sm font-semibold text-[var(--eo-text)]"
-                    href={stage.actionHref}
+                    href={scopeStoreHref(stage.actionHref, storeId)}
                   >
                     {stage.actionLabel}
                   </Link>

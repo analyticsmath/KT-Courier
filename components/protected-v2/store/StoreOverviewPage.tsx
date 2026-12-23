@@ -1,3 +1,4 @@
+import { scopeStoreHref } from "@/lib/client-platform/store-context-links";
 import React from "react";
 import { ActivityIntelligence } from "../studio/ActivityIntelligence";
 import Link from "next/link";
@@ -20,6 +21,7 @@ import { OperationsWorkbench } from "../studio/OperationsWorkbench";
 import { DeliveryHealth } from "../studio/DeliveryHealth";
 import s from "../studio/workspaceStudio.module.css";
 export interface StoreOverviewPageProps {
+  storeId?: string;
   courierBreakdown?: readonly { status: string; _count: { _all: number } }[];
   storeName: string;
   storeStatus: string | null;
@@ -35,6 +37,7 @@ export interface StoreOverviewPageProps {
   onboardingBanner?: React.ReactNode;
 }
 export function StoreOverviewPage({
+  storeId,
   storeName,
   storeStatus,
   queue,
@@ -80,10 +83,10 @@ export function StoreOverviewPage({
           {refreshControl}
           <DashboardPeriodControl
             period={period}
-            href="/store"
+            href={scopeStoreHref("/store", storeId)}
             ariaLabel="Filter delivery activity period"
           />
-          <Link className={s.button} href="/store/new-delivery">
+          <Link className={s.button} href={scopeStoreHref("/store/new-delivery", storeId)}>
             Create delivery ↗
           </Link>
         </div>
@@ -93,7 +96,7 @@ export function StoreOverviewPage({
         <article className={s.panel}>
           <div className={s.panelTitle}>
             <h2>Courier delivery activity</h2>
-            <Link href="/store/orders">All requests ↗</Link>
+            <Link href={scopeStoreHref("/store/orders", storeId)}>All requests ↗</Link>
           </div>
           {courierInsight ? (
             <>
@@ -144,7 +147,7 @@ export function StoreOverviewPage({
             </p>
             <p className={s.notice}>Current payable balance</p>
           </div>
-          <Link className={s.quietButton} href="/store/earnings">
+          <Link className={s.quietButton} href={scopeStoreHref("/store/earnings", storeId)}>
             Review earnings ↗
           </Link>
         </article>
@@ -160,7 +163,7 @@ export function StoreOverviewPage({
           destination: row.dropoffCity ?? "See delivery address",
           status: row.status.replaceAll("_", " ").toLowerCase(),
           date: formatDateTime(row.createdAt),
-          href: `/store/orders/${row.id}`,
+          href: scopeStoreHref(`/store/orders/${row.id}`, storeId),
         }))}
       >
         <a className={s.taskCard} href="#fulfilment-bench">
@@ -191,12 +194,12 @@ export function StoreOverviewPage({
         aria-label="Fulfilment and store readiness"
       >
         <div id="fulfilment-bench">
-          <FulfilmentQueue queue={queue} limit={6} />
+          <FulfilmentQueue storeId={storeId} queue={queue} limit={6} />
         </div>
         <article className={s.panel}>
           <div className={s.panelTitle}>
             <h2>Store readiness</h2>
-            <Link href="/store/profile">Manage store ↗</Link>
+            <Link href={scopeStoreHref("/store/profile", storeId)}>Manage store ↗</Link>
           </div>
           <ul className={s.regionList}>
             <li>

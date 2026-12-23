@@ -1,4 +1,5 @@
 "use client";
+import { scopeStoreHref } from "@/lib/client-platform/store-context-links";
 import { useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 type Option = { fingerprint: string; plan: { reference: string; displayName: string; description: string; priceAmount: string }; benefits: { publicReference: string; benefitType: string; amount: string | null; quantity: number | null; period: string }[] };
@@ -8,7 +9,7 @@ export function SubscriptionPlanChange({ reference, storeId }: {reference: strin
   const router = useRouter();
   const [review, setReview] = useState<Review|null>(null), [selected, setSelected] = useState<string>(""), [busy, setBusy] = useState(false), [error, setError] = useState(""), [done, setDone] = useState(false);
   const op = useRef<string|null>(null);
-  const path = (storeId ? "/api/store/subscription/" : "/api/subscriptions/customer/") + encodeURIComponent(reference) + "/change-plan";
+  const path = scopeStoreHref((storeId ? "/api/store/subscription/" : "/api/subscriptions/customer/") + encodeURIComponent(reference) + "/change-plan", storeId);
   const plan = review?.plans.find(p => p.plan.reference === selected);
   async function load() {
     setBusy(true); setError("");

@@ -1,9 +1,10 @@
 "use client";
+import { scopeStoreHref } from "@/lib/client-platform/store-context-links";
 import { useRef, useState } from "react";
 type Review = { version: number; amount: string; currency: string; dueAt: string; fingerprint: string; scheduled: boolean; missedPeriod:boolean; readyToPay: boolean; paymentPending: boolean };
 const date = (value: string) => new Date(value).toLocaleString("en-ZA", { timeZone:"Africa/Johannesburg", dateStyle:"medium", timeStyle:"short" }) + " SAST";
 export function SubscriptionCardReplacement({ reference, storeId }: { reference:string;storeId?: string }) {
-  const path = (storeId ? "/api/store/subscription/" : "/api/subscriptions/customer/") + encodeURIComponent(reference) + "/update-payment-authority";
+  const path = scopeStoreHref((storeId ? "/api/store/subscription/" : "/api/subscriptions/customer/") + encodeURIComponent(reference) + "/update-payment-authority", storeId);
   const [review,setReview] = useState<Review|null>(null), [busy,setBusy] = useState(false), [error,setError] = useState("");
   const operation = useRef<string|null>(null);
   async function load() {

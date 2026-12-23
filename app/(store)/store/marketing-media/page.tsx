@@ -23,8 +23,8 @@ export default async function MarketingMediaPage() {
         title="Marketing artwork"
         description="Manage store cover artwork and upload images or short videos for your authorized campaign team. Store branding is not paid advertising."
       />
-      <OperationalPanel title="Store logo and cover artwork"><StoreBrandingUploader /></OperationalPanel>
-      <OperationalPanel title="Storefront promotional banners"><SellerBannerManager initial={banners} products={products} /></OperationalPanel>
+      <OperationalPanel title="Store logo and cover artwork"><StoreBrandingUploader key={store.id} storeId={store.id} /></OperationalPanel>
+      <OperationalPanel title="Storefront promotional banners"><SellerBannerManager key={store.id} storeId={store.id} initial={banners} products={products} /></OperationalPanel>
       <OperationalPanel title="Campaign artwork">
         <MarketingArtworkUpload />
       </OperationalPanel>
