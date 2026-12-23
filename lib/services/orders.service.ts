@@ -1,3 +1,4 @@
+import { assertParcelServiceAtBooking } from "@/lib/client-platform/parcel-service-admission";
 import { collectionBookingNotice } from "./collection-slot-fulfilment";
 import { prepareParcelHandlingDeclaration, persistParcelHandlingDeclaration } from "@/lib/services/parcel-handling.service";
 import { assertCollectionSlotAvailable } from "@/lib/client-platform/collection-schedule.server";
@@ -157,6 +158,7 @@ export async function createOrder(
     );
     const handlingDeclaration = input.deliveryType === "PARCEL_DOCUMENT"
       ? await prepareParcelHandlingDeclaration(tx, input.handlingDeclaration) : null;
+    await assertParcelServiceAtBooking(tx, quote);
     if (input.scheduledFor) await assertCollectionSlotAvailable(tx, quote, new Date(input.scheduledFor), Boolean(qaAcceptance?.isQaAcceptance));
     const parcelCoupon = getParcelCouponSnapshot(quote.metadata);
     const ruleSnapshot = quote.ruleSnapshot as {
@@ -164,7 +166,6 @@ export async function createOrder(
       configurationId?: string;
       businessModuleId?: string;
     };
-    if (ruleSnapshot.businessModuleId && !await tx.businessModule.findFirst({ where: { id: ruleSnapshot.businessModuleId, enabled: true, publicEnabled: true, archivedAt: null }, select: { id: true } })) throw new PricingError("BUSINESS_MODULE_UNAVAILABLE", "This service is no longer available. Request a new quote.", 409);
     assertParcelPaymentChoice(input.deliveryType, input.paymentMethod);
     const committedPayment =
       input.paymentMethod && input.paymentMethod !== "DIGITAL_ONLY"

@@ -66,7 +66,7 @@ const input = {
 };
 const quoted = {
   id: "quote-1",
-  ruleSnapshot: { serviceKey: "STANDARD", configurationId: "service-1" },
+  ruleSnapshot: { serviceKey: "CLIENT_STANDARD", configurationId: "service-1", version: 3 },
   inputSnapshot: {},
   regionSnapshot: {},
   taxSnapshot: {},
@@ -87,6 +87,9 @@ const quoted = {
 };
 function transaction() {
   const tx = {
+    $executeRaw: vi.fn(),
+    deliveryServiceDefinition: { findFirst: vi.fn().mockResolvedValue({ pricingPolicy: { active: true, stableKey: "CLIENT_STANDARD" } }) },
+    businessModule: { findFirst: vi.fn().mockResolvedValue(null) },
     address: { create: vi.fn().mockResolvedValueOnce({ id: "pickup-1" }).mockResolvedValueOnce({ id: "dropoff-1" }) },
     order: { create: vi.fn().mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({ id: "order-1", ...data })) },
     orderStatusHistory: { create: vi.fn().mockResolvedValue({}) },
@@ -114,6 +117,33 @@ describe("source-bound direct parcel booking status in the same transaction", ()
     mocks.storeAccess.mockResolvedValue({ store: { id: "store-1" } });
     mocks.cash.mockResolvedValue({});
     mocks.confirmed.mockResolvedValue({});
+  });
+
+  it.each([
+    null,
+    { pricingPolicy: { stableKey: "CLIENT_STANDARD", active: false } },
+    { pricingPolicy: { stableKey: "CLIENT_STANDARD", active: true, businessModuleId: "new-scope" } },
+  ])("rejects retired, disabled or remapped services before unscheduled booking (%j)", async current => {
+    const tx = transaction();
+    tx.deliveryServiceDefinition.findFirst.mockResolvedValue(current);
+    await expect(createOrder(customer as never, input as never, false, tx as never)).rejects.toMatchObject({ code: "DELIVERY_SERVICE_CHANGED" });
+    expect(tx.deliveryServiceDefinition.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: "service-1", stableKey: "CLIENT_STANDARD", versionNumber: 3, status: "ACTIVE" }),
+    }));
+    expect(tx.address.create).not.toHaveBeenCalled();
+    expect(tx.order.create).not.toHaveBeenCalled();
+  });
+
+  it("rechecks courier eligibility on a previously mapped module", async () => {
+    const tx = transaction();
+    const businessModuleId = "module";
+    mocks.quote.mockResolvedValueOnce({ ...quoted, ruleSnapshot: { ...quoted.ruleSnapshot, businessModuleId } });
+    tx.deliveryServiceDefinition.findFirst.mockResolvedValue({ pricingPolicy: { stableKey: "CLIENT_STANDARD", active: true, businessModuleId } });
+    await expect(createOrder(customer as never, input as never, false, tx as never)).rejects.toMatchObject({ code: "BUSINESS_MODULE_UNAVAILABLE" });
+    expect(tx.businessModule.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: businessModuleId, enabled: true, publicEnabled: true, archivedAt: null, kind: { in: ["COURIER", "HYBRID"] } }),
+    }));
+    expect(tx.order.create).not.toHaveBeenCalled();
   });
 
   it("rejects a missing effective package declaration before creating any order", async () => {
