@@ -1749,11 +1749,15 @@ test.describe("Operational Browser Acceptance: E01-E07 & Reconciliation Security
 
     // ─── 10. Matrix EXCLUDED_BY_POLICY, QA_FUNCTIONAL Submit/Review, & Live GitHub CI Verification ───
     await page.goto("/admin/production-readiness");
-    await expect(page.getByText("EXCLUDED_BY_POLICY").first()).toBeVisible();
-    await expect(page.locator("tr", { hasText: "Advertising Clicks & Managed Marketing" })).toContainText(
-      "EXCLUDED_BY_POLICY",
-    );
+    await page.locator("summary").filter({ hasText: /^Technical details and other services$/ }).click();
+    const advertising = page.getByRole("row", { name: /Advertising Clicks & Managed Marketing/ });
+    await expect(advertising.getByText("EXCLUDED_BY_POLICY", { exact: true })).toBeVisible();
 
+    const openHistory = async () => {
+      await page.locator("summary").filter({ hasText: /^Optional test records and release history$/ }).click();
+      await expect(page.locator("#acceptance-evidence")).toBeVisible();
+    };
+    await openHistory();
     const qaSection = page.locator("#acceptance-evidence");
     const qaForm = qaSection.locator("form", { hasText: "Verify & save QA functional draft" });
     await qaForm.locator("select").first().selectOption("qa_isolated_settlement_workflow");
@@ -1769,8 +1773,12 @@ test.describe("Operational Browser Acceptance: E01-E07 & Reconciliation Security
     await commForm.locator("select").first().selectOption("current_ci_certification");
     await commForm.locator('input[name="releaseSha"]').fill(REAL_CERT_SHA);
     await commForm.locator('input[name="evidenceReference"]').fill(`ci:45984912077:${suffix}`);
-    await commForm.locator('input[name="observedAt"]').fill("2026-11-27T18:00");
-    await commForm.locator('input[name="expiresAt"]').fill("2026-12-27T18:00");
+    // The observation belongs to this run. Use the same valid UTC window in
+    // the negative case so expiry cannot mask an incorrect SHA check.
+    const observedAt = new Date(Date.now() - 60_000).toISOString().slice(0, 16);
+    const expiresAt = new Date(Date.now() + 86_400_000).toISOString().slice(0, 16);
+    await commForm.locator('input[name="observedAt"]').fill(observedAt);
+    await commForm.locator('input[name="expiresAt"]').fill(expiresAt);
     await commForm.locator('input[name="runUrl"]').fill(REAL_CERT_RUN_URL);
     await commForm.locator('input[name="testsPassed"]').fill("5933");
     await commForm.locator('input[name="reason"]').fill("Verified public main CI and 28-job certification run against exact release SHA");
@@ -1788,8 +1796,8 @@ test.describe("Operational Browser Acceptance: E01-E07 & Reconciliation Security
           kind: "CI",
           key: "current_ci_certification",
           releaseSha: "0".repeat(40),
-          observedAt: "2026-11-27T18:00:00.000Z",
-          expiresAt: "2026-12-27T18:00:00.000Z",
+          observedAt: `${observedAt}:00.000Z`,
+          expiresAt: `${expiresAt}:00.000Z`,
           evidenceReference: "ci:tampered",
           reason: "Tampered release SHA must fail closed",
           runUrl: REAL_CERT_RUN_URL,
@@ -1803,12 +1811,13 @@ test.describe("Operational Browser Acceptance: E01-E07 & Reconciliation Security
 
     await login(page, admin2Email);
     await page.goto("/admin/production-readiness");
-    const qaCard = page.locator("article", { hasText: "qa isolated settlement workflow" });
+    await openHistory();
+    const qaCard = qaSection.locator("article", { hasText: "qa isolated settlement workflow" });
     await qaCard.locator('input[name="reason"]').fill("Second admin approved non-commercial QA functional proof");
     await qaCard.getByRole("button", { name: "Independently approve QA check", exact: true }).click();
     await expect(page.getByText(/QA functional acceptance review recorded/)).toBeVisible();
 
-    const ciCard = page.locator("article", { hasText: "current ci certification" });
+    const ciCard = qaSection.locator("article", { hasText: "current ci certification" });
     await ciCard.locator('input[name="reason"]').fill("Second admin independently approved GitHub CI certification run");
     await ciCard.getByRole("button", { name: "Independently approve evidence", exact: true }).click();
     await expect(page.getByText(/Commercial evidence review recorded/)).toBeVisible({ timeout: 30_000 });
