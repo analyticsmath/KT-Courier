@@ -663,23 +663,11 @@ export const PROCESSOR_HANDLERS: Record<ImplementedProcessorName, ProcessorHandl
 
   "scan-payment-reconciliation": async ({ mode, batchSize }) => {
     const threshold = new Date(Date.now() - 30 * 60_000);
-    const staleAttempts = await prisma.paymentAttempt.findMany({
-      where: {
-        updatedAt: { lt: threshold },
-        OR: [
-          { status: "UNKNOWN" },
-          { status: { in: ["RESERVED", "REQUESTING"] } },
-          { status: "PROCESSING", webhookEvents: { none: { providerDataVerified: true } } },
-          {
-            status: "REQUIRES_ACTION",
-            OR: [{ expiresAt: null }, { expiresAt: { lt: new Date() } }],
-          },
-        ],
-      },
-      orderBy: [{ updatedAt: "asc" }, { id: "asc" }],
-      take: batchSize,
-      select: { id: true, paymentId: true, status: true, publicReference: true, provider: true },
-    });
+    // Leave a minute of this worker's lease for the final provider call,
+    // the serialized receipt decision and the operational run record.
+    const stopStartingAt = Date.now() + (PROCESSOR_REGISTRY["scan-payment-reconciliation"].maxExecutionDurationSeconds - 60) * 1000;
+    const { paymentScanCandidates, recordUnsettledPaymentAttempt } = await import("./payment-reconciliation-scan");
+    const staleAttempts = await paymentScanCandidates(threshold, batchSize);
     const itemsExamined = staleAttempts.length;
     if (mode === "DRY_RUN") {
       return {
@@ -695,55 +683,30 @@ export const PROCESSOR_HANDLERS: Record<ImplementedProcessorName, ProcessorHandl
     const { recoverPaystackAttemptViaVerify } = await import(
       "@/lib/services/paystack-verify-recovery.service"
     );
-    const unresolvedAttempts: typeof staleAttempts = [];
     let recoveredCount = 0;
-    let alreadyReconciledCount = 0;
+    let totalReconciled = 0;
     for (const attempt of staleAttempts) {
-      if (attempt.provider === "PAYSTACK") {
-        const recovery = await recoverPaystackAttemptViaVerify({
-          attemptId: attempt.id,
-          trigger: "scan_payment_reconciliation",
-          allowStaleNotFound: true,
-          staleCutoff: threshold,
-        }).catch(() => null);
-        if (recovery?.recovered || recovery?.outcome === "FAILED_VIA_VERIFY") {
-          recoveredCount += 1;
-          continue;
-        }
-        if (recovery?.outcome === "RECONCILIATION_REQUIRED") {
-          alreadyReconciledCount += 1;
-          continue;
-        }
+      if (Date.now() >= stopStartingAt) break;
+      if (attempt.provider !== "PAYSTACK") continue;
+      const recovery = await recoverPaystackAttemptViaVerify({
+        attemptId: attempt.id,
+        trigger: "scan_payment_reconciliation",
+        allowStaleNotFound: true,
+        staleCutoff: threshold,
+      }).catch(() => null);
+      if (recovery?.recovered || recovery?.outcome === "FAILED_VIA_VERIFY") {
+        recoveredCount += 1;
+        continue;
       }
-      unresolvedAttempts.push(attempt);
+      // A reconciliation outcome may mean the payment context could not
+      // be verified. It does not prove an operator case was persisted.
+      if (await recordUnsettledPaymentAttempt(attempt, threshold)) totalReconciled += 1;
     }
-    const { openPaymentReconciliationCaseWithinTransaction } = await import(
-      "@/lib/services/payment-reconciliation.service"
-    );
-    let casesOpened = 0;
-    if (unresolvedAttempts.length > 0) {
-      await prisma.$transaction(
-        async (tx) => {
-          for (const attempt of unresolvedAttempts) {
-            await openPaymentReconciliationCaseWithinTransaction(tx, {
-              paymentId: attempt.paymentId,
-              attemptId: attempt.id,
-              reason: "STALE_PROCESSING_ATTEMPT",
-              provider: (attempt.provider ?? "PAYSTACK") as "PAYFAST" | "PAYSTACK",
-              safeEvidence: { attemptReference: attempt.publicReference, observedStatus: attempt.status },
-            });
-            casesOpened += 1;
-          }
-        },
-        { isolationLevel: "Serializable" },
-      );
-    }
-    const totalReconciled = alreadyReconciledCount + casesOpened;
     return {
       itemsExamined,
       itemsClaimed: recoveredCount + totalReconciled,
       itemsCompleted: recoveredCount + totalReconciled,
-      itemsSkipped: 0,
+      itemsSkipped: itemsExamined - recoveredCount - totalReconciled,
       itemsRetried: 0,
       itemsReconciled: totalReconciled,
       safeSummary: `Payment reconciliation scan recovered ${recoveredCount} attempts via Paystack verify and recorded ${totalReconciled} anomalies.`,

@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   reconCaseFindUnique: vi.fn(),
   reconCaseFindMany: vi.fn(),
   reconCaseUpdate: vi.fn(),
+  observeCases: vi.fn(),
   applyWebhook: vi.fn(),
   postLedger: vi.fn(),
   activateCod: vi.fn(),
@@ -150,7 +151,8 @@ describe("Paystack stale attempt reconciliation path & governance", () => {
   const txMock = {
     $queryRaw: mocks.$queryRaw,
     payment: { findUnique: mocks.paymentFindUnique, update: mocks.paymentUpdate },
-    paymentAttempt: { findUnique: mocks.attemptFindUnique, update: mocks.attemptUpdate },
+    paymentAttempt: { findUnique: mocks.attemptFindUnique, findFirst: mocks.attemptFindFirst, update: mocks.attemptUpdate },
+    paymentReconciliationCase: { updateMany: mocks.observeCases },
     ledgerAccount: { findMany: mocks.ledgerAccountFindMany },
     paymentStatusHistory: { create: mocks.paymentStatusHistoryCreate },
     order: { findUnique: mocks.orderFindUnique },
@@ -361,6 +363,9 @@ describe("Paystack stale attempt reconciliation path & governance", () => {
       provider: "PAYSTACK",
     };
     mocks.attemptFindMany.mockResolvedValue([mismatchAttempt]);
+    mocks.attemptFindFirst.mockResolvedValue(mismatchAttempt);
+    mocks.reconCaseFindMany.mockResolvedValue([]);
+    mocks.observeCases.mockResolvedValue({ count: 1 });
     mocks.attemptFindUnique.mockResolvedValue({
       ...makeAttempt({ id: "att-scan-1", paymentId: "pay-scan-1", publicReference: "pat_scan_1", status: "REQUIRES_ACTION" }),
     });
@@ -390,6 +395,7 @@ describe("Paystack stale attempt reconciliation path & governance", () => {
       }),
     );
     expect(result.itemsReconciled).toBe(1);
+    expect(mocks.observeCases).toHaveBeenCalledOnce();
     expect(mocks.openRecon).not.toHaveBeenCalled();
   });
 

@@ -19,13 +19,13 @@ function safeAmount(snapshot: unknown): string | null {
 }
 
 function webhookListItem(row: {
-  id: string; publicReference: string; provider: string; environment: string; providerStatus: string; normalizedStatus: string;
+  id: string; publicReference: string; provider: PaymentWebhookListItemDto["provider"]; environment: string; providerStatus: string; normalizedStatus: string;
   processingStatus: string; providerPaymentId: string | null; safePayloadSnapshot: unknown; receivedAt: Date; appliedAt: Date | null;
   payment: { publicReference: string } | null; attempt: { publicReference: string | null } | null; reconciliationCases: readonly { id: string }[];
 }): PaymentWebhookListItemDto {
   return Object.freeze({
     publicReference: row.publicReference,
-    provider: (row.provider === "PAYSTACK" ? "PAYSTACK" : "PAYFAST"),
+    provider: row.provider,
     environment: row.environment as "SANDBOX" | "PRODUCTION",
     providerStatus: row.providerStatus,
     normalizedStatus: row.normalizedStatus as PaymentWebhookListItemDto["normalizedStatus"],

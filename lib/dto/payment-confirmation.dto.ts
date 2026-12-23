@@ -1,3 +1,4 @@
+import type { PaymentProvider } from "@prisma/client";
 import type { PaymentPaginationDto } from "./payment.dto";
 
 export type PaymentWebhookVerificationDto = Readonly<{
@@ -10,7 +11,7 @@ export type PaymentWebhookVerificationDto = Readonly<{
 
 export type PaymentWebhookListItemDto = Readonly<{
   publicReference: string;
-  provider: "PAYFAST" | "PAYSTACK";
+  provider: PaymentProvider;
   environment: "SANDBOX" | "PRODUCTION";
   providerStatus: string;
   normalizedStatus: "COMPLETE" | "PENDING" | "FAILED" | "UNKNOWN";

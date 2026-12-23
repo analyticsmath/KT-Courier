@@ -46,6 +46,40 @@ describeReal("Phase 1: Real PostgreSQL Webhook Concurrency & Durability Integrat
     await drainPendingEvents();
   });
 
+  it("prioritizes unseen Paystack attempts and rechecks a concurrent terminal change before creating operator cases", async () => {
+    const { paymentScanCandidates, recordUnsettledPaymentAttempt } = await import("@/lib/processors/payment-reconciliation-scan");
+    const threshold = new Date("2001-01-01T00:00:00Z");
+    const createStale = async (year: number) => {
+      const { user, order } = await createPayableOrder(randomUUID(), "59.00");
+      const ref = randomUUID();
+      const payment = await prisma.payment.create({ data: {
+        publicReference: `pay_${ref}`, userId: user.id, orderId: order.id, subjectType: "COURIER_ORDER",
+        status: "PROCESSING", amount: "59.00", currency: "ZAR", creationIdempotencyKey: ref,
+        creationRequestHash: hex64(ref), provider: "PAYSTACK",
+      } });
+      return prisma.paymentAttempt.create({ data: {
+        publicReference: `pat_${ref}`, paymentId: payment.id, attemptNumber: 1,
+        provider: "PAYSTACK", providerEnvironment: "SANDBOX", providerCredentialVersion: "test-v1",
+        idempotencyKey: ref, requestHash: hex64(ref), merchantReference: ref,
+        status: "PROCESSING", amount: "59.00", currency: "ZAR", updatedAt: new Date(Date.UTC(year, 0, 1)),
+      } });
+    };
+    const first = await createStale(1997);
+    const next = await createStale(1998);
+    expect((await paymentScanCandidates(threshold, 1)).map(row => row.id)).toEqual([first.id]);
+    expect(await recordUnsettledPaymentAttempt(first, threshold)).toBe(true);
+    expect(await recordUnsettledPaymentAttempt(first, threshold)).toBe(true);
+    expect(await prisma.paymentReconciliationCase.count({ where: { attemptId: first.id } })).toBe(1);
+    expect((await paymentScanCandidates(threshold, 2)).map(row => row.id)).toEqual([next.id, first.id]);
+    await prisma.paymentAttempt.update({ where: { id: next.id }, data: { status: "FAILED", version: { increment: 1 }, completedAt: new Date() } });
+    expect(await recordUnsettledPaymentAttempt(next, threshold)).toBe(false);
+    expect(await prisma.paymentReconciliationCase.count({ where: { attemptId: next.id } })).toBe(0);
+    // Keep the test records out of subsequent operational scans.
+    await prisma.paymentAttempt.update({ where: { id: first.id }, data: { status: "FAILED", version: { increment: 1 }, completedAt: new Date() } });
+    const { resolvePaymentReconciliationCasesWithinTransaction } = await import("@/lib/services/payment-reconciliation.service");
+    await prisma.$transaction(tx => resolvePaymentReconciliationCasesWithinTransaction(tx, first.paymentId, first.id, "VERIFIED_FAILED"));
+  });
+
   const createTestEvent = async (overrides?: {
     processingStatus?: "RECEIVED" | "PROCESSING" | "REJECTED";
     leaseToken?: string | null;

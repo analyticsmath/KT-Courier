@@ -563,6 +563,9 @@ async function finalizeAttempt(
     if (!payment) throw new PaymentError("PAYMENT_NOT_FOUND", "Payment was not found during provider finalization.");
     if (!attempt) throw new PaymentError("PAYMENT_ATTEMPT_NOT_FOUND", "Payment attempt was not found during provider finalization.");
 
+    if (attempt.provider !== "PAYSTACK") {
+      throw new PaymentError("PAYMENT_PROVIDER_NOT_SUPPORTED", "A Paystack payment attempt is required.");
+    }
     const reportedAttemptStatus = outcomeAttemptStatus(outcome);
     // Provider Verify success during session recovery is not a posted receipt.
     // Only the signed verified-event authority may mark payment SUCCEEDED,
@@ -688,7 +691,7 @@ async function finalizeAttempt(
       await openPaymentReconciliationCaseWithinTransaction(tx, {
         paymentId: payment.id,
         attemptId: attempt.id,
-        provider: attempt.provider as "PAYSTACK" | "PAYFAST",
+        provider: attempt.provider,
         reason: "PROVIDER_CONFIRMATION_UNAVAILABLE",
         safeEvidence: {
           attemptReference: attempt.publicReference ?? "",

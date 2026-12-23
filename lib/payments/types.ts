@@ -25,7 +25,9 @@ export const PAYMENT_ATTEMPT_STATES = [
 
 export type PaymentAttemptState = (typeof PAYMENT_ATTEMPT_STATES)[number];
 
-export type PaymentProviderCode = "PAYFAST" | "PAYSTACK";
+/** Historical filters and immutable receipts only. New sessions are Paystack-only. */
+export const PAYMENT_HISTORY_PROVIDERS = ["PAYSTACK", "PAYFAST"] as const;
+export type PaymentProviderCode = (typeof PAYMENT_HISTORY_PROVIDERS)[number];
 export type DigitalCheckoutProviderCode = "PAYSTACK";
 export type PaymentCurrency = "ZAR";
 export type PaymentProviderEnvironment = "SANDBOX" | "PRODUCTION";

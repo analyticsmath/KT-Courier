@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { PAYMENT_ATTEMPT_STATES, PAYMENT_STATES } from "@/lib/payments/types";
+import { PAYMENT_HISTORY_PROVIDERS, PAYMENT_ATTEMPT_STATES, PAYMENT_STATES } from "@/lib/payments/types";
 
 const boundedKey = z.string().trim().min(8).max(128).regex(/^[a-zA-Z0-9_.:-]+$/);
 const boundedId = z.string().trim().min(1).max(160);
@@ -51,7 +51,7 @@ export const PaymentListQuerySchema = z.object({
   orderReference: optionalText(160),
   payer: optionalText(160),
   status: z.enum(PAYMENT_STATES).optional(),
-  provider: z.enum(["PAYFAST", "PAYSTACK"]).optional(),
+  provider: z.enum(PAYMENT_HISTORY_PROVIDERS).optional(),
   from: isoDateTime.optional(),
   to: isoDateTime.optional(),
   minimumAmount: moneyString.optional(),

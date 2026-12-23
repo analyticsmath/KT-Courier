@@ -92,3 +92,14 @@ describe("PayFast runtime retirement guards (P1-01)", () => {
     expect(reconciliationSummary("AMOUNT_MISMATCH", "PAYFAST")).toMatch(/^Historical PayFast transaction amount/i);
   });
 });
+
+it("allows historical receipt filters while rejecting a retired configuration or sale", async () => {
+  const { PaymentProviderRegistry } = await import("@/lib/payments/providers/payment-provider-registry");
+  const { CreateProviderSessionSchema, PaymentListQuerySchema } = await import("@/lib/validation/payments");
+  const { PaymentWebhookListQuerySchema, PaymentReconciliationListQuerySchema } = await import("@/lib/validation/payment-confirmation");
+  for (const filter of [PaymentListQuerySchema, PaymentWebhookListQuerySchema, PaymentReconciliationListQuerySchema]) {
+    expect(filter.safeParse({ provider: "PAYFAST" }).success).toBe(true);
+  }
+  expect(CreateProviderSessionSchema.safeParse({ paymentId: "payment", idempotencyKey: "replay-old", provider: "PAYFAST" }).success).toBe(false);
+  expect(() => new PaymentProviderRegistry({ configuration: [{ code: "PAYFAST", active: true } as never] })).toThrow(/Only Paystack/);
+});

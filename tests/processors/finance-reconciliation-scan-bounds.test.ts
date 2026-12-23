@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
+  paymentReconciliationCase: { findMany: vi.fn(async () => []) },
   paymentAttempt: { findMany: vi.fn(async () => []) },
   withdrawalPayoutAttempt: { findMany: vi.fn(async () => []) },
 }));
@@ -19,6 +20,15 @@ describe("bounded payment and withdrawal reconciliation processor scans", () => 
       });
       expect(outcome.itemsExamined).toBe(0);
       expect(outcome.itemsCompleted).toBe(0);
+      if (name === "scan-payment-reconciliation") {
+        expect(db.paymentAttempt.findMany).toHaveBeenCalledWith(expect.objectContaining({
+          where: expect.objectContaining({ provider: "PAYSTACK" }),
+        }));
+        expect(db.paymentReconciliationCase.findMany).toHaveBeenCalledWith(expect.objectContaining({
+          where: expect.objectContaining({ provider: "PAYSTACK" }),
+          take: 7, orderBy: [{ lastObservedAt: "asc" }, { id: "asc" }],
+        }));
+      }
       const findMany = name === "scan-payment-reconciliation"
         ? db.paymentAttempt.findMany
         : db.withdrawalPayoutAttempt.findMany;
@@ -28,4 +38,16 @@ describe("bounded payment and withdrawal reconciliation processor scans", () => 
       }));
     },
   );
+});
+
+it("requires management permission and a single lease for scans that can post financial changes", async () => {
+  const { getRegisteredProcessor } = await import("@/lib/processors/processor-registry");
+  const { PERMISSIONS } = await import("@/lib/auth/permission-keys");
+  expect(getRegisteredProcessor("scan-payment-reconciliation")?.requiredPermission)
+    .toBe(PERMISSIONS.PAYMENT_RECONCILIATION_MANAGE);
+  for (const name of ["scan-payment-reconciliation", "scan-withdrawal-reconciliation", "scan-refund-reconciliation"]) {
+    expect(getRegisteredProcessor(name)).toMatchObject({
+      classification: "SINGLETON_MUTATING_PROCESSOR", leaseRequired: true,
+    });
+  }
 });

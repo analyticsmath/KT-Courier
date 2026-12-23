@@ -25,6 +25,19 @@ describe("manual processor execution authority", () => {
     expect(mocks.auth).toHaveBeenLastCalledWith(PERMISSIONS.STORE_EARNINGS_RECONCILE, expect.anything());
     expect(mocks.execute).not.toHaveBeenCalled();
   });
+  it.each([
+    ["consume-verified-payment-events", PERMISSIONS.PAYMENTS_PROCESS],
+    ["scan-payment-reconciliation", PERMISSIONS.PAYMENT_RECONCILIATION_MANAGE],
+    ["expire-developer-api-credentials", PERMISSIONS.DEVELOPER_CREDENTIAL_REVOKE],
+  ])("keeps read-only domain access separate from running %s", async (name, required) => {
+    const grants = new Set<string>([PERMISSIONS.PROCESSORS_READ, PERMISSIONS.PAYMENTS_READ,
+      PERMISSIONS.PAYMENT_RECONCILIATION_READ, PERMISSIONS.DEVELOPER_APPLICATION_READ]);
+    mocks.auth.mockImplementation(async key => grants.has(key) ? { user: { id: "viewer" } }
+      : { response: Response.json({ error: "Denied" }, { status: 403 }) });
+    expect((await POST(request({ name, mode: "APPLY" }))).status).toBe(403);
+    expect(mocks.auth).toHaveBeenLastCalledWith(required, expect.anything());
+    expect(mocks.execute).not.toHaveBeenCalled();
+  });
   it("refuses every internal-only processor even for privileged operators", async () => {
     for (const processor of Object.values(PROCESSOR_REGISTRY).filter(p => !p.manualExecutionAllowed)) {
       expect((await POST(request({ name: processor.name, mode: "APPLY" }))).status).toBe(403);

@@ -23,7 +23,7 @@ import {
 export const KNOWN_PAYMENT_PROVIDER_CODES = Object.freeze(["PAYSTACK"] as const);
 
 export type PaymentProviderReadinessDto = Readonly<{
-  code: PaymentProviderCode;
+  code: SafeProviderConfigurationState["code"];
   configured: boolean;
   active: boolean;
   environment: SafeProviderConfigurationState["environment"];
@@ -55,9 +55,12 @@ export class PaymentProviderRegistry {
     this.launchScopeVersion = options?.launchScopeVersion ?? null;
     this.controlledAcceptanceApproved = options?.controlledAcceptanceApproved === true;
     this.#eftChannelApproved = options?.eftChannelApproved ?? (isPaystackEftChannelApproved() && isCommercialOperationIncluded("PARCEL_EFT_CHECKOUT"));
-    for (const state of options?.configuration ?? []) this.#configuration.set(state.code, state);
+    for (const state of options?.configuration ?? []) {
+      if (state.code !== "PAYSTACK") throw new PaymentError("PAYMENT_PROVIDER_NOT_SUPPORTED", "Only Paystack can be configured.");
+      this.#configuration.set(state.code, state);
+    }
     for (const adapter of options?.adapters ?? []) {
-      if (!KNOWN_PAYMENT_PROVIDER_CODES.includes(adapter.code as "PAYSTACK")) {
+      if (adapter.code !== "PAYSTACK") {
         throw new PaymentError("PAYMENT_PROVIDER_NOT_SUPPORTED", `Payment provider ${adapter.code} is not supported.`);
       }
       if (this.#adapters.has(adapter.code)) {

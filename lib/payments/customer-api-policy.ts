@@ -111,13 +111,6 @@ export function paymentApiError(error: unknown): NextResponse {
         },
         409,
       );
-    case "PAYFAST_PRODUCTION_NOT_READY":
-    case "PAYFAST_NOT_CONFIGURED":
-    case "PAYFAST_CONFIGURATION_INVALID":
-    case "PAYFAST_CHECKOUT_NOT_AVAILABLE":
-    case "PAYFAST_ATTEMPT_NOT_ACTIONABLE":
-    case "PAYFAST_PAYER_EMAIL_REQUIRED":
-      return noStoreJson({ error: "PayFast is permanently retired. Start a new payment with Paystack." }, 410);
     case "PAYMENT_ORDER_NOT_FOUND":
     case "PAYMENT_ORDER_NOT_PAYABLE":
     case "PAYMENT_ORDER_ALREADY_PAID":

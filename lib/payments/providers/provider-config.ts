@@ -1,7 +1,7 @@
-import type { PaymentProviderCode } from "../types";
+import type { DigitalCheckoutProviderCode } from "../types";
 
 export type SafeProviderConfigurationState = Readonly<{
-  code: PaymentProviderCode;
+  code: DigitalCheckoutProviderCode;
   configured: boolean;
   active: boolean;
   credentialVersionConfigured: boolean;
@@ -11,20 +11,18 @@ export type SafeProviderConfigurationState = Readonly<{
   environment: "not-configured" | "test-injected" | "sandbox" | "production";
   errorCategory: "NOT_CONFIGURED" | "CONFIGURATION" | "NONE";
   blockReason:
-    | "PAYFAST_DISABLED"
     | "PAYSTACK_DISABLED"
     | "COMMERCIAL_ACTIVATION_PAUSED"
     | "RELEASE_AUTHORIZATION_SCOPE_MISMATCH"
     | "PROVIDER_DISABLED"
     | "CONFIGURATION_INVALID"
-    | "PAYFAST_SOURCE_ADDRESS_TRUST_NOT_CONFIGURED"
     | "CONSOLIDATED_VALIDATION_NOT_APPROVED"
     | "TEMP_SANDBOX_EXPIRED"
     | null;
   temporarySandboxExpired?: boolean;
 }>;
 
-export function unconfiguredProviderState(code: PaymentProviderCode): SafeProviderConfigurationState {
+export function unconfiguredProviderState(code: DigitalCheckoutProviderCode): SafeProviderConfigurationState {
   return Object.freeze({
     code,
     configured: false,
@@ -35,11 +33,11 @@ export function unconfiguredProviderState(code: PaymentProviderCode): SafeProvid
     productionValidationApproved: false,
     environment: "not-configured",
     errorCategory: "NOT_CONFIGURED",
-    blockReason: code === "PAYSTACK" ? "PAYSTACK_DISABLED" : "PAYFAST_DISABLED",
+    blockReason: "PAYSTACK_DISABLED",
   });
 }
 
-export function injectedTestProviderState(code: PaymentProviderCode): SafeProviderConfigurationState {
+export function injectedTestProviderState(code: DigitalCheckoutProviderCode): SafeProviderConfigurationState {
   return Object.freeze({
     code,
     configured: true,
