@@ -24,6 +24,16 @@ describe("fleet-wide store readiness census", () => {
     expect(matchesCensusFilter(row, "EXCEPTIONS")).toBe(true);
     expect(matchesCensusFilter(row, "PUBLIC")).toBe(false);
   });
+  it("distinguishes a conflicting paid subscription from an invalid or ambiguous commission", () => {
+    for (const [commissionStatus, reason] of [
+      ["ENTITLEMENT_MISMATCH", "Paid subscription requires a different commission agreement"],
+      ["AGREEMENT_INVALID", "Seller commission terms require review (8–10% merchandise subtotal)"],
+      ["AMBIGUOUS", "Multiple eligible seller commission agreements; resolve competing versions"],
+    ] as const) {
+      const row = classifyCensusStore(createStore("s1"), { ...facts, commissionStatus });
+      expect(row.blockers).toContain(reason);
+    }
+  });
   it("does not mix QA or disabled accounts into the commercial exception count", () => {
     const qa = classifyCensusStore(createStore("qa", { isQaAcceptance: true }), facts);
     const disabled = classifyCensusStore(createStore("disabled", { status: "DISABLED" }), facts);

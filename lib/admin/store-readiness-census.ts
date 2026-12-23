@@ -1,7 +1,7 @@
 import { hasCompleteStoreBusinessContact } from "@/lib/storefront/store-business-contact";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
-import { getStoreCommissionReadinessBatch } from "./store-commission-readiness";
+import { getStoreCommissionReadinessBatch, type StoreCommissionReadiness } from "./store-commission-readiness";
 import { getGlobalCommercePolicyRevision } from "./commerce-readiness-revision";
 import { readStoreApplicationFollowUpSummaries } from "./store-application-follow-up";
 import { describeStoreCheckoutBlockers } from "./store-checkout-blockers";
@@ -27,7 +27,7 @@ export type CensusRow = {
   publicDiscoverable: boolean; certificationAt: string | null; projectionAt: string | null;
   contactStatus: string; outreachStatus: string; followUpAssigned: boolean; blockers: string[]; repairHref: string;
 };
-type Facts = { identity: boolean; operationalPolicy: boolean; commission: boolean; globalRevision: number; documentCount: number; discoverable: boolean; now: Date; followUp?: { assigned: boolean; contactStatus: string } };
+type Facts = { identity: boolean; operationalPolicy: boolean; commission: boolean; commissionStatus?: StoreCommissionReadiness["status"]; globalRevision: number; documentCount: number; discoverable: boolean; now: Date; followUp?: { assigned: boolean; contactStatus: string } };
 
 /** Same collection selection and readiness reasons used by the operator cockpit.
  * Public discoverability is separately read from the exact SQL authority, not
@@ -46,6 +46,18 @@ export function classifyCensusStore(store: CensusStore, facts: Facts): CensusRow
     storeCommerceReadinessRevision: store.commerceReadinessRevision, currentGlobalPolicyRevision: facts.globalRevision,
     isQaAcceptanceStore: store.isQaAcceptance, now: facts.now,
   });
+  if (facts.commissionStatus && facts.commissionStatus !== "READY") {
+    const reasons: Record<Exclude<StoreCommissionReadiness["status"], "READY">, string> = {
+      MISSING: "No seller commission agreement",
+      NOT_APPROVED: "Seller commission agreement has not been independently approved",
+      APPROVED_NOT_ACTIVE: "Approved seller commission agreement is not activated",
+      OUTSIDE_EFFECTIVE_PERIOD: "Seller commission agreement is outside its effective period",
+      ENTITLEMENT_MISMATCH: "Paid subscription requires a different commission agreement",
+      AGREEMENT_INVALID: "Seller commission terms require review (8–10% merchandise subtotal)",
+      AMBIGUOUS: "Multiple eligible seller commission agreements; resolve competing versions",
+    };
+    blockers.push(reasons[facts.commissionStatus]);
+  }
   if (!pickup && store.addressLine1?.trim()) blockers.push("Legacy business address only; select and confirm a collection address");
   if (collection.checkoutPickupConfigured && pickup?.id !== store.defaultPickupAddress?.id) blockers.push("Complete alternative pickup exists; confirm the intended default");
   if (!store.storefrontDocument) blockers.push("Public storefront projection missing");
@@ -112,7 +124,7 @@ export async function readStoreReadinessCensus(input: { filter: CensusFilter; pa
       const productsById = new Map(products.map(row => [row.storeId, row._count._all]));
       const publicIds = new Set(publicRows.map(row => row.storeId));
       for (const store of stores) {
-        const row = classifyCensusStore(store, { identity: identityIds.has(store.id), operationalPolicy: Boolean(operationalPolicy), commission: commissionPlans.get(store.id)?.ready === true, globalRevision, documentCount: productsById.get(store.id) ?? 0, discoverable: publicIds.has(store.id), now, followUp: followUps.get(store.id) });
+        const row = classifyCensusStore(store, { identity: identityIds.has(store.id), operationalPolicy: Boolean(operationalPolicy), commission: commissionPlans.get(store.id)?.ready === true, commissionStatus: commissionPlans.get(store.id)?.status ?? "MISSING", globalRevision, documentCount: productsById.get(store.id) ?? 0, discoverable: publicIds.has(store.id), now, followUp: followUps.get(store.id) });
         counts.total++;
         if (row.isQa) counts.qa++;
         else if (row.status === "DISABLED") counts.disabled++;

@@ -42,6 +42,7 @@ describe("scheduled collection in the operating timezone", () => {
     expect(tx.$executeRaw.mock.invocationCallOrder[1]).toBeLessThan(tx.order.count.mock.invocationCallOrder[0]!);
     expect(tx.order.count).toHaveBeenCalledWith({ where: {
       isQaAcceptance: false,
+      marketplaceStoreOrderBridge: null,
       scheduledFor: { gte: new Date("2026-12-22T08:00Z"), lt: new Date("2026-12-22T08:30Z") },
       status: { notIn: ["CANCELLED", "FAILED"] },
       pricingQuote: { is: { originRegionId: "region", ruleSnapshot: { path: ["serviceKey"], equals: "CLIENT_ECONOMY" } } },

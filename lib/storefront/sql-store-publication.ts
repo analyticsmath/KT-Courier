@@ -86,6 +86,9 @@ const approvedCheckoutEvidence = Prisma.sql`
     FROM "StorefrontProductDocument" doc
     INNER JOIN "StoreCatalogOffer" offer ON offer."id" = doc."offerId"
     INNER JOIN "StoreOfferPriceVersion" price ON price."id" = offer."currentPriceVersionId"
+    INNER JOIN "CatalogProduct" product ON product."id" = offer."productId"
+    INNER JOIN "CatalogCategory" category ON category."id" = product."primaryCategoryId"
+    LEFT JOIN "BusinessModule" module ON module."id" = category."businessModuleId"
     LEFT JOIN "CatalogInventoryItem" inv ON inv."offerId" = offer."id"
     WHERE doc."storeId" = store."id"
       AND doc."status" = 'ACTIVE'
@@ -93,6 +96,8 @@ const approvedCheckoutEvidence = Prisma.sql`
       AND offer."storeId" = store."id"
       AND offer."status" = 'ACTIVE'
       AND offer."publicationStatus" = 'PUBLISHED'
+      AND (category."businessModuleId" IS NULL OR
+        (module."enabled" = true AND module."publicEnabled" = true AND module."archivedAt" IS NULL AND module."kind" IN ('MARKETPLACE', 'HYBRID')))
       AND price."status" = 'ACTIVE'
       AND price."effectiveFrom" <= CURRENT_TIMESTAMP
       AND (price."effectiveUntil" IS NULL OR price."effectiveUntil" > CURRENT_TIMESTAMP)
@@ -172,6 +177,68 @@ const approvedCheckoutEvidence = Prisma.sql`
   )
 `;
 
+/** Public catalogue authority must also respect the exact negotiated seller
+ * agreement and the current paid subscription restriction. The common proof
+ * above handles the independently approved plan count; these additional
+ * conditions reject legacy rates, fixed/min/max fees, and stale entitlements.
+ * The private QA lane can still exercise non-commercial settlement fixtures.
+ */
+const negotiatedPublicCommissionSql = Prisma.sql`
+  EXISTS (
+    SELECT 1 FROM "CommissionPlan" plan
+    WHERE plan."subjectType" = 'MARKETPLACE_STORE_ORDER'
+      AND plan."scopeKey" = 'STORE:' || store."id"
+      AND plan."currency" = 'ZAR'
+      AND plan."basisType" = 'ORDER_SUBTOTAL'
+      AND plan."status" = 'ACTIVE'
+      AND plan."approvedAt" IS NOT NULL
+      AND plan."approvedAt" <= CURRENT_TIMESTAMP
+      AND plan."approvedByUserId" IS NOT NULL
+      AND plan."approvedByUserId" <> plan."createdByUserId"
+      AND BTRIM(plan."calculationVersion") <> ''
+      AND plan."effectiveFrom" <= CURRENT_TIMESTAMP
+      AND (plan."effectiveUntil" IS NULL OR plan."effectiveUntil" > CURRENT_TIMESTAMP)
+      AND 1 = (SELECT COUNT(*) FROM "CommissionPolicyRule" rule WHERE rule."planId" = plan."id")
+      AND EXISTS (
+        SELECT 1 FROM "CommissionPolicyRule" rule
+        WHERE rule."planId" = plan."id"
+          AND UPPER(BTRIM(rule."ruleCode")) ~ '^[A-Z][A-Z0-9_]{1,63}$'
+          AND rule."allocationType" = 'PLATFORM_COMMISSION_REVENUE'
+          AND rule."beneficiaryType" = 'PLATFORM'
+          AND rule."calculationMethod" = 'PERCENTAGE_BPS'
+          AND rule."rateBasisPoints" BETWEEN 800 AND 1000
+          AND rule."fixedAmount" IS NULL
+          AND rule."minimumAmount" IS NULL
+          AND rule."maximumAmount" IS NULL
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM (
+          SELECT benefit."eligibilityConditions" AS conditions
+          FROM "SubscriptionEntitlementGrant" grant_row
+          JOIN "SubscriptionBenefitDefinition" benefit ON benefit."id" = grant_row."benefitDefinitionId"
+          JOIN "SubscriptionBillingCycle" cycle ON cycle."id" = grant_row."billingCycleId"
+          JOIN "SubscriptionContract" contract ON contract."id" = grant_row."contractId"
+          WHERE grant_row."storeId" = store."id"
+            AND grant_row."status" = 'ACTIVE'
+            AND grant_row."effectiveFrom" <= CURRENT_TIMESTAMP
+            AND grant_row."effectiveUntil" > CURRENT_TIMESTAMP
+            AND cycle."status" = 'PAID'
+            AND contract."status" IN ('ACTIVE', 'PAUSED', 'CANCELLATION_SCHEDULED')
+            AND benefit."benefitType" = 'APPROVED_COMMISSION_PLAN_ELIGIBILITY'
+            AND benefit."permittedConsumingPhase" = 'CHECKOUT_REVIEW'
+          ORDER BY grant_row."effectiveUntil", grant_row."id"
+          LIMIT 1
+        ) restriction
+        WHERE (
+          jsonb_typeof(restriction.conditions->'approvedCommissionPlanReference') = 'string'
+          AND restriction.conditions->>'approvedCommissionPlanReference' = plan."publicReference"
+          AND (jsonb_typeof(restriction.conditions->'approvedCommissionPlanVersion') IS DISTINCT FROM 'number'
+            OR restriction.conditions->'approvedCommissionPlanVersion' = to_jsonb(plan."versionNumber"))
+        ) IS NOT TRUE
+      )
+  )
+`;
+
 /** Only use in a query FROM "StorefrontStoreDocument" (unaliased). */
 export const activePublicStoreDocumentSql = Prisma.sql`
   "StorefrontStoreDocument"."publishedOfferCount" > 0
@@ -183,12 +250,23 @@ export const activePublicStoreDocumentSql = Prisma.sql`
       AND store."isQaAcceptance" = false
       AND COALESCE(cert."proofMetadata"->'qaAcceptanceOnly', 'false'::jsonb) <> 'true'::jsonb
       AND ${approvedCheckoutEvidence}
+      AND ${negotiatedPublicCommissionSql}
   )
 `;
 
 /** Only use in a query FROM "StorefrontProductDocument" (unaliased). */
 export const activePublicProductDocumentSql = Prisma.sql`
   EXISTS (
+    SELECT 1 FROM "StoreCatalogOffer" offer
+    JOIN "CatalogProduct" product ON product."id" = offer."productId"
+    JOIN "CatalogCategory" category ON category."id" = product."primaryCategoryId"
+    LEFT JOIN "BusinessModule" module ON module."id" = category."businessModuleId"
+    WHERE offer."id" = "StorefrontProductDocument"."offerId"
+      AND offer."storeId" = "StorefrontProductDocument"."storeId"
+      AND (category."businessModuleId" IS NULL OR
+        (module."enabled" = true AND module."publicEnabled" = true AND module."archivedAt" IS NULL AND module."kind" IN ('MARKETPLACE', 'HYBRID')))
+  )
+  AND EXISTS (
     SELECT 1 FROM "StorefrontStoreDocument" public_store
     JOIN "Store" store ON store."id" = public_store."storeId"
     JOIN "StoreCheckoutCertification" cert ON cert."storeId" = store."id"
@@ -198,6 +276,7 @@ export const activePublicProductDocumentSql = Prisma.sql`
       AND store."isQaAcceptance" = false
       AND COALESCE(cert."proofMetadata"->'qaAcceptanceOnly', 'false'::jsonb) <> 'true'::jsonb
       AND ${approvedCheckoutEvidence}
+      AND ${negotiatedPublicCommissionSql}
   )
 `;
 

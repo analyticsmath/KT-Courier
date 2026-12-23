@@ -131,7 +131,7 @@ export async function getStoreCommissionReadiness(
         benefitDefinition: { benefitType: "APPROVED_COMMISSION_PLAN_ELIGIBILITY", permittedConsumingPhase: "CHECKOUT_REVIEW" },
       },
       select: { benefitDefinition: { select: { eligibilityConditions: true } } },
-      orderBy: { effectiveUntil: "asc" },
+      orderBy: [{ effectiveUntil: "asc" }, { id: "asc" }],
     }),
   ]);
   const entitlement = entitlementRestriction(entitlementGrant);

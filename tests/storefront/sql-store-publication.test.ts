@@ -82,3 +82,29 @@ it("excludes QA-only certificates from both public SQL reads without suppressing
     expect(fragment.sql).toContain('store."isQaAcceptance" = true');
   }
 });
+
+
+it("checks negotiated commission and the exact paid entitlement on both public projections", () => {
+  for (const fragment of [activePublicStoreDocumentSql, activePublicProductDocumentSql]) {
+    expect(fragment.sql).toContain('rule."rateBasisPoints" BETWEEN 800 AND 1000');
+    expect(fragment.sql).toContain('rule."fixedAmount" IS NULL');
+    expect(fragment.sql).toContain('"SubscriptionEntitlementGrant"');
+    expect(fragment.sql).toContain('approvedCommissionPlanReference');
+    expect(fragment.sql).toContain('approvedCommissionPlanVersion');
+    expect(fragment.sql).toContain('ORDER BY grant_row."effectiveUntil", grant_row."id"');
+  }
+  for (const fragment of [activeQaStoreDocumentSql, activeQaProductDocumentSql]) {
+    expect(fragment.sql).not.toContain('rule."rateBasisPoints" BETWEEN 800 AND 1000');
+  }
+});
+
+
+it("does not advertise a disabled, private or courier-only module as a shopping offer", () => {
+  for (const fragment of [activePublicStoreDocumentSql, activePublicProductDocumentSql]) {
+    expect(fragment.sql).toContain('category."businessModuleId" IS NULL');
+    expect(fragment.sql).toContain('module."enabled" = true');
+    expect(fragment.sql).toContain('module."publicEnabled" = true');
+    expect(fragment.sql).toContain('module."archivedAt" IS NULL');
+  }
+  expect(activePublicProductDocumentSql.sql).toContain('offer."id" = "StorefrontProductDocument"."offerId"');
+});

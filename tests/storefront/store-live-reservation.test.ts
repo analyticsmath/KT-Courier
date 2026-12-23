@@ -29,3 +29,13 @@ describe("reservation-aware store checkout capability", () => {
     expect(sellableStoreOfferWhere("store-a", at, invalid).OR).toHaveLength(2);
   });
 });
+
+
+it("requires an enabled public marketplace or hybrid module for each mapped sellable product", () => {
+  expect(sellableStoreOfferWhere("store-a", new Date()).product).toEqual({
+    primaryCategory: { OR: [
+      { businessModuleId: null },
+      { businessModule: { enabled: true, publicEnabled: true, archivedAt: null, kind: { in: ["MARKETPLACE", "HYBRID"] } } },
+    ] },
+  });
+});

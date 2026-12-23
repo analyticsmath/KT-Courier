@@ -61,6 +61,10 @@ export function sellableStoreOfferWhere(storeId: string, at: Date, hold?: Accept
     storeId,
     status: "ACTIVE",
     publicationStatus: "PUBLISHED",
+    product: { primaryCategory: { OR: [
+      { businessModuleId: null },
+      { businessModule: { enabled: true, publicEnabled: true, archivedAt: null, kind: { in: ["MARKETPLACE", "HYBRID"] } } },
+    ] } },
     currentPriceVersionId: { not: null },
     priceVersions: { some: {
       status: "ACTIVE",

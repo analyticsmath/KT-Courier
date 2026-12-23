@@ -37,6 +37,8 @@ export async function assertCollectionSlotAvailable(
   const count = await tx.order.count({
     where: {
       isQaAcceptance,
+      // Legacy marketplace preparation timestamps are not capacity reservations.
+      marketplaceStoreOrderBridge: null,
       scheduledFor: { gte: slot.start, lt: slot.end },
       status: { notIn: ["CANCELLED", "FAILED"] },
       pricingQuote: { is: { originRegionId: quote.originRegionId, ruleSnapshot: { path: ["serviceKey"], equals: rule.serviceKey } } },
