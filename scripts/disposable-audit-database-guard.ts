@@ -1,6 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 
-export type DisposableAuditSuite = "cash_proof" | "courier_tariffs" | "qa_lane";
+export type DisposableAuditSuite = "cash_proof" | "courier_tariffs" | "qa_lane" | "marketing_revenue";
 
 export function disposableAuditDatabaseIdentity(suite: DisposableAuditSuite, env: NodeJS.ProcessEnv = process.env) {
   if (env.NODE_ENV !== "test" || env.KT_ALLOW_ISOLATED_POSTGRES_TESTS !== "1" || env.KT_NETWORK_DISABLED !== "true") return null;
@@ -10,7 +10,7 @@ export function disposableAuditDatabaseIdentity(suite: DisposableAuditSuite, env
     const database = url.pathname.slice(1);
     const role = decodeURIComponent(url.username);
     if (!role || !database) return null;
-    if (database === "kt_launch_test") return { database, role };
+    if (suite !== "marketing_revenue" && database === "kt_launch_test") return { database, role };
     if (database !== `kt_audit_${suite}_test` || env.KT_AUDIT_REGRESSION_SUITE !== suite || role !== "kt_closure_test" || env.POSTGRES_DB !== database) return null;
     return { database, role };
   } catch { return null; }

@@ -73,6 +73,7 @@ files.push("tests/integration/driver-engagement-classification.integration.test.
 files.push("tests/integration/driver-customer-reviews.integration.test.ts");
 files.push("tests/integration/driver-cash-batch-remittance.integration.test.ts");
 const isolatedAuditSuites = [
+  ["marketing_revenue", "tests/phase-b/managed-marketing-revenue-reporting-postgres.test.ts"],
   ["customer_notifications", "tests/integration/customer-order-notifications.integration.test.ts"],
   ["cash_proof", "tests/integration/driver-cash-proof-limit.integration.test.ts"],
   ["courier_tariffs", "tests/integration/marketplace-checkout-courier-tariffs.integration.test.ts"],
@@ -158,6 +159,7 @@ try {
       assertSuccess(spawnSync(process.execPath, ["node_modules/prisma/build/index.js", "migrate", "deploy"], { env: auditEnv, stdio: "inherit", timeout: 240_000 }), `Audit ${key} migrations`);
       assertSuccess(spawnSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run", "--config", "vitest.integration.config.ts", testFile, ...vitestJsonReporterArgs(auditEnv)], { env: auditEnv, stdio: "inherit", timeout: 300_000 }), `Audit ${key} regression`);
       const report = JSON.parse(readFileSync(auditReport, "utf8"));
+      if (key === "marketing_revenue" && report.numTotalTests !== 3) throw new Error("All three managed revenue and reconciliation regressions are required.");
       if (!report.numTotalTests || report.numPassedTests !== report.numTotalTests || report.numFailedTests || report.numPendingTests || report.numTodoTests || report.testResults.length !== 1) {
         throw new Error(`Audit ${key} must execute all its assertions without skips.`);
       }

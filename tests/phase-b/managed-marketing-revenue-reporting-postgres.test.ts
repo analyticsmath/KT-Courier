@@ -1,4 +1,4 @@
-import { fundSyntheticManagedCampaign } from "./managed-marketing-funded-fixture";
+import { fundSyntheticManagedCampaign, requireSyntheticMarketingDatabase } from "./managed-marketing-funded-fixture";
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/db/prisma";
@@ -16,7 +16,7 @@ const admin = () => ({ actorUserId: adminId, actorRole: UserRole.ADMIN });
 const storeActor = () => ({ actorUserId: storeUserId, actorRole: UserRole.STORE });
 
 beforeAll(async () => {
-  await prisma.$queryRaw`SELECT 1`;
+  await requireSyntheticMarketingDatabase();
   await syncSystemPermissions({ actorUserId: `phase-b-${marker}` });
   const [operator, storeUser] = await Promise.all([
     prisma.user.create({ data: { email: `${marker.toLowerCase()}-admin@example.test`, passwordHash: "phase-b-test-only", name: "Marketing reporting admin", role: UserRole.ADMIN, status: UserStatus.ACTIVE } }),

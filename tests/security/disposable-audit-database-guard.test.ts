@@ -8,6 +8,15 @@ describe("disposable audit runner database identity", () => {
     expect(disposableAuditDatabaseIdentity("cash_proof", { ...env, DATABASE_URL: "postgresql://localtest@localhost/kt_launch_test" })).toEqual({ database: "kt_launch_test", role: "localtest" });
     expect(disposableAuditDatabaseIdentity("qa_lane", { ...env, KT_AUDIT_REGRESSION_SUITE: "qa_lane", POSTGRES_DB: "kt_audit_qa_lane_test", DATABASE_URL: "postgresql://kt_closure_test@127.0.0.1/kt_audit_qa_lane_test" })).not.toBeNull();
   });
+  it("admits synthetic advertising receipts only to the named isolated marketing suite", () => {
+    const dedicated = { ...env, KT_AUDIT_REGRESSION_SUITE: "marketing_revenue", POSTGRES_DB: "kt_audit_marketing_revenue_test",
+      DATABASE_URL: "postgresql://kt_closure_test@127.0.0.1/kt_audit_marketing_revenue_test" };
+    expect(disposableAuditDatabaseIdentity("marketing_revenue", dedicated)).toEqual({ database: dedicated.POSTGRES_DB, role: "kt_closure_test" });
+    for (const patch of [{ KT_NETWORK_DISABLED: "false" }, { KT_AUDIT_REGRESSION_SUITE: "cash_proof" }, { POSTGRES_DB: "kt_launch_test" },
+      { DATABASE_URL: "postgresql://kt_closure_test@127.0.0.1/kt_launch_test" }, { DATABASE_URL: env.DATABASE_URL }]) {
+      expect(disposableAuditDatabaseIdentity("marketing_revenue", { ...dedicated, ...patch })).toBeNull();
+    }
+  });
   it("rejects wrong suite, host, role, runtime, database and missing isolation switches", () => {
     expect(disposableAuditDatabaseIdentity("qa_lane", env)).toBeNull();
     const invalidEnvironments: Partial<NodeJS.ProcessEnv>[] = [
