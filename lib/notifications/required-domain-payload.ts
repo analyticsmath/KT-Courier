@@ -72,6 +72,7 @@ export async function resolveRequiredDomainPayload(db: Prisma.TransactionClient,
         orderNumber: true,
         status: true,
         paymentDueAt: true,
+        scheduledFor: true,
         payments: {
           where: {
             subjectType: "COURIER_ORDER", status: "SUCCEEDED", successLedgerJournalId: { not: null },
@@ -173,6 +174,14 @@ export async function resolveRequiredDomainPayload(db: Prisma.TransactionClient,
       }
       requireOperation(intent, `courier-payment-failed:${order.id}:${historyId}`);
       return recipient;
+    }
+    if (intent.eventType === "COURIER_COLLECTION_RESCHEDULED") {
+      if (typeof raw.sourceEventId !== "string" || typeof raw.scheduledFor !== "string") return invalid();
+      requireOperation(intent, `courier-collection-rescheduled:${raw.sourceEventId}`);
+      const history = await db.orderStatusHistory.findUnique({ where: { id: raw.sourceEventId } });
+      if (!history || history.orderId !== order.id || history.note !== "Collection rescheduled to " + raw.scheduledFor) return invalid();
+      if (order.status === "CANCELLED" || !order.scheduledFor || order.scheduledFor.toISOString() !== raw.scheduledFor) throw new NotificationPolicyError("CLIENT_NOTIFICATION_EVENT_SUPERSEDED");
+      return { ...recipient, collectionTime: new Intl.DateTimeFormat("en-ZA", { timeZone: "Africa/Johannesburg", dateStyle: "medium", timeStyle: "short" }).format(order.scheduledFor) + " SAST" };
     }
     if (intent.eventType === "COURIER_UNPAID_CANCELLED") {
       requireOperation(intent, `courier-unpaid-cancelled:${order.id}`);

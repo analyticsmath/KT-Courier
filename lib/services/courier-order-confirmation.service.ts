@@ -1,3 +1,4 @@
+import { collectionFulfilmentBlock } from "./collection-slot-fulfilment";
 import { OrderStatus, type Prisma } from "@/types/db";
 import { PaymentError } from "@/lib/payments/errors";
 import { getCourierPaymentReadiness } from "@/lib/services/courier-payment-readiness.service";
@@ -38,7 +39,7 @@ export async function confirmVerifiedCourierOrderWithinTransaction(
 
   const order = await tx.order.findUnique({
     where: { id: payment.orderId },
-    select: { id: true, orderNumber: true, status: true },
+    select: { id: true, orderNumber: true, status: true, scheduledFor: true },
   });
   if (!order) throw new PaymentError("PAYMENT_ORDER_NOT_FOUND", "Verified parcel payment has no order.");
   // A late provider callback can arrive after cancellation. Preserve the
@@ -56,6 +57,7 @@ export async function confirmVerifiedCourierOrderWithinTransaction(
   });
 
   if (order.orderNumber) {
+    const collectionBlock = collectionFulfilmentBlock(order.scheduledFor, "DISPATCH");
     const split = await describeCourierOrderPaymentSplitFromDb(
       tx,
       payment.orderId,
@@ -91,8 +93,9 @@ export async function confirmVerifiedCourierOrderWithinTransaction(
       aggregateReference: `parcel-accepted:${payment.orderId}`,
       title: `Parcel automatically accepted (${order.orderNumber})`,
       summary:
-        split?.adminAcceptedSummary ??
-        `Payment ${payment.publicReference} verified in ledger; parcel moved to CONFIRMED.`,
+        (split?.adminAcceptedSummary ??
+        `Payment ${payment.publicReference} verified in ledger; parcel moved to CONFIRMED.`) +
+        (collectionBlock ? " " + collectionBlock : ""),
       adminPath: `/admin/orders/${payment.orderId}`,
       relatedOrderId: payment.orderId,
       metadata: {

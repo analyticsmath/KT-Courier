@@ -51,7 +51,7 @@ export async function publishCustomerOrderIntent(db: Prisma.TransactionClient, i
   let payload: Record<string, unknown>;
   try { payload = await resolveRequiredDomainPayload(db, intent); }
   catch (error) {
-    if (error instanceof NotificationPolicyError && error.code === "CLIENT_NOTIFICATION_EVENT_SUPERSEDED" && isPaymentRequest) {
+    if (error instanceof NotificationPolicyError && error.code === "CLIENT_NOTIFICATION_EVENT_SUPERSEDED") {
       const intake = await authority.intake.intake({ sourceAuthority: intent.sourceAuthority, sourceEventId: intent.operationId, sourceEventType: intent.eventType, aggregateReference: intent.aggregateReference, payload: { suppressionReason: error.code }, occurredAt: intent.createdAt });
       await db.notificationSourceReceipt.update({ where: { id: intake.receipt.id }, data: { status: "SUPPRESSED" } });
       return "SKIPPED" as const;

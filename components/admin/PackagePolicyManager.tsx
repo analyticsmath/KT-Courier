@@ -11,7 +11,7 @@ type PolicyRow = {
   effectiveFrom: string; effectiveTo: string | null; prohibitedClassifications: string[];
   fragileHandlingRequired: boolean; highValueDeclarationRequired: boolean;
   declaredValueMinimum: string | null; declaredValueMaximum: string | null;
-  insuranceMode: string; insuranceCoverageLimit: string | null; packagingRequirements: string | null;
+  allowedClassifications: {id: string; label: string}[]; insuranceMode: string; insuranceCoverageLimit: string | null; packagingRequirements: string | null;
 };
 function formatDate(value: string) {
   return new Intl.DateTimeFormat("en-ZA", { dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Johannesburg" }).format(new Date(value)) + " SAST";
@@ -52,7 +52,7 @@ export function PackagePolicyManager({ rows, canManage }: { rows: PolicyRow[]; c
       fragileHandlingRequired: form.has("fragileHandlingRequired"), highValueDeclarationRequired: form.has("highValueDeclarationRequired"),
       declaredValueMinimum: optionalMoney("declaredValueMinimum"), declaredValueMaximum: optionalMoney("declaredValueMaximum"),
       insuranceMode: String(form.get("insuranceMode")), insuranceCoverageLimit: optionalMoney("insuranceCoverageLimit"),
-      packagingRequirements: { instructions: String(form.get("packagingRequirements") ?? "").trim() },
+      packagingRequirements: { instructions: String(form.get("packagingRequirements") ?? "").trim(), allowedClassifications: String(form.get("allowedClassifications") ?? "").split("\n").map(line => line.trim()).filter(Boolean).map(line => { const [id, ...label] = line.split("|"); return { id: id.trim().toUpperCase(), label: label.join("|").trim() }; }) },
     });
   }
   return (
@@ -68,6 +68,7 @@ export function PackagePolicyManager({ rows, canManage }: { rows: PolicyRow[]; c
         </div>
         <label className="flex gap-2"><input type="checkbox" name="fragileHandlingRequired" /> Require fragile handling and packaging confirmation</label>
         <label className="flex gap-2"><input type="checkbox" name="highValueDeclarationRequired" /> Require positive declared value for high-value consignments</label>
+        <div><Label htmlFor="policy-allowed">Approved contents categories (one CODE | Display label per line)</Label><textarea id="policy-allowed" name="allowedClassifications" rows={5} maxLength={15000} className="w-full rounded border p-2" /><p className="text-sm">Required for parcel delivery. Keep the same code across policy versions for the same category. Other or unclear contents must be reviewed by operations.</p></div>
         <div><Label htmlFor="policy-prohibited">Prohibited classifications (one per line)</Label><textarea id="policy-prohibited" name="prohibitedClassifications" rows={4} maxLength={8100} className="w-full rounded border p-2" /></div>
         <div><Label htmlFor="policy-packaging">Approved packaging instructions</Label><textarea id="policy-packaging" name="packagingRequirements" rows={4} maxLength={3000} className="w-full rounded border p-2" required /></div>
         <Button type="submit" loading={busy}>Save draft</Button>
@@ -78,6 +79,7 @@ export function PackagePolicyManager({ rows, canManage }: { rows: PolicyRow[]; c
         {rows.map(row => <article key={row.id} className="space-y-2 rounded border p-4">
           <div className="flex flex-wrap justify-between gap-2"><h3 className="font-semibold">{row.stableKey} · Version {row.versionNumber}</h3><span>{row.status}</span></div>
           <p>Effective {formatDate(row.effectiveFrom)}{row.effectiveTo ? " until " + formatDate(row.effectiveTo) : ""}</p>
+          <p>Allowed categories: {row.allowedClassifications.map(c => c.id + " — " + c.label).join(", ") || "Not configured"}</p>
           <p>Restrictions: {row.prohibitedClassifications.join(", ") || "None specified"}</p>
           <p>Declared value: {row.declaredValueMinimum ?? "No minimum"} / {row.declaredValueMaximum ?? "No maximum"} · Insurance: {row.insuranceMode.replaceAll("_"," ").toLowerCase()}{row.insuranceCoverageLimit ? " (up to R" + row.insuranceCoverageLimit + ")" : ""}</p>
           <p>Fragile handling: {row.fragileHandlingRequired ? "Required" : "Not configured"} · High-value declaration: {row.highValueDeclarationRequired ? "Required" : "Not configured"}</p>

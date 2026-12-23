@@ -1,3 +1,4 @@
+import { approvedPrivacyExportCategories, requestedPrivacyExportCategories } from "@/lib/privacy/request-workflow";
 import type { Metadata } from "next";
 import { CustomerPage } from "@/components/protected-v2/customer/CustomerPresentation";
 import { requireAuth } from "@/lib/auth/guards";
@@ -94,6 +95,7 @@ export default async function SecurityPage() {
     requestType: String(r.requestType || ""),
     status: String(r.status || "RECEIVED"),
     identityVerificationStatus: String(r.identityVerificationStatus || "REQUIRED"),
+    ...(["ACCESS", "PORTABILITY"].includes(String(r.requestType)) ? { scope: requestedPrivacyExportCategories(r.scope) ?? ["MANUAL_REVIEW"], exportReview: { categories: approvedPrivacyExportCategories(r) ?? [] } } : {}),
     decision: typeof r.decision === "string" ? r.decision : null,
     completedAt: r.completedAt instanceof Date ? r.completedAt.toISOString() : typeof r.completedAt === "string" ? r.completedAt : null,
     createdAt: r.createdAt instanceof Date ? r.createdAt.toISOString() : String(r.createdAt || new Date().toISOString()),

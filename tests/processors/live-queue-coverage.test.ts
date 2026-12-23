@@ -64,7 +64,7 @@ it("advances past unpaid pages, breaks timestamp ties, wraps, and never mutates 
   expect(mocks.upsert.mock.calls[0][0].update.value).toEqual(cursor);
   expect((await scan("APPLY")).escalatedCount).toBe(1);
   expect(mocks.findMany.mock.calls[2][0].where).toMatchObject({
-    isQaAcceptance: false, AND: [{ OR: [{ updatedAt: { gt: at } }, { updatedAt: at, id: { gt: "b" } }] }],
+    isQaAcceptance: false, AND: [{ OR: [{ scheduledFor: null }, { scheduledFor: { lte: now } }] }, { OR: [{ updatedAt: { gt: at } }, { updatedAt: at, id: { gt: "b" } }] }],
   });
   expect(mocks.alert).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ relatedOrderId: "c" }));
   expect(mocks.upsert.mock.calls[1][0].update.value).toEqual({});

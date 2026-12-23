@@ -6,7 +6,7 @@ import { badRequest, notFound, ok, unprocessable } from "@/lib/api/response";
 import { enforceSameOriginRequest } from "@/lib/security/request-origin";
 import { anonymiseVerifiedPrivacyAccount, resolveRetentionPolicy, RetentionError } from "@/lib/retention/privacy-retention.service";
 import { getPrivacyRequest, transitionPrivacyRequest, PrivacyRequestError } from "@/lib/services/privacy-requests.service";
-import { isGeneralPrivacyDeletionScope } from "@/lib/privacy/request-workflow";
+import { isGeneralPrivacyDeletionScope, PRIVACY_EXPORT_CATEGORIES } from "@/lib/privacy/request-workflow";
 
 const schema = z
   .object({
@@ -26,6 +26,7 @@ const schema = z
     confirmStatus: z.string().trim().min(2).max(32),
     closureEvidenceReference: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._:/#-]{2,159}$/).optional(),
     closureAttested: z.boolean().optional(),
+    exportReview: z.object({ categories: z.array(z.enum(PRIVACY_EXPORT_CATEGORIES)).max(PRIVACY_EXPORT_CATEGORIES.length), supplementaryReference: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._:/#-]{2,159}$/).optional() }).strict().optional(),
   })
   .strict();
 

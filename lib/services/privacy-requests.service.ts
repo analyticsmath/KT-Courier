@@ -5,7 +5,7 @@ import { MARKETING_CHANNELS, setMarketingPreference } from "@/lib/privacy/prefer
 import { evaluateRetentionHolds, type HoldEvaluationResult } from "@/lib/retention/hold-evaluator";
 import { phase5Reference, phase5Repository, safeOperationalText } from "@/lib/operations/phase5-repository";
 import { recordAdminActivity } from "./admin-activity.service";
-import { allowedPrivacyTransitions, requiresPrivacyIdentityVerification, type PrivacyRequestStatus } from "@/lib/privacy/request-workflow";
+import { allowedPrivacyTransitions, requiresPrivacyIdentityVerification, PRIVACY_EXPORT_CATEGORIES, parsePrivacyExportCategories, requestedPrivacyExportCategories, type PrivacyExportCategory, type PrivacyExportReview, type PrivacyRequestStatus } from "@/lib/privacy/request-workflow";
 export { PRIVACY_REQUEST_STATUSES } from "@/lib/privacy/request-workflow";
 
 export const PRIVACY_REQUEST_TYPES = ["ACCESS", "CORRECTION", "DELETION_OR_ANONYMISATION", "OBJECTION", "CONSENT_WITHDRAWAL", "PORTABILITY"] as const;
@@ -104,7 +104,8 @@ export async function getPrivacyRequest(publicReference: string, ownerUserId?: s
 }
 
 export async function createPrivacyRequest(input: { requesterUserId: string; requestType: PrivacyRequestType; scope?: string[]; requestContext?: Record<string, unknown>; operationId: string }) {
-  const scope = (input.scope ?? []).slice(0, 20);
+  const scope = input.scope ?? [];
+  if (scope.length > 20 || scope.some(s => typeof s !== "string" || s.length > 2000 || !s.trim())) throw new PrivacyRequestError("PRIVACY_SCOPE_INVALID");
   const requestContext = input.requestType === "CORRECTION" ? { ...(input.requestContext ?? {}), correctionClassification: classifyCorrectionRequest(scope) } : input.requestContext ?? null;
   return withPrivacyWriteTransaction("privacy_request_create", async repository => {
     const replay = await repository.privacyRequest.findUnique({ where: { operationId: input.operationId } });
@@ -131,7 +132,7 @@ export async function cancelOwnPrivacyRequest(input: { userId: string; publicRef
   return transitionPrivacyRequest({ actorUserId: input.userId, publicReference: input.publicReference, nextStatus: "CANCELLED", reasonCode: "REQUESTER_CANCELLED", operationId: input.operationId, requesterCancellation: true });
 }
 
-export async function transitionPrivacyRequest(input: { actorUserId: string; publicReference: string; nextStatus: PrivacyRequestStatus; reasonCode: string; identityVerified?: boolean; operationId: string; requesterCancellation?: boolean; closureEvidenceReference?: string; closureAttested?: boolean }) {
+export async function transitionPrivacyRequest(input: { actorUserId: string; publicReference: string; nextStatus: PrivacyRequestStatus; reasonCode: string; identityVerified?: boolean; operationId: string; requesterCancellation?: boolean; closureEvidenceReference?: string; closureAttested?: boolean; exportReview?: PrivacyExportReview }) {
   const result = await withPrivacyWriteTransaction("privacy_request_transition", async repository => {
     const rawRequest = await repository.privacyRequest.findUnique({ where: { publicReference: input.publicReference } });
     if (!rawRequest) throw new PrivacyRequestError("PRIVACY_REQUEST_NOT_FOUND");
@@ -143,10 +144,25 @@ export async function transitionPrivacyRequest(input: { actorUserId: string; pub
       throw new PrivacyRequestError("PRIVACY_DELETION_OUTCOME_EVIDENCE_REQUIRED");
     }
     const outcome = isDeletionClosure ? `REVIEWED_OUTCOME:${evidenceReference}` : safeOperationalText(input.reasonCode, 160);
+    const isExportDecision = ["ACCESS", "PORTABILITY"].includes(request.requestType) && ["APPROVED", "PARTIALLY_APPROVED"].includes(input.nextStatus);
+    let review: PrivacyExportReview | undefined;
+    if (isExportDecision) {
+      const requested = requestedPrivacyExportCategories(request.scope);
+      const categories = input.exportReview ? parsePrivacyExportCategories(input.exportReview.categories) :
+        input.nextStatus === "APPROVED" && !(request.requestContext && typeof request.requestContext === "object" && "details" in request.requestContext) ? requested : null;
+      const supplementaryReference = input.exportReview?.supplementaryReference?.trim();
+      if (!categories || (requested && categories.some(c => !requested.includes(c))) ||
+          (supplementaryReference && !/^[A-Za-z0-9][A-Za-z0-9._:/#-]{2,159}$/.test(supplementaryReference)) ||
+          (!categories.length && !supplementaryReference) ||
+          (!requested && !supplementaryReference) ||
+          (input.nextStatus === "APPROVED" && requested && categories.length !== requested.length && !supplementaryReference) ||
+          (input.nextStatus === "PARTIALLY_APPROVED" && requested && categories.length === requested.length && !supplementaryReference)) throw new PrivacyRequestError("PRIVACY_EXPORT_REVIEW_REQUIRED");
+      review = { categories, ...(supplementaryReference ? { supplementaryReference } : {}) };
+    }
     const replay = await repository.privacyRequestEvent.findUnique({ where: { operationId: input.operationId } });
     if (replay) {
       if (replay.privacyRequestId !== request.id || replay.actorUserId !== input.actorUserId ||
-          replay.eventType !== input.nextStatus || replay.safeReasonCode !== safeOperationalText(input.reasonCode, 80) || (isDeletionClosure && request.safeOutcome !== outcome)) {
+          replay.eventType !== input.nextStatus || (review && !isDeepStrictEqual(request.exportReview, review)) || replay.safeReasonCode !== safeOperationalText(input.reasonCode, 80) || (isDeletionClosure && request.safeOutcome !== outcome)) {
         throw new PrivacyRequestError("PRIVACY_REQUEST_OPERATION_CONFLICT");
       }
       return { request, changed: false };
@@ -162,7 +178,7 @@ export async function transitionPrivacyRequest(input: { actorUserId: string; pub
       await repository.privacyRequestExecutionPlan.update({ where: { privacyRequestId: request.id }, data: { executionState: "REVIEWED_OUTCOME_RECORDED" } });
     }
     const decision = ["APPROVED", "PARTIALLY_APPROVED", "REJECTED"].includes(input.nextStatus) ? input.nextStatus : null;
-    const updated = await repository.privacyRequest.update({ where: { id: String(request.id) }, data: { status: input.nextStatus, ...(input.identityVerified && needsVerification(normalizedType(String(request.requestType))) && input.nextStatus === "UNDER_REVIEW" ? { identityVerificationStatus: "VERIFIED" } : {}), ...(decision ? { decision, decisionReason: safeOperationalText(input.reasonCode, 160), reviewedAt: new Date() } : {}), ...(input.nextStatus === "COMPLETED" ? { completedAt: new Date(), safeOutcome: outcome } : {}) } });
+    const updated = await repository.privacyRequest.update({ where: { id: String(request.id) }, data: { status: input.nextStatus, ...(input.identityVerified && needsVerification(normalizedType(String(request.requestType))) && input.nextStatus === "UNDER_REVIEW" ? { identityVerificationStatus: "VERIFIED" } : {}), ...(review ? { exportReview: review } : {}), ...(decision ? { decision, decisionReason: safeOperationalText(input.reasonCode, 160), reviewedAt: new Date() } : {}), ...(input.nextStatus === "COMPLETED" ? { completedAt: new Date(), safeOutcome: outcome } : {}) } });
     await repository.privacyRequestEvent.create({ data: { privacyRequestId: String(request.id), operationId: input.operationId, eventType: input.nextStatus, safeReasonCode: safeOperationalText(input.reasonCode, 80), actorUserId: input.actorUserId } });
     return { request: updated, changed: true };
   });
@@ -180,8 +196,31 @@ export async function processConsentWithdrawal(input: { actorUserId: string; pub
   return transitionPrivacyRequest({ actorUserId: input.actorUserId, publicReference: input.publicReference, nextStatus: "COMPLETED", reasonCode: "CANONICAL_MARKETING_CONSENT_WITHDRAWN", operationId: `${input.operationId}:COMPLETED` });
 }
 
-export async function buildPrivacyExport(userId: string) {
-  const client = db as any;
-  const [user, addresses, orders, preferences, requests, legalAcceptances] = await Promise.all([client.user.findUnique({ where: { id: userId }, select: { id: true, email: true, name: true, phone: true, createdAt: true } }), client.address.findMany({ where: { userId }, select: { id: true, label: true, line1: true, city: true, postalCode: true } }), client.order.findMany({ where: { customerId: userId }, select: { id: true, orderNumber: true, status: true, createdAt: true } }), client.notificationConsentRecord.findMany({ where: { userId }, select: { channel: true, purpose: true, status: true, updatedAt: true } }), listOwnPrivacyRequests(userId), client.legalDocumentAcceptance.findMany({ where: { userId }, select: { acceptedAt: true, evidenceType: true, documentVersion: { select: { publicReference: true, documentType: true, version: true } } } })]);
-  return { schemaVersion: "privacy-export-v1", generatedAt: new Date().toISOString(), profile: user, addresses, orders, preferences, privacyRequests: requests.map((item) => ({ publicReference: item.publicReference, requestType: item.requestType, status: item.status, createdAt: item.createdAt })), legalAcceptances };
+export async function buildPrivacyExport(userId: string, categories: readonly PrivacyExportCategory[] = PRIVACY_EXPORT_CATEGORIES) {
+  // The output is generated from current data, within one consistent database
+  // snapshot. It includes only reviewed categories and own-record projections.
+  return runSerializableTransaction(async client => {
+    const generatedAt = new Date().toISOString();
+    const data: Record<string, unknown> = { schemaVersion: "privacy-export-v2", generatedAt, contentMode: "REGENERATED_CURRENT_DATA", categories };
+    const add = async (category: PrivacyExportCategory, load: () => Promise<unknown>) => {
+      if (categories.includes(category)) data[category] = await load();
+    };
+    await Promise.all([
+      add("profile", () => client.user.findUnique({ where: { id: userId }, select: { id: true, email: true, name: true, phone: true, createdAt: true } })),
+      add("addresses", () => client.address.findMany({ where: { userId }, select: { id: true, label: true, line1: true, city: true, postalCode: true } })),
+      add("orders", () => client.order.findMany({ where: { customerId: userId, marketplaceStoreOrderBridge: null }, select: { orderNumber: true, status: true, createdAt: true, priceEstimate: true } })),
+      add("marketplacePurchases", () => client.marketplaceOrder.findMany({ where: { customerUserId: userId }, select: { publicReference: true, status: true, createdAt: true, currency: true, merchandiseSubtotal: true, modifierSubtotal: true, deliveryFeeTotal: true, promotionDiscount: true, grandTotal: true, storeOrders: { select: { publicReference: true, status: true, groupTotal: true, deliveryFee: true, lines: {select: { title: true, variantTitle: true, quantity: true, effectiveUnitPrice: true, lineTotal: true }} } } } })),
+      add("wallet", () => client.wallet.findMany({ where: { ownerId: userId, ownerType: "CUSTOMER" }, select: { currency: true, availableBalance: true, pendingBalance: true, lockedBalance: true, transactions: { select: { direction: true, type: true, status: true, amount: true, currency: true, createdAt: true, postedAt: true } } } })),
+      add("reviews", async () => ({
+        deliveries: await client.deliveryReview.findMany({ where: { authorUserId: userId }, select: { rating: true, body: true, createdAt: true } }),
+        stores: await client.marketplaceStoreReview.findMany({ where: { marketplaceStoreOrder: { marketplaceOrder: { customerUserId: userId } } }, select: { rating: true, body: true, createdAt: true } }),
+        products: await client.marketplaceProductReview.findMany({ where: { orderLine: { marketplaceStoreOrder: { marketplaceOrder: { customerUserId: userId } } } }, select: { rating: true, body: true, createdAt: true } }),
+      })),
+      add("supportMessages", () => client.platformConversationMessage.findMany({ where: { senderUserId: userId }, select: { body: true, createdAt: true } })),
+      add("preferences", () => client.notificationConsentRecord.findMany({ where: { userId }, select: { channel: true, purpose: true, status: true, updatedAt: true } })),
+      add("privacyRequests", () => client.privacyRequest.findMany({ where: { requesterUserId: userId }, select: { publicReference: true, requestType: true, status: true, createdAt: true } })),
+      add("legalAcceptances", () => client.legalDocumentAcceptance.findMany({ where: { userId }, select: { acceptedAt: true, evidenceType: true, documentVersion: { select: { publicReference: true, documentType: true, version: true } } } })),
+    ]);
+    return data;
+  }, { operationName: "privacy_export_scoped" });
 }

@@ -13895,6 +13895,7 @@ model PrivacyRequest {
   decisionReason             String?
   reviewedAt                 DateTime?
   exportReference            String?
+  exportReview               Json?
   operationId                String    @unique
   createdAt                  DateTime  @default(now())
   updatedAt                  DateTime  @updatedAt

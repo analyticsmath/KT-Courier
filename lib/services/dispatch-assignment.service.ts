@@ -1,3 +1,4 @@
+import { collectionFulfilmentBlock } from "./collection-slot-fulfilment";
 import { recordAdminAlertIntentInTx } from "@/lib/notifications/admin-alert-dispatch.service";
 import { AdminActionType, DriverAvailability, DriverStatus, OrderAssignmentEventType, OrderAssignmentStatus, OrderOperationalEventType, OrderStatus, type Prisma, UserRole, UserStatus } from "@/types/db";
 import { randomUUID } from "node:crypto";
@@ -104,8 +105,10 @@ function assertBeforeCustody(status: OrderStatus) { if (CUSTODY.includes(status)
  */
 export async function assertParcelDispatchFundingInTx(
   tx: Prisma.TransactionClient,
-  order: { id: string; deliveryType?: string | null },
+  order: { id: string; deliveryType?: string | null; scheduledFor?: Date | null },
 ): Promise<void> {
+  const scheduleBlock = collectionFulfilmentBlock(order.scheduledFor, "DISPATCH");
+  if (scheduleBlock) throw dispatchError.orderNotAssignable(scheduleBlock);
   const readiness = await getCourierPaymentReadiness(order.id, tx);
   if (!readiness.dispatchEligible) {
     throw dispatchError.orderNotAssignable(
@@ -177,7 +180,7 @@ export async function offerAssignment(authority: DispatchOfferAuthority, orderId
 
   return withDispatchRetry(() => prisma.$transaction(async (tx) => {
     await lockOrderAndDrivers(tx, orderId, [input.driverProfileId]);
-    const order = await tx.order.findUnique({ where: { id: orderId }, select: { id: true, status: true, deliveryRegionId: true, deliveryType: true } });
+    const order = await tx.order.findUnique({ where: { id: orderId }, select: { id: true, status: true, deliveryRegionId: true, deliveryType: true, scheduledFor: true } });
     assertAssignable(order);
     await assertParcelDispatchFundingInTx(tx, order!);
     if (typeof tx.parcelCancellationResolution?.findUnique === "function") {
@@ -519,7 +522,7 @@ export async function reassignDispatchOrder(adminUserId: string, orderId: string
     const current = await tx.orderAssignment.findUnique({ where: { id: input.currentAssignmentId }, select: { orderId: true, driverProfileId: true } });
     if (!current || current.orderId !== orderId) throw dispatchError.assignmentNotFound();
     await lockOrderAndDrivers(tx, orderId, [current.driverProfileId, input.newDriverProfileId]);
-    const [order, assignment] = await Promise.all([tx.order.findUnique({ where: { id: orderId }, select: { id: true, status: true, deliveryRegionId: true, currentDriverProfileId: true, deliveryType: true } }), tx.orderAssignment.findUniqueOrThrow({ where: { id: input.currentAssignmentId } })]);
+    const [order, assignment] = await Promise.all([tx.order.findUnique({ where: { id: orderId }, select: { id: true, status: true, deliveryRegionId: true, currentDriverProfileId: true, deliveryType: true, scheduledFor: true } }), tx.orderAssignment.findUniqueOrThrow({ where: { id: input.currentAssignmentId } })]);
     assertBeforeCustody(order!.status); assertAssignable(order);
     await assertParcelDispatchFundingInTx(tx, order!);
     if (assignment.activeOrderGuard !== orderId || assignment.version !== input.expectedVersion) throw dispatchError.stale();

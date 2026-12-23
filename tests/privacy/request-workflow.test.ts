@@ -33,6 +33,6 @@ describe("shared privacy workflow", () => {
   });
   it("projects the customer's lifecycle without leaking internal notes, actors or plans", () => {
     const data = ownPrivacyRequestDto({ id: "internal", publicReference: "DSAR-123", requestType: "ACCESS", status: "COMPLETED", identityVerificationStatus: "VERIFIED", createdAt: "date", decision: "APPROVED", scope: ["private"], executionPlan: { secret: "policy" }, decisionReason: "internal reviewer note", assignedUserId: "other-user" });
-    expect(data).toEqual({ id: "DSAR-123", publicReference: "DSAR-123", requestType: "ACCESS", status: "COMPLETED", identityVerificationStatus: "VERIFIED", createdAt: "date", decision: "APPROVED", completedAt: null });
+    expect(data).toEqual({ id: "DSAR-123", publicReference: "DSAR-123", requestType: "ACCESS", status: "COMPLETED", identityVerificationStatus: "VERIFIED", createdAt: "date", decision: "APPROVED", completedAt: null, scope: ["MANUAL_REVIEW"], exportReview: { categories: [] } });
   });
 });

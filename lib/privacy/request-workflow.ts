@@ -32,17 +32,45 @@ export function isGeneralPrivacyDeletionScope(scope: unknown): boolean {
   return Array.isArray(scope) && scope.length === 0;
 }
 
+export const PRIVACY_EXPORT_CATEGORIES = ["profile", "addresses", "orders", "marketplacePurchases", "wallet", "reviews", "supportMessages", "preferences", "privacyRequests", "legalAcceptances"] as const;
+export type PrivacyExportCategory = typeof PRIVACY_EXPORT_CATEGORIES[number];
+export const PRIVACY_EXPORT_LABELS: Record<PrivacyExportCategory, string> = {
+  profile: "Account profile", addresses: "Saved addresses", orders: "Direct parcel bookings",
+  marketplacePurchases: "Marketplace purchases", wallet: "Wallet and transactions", reviews: "My reviews",
+  supportMessages: "My support messages", preferences: "Communication preferences", privacyRequests: "Privacy requests", legalAcceptances: "Legal acceptances",
+};
+export function parsePrivacyExportCategories(scope: unknown): PrivacyExportCategory[] | null {
+  if (!Array.isArray(scope) || !scope.every(x => typeof x === "string" && (PRIVACY_EXPORT_CATEGORIES as readonly string[]).includes(x)) || new Set(scope).size !== scope.length) return null;
+  return scope as PrivacyExportCategory[];
+}
+/** Older general requests may use the standard extract; historic free text is
+ * never silently interpreted as authorisation to export unrelated records. */
+export function requestedPrivacyExportCategories(scope: unknown): PrivacyExportCategory[] | null {
+  if (scope === undefined || scope === null || (Array.isArray(scope) && scope.length === 0)) return [...PRIVACY_EXPORT_CATEGORIES];
+  return parsePrivacyExportCategories(scope);
+}
+export type PrivacyExportReview = { categories: PrivacyExportCategory[]; supplementaryReference?: string };
+export function approvedPrivacyExportCategories(request: {scope?: unknown; decision?: unknown; exportReview?: unknown; requestContext?: unknown}): PrivacyExportCategory[] | null {
+  const requested = requestedPrivacyExportCategories(request.scope);
+  if (request.exportReview && typeof request.exportReview === "object" && "categories" in request.exportReview) {
+    const categories = parsePrivacyExportCategories(request.exportReview.categories);
+    return categories && (requested === null || categories.every(c => requested.includes(c))) ? categories : null;
+  }
+  return request.decision === "APPROVED" && !(request.requestContext && typeof request.requestContext === "object" && "details" in request.requestContext) ? requested : null;
+}
+
 // Exports are generated on demand from a narrow customer-owned projection.
 // An approval is not indefinite permission to retrieve newly changed data.
 export const PRIVACY_EXPORT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 export type PrivacyExportAuthority = {
   requestType: unknown; status: unknown; identityVerificationStatus: unknown;
-  decision: unknown; completedAt?: unknown;
+  decision: unknown; completedAt?: unknown; scope?: unknown; exportReview?: unknown; requestContext?: unknown;
 };
 export function privacyExportExpiry(request: PrivacyExportAuthority): Date | null {
   if (!["ACCESS","PORTABILITY"].includes(String(request.requestType)) ||
       request.status !== "COMPLETED" || request.identityVerificationStatus !== "VERIFIED" ||
-      request.decision !== "APPROVED") return null;
+      !["APPROVED", "PARTIALLY_APPROVED"].includes(String(request.decision)) ||
+      !approvedPrivacyExportCategories(request)?.length) return null;
   const completedAt = request.completedAt instanceof Date ? request.completedAt.getTime() : typeof request.completedAt === "string" ? Date.parse(request.completedAt) : NaN;
   if (!Number.isFinite(completedAt)) return null;
   return new Date(completedAt + PRIVACY_EXPORT_WINDOW_MS);
@@ -63,5 +91,9 @@ export function ownPrivacyRequestDto(record: Record<string, unknown>) {
     decision: record.decision ?? null,
     createdAt: record.createdAt,
     completedAt: record.completedAt ?? null,
+    ...(["ACCESS", "PORTABILITY"].includes(String(record.requestType)) ? {
+      scope: requestedPrivacyExportCategories(record.scope) ?? ["MANUAL_REVIEW"],
+      exportReview: { categories: approvedPrivacyExportCategories(record) ?? [] },
+    } : {}),
   };
 }

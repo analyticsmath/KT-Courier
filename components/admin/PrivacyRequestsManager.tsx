@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Button } from "@/components/ui/Button";
-import { allowedPrivacyTransitions, requiresPrivacyIdentityVerification, isGeneralPrivacyDeletionScope } from "@/lib/privacy/request-workflow";
+import { allowedPrivacyTransitions, requiresPrivacyIdentityVerification, isGeneralPrivacyDeletionScope, PRIVACY_EXPORT_CATEGORIES, PRIVACY_EXPORT_LABELS, requestedPrivacyExportCategories, type PrivacyExportCategory, type PrivacyExportReview } from "@/lib/privacy/request-workflow";
 
 export interface PrivacyRequestItem {
   id: string;
@@ -15,6 +15,8 @@ export interface PrivacyRequestItem {
   executionPlan?: { executionState?: string } | null;
   identityVerificationStatus: string;
   scope?: string[] | null;
+  requestContext?: { details?: string } | null;
+  exportReview?: PrivacyExportReview | null;
   deadlineAt?: string | null;
   holdEvaluationSummary?: {
     hasHold: boolean;
@@ -36,6 +38,8 @@ export function PrivacyRequestsManager({ initialRequests, initialLoadFailed, can
   const [loading, setLoading] = useState(false);
   const [listFailed, setListFailed] = useState(initialLoadFailed);
   const [activeRequest, setActiveRequest] = useState<PrivacyRequestItem | null>(null);
+  const [approvedCategories, setApprovedCategories] = useState<PrivacyExportCategory[]>([]);
+  const [supplementaryReference, setSupplementaryReference] = useState("");
   const [nextStatus, setNextStatus] = useState("");
   const [reasonCode, setReasonCode] = useState("");
   const [confirmStatus, setConfirmStatus] = useState("");
@@ -70,6 +74,8 @@ export function PrivacyRequestsManager({ initialRequests, initialLoadFailed, can
       const json = await res.json();
       if (!res.ok || !json.data) throw new Error("Privacy request detail could not be loaded.");
       setActiveRequest(json.data);
+      setApprovedCategories(requestedPrivacyExportCategories(json.data.scope) ?? []);
+      setSupplementaryReference("");
     } catch {
       setError("Privacy request detail could not be loaded. Try again.");
     }
@@ -92,6 +98,7 @@ export function PrivacyRequestsManager({ initialRequests, initialLoadFailed, can
           identityVerified: nextStatus === "UNDER_REVIEW" && identityVerified,
           operationId,
           confirmStatus,
+          ...(["ACCESS", "PORTABILITY"].includes(activeRequest.requestType) && ["APPROVED", "PARTIALLY_APPROVED"].includes(nextStatus) ? { exportReview: { categories: approvedCategories, ...(supplementaryReference.trim() ? { supplementaryReference: supplementaryReference.trim() } : {}) } } : {}),
           ...(nextStatus === "COMPLETED" && ["DELETION", "DELETION_OR_ANONYMISATION"].includes(activeRequest.requestType) ? { closureEvidenceReference: closureEvidenceReference.trim(), closureAttested } : {}),
         }),
       });
@@ -129,6 +136,8 @@ export function PrivacyRequestsManager({ initialRequests, initialLoadFailed, can
     } finally { setTransitioning(false); }
   }
   const allowedTransitions = activeRequest ? allowedPrivacyTransitions(activeRequest.status).filter(status => canResolve || !["APPROVED", "PARTIALLY_APPROVED", "REJECTED", "COMPLETED"].includes(status)) : [];
+  const exportDecision = activeRequest && ["ACCESS", "PORTABILITY"].includes(activeRequest.requestType) && ["APPROVED", "PARTIALLY_APPROVED"].includes(nextStatus);
+  const requestedCategories = activeRequest ? requestedPrivacyExportCategories(activeRequest.scope) : null;
   const deletionClosure = activeRequest && nextStatus === "COMPLETED" && ["DELETION", "DELETION_OR_ANONYMISATION"].includes(activeRequest.requestType);
   return (
     <div className="space-y-6">
@@ -238,6 +247,8 @@ export function PrivacyRequestsManager({ initialRequests, initialLoadFailed, can
 
             {/* Transition controls */}
             {!activeRequest.holdEvaluationSummary && <p className="text-xs text-[--kt-text-muted]">Hold status is not established for this record.</p>}
+            {activeRequest.requestContext?.details && <p className="text-xs whitespace-pre-wrap">Customer details: {activeRequest.requestContext.details}</p>}
+            {activeRequest.exportReview && <p className="text-xs">Reviewed self-service categories: {activeRequest.exportReview.categories.map(c => PRIVACY_EXPORT_LABELS[c]).join(", ") || "None"}{activeRequest.exportReview.supplementaryReference ? " · Supplementary response: " + activeRequest.exportReview.supplementaryReference : ""}</p>}
             {activeRequest.scope?.length ? <p className="text-xs text-[--kt-text-muted]">Requested scope: {activeRequest.scope.join(", ")}</p> : null}
             {executionNotice && <p role="status" className="rounded-lg border border-[--kt-border] p-3 text-xs">{executionNotice}</p>}
             {canResolve && ["DELETION", "DELETION_OR_ANONYMISATION"].includes(activeRequest.requestType) && activeRequest.status === "PROCESSING" && <section className="rounded-xl border border-[--kt-border] p-4 space-y-3">
@@ -293,6 +304,7 @@ export function PrivacyRequestsManager({ initialRequests, initialLoadFailed, can
                 />
               </div>
 
+              {exportDecision && <fieldset className="space-y-2"><legend className="text-xs font-semibold">Reviewed data scope</legend><p className="text-xs">Approve only records verified as belonging to this requester. Unchecked requested categories are withheld; record the reason above. For manual records or historic free-text requests, record a secure supplementary response reference.</p>{(requestedCategories ?? PRIVACY_EXPORT_CATEGORIES).map(category => <label key={category} className="flex items-center gap-2 text-xs"><input type="checkbox" checked={approvedCategories.includes(category)} onChange={e => setApprovedCategories(old => e.target.checked ? [...old, category] : old.filter(c => c !== category))} />{PRIVACY_EXPORT_LABELS[category]}</label>)}<label className="block text-xs">Supplementary response reference (no personal data)<input maxLength={160} className="w-full rounded border p-2" value={supplementaryReference} onChange={e => setSupplementaryReference(e.target.value)} /></label></fieldset>}
               {deletionClosure && <div className="space-y-2">
                 <label className="block text-xs font-semibold">Reviewed outcome evidence reference<input className="w-full text-sm border border-[--kt-border] rounded-lg p-2 bg-[--kt-surface]" maxLength={160} value={closureEvidenceReference} onChange={e => setClosureEvidenceReference(e.target.value)} placeholder="Decision or secure evidence reference" /></label>
                 <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={closureAttested} onChange={e => setClosureAttested(e.target.checked)} /><span>I verified the recorded outcome, fulfilled permitted actions, and documented which data was retained and why. This does not itself delete data.</span></label>

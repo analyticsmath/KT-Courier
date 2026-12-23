@@ -63,10 +63,10 @@ export async function scanUnassignedCourierOrdersBatch(input?: {
   const page = await prisma.order.findMany({
     where: {
       isQaAcceptance: false,
-      ...(position ? { AND: [{ OR: [
+      AND: [{ OR: [{ scheduledFor: null }, { scheduledFor: { lte: now } }] }, ...(position ? [{ OR: [
         { updatedAt: { gt: position.at } },
         { updatedAt: position.at, id: { gt: position.id } },
-      ] }] } : {}),
+      ] }] : [])],
       status: { in: ["CONFIRMED", "PICKUP_SCHEDULED"] },
       currentDriverProfileId: null,
       updatedAt: { lte: cutoff },

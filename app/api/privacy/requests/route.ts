@@ -8,7 +8,7 @@ import { createPrivacyRequest, listOwnPrivacyRequests, PRIVACY_REQUEST_TYPES, Pr
 
 import { ownPrivacyRequestDto } from "@/lib/privacy/request-workflow";
 
-const schema = z.object({ requestType: z.enum(PRIVACY_REQUEST_TYPES), scope: z.array(z.string().trim().min(1).max(80)).max(20).optional(), requestContext: z.record(z.string(), z.string().trim().max(240)).optional(), operationId: z.string().regex(/^DSAROP-[A-Z0-9-]{12,80}$/) }).strict();
+const schema = z.object({ requestType: z.enum(PRIVACY_REQUEST_TYPES), scope: z.array(z.string().trim().min(1).max(2000)).max(20).optional(), requestContext: z.record(z.string(), z.string().trim().max(2000)).optional(), operationId: z.string().regex(/^DSAROP-[A-Z0-9-]{12,80}$/) }).strict();
 export async function GET() { const user = await getCurrentUser(); if (!user) return unauthorized(); return ok({ data: (await listOwnPrivacyRequests(user.id)).map(ownPrivacyRequestDto) }); }
 export async function POST(request: NextRequest) {
   const origin = await enforceSameOriginRequest(request); if (origin) return origin;

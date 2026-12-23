@@ -1,6 +1,7 @@
 import { requireAdminPagePermission } from "@/lib/auth/guards";
 import { hasPermission } from "@/lib/auth/permissions";
 import { PERMISSIONS } from "@/lib/auth/permission-keys";
+import { parcelClassifications } from "@/lib/commercial/parcel-handling-contract";
 import { prisma } from "@/lib/db/prisma";
 import { PackagePolicyManager } from "@/components/admin/PackagePolicyManager";
 import { ProtectedPageFrame } from "@/components/protected-v2/surfaces/ProtectedPageFrame";
@@ -25,6 +26,7 @@ export default async function PackagePoliciesPage() {
           rows={rows.map(r => ({
             id: r.id, stableKey: r.stableKey, versionNumber: r.versionNumber,
             status: r.status, effectiveFrom: r.effectiveFrom.toISOString(), effectiveTo: r.effectiveTo?.toISOString() ?? null,
+            allowedClassifications: parcelClassifications(r.packagingRequirements),
             prohibitedClassifications: Array.isArray(r.prohibitedClassifications) ? r.prohibitedClassifications.filter((x): x is string => typeof x === "string") : [],
             fragileHandlingRequired: r.fragileHandlingRequired, highValueDeclarationRequired: r.highValueDeclarationRequired,
             declaredValueMinimum: r.declaredValueMinimum?.toString() ?? null, declaredValueMaximum: r.declaredValueMaximum?.toString() ?? null,

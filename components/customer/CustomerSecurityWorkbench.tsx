@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
-import { allowedPrivacyTransitions, canDownloadPrivacyExport, privacyExportExpiry } from "@/lib/privacy/request-workflow";
+import { allowedPrivacyTransitions, canDownloadPrivacyExport, privacyExportExpiry, PRIVACY_EXPORT_CATEGORIES, PRIVACY_EXPORT_LABELS, type PrivacyExportCategory } from "@/lib/privacy/request-workflow";
 
 function generatePrivacyOperationId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -54,6 +54,8 @@ export interface SecurityPrivacyRequestDto {
   decision: string | null;
   createdAt: string;
   completedAt?: string | null;
+  scope?: string[];
+  exportReview?: { categories: PrivacyExportCategory[] };
 }
 
 interface CustomerSecurityWorkbenchProps {
@@ -90,6 +92,8 @@ export function CustomerSecurityWorkbench({
 
   // Privacy request form state
   const [requestType, setRequestType] = useState<string>("ACCESS");
+  const [selectedCategories, setSelectedCategories] = useState<PrivacyExportCategory[]>([...PRIVACY_EXPORT_CATEGORIES]);
+  const exportRequest = ["ACCESS", "PORTABILITY"].includes(requestType);
   const [scopeDetails, setScopeDetails] = useState<string>("");
   const [submittingPrivacy, setSubmittingPrivacy] = useState(false);
   const [privacyError, setPrivacyError] = useState<string | null>(null);
@@ -172,8 +176,8 @@ export function CustomerSecurityWorkbench({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           requestType,
-          scope: scopeDetails.trim() ? [scopeDetails.trim().substring(0, 80)] : undefined,
-          requestContext: scopeDetails.trim() ? { details: scopeDetails.trim().substring(0, 240) } : undefined,
+          scope: exportRequest ? selectedCategories : scopeDetails.trim() ? [scopeDetails.trim()] : undefined,
+          requestContext: scopeDetails.trim() ? { details: scopeDetails.trim() } : undefined,
           operationId,
         }),
       });
@@ -197,6 +201,7 @@ export function CustomerSecurityWorkbench({
             decision: created.decision || null,
             createdAt: created.createdAt || new Date().toISOString(),
             completedAt: created.completedAt ?? null,
+            scope: created.scope, exportReview: created.exportReview,
           },
           ...prev,
         ]);
@@ -469,10 +474,12 @@ export function CustomerSecurityWorkbench({
               </select>
             </div>
 
+            {exportRequest && <fieldset className="space-y-2"><legend className="text-xs font-semibold">Records requested</legend><p className="text-xs">Choose at least one category. Approved downloads are regenerated from current records, not an archived snapshot.</p>{PRIVACY_EXPORT_CATEGORIES.map(category => <label key={category} className="flex items-center gap-2 text-xs"><input type="checkbox" checked={selectedCategories.includes(category)} onChange={e => setSelectedCategories(old => e.target.checked ? [...old, category] : old.filter(c => c !== category))} />{PRIVACY_EXPORT_LABELS[category]}</label>)}</fieldset>}
             <div>
-              <Label htmlFor="privacy-scope-details">Specific Details / Scope (Optional)</Label>
+              <Label htmlFor="privacy-scope-details">Specific Details / Scope (Optional, up to 2,000 characters)</Label>
               <Input
                 id="privacy-scope-details"
+                maxLength={2000}
                 value={scopeDetails}
                 onChange={(e) => setScopeDetails(e.target.value)}
                 placeholder="e.g. Inquire regarding delivery address records or marketing emails"
@@ -482,7 +489,7 @@ export function CustomerSecurityWorkbench({
           </div>
 
           <div className="flex justify-end pt-2">
-            <Button type="submit" size="sm" disabled={submittingPrivacy}>
+            <Button type="submit" size="sm" disabled={submittingPrivacy || (exportRequest && !selectedCategories.length)}>
               {submittingPrivacy ? "Submitting Request..." : "Submit POPIA Request"}
             </Button>
           </div>
@@ -536,8 +543,9 @@ export function CustomerSecurityWorkbench({
                       </td>
                       <td className="py-3 px-3">{new Date(req.createdAt).toLocaleDateString("en-ZA", { timeZone: "Africa/Johannesburg" })}</td>
                       <td className="py-3 px-3 space-y-2">
+                        {req.exportReview?.categories.length ? <p className="text-xs">Approved: {req.exportReview.categories.map(c => PRIVACY_EXPORT_LABELS[c]).join(", ")}</p> : null}
                         {canDownloadPrivacyExport(req) ? <div>
-                          <a className="font-semibold underline text-[var(--kt-brand-blue)]" href={`/api/privacy/requests/${encodeURIComponent(req.publicReference)}/export`}>Download account data (JSON)</a>
+                          <a className="font-semibold underline text-[var(--kt-brand-blue)]" href={`/api/privacy/requests/${encodeURIComponent(req.publicReference)}/export`}>Download approved records (JSON)</a>
                           <p className="text-[var(--kt-text-muted)]">Available until {privacyExportExpiry(req)?.toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg" })} SAST</p>
                         </div> : req.status === "COMPLETED" && ["ACCESS", "PORTABILITY"].includes(req.requestType) ? <span className="text-[var(--kt-text-muted)]">Export unavailable or expired. Contact support.</span> : null}
                         {allowedPrivacyTransitions(req.status).includes("CANCELLED") && (cancellationTarget === req.publicReference

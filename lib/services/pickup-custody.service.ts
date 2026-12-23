@@ -1,3 +1,4 @@
+import { collectionFulfilmentBlock } from "./collection-slot-fulfilment";
 import { recordAdminAlertIntentInTx } from "@/lib/notifications/admin-alert-dispatch.service";
 import { prisma } from "@/lib/db/prisma";
 import {
@@ -92,6 +93,8 @@ export async function assertPickupEligibility(
     };
   }
 
+  const scheduleBlock = collectionFulfilmentBlock(assignment.order.scheduledFor, "PICKUP");
+  if (scheduleBlock) return { ok: false, error: scheduleBlock };
   const orderStatus = assignment.order.status;
 
   if (isPickupBlocked(orderStatus)) {

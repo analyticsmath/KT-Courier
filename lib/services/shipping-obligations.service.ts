@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { PARCEL_HANDLING_POLICY_KEY, parcelClassifications } from "@/lib/commercial/parcel-handling-contract";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { phase5Reference, safeOperationalText } from "@/lib/operations/phase5-repository";
@@ -47,6 +48,7 @@ export async function createPackagePolicyVersion(input: {
   if (input.effectiveTo && input.effectiveTo <= input.effectiveFrom) throw new ShippingObligationError("PACKAGE_POLICY_EFFECTIVE_RANGE_INVALID");
   const min = decimal(input.declaredValueMinimum); const max = decimal(input.declaredValueMaximum);
   if (min?.lt(0) || max?.lt(0) || (min && max && min.gt(max))) throw new ShippingObligationError("PACKAGE_POLICY_VALUE_RANGE_INVALID");
+  if (input.stableKey === PARCEL_HANDLING_POLICY_KEY) assertParcelClassificationConfiguration(input.packagingRequirements, input.prohibitedClassifications ?? []);
   const created = await (prisma as any).shippingPackagePolicyVersion.create({ data: {
     stableKey: input.stableKey, versionNumber: input.versionNumber, status: "DRAFT", effectiveFrom: input.effectiveFrom, effectiveTo: input.effectiveTo ?? null, createdByUserId: input.actorUserId,
     prohibitedClassifications: input.prohibitedClassifications ?? [], fragileHandlingRequired: input.fragileHandlingRequired ?? false,
@@ -57,12 +59,20 @@ export async function createPackagePolicyVersion(input: {
   return created;
 }
 
+function assertParcelClassificationConfiguration(packaging: unknown, prohibited: unknown) {
+  const allowed = parcelClassifications(packaging);
+  const normalize = (s: string) => s.normalize("NFKC").trim().toLowerCase();
+  const blocked = new Set(Array.isArray(prohibited) ? prohibited.filter((s): s is string => typeof s === "string").map(normalize) : []);
+  if (!allowed.length || allowed.some(c => blocked.has(normalize(c.id)) || blocked.has(normalize(c.label)))) throw new ShippingObligationError("PACKAGE_POLICY_APPROVED_CATEGORIES_REQUIRED");
+}
+
 export async function activatePackagePolicyVersion(input: { actorUserId: string; stableKey: string; versionNumber: number }) {
   const activated = await prisma.$transaction(async tx => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"shipping-package-policy:" + input.stableKey}))`;
     const policy = await tx.shippingPackagePolicyVersion.findUnique({ where: { stableKey_versionNumber: { stableKey: input.stableKey, versionNumber: input.versionNumber } } });
     if (!policy) throw new ShippingObligationError("PACKAGE_POLICY_NOT_FOUND");
     if (policy.effectiveTo && policy.effectiveTo <= new Date()) throw new ShippingObligationError("PACKAGE_POLICY_ALREADY_EXPIRED");
+    if (policy.stableKey === PARCEL_HANDLING_POLICY_KEY) assertParcelClassificationConfiguration(policy.packagingRequirements, policy.prohibitedClassifications);
     return tx.shippingPackagePolicyVersion.update({ where: { id: policy.id }, data: { status: "ACTIVE" } });
   });
   await recordAdminActivity({ actorUserId: input.actorUserId, action: "STATUS_CHANGE" as any, entityType: "ShippingPackagePolicyVersion", entityId: activated.id, message: "Activated shipping package policy version", metadata: { stableKey: activated.stableKey, versionNumber: activated.versionNumber } });
