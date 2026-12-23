@@ -22,7 +22,10 @@ import { createStoreOrderOperationalPolicy, submitStoreOrderOperationalPolicy, a
 import { assertDisposablePaystackAcceptance } from "@/lib/testing/disposable-paystack-policy";
 
 async function createSyntheticStoreCommission(storeId: string, slug: string, makerId: string, checkerId: string, residual = false) {
-  const plan = await createCommissionPlan({ subjectType: "MARKETPLACE_STORE_ORDER", scopeKey: `STORE:${storeId}`, basisType: "ORDER_SUBTOTAL", effectiveFrom: "2026-01-01T00:00:00.000Z", calculationVersion: residual ? "disposable-residual-v2" : "disposable-browser-v1", rules: [{ ruleCode: "DISPOSABLE_PLATFORM", allocationType: "PLATFORM_COMMISSION_REVENUE", beneficiaryType: "PLATFORM", ...(residual ? { calculationMethod: "PERCENTAGE_BPS" as const, rateBasisPoints: 5000 } : { calculationMethod: "FIXED_AMOUNT" as const, fixedAmount: "1.00" }), priority: 1 }], actorUserId: makerId, operationId: `disposable-${slug}-create` });
+  // The public fixture must be sellable under the real reviewed 8–10% terms.
+  // The non-public residual-arithmetic store retains its intentionally
+  // noncommercial 50% test agreement in this isolated database only.
+  const plan = await createCommissionPlan({ subjectType: "MARKETPLACE_STORE_ORDER", scopeKey: `STORE:${storeId}`, basisType: "ORDER_SUBTOTAL", effectiveFrom: "2026-01-01T00:00:00.000Z", calculationVersion: residual ? "disposable-residual-v2" : "disposable-browser-negotiated-v2", rules: [{ ruleCode: "DISPOSABLE_PLATFORM", allocationType: "PLATFORM_COMMISSION_REVENUE", beneficiaryType: "PLATFORM", calculationMethod: "PERCENTAGE_BPS", rateBasisPoints: residual ? 5000 : 800, priority: 1 }], actorUserId: makerId, operationId: `disposable-${slug}-create` });
   await submitCommissionPlan(plan.id, makerId, `disposable-${slug}-submit`);
   await approveCommissionPlan(plan.id, checkerId, `disposable-${slug}-review`);
   await activateCommissionPlan(plan.id, checkerId, `disposable-${slug}-activate`, { allowTestOnlyBypass: true });

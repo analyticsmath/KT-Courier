@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-const f = vi.hoisted(() => ({ create: vi.fn(), submit: vi.fn(), approve: vi.fn(), activate: vi.fn(), certify: vi.fn(), contact: vi.fn() }));
+const f = vi.hoisted(() => ({ create: vi.fn(), submit: vi.fn(), approve: vi.fn(), activate: vi.fn(), certify: vi.fn(), contact: vi.fn(), commission: vi.fn() }));
 vi.mock("@/lib/db/prisma", () => ({ prisma: {
   $queryRaw: async () => [{ database: "kt_phase75_e2e", role: "kt_phase75_e2e" }],
   user: { findUniqueOrThrow: async () => ({ id: "maker" }), create: async () => ({ id: "checker" }) },
@@ -23,7 +23,7 @@ vi.mock("@/lib/db/prisma", () => ({ prisma: {
 vi.mock("@/lib/client-platform/delivery.service", () => ({ saveDeliveryConfiguration: vi.fn() }));
 vi.mock("@/lib/commercial/parcel-profiles", () => ({ saveParcelProfile: vi.fn() }));
 vi.mock("@/lib/marketplace-checkout/delivery-policy-configuration", () => ({ saveDeliveryMatrix: async () => ({ version: 1 }), actOnDeliveryMatrix: vi.fn(), listDeliveryMatrices: async () => [] }));
-vi.mock("@/lib/services/commission-plan.service", () => ({ createCommissionPlan: async () => ({ id: "commission" }), submitCommissionPlan: vi.fn(), approveCommissionPlan: vi.fn(), activateCommissionPlan: vi.fn() }));
+vi.mock("@/lib/services/commission-plan.service", () => ({ createCommissionPlan: f.commission, submitCommissionPlan: vi.fn(), approveCommissionPlan: vi.fn(), activateCommissionPlan: vi.fn() }));
 vi.mock("@/lib/services/legal-documents.service", () => ({ createLegalDocumentDraft: async () => ({ publicReference: "legal" }), publishLegalDocumentVersion: vi.fn() }));
 vi.mock("@/lib/store-orders/operational-policy.service", () => ({ createStoreOrderOperationalPolicy: f.create, submitStoreOrderOperationalPolicy: f.submit, approveStoreOrderOperationalPolicy: f.approve, activateStoreOrderOperationalPolicy: f.activate }));
 import { createDisposableCheckoutAuthorities } from "@/scripts/e2e-checkout-authorities";
@@ -39,7 +39,10 @@ describe("browser checkout fulfilment prerequisite", () => {
     vi.stubEnv("PAYSTACK_SECRET_KEY", `sk_test_${randomUUID().replaceAll("-", "")}`);
     f.create.mockResolvedValue({ publicReference: "disposable-fulfilment" });
     f.contact.mockImplementation(async ({ where, data }: { where: { slug: string }; data: Record<string, string> }) => ({ id: where.slug, slug: where.slug, ...data }));
+    f.commission.mockResolvedValue({ id: "commission" });
     await createDisposableCheckoutAuthorities();
+    expect(f.commission).toHaveBeenCalledWith(expect.objectContaining({ scopeKey: "STORE:e2e-store", rules: [expect.objectContaining({ calculationMethod: "PERCENTAGE_BPS", rateBasisPoints: 800 })] }));
+    expect(f.commission).toHaveBeenCalledWith(expect.objectContaining({ scopeKey: "STORE:e2e-other-store", rules: [expect.objectContaining({ calculationMethod: "PERCENTAGE_BPS", rateBasisPoints: 5000 })] }));
     expect(f.contact).toHaveBeenCalledWith(expect.objectContaining({ where: { slug: "e2e-store" }, data: expect.objectContaining({ contactName: expect.any(String), contactPhone: expect.any(String), contactEmail: "e2e-store@ktcouriers.local" }) }));
     expect(f.contact.mock.invocationCallOrder[0]).toBeLessThan(f.certify.mock.invocationCallOrder[0]);
     // A fixture must meet the same pickup-backed certification shape that
