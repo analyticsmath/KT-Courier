@@ -1,3 +1,7 @@
+import { FakePaymentProvider } from "../payments/fake-payment-provider";
+import { createMarketplaceProviderCheckoutSession } from "@/lib/services/payment-provider-session.service";
+import { PaymentProviderRegistry } from "@/lib/payments/providers/payment-provider-registry";
+import { createPrismaMarketplacePaymentPreparationRepository } from "@/lib/marketplace-checkout/prisma-marketplace-payment-preparation.repository";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Prisma } from "@prisma/client";
@@ -49,6 +53,28 @@ describe("reservation expiry payment race on disposable PostgreSQL", () => {
     expect(await expiring).toBeNull();
     expect(await prisma.catalogInventoryLevel.findUniqueOrThrow({ where: { id: levelId } })).toMatchObject({ onHand: 2, reserved: 1, available: 1 });
     expect(await prisma.marketplaceInventoryReservation.findUniqueOrThrow({ where: { id: candidate.id } })).toMatchObject({ status: "PAYMENT_PENDING_HOLD" });
+  });
+  it("refuses a hosted payment after stock expiry even before the expiry worker runs", async () => {
+    const { checkout, candidate } = await fixture();
+    const payment = await prisma.payment.create({ data: {
+      publicReference: `pay_${randomUUID()}`, subjectType: "MARKETPLACE_CHECKOUT", marketplaceCheckoutId: checkout.id,
+      amount: "1.00", creationIdempotencyKey: randomUUID(), creationRequestHash: "a".repeat(64), status: "CREATED",
+      metadata: { commercialFingerprint: checkout.acceptedFingerprint },
+    } });
+    await prisma.marketplaceInventoryReservation.update({ where: { id: candidate.id }, data: {
+      status: "PAYMENT_PENDING_HOLD", paymentId: payment.id, expiresAt: new Date(Date.now() + 60_000),
+    } });
+    await prisma.marketplaceCheckout.update({ where: { id: checkout.id }, data: { status: "PAYMENT_PENDING" } });
+    const read = () => createPrismaMarketplacePaymentPreparationRepository().readCheckout(checkout.publicReference);
+    expect((await read())?.reservationActive).toBe(true);
+    await prisma.marketplaceInventoryReservation.update({ where: { id: candidate.id }, data: { expiresAt: new Date(0) } });
+    expect((await read())?.reservationActive).toBe(false);
+    const fake = new FakePaymentProvider("requires-action", "PAYSTACK");
+    await expect(createMarketplaceProviderCheckoutSession({
+      paymentId: payment.id, payerEmail: "marketplace@example.test", guestCheckoutEvidence: true, idempotencyKey: randomUUID(),
+    }, { registry: new PaymentProviderRegistry({ adapters: [fake] }) })).rejects.toMatchObject({ code: "PAYMENT_ORDER_NOT_PAYABLE" });
+    expect(fake.calls).toBe(0);
+    expect(await prisma.paymentAttempt.count({ where: { paymentId: payment.id } })).toBe(0);
   });
   it("expires an abandoned reservation exactly once under simultaneous expiry attempts", async () => {
     const { repository, candidate, levelId } = await fixture(); const operationId = `expiry-${randomUUID()}`;

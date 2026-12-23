@@ -1,6 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Phase 20 delegates remain dynamic until Prisma generation is permitted. */
 import { createHash, randomBytes } from "node:crypto";
 import { Prisma } from "@prisma/client";
+import { assertPaystackCheckout } from "@/lib/payments/checkout-provider-policy";
+import { currentPaymentReservationQuery, hasCurrentPaymentReservation } from "@/lib/marketplace-checkout/payment-reservation";
 import { prisma } from "@/lib/db/prisma";
 import { isCommercialOperationIncluded } from "@/lib/runtime/commercial-launch-profile";
 import { newCommerceAdmissionBlockReason } from "@/lib/runtime/new-commerce-admission.server";
@@ -258,6 +260,7 @@ async function reserveAttempt(
       }
     }
 
+    assertPaystackCheckout(paymentBeforeLock.provider);
     const actorUser =
       typeof tx.user?.findUnique === "function" && payerId !== paymentBeforeLock.userId
         ? await tx.user.findUnique({
@@ -289,6 +292,12 @@ async function reserveAttempt(
       if (existing.paymentId !== paymentBeforeLock.id || existing.requestHash !== requestHash) {
         throw new PaymentError("PAYMENT_ATTEMPT_IDEMPOTENCY_CONFLICT", "Provider-session key was reused for a different request.");
       }
+      if (existing.status === "REQUIRES_ACTION" && paymentBeforeLock.order) {
+        assertParcelPaymentDeadlineOpen(paymentBeforeLock.order.paymentDueAt);
+        if (["CANCELLED", "FAILED", "DELIVERED", "RETURNED"].includes(paymentBeforeLock.order.status)) {
+          throw new PaymentError("PAYMENT_ORDER_NOT_PAYABLE", "The delivery is no longer payable.");
+        }
+      }
       return {
         paymentId: paymentBeforeLock.id,
         paymentStatus: paymentBeforeLock.status as PaymentState,
@@ -317,6 +326,7 @@ async function reserveAttempt(
       },
     });
     if (!payment) throw new PaymentError("PAYMENT_NOT_FOUND", "Payment was not found.");
+    assertPaystackCheckout(payment.provider);
     await assertManagedMarketingPaymentPayable(tx, payment, payerId, input.storeContextId);
     if (payment.order?.status && ["CANCELLED", "DELIVERED", "RETURNED", "FAILED"].includes(payment.order.status)) {
       throw new PaymentError("PAYMENT_ORDER_NOT_PAYABLE", "Order is no longer payable.");
@@ -441,12 +451,26 @@ async function reserveMarketplaceAttempt(
 ): Promise<ReservedSession> {
   const db = prisma as any;
   return withPaymentDatabaseRetry(() => db.$transaction(async (tx: any) => {
+    // Match reservation expiry's lock order. Registration of an attempt must
+    // serialize with release even when HTTP preparation finished earlier.
+    const binding = await tx.payment.findUnique({ where: { id: input.paymentId }, select: { marketplaceCheckoutId: true } });
+    const checkoutId = binding?.marketplaceCheckoutId;
+    if (!checkoutId) throw new PaymentError("PAYMENT_NOT_FOUND", "Marketplace payment was not found.");
+    await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "MarketplaceCheckout" WHERE "id" = ${checkoutId} FOR UPDATE`);
+    await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "MarketplaceInventoryReservation" WHERE "checkoutId" = ${checkoutId} ORDER BY "id" FOR UPDATE`);
     await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "Payment" WHERE "id" = ${input.paymentId} FOR UPDATE`);
-    const payment = await tx.payment.findUnique({ where: { id: input.paymentId }, include: { marketplaceCheckout: true } });
+    const payment = await tx.payment.findUnique({
+      where: { id: input.paymentId },
+      include: { marketplaceCheckout: { include: { reservations: currentPaymentReservationQuery } } },
+    });
     if (!payment || !payment.marketplaceCheckout) throw new PaymentError("PAYMENT_NOT_FOUND", "Marketplace payment was not found.");
     assertPaymentSubjectIntegrity({ subjectType: payment.subjectType, userId: payment.userId, orderId: payment.orderId, marketplaceCheckoutId: payment.marketplaceCheckoutId, marketplaceOrderId: payment.marketplaceOrderId, checkoutCustomerUserId: payment.marketplaceCheckout.customerUserId, checkoutGuestAccessTokenHash: payment.marketplaceCheckout.guestAccessTokenHash });
     if (payment.subjectType !== "MARKETPLACE_CHECKOUT" || payment.currency !== "ZAR" || !validPayerEmail(input.payerEmail)) throw new PaymentError("PAYMENT_PAYER_EMAIL_REQUIRED", "A valid marketplace payer email is required.");
     if (!payment.marketplaceCheckout.customerUserId && !input.guestCheckoutEvidence) throw new PaymentError("PAYMENT_PAYER_NOT_AUTHORIZED", "Guest checkout ownership evidence is required.");
+    assertPaystackCheckout(payment.provider);
+    if (payment.marketplaceCheckoutId !== checkoutId || !hasCurrentPaymentReservation(payment.marketplaceCheckout, payment)) {
+      throw new PaymentError("PAYMENT_ORDER_NOT_PAYABLE", "Inventory is no longer reserved for this payment. Review your checkout.");
+    }
     const callbackUrls = callbackUrlFactory(payment.publicReference);
     const description = `KT Couriers marketplace checkout ${payment.marketplaceCheckout.publicReference}`.slice(0, 160);
     const paymentChannel: PaymentChannel = input.channel ?? "CARD";

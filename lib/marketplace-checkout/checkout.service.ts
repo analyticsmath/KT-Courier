@@ -1,3 +1,4 @@
+import { currentMarketplacePaymentResult } from "./marketplace-payment-resume";
 /* eslint-disable @typescript-eslint/no-explicit-any -- Phase 20 delegates remain dynamic until Prisma generation is permitted in Phase 26.5. */
 import { sameCheckoutLocation } from "./customer-checkout-prefill";
 import { randomUUID } from "node:crypto";
@@ -810,7 +811,8 @@ export async function prepareMarketplacePayment(input: {
       "CHECKOUT_REVIEW_REQUIRED",
       "Canonical checkout payer contact evidence is required.",
     );
-  return runCheckoutCommand({ checkoutId: checkout.id, operationId: input.operationId, requestHash: input.requestHash, expectedVersion: input.expectedVersion, type: "PREPARE_PAYMENT" }, async () => {
+  const repository = createPrismaMarketplacePaymentPreparationRepository();
+  const result = await runCheckoutCommand({ checkoutId: checkout.id, operationId: input.operationId, requestHash: input.requestHash, expectedVersion: input.expectedVersion, type: "PREPARE_PAYMENT" }, async () => {
   // Resume unresolved payments without creating another provider attempt if
   // their held quote has since expired.
   if (!await prisma.payment.findUnique({ where: { marketplaceCheckoutId: checkout.id } })) await assertAcceptedCheckoutEvidence(checkout.id);
@@ -822,7 +824,7 @@ export async function prepareMarketplacePayment(input: {
     operationId: input.operationId,
   });
   const prepared = await prepareMarketplaceCheckoutPayment(
-    createPrismaMarketplacePaymentPreparationRepository(),
+    repository,
     createPhase10And11MarketplacePaymentOrchestrator(),
     {
       checkoutReference: input.reference,
@@ -844,6 +846,7 @@ export async function prepareMarketplacePayment(input: {
   }
   return prepared;
   });
+  return currentMarketplacePaymentResult(repository, input.reference, result);
 }
 
 export async function cancelMarketplaceCheckout(input: {

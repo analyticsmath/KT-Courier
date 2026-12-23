@@ -675,9 +675,9 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
         throw new Error(err.error || err.message || "Payment initialization failed.");
       }
       const result = await res.json();
-      if (result.walletSettled === true) {
-        // No Paystack redirect for a wallet-only ledger payment. Confirm the
-        // marketplace order from the owned checkout, not the wallet response.
+      if (result.walletSettled === true || result.statusCheckRequired === true) {
+        // A receipt can outlive its hosted redirect. Confirm the order through
+        // the owned checkout for wallet and externally settled payments alike.
         setPaymentStatusCheckRequired(true);
         await refreshCheckoutPaymentStatus();
         return;

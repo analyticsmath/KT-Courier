@@ -137,7 +137,7 @@ describe("multi-store parcel payments", () => {
   beforeEach(() => {
     mocks.orderFindFirst.mockResolvedValue({ id: "order-id", orderNumber: "KT-1", storeId: "store-a" });
     mocks.stores.mockResolvedValue([{ id: "store-a" }, { id: "store-b" }]);
-    mocks.paymentFindUnique.mockResolvedValue({ ...payment, id: "payment-id", userId: "other-employee" });
+    mocks.paymentFindUnique.mockResolvedValue({ ...payment, provider: "PAYSTACK", id: "payment-id", userId: "other-employee" });
   });
   it("shows the original deadline and expired slot on an already prepared payment", async () => {
     const paymentDueAt = new Date(Date.now() + 3_600_000);
@@ -145,6 +145,12 @@ describe("multi-store parcel payments", () => {
       status: "PENDING", scheduledFor: new Date(0), paymentDueAt });
     await expect(getCustomerPaymentPage(payer, "KT-1", "store-a")).resolves.toMatchObject({
       paymentDueAtIso: paymentDueAt.toISOString(), collectionNotice: expect.stringContaining("reschedule"),
+    });
+  });
+  it("preserves a historical payment without offering a Paystack retry", async () => {
+    mocks.paymentFindUnique.mockResolvedValue({ ...payment, id: "historical", userId: payer.id, status: "FAILED" });
+    await expect(getCustomerPaymentPage(payer, "KT-1", "store-a")).resolves.toMatchObject({
+      payment: { provider: "PAYFAST", status: "FAILED" }, canCheckout: false,
     });
   });
   it("keeps the authorized store context after payment preparation", async () => {

@@ -6,7 +6,7 @@ import { CreateProviderSessionSchema } from "@/lib/validation/payments";
 
 const mocks = vi.hoisted(() => ({ prisma: { $transaction: vi.fn() }, tx: {} as Record<string, unknown> }));
 vi.mock("@/lib/db/prisma", () => ({ prisma: mocks.prisma }));
-import { createProviderCheckoutSession } from "@/lib/services/payment-provider-session.service";
+import { createProviderCheckoutSession, createMarketplaceProviderCheckoutSession } from "@/lib/services/payment-provider-session.service";
 
 let payment: Record<string, unknown>;
 let attempt: Record<string, unknown> | null;
@@ -101,6 +101,36 @@ describe("payment provider session service", () => {
       ),
     ).rejects.toMatchObject({ code: "PAYMENT_METADATA_INVALID" });
     expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it.each(["PAYFAST", "MANUAL"])("does not repurpose an existing %s payment", async provider => {
+    payment.provider = provider;
+    const fake = new FakePaymentProvider("requires-action", "PAYSTACK");
+    await expect(createProviderCheckoutSession({ id: "payer-1" }, {
+      paymentId: "payment-1", provider: "PAYSTACK", idempotencyKey: "attempt:key:retired",
+    }, { registry: new PaymentProviderRegistry({ adapters: [fake] }), callbackUrls }))
+      .rejects.toMatchObject({ code: "PAYMENT_ORDER_NOT_PAYABLE" });
+    expect(attempt).toBeNull();
+    expect(fake.calls).toBe(0);
+  });
+
+  it("rechecks inventory expiry under lock before reserving a marketplace attempt", async () => {
+    payment = { ...payment, orderId: null, order: null, subjectType: "MARKETPLACE_CHECKOUT",
+      marketplaceCheckoutId: "checkout", metadata: { commercialFingerprint: "accepted" },
+      marketplaceCheckout: { id: "checkout", status: "PAYMENT_PENDING", customerUserId: "payer-1",
+        acceptedFingerprint: "accepted", reservations: [{
+          checkoutId: "checkout", status: "PAYMENT_PENDING_HOLD", paymentId: payment.id,
+          expiresAt: new Date(0), commercialFingerprint: "accepted",
+        }] },
+    };
+    const fake = new FakePaymentProvider("requires-action", "PAYSTACK");
+    await expect(createMarketplaceProviderCheckoutSession({
+      paymentId: "payment-1", payerEmail: "buyer@example.test", guestCheckoutEvidence: false,
+      idempotencyKey: "attempt:key:expired",
+    }, { registry: new PaymentProviderRegistry({ adapters: [fake] }), callbackUrls }))
+      .rejects.toMatchObject({ code: "PAYMENT_ORDER_NOT_PAYABLE" });
+    expect(attempt).toBeNull();
+    expect(fake.calls).toBe(0);
   });
 
   it("checks provider readiness before reserving an attempt", async () => {

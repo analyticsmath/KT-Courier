@@ -1,3 +1,4 @@
+import { supportsPaystackCheckout } from "@/lib/payments/checkout-provider-policy";
 import { collectionBookingNotice } from "./collection-slot-fulfilment";
 import { prisma } from "@/lib/db/prisma";
 import { membershipAllows } from "@/lib/client-platform/store-permissions";
@@ -313,7 +314,8 @@ export async function getCustomerPaymentPage(
   });
   if (payment) {
     const isStoreAuthorized = Boolean(order.storeId);
-    const canCheckout = isStoreAuthorized || payment.userId === payer.id;
+    const providerAvailable = supportsPaystackCheckout(payment.provider);
+    const canCheckout = providerAvailable && (isStoreAuthorized || payment.userId === payer.id);
     return Object.freeze({
       ...timing,
       orderId: order.id,
@@ -323,7 +325,9 @@ export async function getCustomerPaymentPage(
       preparedPaymentId: payment.id,
       storeId: order.storeId,
       canCheckout,
-      checkoutBlockReason: !canCheckout
+      checkoutBlockReason: !providerAvailable
+        ? "This is a recorded payment. No new online payment can be started here."
+        : !canCheckout
         ? "This payment was prepared by another authorized payer. They can continue checkout from their own account."
         : undefined,
       currency: "ZAR",

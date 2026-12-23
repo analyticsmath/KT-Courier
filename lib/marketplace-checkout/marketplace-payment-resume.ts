@@ -1,3 +1,5 @@
+import type { MarketplacePaymentPreparationRepository, MarketplacePaymentPreparationResult } from "./marketplace-payment-preparation.service";
+import { MarketplaceCheckoutError } from "./errors";
 import { validatePaystackAuthorizationUrl } from "@/lib/payments/providers/paystack/paystack-client";
 
 type CheckoutAttempt = Readonly<{
@@ -21,4 +23,27 @@ export function restoreMarketplacePaymentRedirect(attempt: CheckoutAttempt | nul
   } catch {
     return null;
   }
+}
+
+/** The operation receipt is immutable, but the right to redirect can end
+ * between requests, or while the provider was responding. Re-read the
+ * committed attempt without running payment work a second time. */
+export async function currentMarketplacePaymentResult(
+  repository: MarketplacePaymentPreparationRepository,
+  reference: string,
+  result: MarketplacePaymentPreparationResult,
+) {
+  if (!result.providerAction) return result;
+  const current = await repository.readCheckout(reference);
+  const payment = current?.payment;
+  if (payment?.id === result.paymentId && payment.publicReference === result.paymentReference) {
+    if (payment.status === "SUCCEEDED" && payment.successLedgerJournalId) {
+      return { ...result, providerAction: null, statusCheckRequired: true };
+    }
+    if (current?.reservationActive && payment.providerAction &&
+        result.providerAction.type === "REDIRECT_GET" &&
+        payment.providerAction.endpoint === result.providerAction.endpoint) return result;
+  }
+  throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED",
+    "This payment link is no longer current. Check your payment and stock reservation before continuing.");
 }

@@ -129,7 +129,8 @@ export default async function OrderPaymentPage({
             <dt className="text-xs font-bold uppercase text-[var(--kt-text-muted)]">
               Provider
             </dt>
-            <dd className="mt-1">Paystack</dd>
+            <dd className="mt-1">{page.payment && page.payment.provider !== "PAYSTACK" && page.canCheckout === false
+              ? "Recorded payment" : !page.payment && page.canCheckout === false ? "Online payment unavailable" : "Paystack"}</dd>
           </div>
         </dl>
         {page.collectionNotice && <p role="status">{page.collectionNotice}</p>}
