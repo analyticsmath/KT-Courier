@@ -1,3 +1,4 @@
+import { assertSellerModuleOpen } from "@/lib/catalog/seller-module-eligibility";
 import { lockAndCheckStoreQuota } from "@/lib/subscriptions/store-quota.service";
 import { prisma } from "@/lib/db/prisma";
 import { type Prisma } from "@prisma/client";
@@ -50,7 +51,7 @@ async function authoringFoundation(productTypeDefinitionId: string, categoryId: 
     throw new CatalogPolicyError("PRODUCT_TYPE_UNAVAILABLE", "An approved product-type version is required for draft authoring.");
   }
   if (!category || category.status === "ARCHIVED") throw new CatalogPolicyError("CATEGORY_UNAVAILABLE", "An available category is required.");
-  if (category.businessModuleId && !await database.businessModule.findFirst({where:{id:category.businessModuleId,enabled:true,publicEnabled:true,storeOnboardingEnabled:true,archivedAt:null,kind:{in:["MARKETPLACE","HYBRID"]}},select:{id:true}})) throw new CatalogPolicyError("BUSINESS_MODULE_ONBOARDING_UNAVAILABLE", "Seller onboarding for this category is not currently available.");
+  await assertSellerModuleOpen(database, category.businessModuleId);
   return { definition, category };
 }
 
@@ -79,10 +80,6 @@ export async function getStoreCatalogProduct(storeId: string, publicReference: s
 
 export async function createStorePrivateCatalogProduct(storeId: string, actorUserId: string, input: CatalogProductDraftInput, transaction?: Prisma.TransactionClient) {
   if (input.scope !== "STORE_PRIVATE") throw new CatalogPolicyError("STORE_PRIVATE_REQUIRED", "Store authoring creates store-private products only.");
-  const { definition } = await authoringFoundation(input.productTypeDefinitionId, input.primaryCategoryId, transaction);
-  if (!definition.attributeSchema || typeof definition.attributeSchema !== "object" || !Array.isArray((definition.attributeSchema as Record<string, unknown>).attributes)) throw new CatalogPolicyError("PRODUCT_TYPE_SCHEMA_INVALID", "The product type's attribute schema is unavailable. Ask the catalog administrator to review it.");
-  const attributeIssues = validateProductAttributeValues(definition.attributeSchema as never, input.attributeValues);
-  if (attributeIssues.length > 0) throw new CatalogPolicyError("PRODUCT_ATTRIBUTES_INVALID", "Product attributes do not match the selected product type.");
   const publicReference = catalogPublicReference("CP");
   const variantReference = catalogPublicReference("CV");
   const slug = input.slug ?? catalogSlug(input.title);
@@ -107,6 +104,11 @@ export async function createStorePrivateCatalogProduct(storeId: string, actorUse
       if (!existing) throw new CatalogNotFoundError();
       return existing;
     }
+    // A matching receipt remains replayable after the category closes. Only new drafts need fresh eligibility.
+    const { definition } = await authoringFoundation(input.productTypeDefinitionId, input.primaryCategoryId, tx);
+    if (!definition.attributeSchema || typeof definition.attributeSchema !== "object" || !Array.isArray((definition.attributeSchema as Record<string, unknown>).attributes)) throw new CatalogPolicyError("PRODUCT_TYPE_SCHEMA_INVALID", "The product type's attribute schema is unavailable. Ask the catalog administrator to review it.");
+    const attributeIssues = validateProductAttributeValues(definition.attributeSchema as never, input.attributeValues);
+    if (attributeIssues.length > 0) throw new CatalogPolicyError("PRODUCT_ATTRIBUTES_INVALID", "Product attributes do not match the selected product type.");
     if (!await lockAndCheckStoreQuota(tx, storeId, "STORE_CATALOG_QUOTA", new Date())) throw new CatalogPolicyError("SUBSCRIPTION_CATALOG_QUOTA_EXHAUSTED", "Your paid membership's new product allowance for this period has been reached.");
     const product = await tx.catalogProduct.create({
       data: {

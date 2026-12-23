@@ -1,3 +1,4 @@
+import { assertSellerModuleOpen } from "@/lib/catalog/seller-module-eligibility";
 import { type Prisma } from "@prisma/client";
 import { parseProductCsv } from "@/lib/catalog/product-csv";
 import { validateProductAttributeValues } from "@/lib/catalog/product-attribute-validation";
@@ -84,6 +85,7 @@ async function ingestProductCsv(storeId: string, actorUserId: string, input: { f
     ]);
     if (!store) throw new CatalogOwnershipError();
     if (!definition || !["APPROVED", "ACTIVE"].includes(definition.status) || validateProductTypeAttributeSchema(definition.attributeSchema).length || !category || category.status !== "ACTIVE") throw new CatalogPolicyError("IMPORT_FOUNDATION_UNAVAILABLE", "Choose an approved product type and active category.");
+    await assertSellerModuleOpen(tx, category.businessModuleId);
     if (category.productTypeMappings.length && !category.productTypeMappings.some(mapping => mapping.productTypeDefinition.code === definition.code)) throw new CatalogPolicyError("IMPORT_CATEGORY_TYPE_MISMATCH", "The product type does not belong to this category.");
     const reference = catalogPublicReference("CIJ");
     const prepared = rows.map(row => {

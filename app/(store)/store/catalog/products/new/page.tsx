@@ -1,3 +1,4 @@
+import { sellerCategoryScope } from "@/lib/catalog/seller-module-eligibility";
 import { scopeStoreHref } from "@/lib/client-platform/store-context-links";
 import { requireBusinessPage } from "@/lib/client-platform/business-auth";
 import Link from "next/link";
@@ -32,7 +33,7 @@ export default async function NewStoreCatalogProductPage() {
       orderBy: [{ name: "asc" }, { versionNumber: "desc" }],
     }),
     prisma.catalogCategory.findMany({
-      where: { status: { in: ["ACTIVE", "DRAFT"] } },
+      where: { ...sellerCategoryScope, status: { in: ["ACTIVE", "DRAFT"] } },
       select: { id: true, name: true, path: true, parentId: true, displayOrder: true, productTypeMappings: { select: { productTypeDefinitionId: true, isPrimary: true, productTypeDefinition: { select: { code: true } } } } },
       orderBy: { path: "asc" },
     }),
