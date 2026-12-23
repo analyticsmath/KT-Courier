@@ -1,4 +1,4 @@
-import { hasManagedMarketingExecutionFunding } from "./managed-marketing-execution-funding";
+import { hasManagedMarketingExecutionFunding, marketingFundingSelection, isCurrentMarketingFunding } from "./managed-marketing-execution-funding";
 import { isMarketingVideoSelectionSupported } from "@/lib/private-media/marketing-video-policy";
 import { CLOUDINARY_PRIVATE_VIDEO_CODE } from "@/lib/private-media/cloudinary-private-video-storage";
 import { moduleForPermission } from "@/lib/client-platform/store-permissions";
@@ -781,10 +781,13 @@ export class ManagedMarketingService {
     const performance = request.performanceRecords.reduce((total: any, record: any) => ({ impressions: total.impressions + record.impressions, clicks: total.clicks + record.clicks, conversions: total.conversions + record.conversions }), { impressions: 0, clicks: 0, conversions: 0 });
     const amounts = this.committedCommercialAmounts(request);
     const evidence = request.billingEvidence;
-    return { advertiser: { storeId: request.storeId, requesterUserId: request.requesterUserId }, campaign: { reference: request.publicReference, status: request.status, startsAt: request.startsAt, endsAt: request.endsAt }, package: { reference: request.packageVersion.publicReference, code: request.packageVersion.code, versionNumber: request.packageVersion.versionNumber }, commercial: { committedBaseAmount: amounts.revenue.toFixed(2), committedTaxAmount: amounts.tax.toFixed(2), committedGrossAmount: amounts.gross.toFixed(2), currency: request.currency, paymentReference: evidence?.payment.publicReference ?? null, receiptLedgerJournalReference: evidence?.receiptLedgerJournal.reference ?? null, revenueLedgerJournalReference: evidence?.revenueLedgerJournal.reference ?? null, recognizedRevenueAmount: evidence?.revenueAmount.toFixed(2) ?? "0.00", recognizedTaxAmount: evidence?.taxAmount.toFixed(2) ?? "0.00", reconciliationStatus: evidence ? "RECONCILED" : "PENDING_BILLING_EVIDENCE" }, performance };
+    const current = isCurrentMarketingFunding(evidence, request.id, request.payment?.id);
+    const status = current ? "RECONCILED" : evidence || request.payment?.status === "SUCCEEDED"
+      ? "RECONCILIATION_REQUIRED" : "PENDING_BILLING_EVIDENCE";
+    return { advertiser: { storeId: request.storeId, requesterUserId: request.requesterUserId }, campaign: { reference: request.publicReference, status: request.status, startsAt: request.startsAt, endsAt: request.endsAt }, package: { reference: request.packageVersion.publicReference, code: request.packageVersion.code, versionNumber: request.packageVersion.versionNumber }, commercial: { committedBaseAmount: amounts.revenue.toFixed(2), committedTaxAmount: amounts.tax.toFixed(2), committedGrossAmount: amounts.gross.toFixed(2), currency: request.currency, paymentReference: evidence?.payment.publicReference ?? null, receiptLedgerJournalReference: evidence?.receiptLedgerJournal.reference ?? null, revenueLedgerJournalReference: evidence?.revenueLedgerJournal.reference ?? null, recognizedRevenueAmount: current ? evidence.revenueAmount.toFixed(2) : "0.00", recognizedTaxAmount: current ? evidence.taxAmount.toFixed(2) : "0.00", reconciliationStatus: status }, performance };
   }
 
-  private reportInclude = { packageVersion: { select: { publicReference: true, code: true, versionNumber: true } }, billingEvidence: { include: { payment: { select: { publicReference: true } }, receiptLedgerJournal: { select: { reference: true } }, revenueLedgerJournal: { select: { reference: true } } } }, performanceRecords: { orderBy: { periodStartsAt: "asc" as const } } };
+  private reportInclude = { packageVersion: { select: { publicReference: true, code: true, versionNumber: true } }, payment: { select: { id: true, status: true } }, billingEvidence: { select: marketingFundingSelection }, performanceRecords: { orderBy: { periodStartsAt: "asc" as const } } };
 
   async getOwnReport(actor: ManagedMarketingRequestActor, reference: string) {
     const { store } = await this.getOwnedRequest(actor, reference, PERMISSIONS.MANAGED_MARKETING_REQUESTS_READ_OWN);

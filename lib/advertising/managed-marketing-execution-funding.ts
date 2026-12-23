@@ -1,5 +1,31 @@
 import { Prisma } from "@prisma/client";
 
+const journalFields = {
+  id: true, reference: true, correlationId: true, sourceReference: true, currency: true, type: true,
+  totalDebits: true, totalCredits: true, reversalOfJournalId: true, reversalJournal: { select: { id: true } },
+} as const;
+
+// Reports and execution must agree after a hold, refund or journal reversal.
+// Limit the reporting projection to the facts needed to validate the receipt.
+export const marketingFundingSelection = {
+  grossAmount: true, revenueAmount: true, taxAmount: true, currency: true,
+  request: { select: {
+    id: true, requesterUserId: true, publicReference: true, paymentReference: true, ledgerJournalId: true,
+    priceSnapshot: true, taxSnapshot: true, currency: true,
+  } },
+  payment: { select: {
+    id: true, publicReference: true, managedMarketingRequestId: true, userId: true, subjectType: true, purpose: true,
+    status: true, provider: true, isQaAcceptance: true, qaAcceptanceRunId: true, succeededAt: true,
+    providerConfirmedAt: true, reconciliationStatus: true, currency: true, amount: true, successLedgerJournalId: true,
+    successfulAttempt: { select: { status: true, paymentId: true, provider: true, amount: true, currency: true } },
+    refunds: { select: { status: true } },
+  } },
+  receiptLedgerJournal: { select: journalFields },
+  revenueLedgerJournal: { select: journalFields },
+} satisfies Prisma.ManagedMarketingBillingEvidenceSelect;
+
+type FundingEvidence = Prisma.ManagedMarketingBillingEvidenceGetPayload<{ select: typeof marketingFundingSelection }>;
+
 /** A recognized billing record is not, by itself, permission to publish after
  * a refund, reversal or reconciliation hold. This check runs inside the same
  * transaction as the schedule/run/resume transition. */
@@ -9,21 +35,19 @@ export async function hasManagedMarketingExecutionFunding(tx: Prisma.Transaction
   if (locked.length !== 1) return false;
   const evidence = await tx.managedMarketingBillingEvidence.findUnique({
     where: { managedMarketingRequestId: requestId },
-    include: {
-      request: true,
-      payment: { include: {
-        successfulAttempt: true,
-        refunds: { select: { status: true } },
-      } },
-      receiptLedgerJournal: { include: { reversalJournal: { select: { id: true } } } },
-      revenueLedgerJournal: { include: { reversalJournal: { select: { id: true } } } },
-    },
+    select: marketingFundingSelection,
   });
+  return isCurrentMarketingFunding(evidence, requestId, locked[0].id);
+}
+
+export function isCurrentMarketingFunding(
+  evidence: FundingEvidence | null, requestId: string, paymentId: string | undefined,
+): boolean {
   if (!evidence) return false;
   const { request, payment, receiptLedgerJournal: receipt, revenueLedgerJournal: revenue } = evidence;
   const tax = request.priceSnapshot.mul(request.taxSnapshot).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
   const gross = request.priceSnapshot.add(tax);
-  return request.id === requestId && payment.id === locked[0].id &&
+  return request.id === requestId && payment.id === paymentId &&
     payment.managedMarketingRequestId === requestId && Boolean(payment.userId) && payment.userId === request.requesterUserId &&
     payment.subjectType === "MANAGED_MARKETING_REQUEST" && payment.purpose === "AD_PURCHASE" &&
     payment.status === "SUCCEEDED" && payment.provider === "PAYSTACK" &&

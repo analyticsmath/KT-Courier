@@ -1,3 +1,4 @@
+import { isCurrentMarketingFunding, marketingFundingSelection } from "@/lib/advertising/managed-marketing-execution-funding";
 import { johannesburgDateKey, johannesburgDateRange } from "@/lib/dashboard-insights/dashboard-period";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
@@ -31,6 +32,8 @@ export const ExpenseQuerySchema = z
           "VOID",
           "REFUNDED",
           "OVERPAID",
+          "PENDING_APPROVAL",
+          "RECONCILIATION_REQUIRED",
         ])
         .optional(),
     ),
@@ -127,8 +130,8 @@ export async function storeExpenses(userId: string, raw: unknown = {}, explicitS
           status: true,
           priceSnapshot: true,
           taxSnapshot: true,
-          billingEvidence: { select: { grossAmount: true } },
-          payment: { select: { amount: true, status: true } },
+          billingEvidence: { select: marketingFundingSelection },
+          payment: { select: { id: true, status: true, reconciliationStatus: true } },
         },
         take,
         orderBy: { createdAt: "desc" },
@@ -217,14 +220,19 @@ export async function storeExpenses(userId: string, raw: unknown = {}, explicitS
       status: i.status === "ISSUED" ? "UNPAID" : i.status,
     });
   for (const m of marketing) {
-    const amount =
-        m.billingEvidence?.grossAmount ??
-        m.priceSnapshot.add(
-          m.priceSnapshot
-            .mul(m.taxSnapshot)
-            .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP),
-        ),
-      paid = m.payment?.status === "SUCCEEDED" ? m.payment.amount : ZERO;
+    const amount = m.priceSnapshot.add(
+      m.priceSnapshot.mul(m.taxSnapshot).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP),
+    );
+    const funded = isCurrentMarketingFunding(m.billingEvidence, m.id, m.payment?.id);
+    const review = !funded && (m.billingEvidence || (m.payment && (
+      ["SUCCEEDED", "PAID", "REFUNDED", "PARTIALLY_REFUNDED", "PROCESSING"].includes(m.payment.status) ||
+      !["CLEAR", "RESOLVED"].includes(m.payment.reconciliationStatus)
+    )));
+    const paid = funded ? amount : ZERO;
+    const status = review ? "RECONCILIATION_REQUIRED"
+      : funded ? "PAID"
+      : ["SUBMITTED", "UNDER_REVIEW"].includes(m.status) ? "PENDING_APPROVAL"
+      : ["CANCELLED", "REJECTED"].includes(m.status) ? "VOID" : "UNPAID";
     rows.push({
       id: `advertising:${m.id}`,
       date: m.createdAt.toISOString(),
@@ -233,10 +241,8 @@ export async function storeExpenses(userId: string, raw: unknown = {}, explicitS
       reference: m.publicReference,
       amount: amount.toFixed(2),
       paidAmount: paid.toFixed(2),
-      status:
-        ["CANCELLED", "REJECTED"].includes(m.status) && paid.isZero()
-          ? "VOID"
-          : moneyStatus(paid, amount),
+      providerPaidAmount: paid.toFixed(2),
+      status,
     });
   }
   for (const r of refunds)
@@ -263,20 +269,18 @@ export async function storeExpenses(userId: string, raw: unknown = {}, explicitS
       "Choose a smaller date range for complete records.",
       422,
     );
-  const charged = filtered
-      .filter(
-        (r) => !["VOID", "REFUNDED"].includes(r.status) || r.type === "REFUND",
-      )
-      .reduce((sum, r) => sum.add(r.amount), ZERO),
-    paid = filtered.reduce((sum, r) => sum.add(r.paidAmount), ZERO);
+  const reportable = filtered.filter(r => r.type === "REFUND" ||
+    !["VOID", "REFUNDED", "PENDING_APPROVAL", "RECONCILIATION_REQUIRED"].includes(r.status));
+  const charged = reportable.reduce((sum, r) => sum.add(r.amount), ZERO),
+    paid = reportable.reduce((sum, r) => sum.add(r.paidAmount), ZERO);
   return {
     storeName: a.store.name,
     filters: { ...input, from: range.from, to: range.to },
     totals: {
       recorded: charged.toFixed(2),
       paid: paid.toFixed(2),
-      outstanding: filtered
-        .filter(r => r.type !== "REFUND" && !["VOID", "REFUNDED"].includes(r.status))
+      outstanding: reportable
+        .filter(r => r.type !== "REFUND")
         .reduce((sum, r) => sum.add(Prisma.Decimal.max(new Prisma.Decimal(r.amount).sub(r.paidAmount), ZERO)), ZERO).toFixed(2),
     },
     count: filtered.length,

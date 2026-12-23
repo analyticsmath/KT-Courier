@@ -70,6 +70,17 @@ describe("Phase B managed-marketing revenue/reporting PostgreSQL production-serv
     await service.recordPerformance(admin(), request.publicReference, { operationId: `${marker}-PERFORMANCE`, periodStartsAt: new Date("2032-02-02T00:00:00.000Z"), periodEndsAt: new Date("2032-02-03T00:00:00.000Z"), impressions: 1000, clicks: 50, conversions: 4, externalReference: "manual-revenue-proof" });
     const report = await service.getOwnReport(storeActor(), request.publicReference);
     expect(report.commercial.reconciliationStatus).toBe("RECONCILED"); expect(report.performance).toEqual({ impressions: 1000, clicks: 50, conversions: 4 });
+    await prisma.payment.update({ where: { id: payment.id }, data: { reconciliationStatus: "REQUIRED" } });
+    const heldReport = await service.getOwnReport(storeActor(), request.publicReference);
+    expect(heldReport.commercial).toMatchObject({
+      reconciliationStatus: "RECONCILIATION_REQUIRED", recognizedRevenueAmount: "0.00",
+      recognizedTaxAmount: "0.00", committedGrossAmount: "115.00",
+    });
+    await prisma.payment.update({ where: { id: payment.id }, data: { reconciliationStatus: "RESOLVED" } });
+    const restored = await service.getOwnReport(storeActor(), request.publicReference);
+    expect(restored.commercial).toMatchObject({
+      reconciliationStatus: "RECONCILED", recognizedRevenueAmount: "100.00", recognizedTaxAmount: "15.00",
+    });
   });
 
   it("recognizes a canonical production Verify API recovery receipt without fabricating a signed webhook", async () => {

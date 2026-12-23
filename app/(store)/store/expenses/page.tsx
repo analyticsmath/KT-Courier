@@ -111,9 +111,11 @@ export default async function Page({
                 "VOID",
                 "REFUNDED",
                 "OVERPAID",
+                "PENDING_APPROVAL",
+                "RECONCILIATION_REQUIRED",
               ].map((s) => (
                 <option key={s} value={s}>
-                  {s.toLowerCase()}
+                  {s.toLowerCase().replaceAll("_", " ")}
                 </option>
               ))}
             </select>
@@ -147,8 +149,10 @@ export default async function Page({
           ))}
         </dl>
         <p className="mt-4 text-sm">
-          Amounts follow recorded charges. Unpaid amounts are not counted as
-          paid. Refund credits are included only after completion. Driver cash collected represents customer payment, not independent bank remittance. Marketplace buyer-funded delivery legs are not business expenses.
+          Totals exclude advertising requests awaiting approval and payments under reconciliation.
+          Check with Finance before retrying a payment under review. Refund credits appear after completion.
+          Driver cash records customer payment. Bank remittance is tracked separately.
+          Totals exclude delivery paid for by marketplace buyers.
         </p>
         <div className="mt-5 overflow-x-auto">
           <table className="w-full text-left text-sm">

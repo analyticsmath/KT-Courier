@@ -99,6 +99,20 @@ describe("business expense history", () => {
     expect(r.totals.paid).toBe("-25.00");
     expect(db.paymentRefund.findMany.mock.calls[0][0].where).toMatchObject({ beneficiaryStoreId: "business", status: "SUCCEEDED", completionLedgerJournalId: { not: null } });
   });
+  it("keeps campaign proposals and unverified receipts out of expenses and amounts due", async () => {
+    const ad = { createdAt: date, priceSnapshot: new Prisma.Decimal(100), taxSnapshot: new Prisma.Decimal("0.15"), objective: "Store", billingEvidence: null };
+    db.managedMarketingRequest.findMany.mockResolvedValue([
+      { ...ad, id: "a", status: "SUBMITTED" }, { ...ad, id: "b", status: "UNDER_REVIEW" },
+      { ...ad, id: "c", status: "APPROVED", payment: { id: "p", status: "SUCCEEDED", reconciliationStatus: "CLEAR" } },
+      { ...ad, id: "d", status: "APPROVED" }, { ...ad, id: "e", status: "REJECTED" },
+    ]);
+    const result = await storeExpenses("employee", query);
+    expect(result.totals).toEqual({ recorded: "115.00", paid: "0.00", outstanding: "115.00" });
+    expect(result.rows.map(row => row.status)).toEqual(["PENDING_APPROVAL", "PENDING_APPROVAL", "RECONCILIATION_REQUIRED", "UNPAID", "VOID"]);
+    const review = await storeExpenses("employee", { ...query, status: "RECONCILIATION_REQUIRED" });
+    expect(review.rows).toHaveLength(1);
+    expect(review.totals).toEqual({ recorded: "0.00", paid: "0.00", outstanding: "0.00" });
+  });
   it("does not silently truncate a financial total", async () => {
     db.order.findMany.mockResolvedValue(Array(5001).fill({}));
     await expect(storeExpenses("employee", query)).rejects.toMatchObject({
