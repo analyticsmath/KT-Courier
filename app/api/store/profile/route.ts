@@ -12,18 +12,20 @@ import { formatZodErrors } from "@/lib/validation/auth";
 import { getStorePickupSaveFeedback } from "@/lib/admin/store-pickup-preflight.service";
 import { enforceSameOriginRequest } from "@/lib/security/request-origin";
 
-export async function GET() {
-  const workspaceDenied = await requireBusinessApi("/api/store/profile");
+export async function GET(req?: NextRequest) {
+  const storeId = req?.nextUrl?.searchParams.get("storeId");
+  const workspaceDenied = await requireBusinessApi("/api/store/profile", storeId);
   if (workspaceDenied) return workspaceDenied;
   const session = await getCurrentUser();
   if (!session) return unauthorized();
 
-  const profile = await getStoreProfile(session.id);
+  const profile = await getStoreProfile(session.id, storeId);
   return ok(profile);
 }
 
 export async function PATCH(req: NextRequest) {
-  const workspaceDenied = await requireBusinessApi("/api/store/profile");
+  const storeId = req.nextUrl?.searchParams.get("storeId");
+  const workspaceDenied = await requireBusinessApi("/api/store/profile", storeId);
   if (workspaceDenied) return workspaceDenied;
   const originFailure = await enforceSameOriginRequest(req);
   if (originFailure) return originFailure;
@@ -47,7 +49,7 @@ export async function PATCH(req: NextRequest) {
   }
 
   try {
-    const updated = await updateStoreProfile(session.id, parsed.data);
+    const updated = await updateStoreProfile(session.id, parsed.data, storeId);
     return ok({ ...updated, pickupPreflight: updated.store ? await getStorePickupSaveFeedback(updated.store.id) : null });
   } catch {
     return serverError();

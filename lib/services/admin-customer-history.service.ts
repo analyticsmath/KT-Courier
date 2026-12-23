@@ -43,10 +43,10 @@ export async function listAdminCustomerHistory(input: {
     if (!customer) return null;
     const paymentCount = await tx.payment.count({
       where: { userId: customer.id, status: "SUCCEEDED", currency: "ZAR",
-        subjectType: { in: ["COURIER_ORDER", "MARKETPLACE_CHECKOUT"] } },
+        OR: [{ subjectType: "COURIER_ORDER", order: { marketplaceStoreOrderBridge: { is: null } } }, { subjectType: "MARKETPLACE_CHECKOUT" }] },
     });
     if (input.kind === "parcel") {
-      const where = { customerId: customer.id };
+      const where = { customerId: customer.id, marketplaceStoreOrderBridge: { is: null } };
       const [total, rows] = await Promise.all([
         tx.order.count({ where }),
         tx.order.findMany({ where, orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip, take,

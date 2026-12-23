@@ -3,6 +3,7 @@ import { hasVerifiedRecoveryReceiptForNotification } from "@/lib/payments/verifi
 import { NotificationPolicyError } from "./contracts";
 import { resolveOperationalDomainPayload } from "./operational-domain-payload";
 import { resolveStoreReadinessNoticePayload } from "./store-readiness-notice";
+import { resolveCourierBookingRecipient } from "./courier-booking-recipient";
 import { resolveCourierCashPayload } from "./courier-cash-payload";
 import { canReceiveConversationUpdate } from "@/lib/client-platform/conversations.service";
 import { describeCourierOrderPaymentSplitFromDb } from "@/lib/services/courier-payment-split-summary";
@@ -45,9 +46,9 @@ export async function resolveRequiredDomainPayload(db: Prisma.TransactionClient,
     return { actorUserId: user.id };
   }
   if (intent.sourceAuthority === "LEGACY_ORDER") {
-    const order = await db.order.findUnique({ where: { id: intent.aggregateReference }, select: { customerId: true, orderNumber: true } });
+    const order = await db.order.findUnique({ where: { id: intent.aggregateReference }, select: { id: true, customerId: true, orderNumber: true, storeId: true } });
     if (!order) return invalid();
-    const recipient = { customerUserId: order.customerId, orderNumber: order.orderNumber };
+    const recipient = await resolveCourierBookingRecipient(db, order);
     if (intent.eventType === "ORDER_CONFIRMED") {
       requireOperation(intent, `legacy-order-confirmed:${intent.aggregateReference}`);
       return recipient;
@@ -67,6 +68,7 @@ export async function resolveRequiredDomainPayload(db: Prisma.TransactionClient,
       select: {
         id: true,
         customerId: true,
+        storeId: true,
         orderNumber: true,
         status: true,
         paymentDueAt: true,
@@ -92,7 +94,7 @@ export async function resolveRequiredDomainPayload(db: Prisma.TransactionClient,
       },
     });
     if (!order) return invalid();
-    const recipient = { customerUserId: order.customerId, orderNumber: order.orderNumber };
+    const recipient = await resolveCourierBookingRecipient(db, order);
     if (intent.eventType === "COURIER_BOOKING_PENDING_PAYMENT") {
       requireOperation(intent, `courier-booking-pending:${order.id}`);
       if (order.status !== "PENDING" || order.payments.length > 0 ||

@@ -18,22 +18,22 @@ export const StoreTerritoryInput = z.object({
   if ((value.scope !== "PROVINCES" && value.provinces.length) || (value.scope !== "ZONES" && value.zoneIds.length)) ctx.addIssue({ code: "custom", message: "Only select areas for your chosen scope." });
 });
 const list = (input: unknown): string[] => Array.isArray(input) && input.every(x => typeof x === "string") ? input : [];
-async function ownerStore(userId: string) {
-  const access = await storeAccess(userId, "settings");
+async function ownerStore(userId: string, explicitStoreId?: string | null) {
+  const access = await storeAccess(userId, "settings", explicitStoreId);
   if (!access.owner) throw new PlatformError("STORE_ACCESS_DENIED", "Only the store owner may change selling territory.", 403);
   return access.store.id;
 }
-export async function readStoreTerritory(userId: string) {
-  const storeId = await ownerStore(userId);
+export async function readStoreTerritory(userId: string, explicitStoreId?: string | null) {
+  const storeId = await ownerStore(userId, explicitStoreId);
   const [row, zones] = await Promise.all([
     prisma.storeSellingTerritory.findUnique({ where: { storeId } }),
     prisma.deliveryRegion.findMany({ where: { active: true, pricingEnabled: true }, select: { id: true, name: true, province: true }, orderBy: [{ province: "asc" }, { name: "asc" }, { id: "asc" }], take: 500 }),
   ]);
   return { scope: row?.scope ?? "NATIONWIDE", provinces: list(row?.provinces), zoneIds: list(row?.zoneIds), expectedUpdatedAt: row?.updatedAt.toISOString() ?? null, zones };
 }
-export async function updateStoreTerritory(userId: string, input: unknown) {
+export async function updateStoreTerritory(userId: string, input: unknown, explicitStoreId?: string | null) {
   const value = StoreTerritoryInput.parse(input);
-  const storeId = await ownerStore(userId);
+  const storeId = await ownerStore(userId, explicitStoreId);
   return prisma.$transaction(async tx => {
     await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "Store" WHERE "id" = ${storeId} FOR UPDATE`);
     const store = await tx.store.findUnique({ where: { id: storeId }, select: { ownerUserId: true, status: true } });

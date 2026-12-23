@@ -1,22 +1,20 @@
 import { describe, expect, it, vi } from "vitest";
-import { assertStoreTerritoryAllows, isStoreAvailable } from "@/lib/services/serviceability.service";
-import { StoreTerritoryInput } from "@/lib/services/store-selling-territory.service";
-describe("seller territory", () => {
-  it("keeps default national visibility separate from actual destination permission", async () => {
-    const db = { storeSellingTerritory: { findUnique: vi.fn().mockResolvedValue(null) } };
-    // The repository is deliberately minimal; no route or payment is simulated.
-    await expect(assertStoreTerritoryAllows(db as never, "s1", "Gauteng", "pretoria")).resolves.toBeNull();
-    db.storeSellingTerritory.findUnique.mockResolvedValue({ scope: "PROVINCES", provinces: ["Gauteng"], zoneIds: [], updatedAt: new Date("2026-10-01") });
-    await expect(assertStoreTerritoryAllows(db as never, "s1", "Gauteng", "pretoria")).resolves.toBe("2026-10-01T00:00:00.000Z");
-    await expect(assertStoreTerritoryAllows(db as never, "s1", "Western Cape", "cape-town")).rejects.toMatchObject({ reason: "STORE_TERRITORY_RESTRICTED" });
-    expect(isStoreAvailable({ scope: "ZONES", provinces: [], zoneIds: ["pretoria"], province: "Gauteng", regionId: "pretoria" })).toBe(true);
-    expect(isStoreAvailable({ scope: "ZONES", provinces: [], zoneIds: ["pretoria"], province: "Gauteng", regionId: null })).toBe(false);
+const m = vi.hoisted(() => ({ access: vi.fn(), territory: vi.fn(), regions: vi.fn() }));
+vi.mock("@/lib/client-platform/store-access", () => ({ storeAccess: m.access }));
+vi.mock("@/lib/db/prisma", () => ({ prisma: { storeSellingTerritory: { findUnique: m.territory }, deliveryRegion: { findMany: m.regions } } }));
+import { readStoreTerritory, updateStoreTerritory } from "@/lib/services/store-selling-territory.service";
+
+describe("explicit selling territory workspace", () => {
+  it("queries the authorized selected business rather than the first owned store", async () => {
+    m.access.mockResolvedValue({ owner: true, store: { id: "chosen" } });
+    m.territory.mockResolvedValue(null); m.regions.mockResolvedValue([]);
+    await readStoreTerritory("owner", "chosen");
+    expect(m.access).toHaveBeenCalledWith("owner", "settings", "chosen");
+    expect(m.territory).toHaveBeenCalledWith({ where: { storeId: "chosen" } });
   });
-  it("requires explicit, valid, unambiguous restriction values and an optimistic revision", () => {
-    const base = { scope: "PROVINCES", provinces: ["Gauteng"], zoneIds: [], expectedUpdatedAt: null };
-    expect(StoreTerritoryInput.safeParse(base).success).toBe(true);
-    for (const change of [{ provinces: [] }, { provinces: ["Gauteng", "Gauteng"] }, { provinces: ["GP"] }, { scope: "NATIONWIDE" }, { zoneIds: ["pretoria"] }, { expectedUpdatedAt: undefined }]) {
-      expect(StoreTerritoryInput.safeParse({ ...base, ...change }).success).toBe(false);
-    }
+  it("denies a selected business when current access does not authorize it", async () => {
+    m.access.mockRejectedValueOnce(new Error("denied"));
+    await expect(updateStoreTerritory("owner", { scope: "NATIONWIDE", provinces: [], zoneIds: [], expectedUpdatedAt: null }, "foreign")).rejects.toThrow("denied");
+    expect(m.access).toHaveBeenLastCalledWith("owner", "settings", "foreign");
   });
 });

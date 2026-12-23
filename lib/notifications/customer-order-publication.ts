@@ -43,11 +43,11 @@ export async function publishCustomerOrderIntent(db: Prisma.TransactionClient, i
   const isPaymentRequest = intent.sourceAuthority === "COURIER_ORDER" && intent.eventType === "COURIER_BOOKING_PENDING_PAYMENT";
   if (isPaymentRequest) {
     await lockCourierPaymentNotice(db, intent.aggregateReference);
-    const previous = await db.notificationSourceReceipt.findUnique({ where: {
+  }
+  const previous = await db.notificationSourceReceipt.findUnique({ where: {
       sourceAuthority_sourceEventId: { sourceAuthority: intent.sourceAuthority, sourceEventId: intent.operationId },
     } });
-    if (previous && ["CONSUMED", "RECONCILIATION_REQUIRED", "SUPPRESSED"].includes(previous.status)) return "SKIPPED" as const;
-  }
+  if (previous && ["CONSUMED", "RECONCILIATION_REQUIRED", "SUPPRESSED"].includes(previous.status)) return "SKIPPED" as const;
   let payload: Record<string, unknown>;
   try { payload = await resolveRequiredDomainPayload(db, intent); }
   catch (error) {
@@ -81,9 +81,11 @@ export async function publishCustomerOrderIntent(db: Prisma.TransactionClient, i
   const routeExpiry = routeVersion.expiryMinutes ? intent.createdAt.getTime() + routeVersion.expiryMinutes * 60_000 : null;
   const deadline = isPaymentRequest && typeof payload.paymentDeadlineIso === "string" ? Date.parse(payload.paymentDeadlineIso) : null;
   const expiresAt = deadline !== null ? new Date(Math.min(deadline, routeExpiry ?? deadline)) : routeExpiry !== null ? new Date(routeExpiry) : null;
+  const actionRoute = ["COURIER_ORDER", "LEGACY_ORDER"].includes(intent.sourceAuthority) && typeof payload.storeCourierActionRoute === "string"
+    ? payload.storeCourierActionRoute : template.actionRoute;
   const service = new NotificationService(db);
   for (const channel of new Set(channels as ("IN_APP" | "EMAIL")[])) {
-    const render = (text: string) => renderNotificationTemplate({ template: text, variables: variables as TemplateVariable[], values, channel, sensitivity: template.sensitivity, actionRoute: template.actionRoute ?? undefined });
+    const render = (text: string) => renderNotificationTemplate({ template: text, variables: variables as TemplateVariable[], values, channel, sensitivity: template.sensitivity, actionRoute: actionRoute ?? undefined });
     const title = render((channel === "EMAIL" ? template.subjectTemplate : template.titleTemplate) ?? "KT Couriers order update");
     if (!template.plainTextTemplate) throw new NotificationPolicyError("NOTIFICATION_CHANNEL_TEMPLATE_NOT_CONFIGURED");
     const body = render(template.plainTextTemplate);
@@ -92,9 +94,9 @@ export async function publishCustomerOrderIntent(db: Prisma.TransactionClient, i
       ? { state: "BLOCKED" as const, reason: "GUEST_HAS_NO_ACCOUNT_INBOX" }
       : await authority.preferences.evaluate({ userId: message.recipientUserId, category, channel, suppressed, verifiedDestination: channel === "IN_APP" || recipient.verifiedEmail, routeQuietHoursBypass: routeVersion.quietHoursBypass, routeDigestMode: routeVersion.digestMode });
     const blocked = eligibility.state === "BLOCKED" || eligibility.state === "DIGEST";
-    const delivery = await service.createDelivery({ messageId: message.id, recipientUserId: message.recipientUserId, channel, purpose: message.purpose, verifiedDestination: !blocked, renderedTitle: title, renderedBody: body, actionRoute: template.actionRoute, expiresAt });
+    const delivery = await service.createDelivery({ messageId: message.id, recipientUserId: message.recipientUserId, channel, purpose: message.purpose, verifiedDestination: !blocked, renderedTitle: title, renderedBody: body, actionRoute, expiresAt });
     if (blocked) await db.notificationDelivery.update({ where: { id: delivery.id }, data: { status: "ELIGIBILITY_BLOCKED", eligibilityReason: eligibility.state === "DIGEST" ? "DIGEST_NOT_CONFIGURED" : eligibility.reason } });
-    else if (channel === "IN_APP") await service.createInboxItem({ messageId: message.id, ownerUserId: message.recipientUserId, title, body, actionRoute: template.actionRoute, expiresAt });
+    else if (channel === "IN_APP") await service.createInboxItem({ messageId: message.id, ownerUserId: message.recipientUserId, title, body, actionRoute, expiresAt });
   }
   await db.notificationMessage.update({ where: { id: message.id }, data: { expiresAt } });
   return "PUBLISHED" as const;

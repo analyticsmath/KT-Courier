@@ -8,6 +8,8 @@ const db = vi.hoisted(() => ({
   paymentRefund: { findMany: vi.fn() },
 }));
 const access = vi.hoisted(() => vi.fn());
+const split = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/services/courier-payment-split-summary", () => ({ describeCourierOrderPaymentSplitFromDb: split }));
 vi.mock("@/lib/db/prisma", () => ({ prisma: db }));
 vi.mock("@/lib/client-platform/store-access", () => ({ storeAccess: access }));
 import {
@@ -20,6 +22,7 @@ const date = new Date("2026-10-01T12:00:00Z"),
   query = { from: "2026-10-01", to: "2026-10-02" };
 beforeEach(() => {
   vi.resetAllMocks();
+  split.mockResolvedValue(null);
   access.mockResolvedValue({ store: { id: "business", name: "Store" } });
   Object.values(db).forEach((d) => d.findMany.mockResolvedValue([]));
 });
@@ -27,7 +30,7 @@ describe("business expense history", () => {
   it("scopes every source to the actual Finance business", async () => {
     await storeExpenses("employee", query);
     expect(access).toHaveBeenCalledWith("employee", "finance.reports");
-    expect(db.order.findMany.mock.calls[0][0].where.storeId).toBe("business");
+    expect(db.order.findMany.mock.calls[0][0].where).toMatchObject({ storeId: "business", source: "STORE", marketplaceStoreOrderBridge: { is: null } });
     expect(
       db.subscriptionInvoice.findMany.mock.calls[0][0].where.contract.storeId,
     ).toBe("business");
@@ -50,6 +53,7 @@ describe("business expense history", () => {
         payments: [{ amount: new Prisma.Decimal("89.50") }],
       },
     ]);
+    split.mockResolvedValue({ totalZar: "179.00", walletPaidZar: "0.00", providerPaidZar: "89.50", cashCollectedZar: "0.00" });
     const r = await storeExpenses("employee", query);
     expect(r.totals).toEqual({
       recorded: "179.00",
@@ -57,6 +61,17 @@ describe("business expense history", () => {
       outstanding: "89.50",
     });
     expect(r.rows[0].status).toBe("PARTIAL");
+  });
+  it("counts verified wallet plus provider funding once and does not offset unpaid obligations with overpayments", async () => {
+    db.order.findMany.mockResolvedValue([
+      { id: "split", createdAt: date, orderNumber: "KT-SPLIT", status: "CONFIRMED", priceEstimate: new Prisma.Decimal(90) },
+      { id: "unpaid", createdAt: date, orderNumber: "KT-UNPAID", status: "PENDING", priceEstimate: new Prisma.Decimal(20) },
+    ]);
+    split.mockImplementation(async (_db, id) => id === "split"
+      ? { totalZar: "90.00", walletPaidZar: "30.00", providerPaidZar: "60.00", cashCollectedZar: "0.00" } : null);
+    const result = await storeExpenses("employee", query);
+    expect(result.totals).toEqual({ recorded: "110.00", paid: "90.00", outstanding: "20.00" });
+    expect(result.rows.find(row => row.reference === "KT-SPLIT")?.status).toBe("PAID");
   });
   it("adds completed refund credits and excludes unpaid voided orders", async () => {
     db.order.findMany.mockResolvedValue([

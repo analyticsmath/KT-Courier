@@ -1,6 +1,7 @@
 import { hasCompleteStoreBusinessContact } from "@/lib/storefront/store-business-contact";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
+import { getStoreCommissionReadinessBatch } from "./store-commission-readiness";
 import { getGlobalCommercePolicyRevision } from "./commerce-readiness-revision";
 import { readStoreApplicationFollowUpSummaries } from "./store-application-follow-up";
 import { describeStoreCheckoutBlockers } from "./store-checkout-blockers";
@@ -102,18 +103,16 @@ export async function readStoreReadinessCensus(input: { filter: CensusFilter; pa
       const ids = stores.map(store => store.id);
       const [identities, commissionPlans, products, publicRows, followUps] = await Promise.all([
         tx.storeSellerLegalIdentity.findMany({ where: { storeId: { in: ids }, status: "APPROVED", effectiveFrom: { lte: now }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: now } }] }, select: { storeId: true } }),
-        tx.commissionPlan.findMany({ where: { subjectType: "MARKETPLACE_STORE_ORDER", scopeKey: { in: ids.map(id => `STORE:${id}`) }, currency: "ZAR", basisType: "ORDER_SUBTOTAL", status: "ACTIVE", approvedAt: { lte: now }, approvedByUserId: { not: null }, effectiveFrom: { lte: now }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: now } }] }, select: { scopeKey: true, approvedByUserId: true, createdByUserId: true, calculationVersion: true, _count: { select: { rules: true } } } }),
+        getStoreCommissionReadinessBatch(ids, tx, now),
         tx.storefrontProductDocument.groupBy({ by: ["storeId"], where: { storeId: { in: ids }, status: "ACTIVE", searchable: true }, _count: { _all: true } }),
         tx.$queryRaw<{ storeId: string }[]>(Prisma.sql`SELECT "storeId" FROM "StorefrontStoreDocument" WHERE "storeId" IN (${Prisma.join(ids)}) AND "publicStatus" = 'ACTIVE' AND "publishedOfferCount" > 0 AND ${activePublicStoreDocumentSql}`),
         readStoreApplicationFollowUpSummaries(ids, tx),
       ]);
       const identityIds = new Set(identities.map(row => row.storeId));
-      const commissionCounts = new Map<string, number>();
-      for (const plan of commissionPlans) if (plan.approvedByUserId !== plan.createdByUserId && plan.calculationVersion.trim() && plan._count.rules > 0) commissionCounts.set(plan.scopeKey, (commissionCounts.get(plan.scopeKey) ?? 0) + 1);
       const productsById = new Map(products.map(row => [row.storeId, row._count._all]));
       const publicIds = new Set(publicRows.map(row => row.storeId));
       for (const store of stores) {
-        const row = classifyCensusStore(store, { identity: identityIds.has(store.id), operationalPolicy: Boolean(operationalPolicy), commission: commissionCounts.get(`STORE:${store.id}`) === 1, globalRevision, documentCount: productsById.get(store.id) ?? 0, discoverable: publicIds.has(store.id), now, followUp: followUps.get(store.id) });
+        const row = classifyCensusStore(store, { identity: identityIds.has(store.id), operationalPolicy: Boolean(operationalPolicy), commission: commissionPlans.get(store.id)?.ready === true, globalRevision, documentCount: productsById.get(store.id) ?? 0, discoverable: publicIds.has(store.id), now, followUp: followUps.get(store.id) });
         counts.total++;
         if (row.isQa) counts.qa++;
         else if (row.status === "DISABLED") counts.disabled++;

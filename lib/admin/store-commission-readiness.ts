@@ -1,6 +1,7 @@
 import { evaluateMarketplaceStoreCommissionPlanCoverage, isCurrentIndependentlyApprovedPlan } from "@/lib/production-readiness/commission-plan-coverage";
 import { isDisposableBrowserValidationAllowed } from "@/lib/testing/safe-postgres-validator";
 import { isActualProductionInstance } from "@/lib/promotions/production-lock";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 
 type PlanEvidence = Parameters<typeof evaluateMarketplaceStoreCommissionPlanCoverage>[0]["plans"][number] & Readonly<{
@@ -68,6 +69,49 @@ export function classifyStoreCommissionReadiness(
   return result("READY", currentlyApproved.sort((a, b) => b.versionNumber - a.versionNumber)[0]);
 }
 
+const commissionReadinessPlanSelect = { id: true, publicReference: true, versionNumber: true, status: true,
+        subjectType: true, scopeKey: true, currency: true, basisType: true, calculationVersion: true, createdByUserId: true, approvedByUserId: true,
+        approvedAt: true, effectiveFrom: true, effectiveUntil: true, rules: { select: { id: true, ruleCode: true, allocationType: true, beneficiaryType: true, calculationMethod: true, rateBasisPoints: true, fixedAmount: true, minimumAmount: true, maximumAmount: true, priority: true } } } satisfies Prisma.CommissionPlanSelect;
+
+function entitlementRestriction(grant: { benefitDefinition: { eligibilityConditions: unknown } } | null): EntitlementRestriction {
+  const conditions = grant?.benefitDefinition.eligibilityConditions;
+  const object = conditions && typeof conditions === "object" && !Array.isArray(conditions) ? conditions as Record<string, unknown> : null;
+  return grant ? {
+    planReference: typeof object?.approvedCommissionPlanReference === "string" ? object.approvedCommissionPlanReference : null,
+    planVersion: typeof object?.approvedCommissionPlanVersion === "number" ? object.approvedCommissionPlanVersion : null,
+  } : null;
+}
+
+/** Batch the exact checkout/cockpit classifier for the operator census. */
+export async function getStoreCommissionReadinessBatch(
+  storeIds: readonly string[],
+  database: Pick<Prisma.TransactionClient, "commissionPlan" | "subscriptionEntitlementGrant">,
+  at: Date,
+) {
+  const [plans, grants] = await Promise.all([
+    database.commissionPlan.findMany({
+      where: { subjectType: "MARKETPLACE_STORE_ORDER", scopeKey: { in: storeIds.map(id => `STORE:${id}`) }, currency: "ZAR" },
+      select: commissionReadinessPlanSelect, orderBy: { versionNumber: "desc" },
+    }),
+    database.subscriptionEntitlementGrant.findMany({
+      where: { storeId: { in: [...storeIds] }, status: "ACTIVE", effectiveFrom: { lte: at }, effectiveUntil: { gt: at },
+        billingCycle: { status: "PAID" }, contract: { status: { in: ["ACTIVE", "PAUSED", "CANCELLATION_SCHEDULED"] } },
+        benefitDefinition: { benefitType: "APPROVED_COMMISSION_PLAN_ELIGIBILITY", permittedConsumingPhase: "CHECKOUT_REVIEW" } },
+      select: { storeId: true, benefitDefinition: { select: { eligibilityConditions: true } } },
+      orderBy: [{ effectiveUntil: "asc" }, { id: "asc" }],
+    }),
+  ]);
+  const planByStore = new Map<string, PlanEvidence[]>();
+  for (const plan of plans) {
+    const id = plan.scopeKey.slice("STORE:".length);
+    planByStore.set(id, [...(planByStore.get(id) ?? []), plan]);
+  }
+  const entitlementByStore = new Map<string, EntitlementRestriction>();
+  for (const grant of grants) if (!entitlementByStore.has(grant.storeId)) entitlementByStore.set(grant.storeId, entitlementRestriction(grant));
+  return new Map(storeIds.map(id => [id, classifyStoreCommissionReadiness(planByStore.get(id) ?? [], entitlementByStore.get(id) ?? null, at,
+    isDisposableBrowserValidationAllowed() && !isActualProductionInstance())]));
+}
+
 export async function getStoreCommissionReadiness(
   storeId: string,
   database: Pick<typeof prisma, "commissionPlan" | "subscriptionEntitlementGrant"> = prisma,
@@ -76,9 +120,7 @@ export async function getStoreCommissionReadiness(
   const [plans, entitlementGrant] = await Promise.all([
     database.commissionPlan.findMany({
       where: { subjectType: "MARKETPLACE_STORE_ORDER", scopeKey: `STORE:${storeId}`, currency: "ZAR" },
-      select: { id: true, publicReference: true, versionNumber: true, status: true,
-        subjectType: true, scopeKey: true, currency: true, basisType: true, calculationVersion: true, createdByUserId: true, approvedByUserId: true,
-        approvedAt: true, effectiveFrom: true, effectiveUntil: true, rules: { select: { id: true, ruleCode: true, allocationType: true, beneficiaryType: true, calculationMethod: true, rateBasisPoints: true, fixedAmount: true, minimumAmount: true, maximumAmount: true, priority: true } } },
+      select: commissionReadinessPlanSelect,
       orderBy: { versionNumber: "desc" },
     }),
     database.subscriptionEntitlementGrant.findFirst({
@@ -92,14 +134,7 @@ export async function getStoreCommissionReadiness(
       orderBy: { effectiveUntil: "asc" },
     }),
   ]);
-  const conditions = entitlementGrant?.benefitDefinition.eligibilityConditions;
-  const conditionObject = conditions && typeof conditions === "object" && !Array.isArray(conditions) ? conditions : null;
-  const entitlement = entitlementGrant ? {
-    planReference: typeof conditionObject?.approvedCommissionPlanReference === "string"
-      ? conditionObject.approvedCommissionPlanReference : null,
-    planVersion: typeof conditionObject?.approvedCommissionPlanVersion === "number"
-      ? conditionObject.approvedCommissionPlanVersion : null,
-  } : null;
+  const entitlement = entitlementRestriction(entitlementGrant);
   // The named disconnected browser DB deliberately exercises fixed and 50%
   // residual settlement fixtures. No live credentials or remote DB may use them.
   return classifyStoreCommissionReadiness(plans, entitlement, at,

@@ -99,6 +99,14 @@ export function CheckoutExperience({ eftAvailable = false, cashChoiceAvailable =
 
 function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { checkoutRef: string | null; eftAvailable: boolean; cashChoiceAvailable: boolean }) {
   const [paymentPreference, setPaymentPreference] = useState<"DIGITAL_ONLY" | "DEPOSIT_PLUS_COD">("DIGITAL_ONLY");
+  const [cashEligibility, setCashEligibility] = useState<{ eligible: boolean; reason: string; digitalRequired?: string; cashRequired?: string; expiresAt?: string } | null>(null);
+  useEffect(() => {
+    if (!cashEligibility?.expiresAt) return;
+    const delay = Date.parse(cashEligibility.expiresAt) - Date.now();
+    if (delay <= 0) { setCashEligibility(null); return; }
+    const timer = setTimeout(() => setCashEligibility(null), Math.min(delay, 2147483647));
+    return () => clearTimeout(timer);
+  }, [cashEligibility]);
 
   const [checkout, setCheckout] = useState<PublicCheckoutData | null>(null);
   const [eftAvailableState, setEftAvailableState] = useState(eftAvailable);
@@ -172,7 +180,7 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
   const [termsAgreed, setTermsAgreed] = useState(false);
 
   function invalidateReview() {
-    setReviewVersion(null); setCommercialFingerprint(null); setLegalEvidence(null); setTermsAgreed(false);
+    setReviewVersion(null); setCommercialFingerprint(null); setLegalEvidence(null); setTermsAgreed(false); setCashEligibility(null); setPaymentPreference("DIGITAL_ONLY");
   }
 
   // Step 6 & 7: Reservation & Payment
@@ -488,7 +496,7 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
 
       // 2. Perform authoritative Review
       const revOpId = `rev-${crypto.randomUUID()}`;
-      const revHash = await computeHash(`review:${activeRef}:${currentVersionBeforeReview}:${revOpId}:${paymentPreference}`);
+      const revHash = await computeHash(`review:${activeRef}:${currentVersionBeforeReview}:${revOpId}:DIGITAL_ONLY`);
       const revRes = await fetch(`/api/checkout/${activeRef}/review`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -496,7 +504,7 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
           operationId: revOpId,
           requestHash: revHash,
           checkoutVersion: currentVersionBeforeReview,
-          paymentPreference: cashChoiceAvailable && checkout.storeGroups.length === 1 && checkout.storeGroups[0].fulfilmentMode === "COURIER_DELIVERY" ? paymentPreference : "DIGITAL_ONLY",
+          paymentPreference: "DIGITAL_ONLY",
         }),
       });
 
@@ -507,6 +515,7 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
 
       const revData = await revRes.json();
       if (!Number.isSafeInteger(revData.reviewVersion) || revData.reviewVersion < 1 || typeof revData.commercialFingerprint !== "string" || !revData.commercialFingerprint || typeof revData.legalEvidence?.termsVersion !== "string" || typeof revData.legalEvidence?.privacyVersion !== "string" || !Array.isArray(revData.legalEvidence?.refundPolicyReferences) || !revData.legalEvidence.refundPolicyReferences.length || revData.legalEvidence.refundPolicyReferences.some((reference: unknown) => typeof reference !== "string" || !reference)) throw new Error("Current order review and published policy evidence are required before continuing.");
+      setCashEligibility(revData.cashEligibility ?? null);
       setReviewVersion(revData.reviewVersion);
       setCommercialFingerprint(revData.commercialFingerprint);
       setLegalEvidence(revData.legalEvidence);
@@ -525,6 +534,34 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
       setSubmitting(false);
     }
   };
+
+  // Cash is offered only after a server-authorized review of the actual basket.
+  // A changed screen/expired policy has no authority to reuse a reviewed split.
+  async function changeReviewedPaymentPreference(preference: "DIGITAL_ONLY" | "DEPOSIT_PLUS_COD") {
+    if (!checkout || submitting || preference === paymentPreference) return;
+    if (preference === "DEPOSIT_PLUS_COD" && (!cashEligibility?.eligible || !cashEligibility.expiresAt || Date.parse(cashEligibility.expiresAt) <= Date.now())) return;
+    setSubmitting(true); setErrorMessage(null); setTermsAgreed(false);
+    const activeRef = checkoutRef || checkout.reference;
+    try {
+      const operationId = `rev-${crypto.randomUUID()}`;
+      const requestHash = await computeHash(`review:${activeRef}:${checkout.version}:${operationId}:${preference}`);
+      const response = await fetch(`/api/checkout/${activeRef}/review`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ operationId, requestHash, checkoutVersion: checkout.version, paymentPreference: preference }),
+      });
+      const data = await response.json();
+      if (!response.ok || !Number.isSafeInteger(data.reviewVersion) || typeof data.commercialFingerprint !== "string" || !data.legalEvidence) throw new Error(data.error || "Payment preference is no longer available. Review your order again.");
+      const fresh = await fetch(`/api/checkout/${activeRef}`);
+      if (!fresh.ok) throw new Error("The updated review could not be verified. Review your order again.");
+      const current = await fresh.json();
+      setCheckout(retainCheckoutPresentation(current.checkout, checkout));
+      setPaymentPreference(preference); setCashEligibility(data.cashEligibility ?? null);
+      setReviewVersion(data.reviewVersion); setCommercialFingerprint(data.commercialFingerprint); setLegalEvidence(data.legalEvidence);
+    } catch (error) {
+      invalidateReview(); setCurrentStep(3);
+      setErrorMessage(error instanceof Error ? error.message : "Review your order again.");
+    } finally { setSubmitting(false); }
+  }
 
   // Step 4 Confirmation: Acknowledge & Reserve Inventory
   const handleAcknowledgeAndReserve = async () => {
@@ -1167,12 +1204,6 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
                 ))}
               </div>
 
-              {currentStep === 3 && cashChoiceAvailable && checkout.storeGroups.length === 1 && checkout.storeGroups[0].fulfilmentMode === "COURIER_DELIVERY" && <fieldset className="my-4 space-y-3 rounded border p-4">
-                <legend className="font-semibold px-1">Payment preference</legend>
-                <label className="flex gap-2"><input type="radio" checked={paymentPreference === "DIGITAL_ONLY"} name="marketplace-payment-preference" onChange={() => setPaymentPreference("DIGITAL_ONLY")} disabled={submitting}/> Pay in full online</label>
-                <label className="flex gap-2"><input type="radio" checked={paymentPreference === "DEPOSIT_PLUS_COD"} name="marketplace-payment-preference" onChange={() => setPaymentPreference("DEPOSIT_PLUS_COD")} disabled={submitting}/> Deposit online and cash on delivery (check eligibility)</label>
-                <p className="text-sm">The exact payable amounts and eligibility will be verified during review before you agree to payment.</p>
-              </fieldset>}
               {currentStep === 3 && (
                 <button
                   type="button"
@@ -1210,6 +1241,12 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
 
               {currentStep === 4 && (
                 <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+                  {cashChoiceAvailable && (cashEligibility?.eligible || paymentPreference === "DEPOSIT_PLUS_COD") && <fieldset className="space-y-3 rounded border p-4">
+                    <legend className="font-semibold px-1">Payment preference</legend>
+                    <label className="flex gap-2"><input type="radio" name="marketplace-payment-preference" checked={paymentPreference === "DIGITAL_ONLY"} disabled={submitting} onChange={() => void changeReviewedPaymentPreference("DIGITAL_ONLY")} /> Pay in full online</label>
+                    {cashEligibility?.eligible && <label className="flex gap-2"><input type="radio" name="marketplace-payment-preference" checked={paymentPreference === "DEPOSIT_PLUS_COD"} disabled={submitting} onChange={() => void changeReviewedPaymentPreference("DEPOSIT_PLUS_COD")} /> Pay {formatMoney(cashEligibility.digitalRequired ?? "0.00")} online + {formatMoney(cashEligibility.cashRequired ?? "0.00")} cash at delivery</label>}
+                    {!cashEligibility?.eligible && paymentPreference === "DEPOSIT_PLUS_COD" && <p role="alert">Cash eligibility expired. Select online payment or review the delivery again.</p>}
+                  </fieldset>}
                   <label style={{ display: "flex", alignItems: "flex-start", gap: 10, fontSize: "0.9rem", cursor: "pointer" }}>
                     <input
                       type="checkbox"
@@ -1226,7 +1263,7 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
                     type="button"
                     onClick={handleAcknowledgeAndReserve}
                     className={tx.checkoutPrimary}
-                    disabled={!termsAgreed || submitting}
+                    disabled={!termsAgreed || submitting || (paymentPreference === "DEPOSIT_PLUS_COD" && !cashEligibility?.eligible)}
                     style={{
                       alignSelf: "flex-start",
                       padding: "12px 24px",

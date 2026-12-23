@@ -71,8 +71,9 @@ export async function updateCustomerProfile(
 
 export async function getStoreProfile(
   userId: string,
+  explicitStoreId?: string | null,
 ): Promise<StoreProfileDto | null> {
-  const access = await storeAccess(userId, "settings");
+  const access = await storeAccess(userId, "settings", explicitStoreId);
   const [user, profile] = await Promise.all([
     prisma.user.findUnique({ where: { id: userId } }),
     access.store.ownerUserId
@@ -101,8 +102,9 @@ export interface UpdateStoreProfileInput {
 export async function updateStoreProfile(
   userId: string,
   input: UpdateStoreProfileInput,
+  explicitStoreId?: string | null,
 ): Promise<StoreProfileDto> {
-  const access = await storeAccess(userId, "settings");
+  const access = await storeAccess(userId, "settings", explicitStoreId);
   const store = access.store;
   if (!store.ownerUserId)
     throw new Error("Business owner record is unavailable.");

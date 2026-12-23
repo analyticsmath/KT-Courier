@@ -76,7 +76,7 @@ export async function getAdminCustomerSummariesForUserIds(
   ] = await Promise.all([
     prisma.order.groupBy({
       by: ["customerId"],
-      where: { customerId: { in: boundedIds } },
+      where: { customerId: { in: boundedIds }, marketplaceStoreOrderBridge: { is: null } },
       _count: { _all: true },
     }),
     prisma.marketplaceOrder.groupBy({
@@ -90,7 +90,10 @@ export async function getAdminCustomerSummariesForUserIds(
         userId: { in: boundedIds },
         status: "SUCCEEDED",
         currency: "ZAR",
-        subjectType: { in: ["COURIER_ORDER", "MARKETPLACE_CHECKOUT"] },
+        OR: [
+          { subjectType: "COURIER_ORDER", order: { marketplaceStoreOrderBridge: { is: null } } },
+          { subjectType: "MARKETPLACE_CHECKOUT" },
+        ],
       },
       _sum: { amount: true },
     }),

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { PROVINCES } from "@/lib/client-platform/contracts";
 import type { readStoreTerritory } from "@/lib/services/store-selling-territory.service";
 type Territory = Awaited<ReturnType<typeof readStoreTerritory>>;
-export function StoreSellingTerritoryEditor({ initial }: { initial: Territory }) {
+export function StoreSellingTerritoryEditor({ initial, storeId }: { initial: Territory; storeId: string }) {
   const [state, setState] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -11,7 +11,7 @@ export function StoreSellingTerritoryEditor({ initial }: { initial: Territory })
   async function save() {
     setBusy(true); setMessage("");
     try {
-      const response = await fetch("/api/store/profile/selling-territory", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scope: state.scope, provinces: state.scope === "PROVINCES" ? state.provinces : [], zoneIds: state.scope === "ZONES" ? state.zoneIds : [], expectedUpdatedAt: state.expectedUpdatedAt }) });
+      const response = await fetch(`/api/store/profile/selling-territory?storeId=${encodeURIComponent(storeId)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scope: state.scope, provinces: state.scope === "PROVINCES" ? state.provinces : [], zoneIds: state.scope === "ZONES" ? state.zoneIds : [], expectedUpdatedAt: state.expectedUpdatedAt }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Selling territory could not be saved.");
       setState(s => ({ ...s, ...data })); setMessage("Selling territory saved.");

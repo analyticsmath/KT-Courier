@@ -13,7 +13,7 @@ function defaultUtcDateTimeLocal(): string {
   return now.toISOString().slice(0, 16);
 }
 
-export function StoreSellerIdentityForm({ currentReference, existingEvidence = [] }: { currentReference: string | null; existingEvidence?: readonly { publicReference: string; uploadedAt: string }[] }) {
+export function StoreSellerIdentityForm({ currentReference, existingEvidence = [], storeId }: { storeId?: string; currentReference: string | null; existingEvidence?: readonly { publicReference: string; uploadedAt: string }[] }) {
   const router = useRouter(), pending = useRef(false), command = useRef<{ signature: string; body: Record<string, unknown> } | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [status, setStatus] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -35,7 +35,7 @@ export function StoreSellerIdentityForm({ currentReference, existingEvidence = [
     setUploading(true); setError(""); setFieldErrors({}); setStatus("");
     try {
       const data = new FormData(); data.set("file", documentFile);
-      const response = await fetch("/api/store/seller-identity/documents", { method: "POST", body: data });
+      const response = await fetch(storeId ? `/api/store/seller-identity/documents?storeId=${encodeURIComponent(storeId)}` : "/api/store/seller-identity/documents", { method: "POST", body: data });
       const reply = await response.json();
       if (!response.ok || !reply.document?.publicReference) { setError(reply.error ?? "Document upload could not be confirmed."); return; }
       const reference = String(reply.document.publicReference);
@@ -69,7 +69,7 @@ export function StoreSellerIdentityForm({ currentReference, existingEvidence = [
       };
       const signature = JSON.stringify(fields);
       if (command.current?.signature !== signature) command.current = { signature, body: { ...fields, operationId: crypto.randomUUID() } };
-      const response = await fetch("/api/store/seller-identity", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(command.current.body) });
+      const response = await fetch(storeId ? `/api/store/seller-identity?storeId=${encodeURIComponent(storeId)}` : "/api/store/seller-identity", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(command.current.body) });
       const reply = await response.json();
       if (!response.ok) {
         if (reply.fieldErrors && typeof reply.fieldErrors === "object") setFieldErrors(reply.fieldErrors as Record<string, string>);

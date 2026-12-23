@@ -213,7 +213,7 @@ export function createPrismaMarketplaceReviewRepository(database: any = prisma):
         }
       }
 
-      const paymentPlans = await Promise.all(authority.map(async ({ group, stored }) => {
+      const paymentDecisions = await Promise.all(authority.map(async ({ group, stored }) => {
         const reviewedQuote = result.quotes.find(q => q.storeReference === group.storeReference);
         const quote = reviewedQuote ? await db.pricingQuote.findUnique({ where: { id: reviewedQuote.quoteReference } }) : null;
         const scope = await db.marketplaceCheckout.findUnique({ where: { id: checkout.id }, include: { addressSnapshot: true } });
@@ -245,11 +245,8 @@ export function createPrismaMarketplaceReviewRepository(database: any = prisma):
         const groupDiscount = groupDiscounts.get(group.storeReference) ?? new Prisma.Decimal(0);
         const netCustomerLiability = Prisma.Decimal.max(0, grossTotal.minus(groupDiscount)).toFixed(2);
 
-        let plan;
-        if (paymentPreference === "DIGITAL_ONLY" || totalPromoDiscount.gt(0)) {
-          plan = digitalMarketplacePaymentPlan(netCustomerLiability, paymentPreference === "DIGITAL_ONLY");
-        } else {
-          plan = await resolveMarketplacePaymentPlan({
+        const resolveCash = async () => {
+          return resolveMarketplacePaymentPlan({
             storeId: stored.storeId,
             orderType: "STORE_MARKETPLACE",
             ...frozenCourierServiceScope(quote),
@@ -265,12 +262,26 @@ export function createPrismaMarketplaceReviewRepository(database: any = prisma):
             promotionDiscount: result.promotionDiscount,
             isQaAcceptance: Boolean(scope?.isQaAcceptance),
           }, db);
-        }
+        };
+        // Preview the exact same governed plan from the server-owned reviewed
+        // basket. An unavailable cash policy never blocks digital checkout.
+        const cashCandidate = paymentPreference === "DEPOSIT_PLUS_COD"
+          ? await resolveCash()
+          : await resolveCash().catch(() => null);
+        const plan = paymentPreference === "DEPOSIT_PLUS_COD" && cashCandidate
+          ? cashCandidate
+          : digitalMarketplacePaymentPlan(netCustomerLiability, paymentPreference === "DIGITAL_ONLY");
         if (paymentPreference === "DEPOSIT_PLUS_COD" && plan.mode !== "DEPOSIT_PLUS_COD") {
           throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "Deposit and cash are unavailable for this basket, store, address or promotion. Choose pay in full online and review again.");
         }
-        return { storeId: stored.storeId, plan };
+        return { storeId: stored.storeId, plan, cashCandidate };
       }));
+      const paymentPlans = paymentDecisions.map(({ storeId, plan }) => ({ storeId, plan }));
+      const candidate = paymentDecisions.length === 1 ? paymentDecisions[0].cashCandidate : null;
+      const expiresAt = result.quotes.length ? new Date(Math.min(...result.quotes.map(q => new Date(q.quoteExpiresAt).getTime()))).toISOString() : undefined;
+      const cashEligibility = candidate?.mode === "DEPOSIT_PLUS_COD" && expiresAt
+        ? { eligible: true, reason: "APPROVED_FOR_REVIEWED_BASKET", digitalRequired: candidate.digitalRequired, cashRequired: candidate.cashRequired, expiresAt }
+        : { eligible: false, reason: "CASH_NOT_ELIGIBLE_FOR_REVIEWED_BASKET" };
       const digitalRequired = paymentPlans.reduce((sum, item) => sum.add(item.plan.digitalRequired), new Prisma.Decimal(0)).toFixed(2);
       const cashRequired = paymentPlans.reduce((sum, item) => sum.add(item.plan.cashRequired), new Prisma.Decimal(0)).toFixed(2);
       const commercialFingerprint = evidenceFingerprint({ paymentPlans, reviewedFingerprint: result.commercialFingerprint, reviewVersion: result.reviewVersion, authorities: authority.map(({ stored, identity, plan }) => ({ group: stored.id, identityReference: identity.publicReference, identityVersion: identity.identityVersion, planReference: plan.publicReference, planVersion: plan.versionNumber, calculationVersion: plan.calculationVersion })) });
@@ -295,7 +306,7 @@ export function createPrismaMarketplaceReviewRepository(database: any = prisma):
 
         return freezeMarketplaceStoreSettlementEvidence({ checkoutReference: checkout.publicReference, reviewVersion: result.reviewVersion, commercialFingerprint, checkoutStoreGroupReference: stored.id, storeId: store.id, storeReference: store.slug, deliveryFee: quote.deliveryFee, sellerIdentity: { publicReference: identity.publicReference, identityVersion: identity.identityVersion, legalName: identity.legalName, tradingName: identity.tradingName, registrationReference: identity.registrationReference, vatRegistrationStatus: identity.vatRegistrationStatus, vatNumber: identity.vatNumber, countryCode: identity.countryCode, termsReference: identity.termsReference, invoiceClassification: identity.invoiceClassification }, commissionPlan: { publicReference: plan.publicReference, versionNumber: plan.versionNumber, calculationVersion: plan.calculationVersion, basisType: plan.basisType, subjectType: "MARKETPLACE_STORE_ORDER", scopeKey: plan.scopeKey, rules: plan.rules }, lines: group.lines, authoritativeAt: authoritativeAt.toISOString(), storeFundedPromotionAmount, frozenPromotionEvidence: result.promotionEvidence });
       });
-      return Object.freeze({ commercialFingerprint, evidence: Object.freeze(evidence), paymentPlans, digitalRequired, cashRequired });
+      return Object.freeze({ commercialFingerprint, evidence: Object.freeze(evidence), paymentPlans, digitalRequired, cashRequired, cashEligibility });
     },
     persistReview: async ({ checkout, result, settlementEvidence, operationId, requestHash }) => {
       if (settlementEvidence.length !== result.revalidatedGroups.length) throw new MarketplaceCheckoutError("SELLER_SETTLEMENT_EVIDENCE_INCOMPLETE", "Every reviewed store group requires frozen settlement evidence.");

@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { resolveCourierBookingRecipient } from "./courier-booking-recipient";
 import { NotificationPolicyError } from "./contracts";
 import { verifiedCodCollectionReceipt } from "@/lib/payments/verified-cod-collection-receipt";
 
@@ -29,7 +30,7 @@ export async function resolveCourierCashPayload(
     where: { operationId: source },
     include: {
       cashOnDelivery: {
-        include: { order: { select: { id: true, customerId: true, orderNumber: true, isQaAcceptance: true } } },
+        include: { order: { select: { id: true, customerId: true, storeId: true, orderNumber: true, isQaAcceptance: true } } },
       },
     },
   });
@@ -37,7 +38,7 @@ export async function resolveCourierCashPayload(
     || event.cashOnDelivery.orderId !== intent.aggregateReference
     || event.cashOnDelivery.order.id !== intent.aggregateReference) return invalid();
   const cod = event.cashOnDelivery;
-  const recipient = { customerUserId: cod.order.customerId, orderNumber: cod.order.orderNumber };
+  const recipient = await resolveCourierBookingRecipient(db, cod.order);
   if (!collected) {
     if (!event.safeReasonCode) return invalid();
     return recipient;

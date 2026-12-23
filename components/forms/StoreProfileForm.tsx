@@ -25,9 +25,10 @@ interface StoreProfileFormProps {
     operatingHours?: StoreOperatingHours | null;
   };
   userEmail?: string;
+  storeId?: string;
 }
 
-export function StoreProfileForm({ defaultValues, userEmail }: StoreProfileFormProps) {
+export function StoreProfileForm({ defaultValues, userEmail, storeId }: StoreProfileFormProps) {
   const router = useRouter();
   const pending = useRef(false);
   const [fields, setFields] = useState({
@@ -75,7 +76,7 @@ export function StoreProfileForm({ defaultValues, userEmail }: StoreProfileFormP
     };
 
     try {
-      const res = await fetch("/api/store/profile", {
+      const res = await fetch(storeId ? `/api/store/profile?storeId=${encodeURIComponent(storeId)}` : "/api/store/profile", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),

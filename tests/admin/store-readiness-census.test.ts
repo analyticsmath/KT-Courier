@@ -52,6 +52,7 @@ describe("fleet-wide store readiness census", () => {
       store: { findMany: vi.fn().mockResolvedValueOnce(stores.slice(0,100)).mockResolvedValueOnce(stores.slice(100)) },
       storeSellerLegalIdentity: { findMany: vi.fn().mockResolvedValue([]) },
       commissionPlan: { findMany: vi.fn().mockResolvedValue([]) },
+      subscriptionEntitlementGrant: { findMany: vi.fn().mockResolvedValue([]) },
       storefrontProductDocument: { groupBy: vi.fn().mockResolvedValue([]) },
       $queryRaw: vi.fn().mockResolvedValue([]),
     };

@@ -2,6 +2,7 @@ import { johannesburgDateKey, johannesburgDateRange } from "@/lib/dashboard-insi
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/db/prisma";
+import { describeCourierOrderPaymentSplitFromDb } from "@/lib/services/courier-payment-split-summary";
 import { storeAccess } from "./store-access";
 import { PlatformError } from "./contracts";
 export const EXPENSE_TYPES = [
@@ -77,20 +78,15 @@ export async function storeExpenses(userId: string, raw: unknown = {}) {
   const [orders, commissions, invoices, marketing, refunds] = await Promise.all(
     [
       prisma.order.findMany({
-        where: { storeId, createdAt: dates, priceEstimate: { not: null } },
+        // Marketplace children carry a store ID for fulfilment, not liability.
+        // A buyer-funded basket is never a store delivery expense.
+        where: { storeId, source: "STORE", marketplaceStoreOrderBridge: { is: null }, createdAt: dates, priceEstimate: { not: null } },
         select: {
           id: true,
           createdAt: true,
           orderNumber: true,
           status: true,
           priceEstimate: true,
-          cashOnDelivery: {
-            select: { digitalPaid: true, cashCollected: true },
-          },
-          payments: {
-            where: { status: "SUCCEEDED" },
-            select: { amount: true },
-          },
         },
         take,
         orderBy: { createdAt: "desc" },
@@ -136,7 +132,7 @@ export async function storeExpenses(userId: string, raw: unknown = {}) {
       }),
       prisma.paymentRefund.findMany({
         where: {
-          payment: { order: { storeId } },
+          payment: { order: { storeId, source: "STORE", marketplaceStoreOrderBridge: { is: null } } },
           status: "SUCCEEDED",
           completedAt: dates,
         },
@@ -162,11 +158,20 @@ export async function storeExpenses(userId: string, raw: unknown = {}) {
       422,
     );
   const rows: ExpenseRow[] = [];
-  for (const o of orders) {
-    const amount = o.priceEstimate!,
-      paid = o.cashOnDelivery
-        ? o.cashOnDelivery.digitalPaid.add(o.cashOnDelivery.cashCollected)
-        : o.payments.reduce((sum, p) => sum.add(p.amount), ZERO);
+  // Limit concurrent receipt reconstruction so large reports cannot exhaust
+  // the connection pool. The shared authority verifies each provider, wallet
+  // and cash journal and counts the wallet portion exactly once.
+  const obligations = [];
+  for (let offset = 0; offset < orders.length; offset += 8) {
+    obligations.push(...await Promise.all(orders.slice(offset, offset + 8).map(async order => ({
+      order, split: await describeCourierOrderPaymentSplitFromDb(prisma, order.id),
+    }))));
+  }
+  for (const { order: o, split } of obligations) {
+    const amount = split ? new Prisma.Decimal(split.totalZar) : o.priceEstimate!;
+    const paid = split
+      ? new Prisma.Decimal(split.walletPaidZar).add(split.providerPaidZar).add(split.cashCollectedZar)
+      : ZERO;
     rows.push({
       id: `delivery:${o.id}`,
       date: o.createdAt.toISOString(),
@@ -262,7 +267,9 @@ export async function storeExpenses(userId: string, raw: unknown = {}) {
     totals: {
       recorded: charged.toFixed(2),
       paid: paid.toFixed(2),
-      outstanding: Prisma.Decimal.max(charged.sub(paid), ZERO).toFixed(2),
+      outstanding: filtered
+        .filter(r => r.type !== "REFUND" && !["VOID", "REFUNDED"].includes(r.status))
+        .reduce((sum, r) => sum.add(Prisma.Decimal.max(new Prisma.Decimal(r.amount).sub(r.paidAmount), ZERO)), ZERO).toFixed(2),
     },
     count: filtered.length,
     rows: filtered,

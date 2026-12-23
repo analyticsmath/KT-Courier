@@ -65,7 +65,7 @@ export function ParcelPaymentChoice({ total, value, onChange, cod, card, eft, wa
     <fieldset className="sm:col-span-2" aria-labelledby={legendId}>
       <legend id={legendId} className="mb-3 text-base font-semibold text-[var(--kt-brand-navy)]">How would you like to pay?</legend>
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-        {methods.filter((method) => method.id !== "DEPOSIT_PLUS_COD" || cod?.reasonCode !== "HIGH_RISK_AREA").map((method) => {
+        {methods.filter((method) => method.id !== "DEPOSIT_PLUS_COD" || !["HIGH_RISK_AREA", "HIGH_RISK_POLICY_UNAVAILABLE"].includes(cod?.reasonCode ?? "")).map((method) => {
           const selected = value === method.id && !method.disabled;
           return (
             <label

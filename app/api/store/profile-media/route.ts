@@ -16,8 +16,8 @@ import { CatalogMediaArchiveSchema } from "@/lib/validation/catalog-media";
 import { createProductionCatalogMediaIntakeService } from "@/lib/services/catalog-media-intake.service";
 import { catalogApiError } from "@/lib/catalog/catalog-api-policy";
 
-async function brandingStore(userId: string) {
-  const access = await storeAccess(userId);
+async function brandingStore(userId: string, storeId?: string | null) {
+  const access = await storeAccess(userId, undefined, storeId);
   if (!access.owner && !membershipAllows(access.permissions, "settings") && !membershipAllows(access.permissions, "marketing.artwork")) {
     throw new PlatformError("STORE_BRANDING_ACCESS_DENIED", "Store artwork or settings access is required.", 403);
   }
@@ -28,7 +28,7 @@ export async function GET(request: NextRequest) {
   try {
     const user = await getCurrentUser();
     if (!user) return json({ error: "Sign in to continue." }, 401);
-    const store = await brandingStore(user.id);
+    const store = await brandingStore(user.id, request.nextUrl?.searchParams.get("storeId"));
     const reference = request.nextUrl.searchParams.get("reference");
     const where = { ownerType: "STORE" as const, ownerStoreId: store.id, status: "READY" as const, privacyInspectionPassed: true };
     const orderBy = [{ createdAt: "desc" as const }, { id: "desc" as const }];
@@ -52,7 +52,7 @@ export async function POST(request: NextRequest) {
   try {
     const user = await getCurrentUser();
     if (!user) return json({ error: "Sign in to continue." }, 401);
-    const store = await brandingStore(user.id);
+    const store = await brandingStore(user.id, request.nextUrl?.searchParams.get("storeId"));
     const response = await uploadNormalizedStoreImage(request, user.id, store.id, ["STORE_LOGO", "STORE_HERO"]);
     if (response.ok) await rebuildStorefrontStoreDocument(store.id);
     return response;
@@ -64,7 +64,7 @@ export async function DELETE(request: NextRequest) {
   try {
     const user = await getCurrentUser();
     if (!user) return json({ error: "Sign in to continue." }, 401);
-    const store = await brandingStore(user.id);
+    const store = await brandingStore(user.id, request.nextUrl?.searchParams.get("storeId"));
     const prepared = await mutation(request, `store-branding-remove:${user.id}`);
     if ("response" in prepared) return prepared.response;
     const input = RemoveBrandingSchema.parse(prepared.body);

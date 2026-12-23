@@ -25,7 +25,7 @@ describe("Bounded customer order history", () => {
   it("queries only the specified customer's parcel records in bounded pages", async () => {
     const result = await listAdminCustomerHistory({ customerUserId: "customer-a", kind: "parcel", page: 2 });
     expect(mock.customer).toHaveBeenCalledWith({ where: { id: "customer-a", role: "CUSTOMER" }, select: { id: true } });
-    expect(mock.parcelRows).toHaveBeenCalledWith(expect.objectContaining({ where: { customerId: "customer-a" }, take: 25, skip: 25 }));
+    expect(mock.parcelRows).toHaveBeenCalledWith(expect.objectContaining({ where: { customerId: "customer-a", marketplaceStoreOrderBridge: { is: null } }, take: 25, skip: 25 }));
     expect(mock.marketplaceRows).not.toHaveBeenCalled();
     expect(result).toMatchObject({ total: 27, paymentCount: 5, rows: [{ reference: "KT-A", amount: null }] });
   });

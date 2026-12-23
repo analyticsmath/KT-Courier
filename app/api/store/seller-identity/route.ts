@@ -7,21 +7,23 @@ import { PlatformError } from "@/lib/client-platform/contracts";
 import { StoreSellerIdentityProposalSchema, assertCanonicalSellerEvidenceReference } from "@/lib/validation/store-seller-identity";
 import { getStoreSellerIdentityState, submitStoreSellerIdentity } from "@/lib/services/store-seller-identity.service";
 const endpoint = "/api/store/seller-identity";
-async function owner() {
+async function owner(storeId?: string | null) {
   const user = await getCurrentUser();
   if (!user) throw new PlatformError("AUTHENTICATION_REQUIRED", "Authentication required.", 401);
-  const access = await storeAccess(user.id);
+  const access = await storeAccess(user.id, undefined, storeId);
   if (!access.owner) throw new PlatformError("SELLER_OWNER_REQUIRED", "Only the store owner may supply legal seller details.", 403);
   return { user, store: access.store };
 }
-export async function GET() {
-  const denied = await requireBusinessApi(endpoint); if (denied) return denied;
-  try { const access = await owner(); return json(await getStoreSellerIdentityState(access.store.id)); } catch (error) { return failure(error); }
+export async function GET(request?: NextRequest) {
+  const storeId = request?.nextUrl?.searchParams.get("storeId");
+  const denied = await requireBusinessApi(endpoint, storeId); if (denied) return denied;
+  try { const access = await owner(storeId); return json(await getStoreSellerIdentityState(access.store.id)); } catch (error) { return failure(error); }
 }
 export async function POST(request: NextRequest) {
-  const denied = await requireBusinessApi(endpoint); if (denied) return denied;
+  const storeId = request.nextUrl?.searchParams.get("storeId");
+  const denied = await requireBusinessApi(endpoint, storeId); if (denied) return denied;
   try {
-    const access = await owner(); const prepared = await mutation(request, `${endpoint}:${access.user.id}`); if ("response" in prepared) return prepared.response;
+    const access = await owner(storeId); const prepared = await mutation(request, `${endpoint}:${access.user.id}`); if ("response" in prepared) return prepared.response;
     const input = StoreSellerIdentityProposalSchema.parse(prepared.body);
     assertCanonicalSellerEvidenceReference(input.sourceEvidenceReference, {
       expectedIdentityReference: input.expectedIdentityReference,

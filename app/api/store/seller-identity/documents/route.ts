@@ -11,12 +11,13 @@ import { PrivateMediaPolicyError, PrivateMediaService } from "@/lib/private-medi
 export async function POST(request: NextRequest) {
   const originFailure = await enforceSameOriginRequest(request);
   if (originFailure) return originFailure;
-  const denied = await requireBusinessApi("/api/store/seller-identity");
+  const storeId = request.nextUrl?.searchParams.get("storeId");
+  const denied = await requireBusinessApi("/api/store/seller-identity", storeId);
   if (denied) return denied;
   try {
     const user = await getCurrentUser();
     if (!user || user.status !== "ACTIVE") return json({ error: "Authentication required." }, 401);
-    const access = await storeAccess(user.id);
+    const access = await storeAccess(user.id, undefined, storeId);
     if (!access.owner) return json({ error: "Only the store owner may upload seller verification documents." }, 403);
     const rate = await checkIpRateLimit(request, `seller-evidence-upload:${user.id}`, RATE_LIMITS.PRIVATE_MEDIA_UPLOAD);
     if (!rate.ok) return json({ error: "Too many uploads. Please retry shortly." }, 429);

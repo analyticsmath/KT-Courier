@@ -22,20 +22,22 @@ import { parseStoreOperatingHours } from "@/lib/qa-acceptance/operating-hours";
 
 export const metadata: Metadata = { title: "Store settings" };
 
-export default async function StoreProfilePage() {
-  const access = await requireBusinessPage("/store/profile");
+export default async function StoreProfilePage({ searchParams }: { searchParams?: Promise<{ storeId?: string }> } = {}) {
+  const { storeId } = (await searchParams) ?? {};
+  const access = await requireBusinessPage("/store/profile", storeId);
+  const context = access.store.id;
   const user = await getCurrentUser();
   if (!user) redirect("/login");
   const [profile, pickupState, onboarding, evidenceDocuments] = await Promise.all([
-    getStoreProfile(user.id),
-    getStorePickupAddress(user.id, "settings"),
+    getStoreProfile(user.id, context),
+    getStorePickupAddress(user.id, "settings", context),
     access.owner ? getStoreOnboardingByStoreId(access.store.id) : Promise.resolve(null),
     access.owner ? prisma.privateMediaObject.findMany({
       where: { ownerType: "STORE", ownerId: access.store.id, purpose: "STORE_VERIFICATION_DOCUMENT", status: "READY" },
       select: { publicReference: true, createdAt: true }, orderBy: [{ createdAt: "desc" }, { id: "asc" }], take: 100,
     }) : Promise.resolve([]),
   ]);
-  const territory = access.owner ? await readStoreTerritory(user.id) : null;
+  const territory = access.owner ? await readStoreTerritory(user.id, context) : null;
   const avatar = await prisma.user.findUnique({
     where: { id: user.id },
     select: { avatarMediaReference: true },
@@ -67,8 +69,8 @@ export default async function StoreProfilePage() {
       <OperationalPanel title="Your profile image">
         <ProfileAvatar hasAvatar={!!avatar?.avatarMediaReference} />
       </OperationalPanel>
-      <OperationalPanel title="Store photos"><StoreBrandingUploader /></OperationalPanel>
-      {sellerIdentity ? <div id="seller-identity"><OperationalPanel title="Legal seller identity"><p>{sellerIdentity.currentIdentity ? `Approved version: ${sellerIdentity.currentIdentity.identityVersion}` : "Seller identity requires independent review before checkout."}</p><StoreSellerIdentityForm currentReference={sellerIdentity.currentIdentity?.publicReference ?? null} existingEvidence={evidenceDocuments.map(item => ({ publicReference: item.publicReference, uploadedAt: item.createdAt.toISOString() }))} /><ul className="mt-4 space-y-2">{sellerIdentity.proposals.map(item => <li key={item.reference}>{item.input.identityVersion} · {item.status.replaceAll("_", " ")}{/^PMO-[a-f0-9-]{36}$/.test(item.input.sourceEvidenceReference) ? <a className="ml-3 underline" href={`/api/private-media/${encodeURIComponent(item.input.sourceEvidenceReference)}`}>Download submitted document</a> : null}</li>)}</ul></OperationalPanel></div> : null}
+      <OperationalPanel title="Store photos"><StoreBrandingUploader key={context} storeId={context} /></OperationalPanel>
+      {sellerIdentity ? <div id="seller-identity"><OperationalPanel title="Legal seller identity"><p>{sellerIdentity.currentIdentity ? `Approved version: ${sellerIdentity.currentIdentity.identityVersion}` : "Seller identity requires independent review before checkout."}</p><StoreSellerIdentityForm key={context} storeId={context} currentReference={sellerIdentity.currentIdentity?.publicReference ?? null} existingEvidence={evidenceDocuments.map(item => ({ publicReference: item.publicReference, uploadedAt: item.createdAt.toISOString() }))} /><ul className="mt-4 space-y-2">{sellerIdentity.proposals.map(item => <li key={item.reference}>{item.input.identityVersion} · {item.status.replaceAll("_", " ")}{/^PMO-[a-f0-9-]{36}$/.test(item.input.sourceEvidenceReference) ? <a className="ml-3 underline" href={`/api/private-media/${encodeURIComponent(item.input.sourceEvidenceReference)}`}>Download submitted document</a> : null}</li>)}</ul></OperationalPanel></div> : null}
       <div id="business-profile">
       <OperationalPanel
         title="Store identity"
@@ -76,12 +78,14 @@ export default async function StoreProfilePage() {
         padding="compact"
       >
         <StoreProfileForm
+          key={context}
+          storeId={context}
           defaultValues={defaultValues}
           userEmail={profile?.user.email ?? ""}
         />
       </OperationalPanel>
       </div>
-      {territory && <OperationalPanel title="Selling territory"><StoreSellingTerritoryEditor initial={territory}/></OperationalPanel>}
+      {territory && <OperationalPanel title="Selling territory"><StoreSellingTerritoryEditor key={context} storeId={context} initial={territory}/></OperationalPanel>}
       <div id="pickup-address">
         <OperationalPanel
           title="Pickup address"
@@ -89,6 +93,8 @@ export default async function StoreProfilePage() {
           padding="compact"
         >
         <StorePickupAddressManager
+          key={context}
+          endpoint={`/api/store/pickup-address?storeId=${encodeURIComponent(context)}`}
           pickupAddress={pickupState?.pickupAddress ?? null}
           legacyAddress={{
             storeName: profile?.store?.name,

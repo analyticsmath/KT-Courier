@@ -22,7 +22,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ re
       status: review.status, reviewVersion: review.reviewVersion, commercialFingerprint: review.commercialFingerprint,
       merchandiseSubtotal: review.merchandiseSubtotal, modifierSubtotal: review.modifierSubtotal,
       deliveryFeeTotal: review.deliveryFeeTotal, promotionDiscount: review.promotionDiscount, grandTotal: review.grandTotal,
-      changes: review.changes, quotes: review.quotes, legalEvidence: await resolveMarketplaceLegalEvidence(),
+      changes: review.changes, quotes: review.quotes, cashEligibility: review.cashEligibility ?? { eligible: false, reason: "CASH_ELIGIBILITY_UNAVAILABLE" }, legalEvidence: await resolveMarketplaceLegalEvidence(),
     });
   } catch (error) { return marketplaceError(error); }
 }
