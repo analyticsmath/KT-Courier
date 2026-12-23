@@ -61,6 +61,7 @@ describe("business expense history", () => {
       outstanding: "89.50",
     });
     expect(r.rows[0].status).toBe("PARTIAL");
+    expect(r.rows[0]).toMatchObject({ providerPaidAmount: "89.50", walletPaidAmount: "0.00", driverCashCollectedAmount: "0.00" });
   });
   it("counts verified wallet plus provider funding once and does not offset unpaid obligations with overpayments", async () => {
     db.order.findMany.mockResolvedValue([
@@ -96,6 +97,7 @@ describe("business expense history", () => {
     const r = await storeExpenses("employee", query);
     expect(r.totals.recorded).toBe("-25.00");
     expect(r.totals.paid).toBe("-25.00");
+    expect(db.paymentRefund.findMany.mock.calls[0][0].where).toMatchObject({ beneficiaryStoreId: "business", status: "SUCCEEDED", completionLedgerJournalId: { not: null } });
   });
   it("does not silently truncate a financial total", async () => {
     db.order.findMany.mockResolvedValue(Array(5001).fill({}));

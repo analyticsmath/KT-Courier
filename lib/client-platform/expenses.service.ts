@@ -45,6 +45,9 @@ export type ExpenseRow = {
   reference: string;
   amount: string;
   paidAmount: string;
+  providerPaidAmount?: string;
+  walletPaidAmount?: string;
+  driverCashCollectedAmount?: string;
   status: string;
 };
 export function expenseDates(
@@ -133,7 +136,9 @@ export async function storeExpenses(userId: string, raw: unknown = {}, explicitS
       prisma.paymentRefund.findMany({
         where: {
           payment: { order: { storeId, source: "STORE", marketplaceStoreOrderBridge: { is: null } } },
-          status: "SUCCEEDED",
+          beneficiaryStoreId: storeId, currency: "ZAR",
+          status: "SUCCEEDED", completionLedgerJournalId: { not: null },
+          completionLedgerJournal: { reversalOfJournalId: null, reversalJournal: null },
           completedAt: dates,
         },
         select: {
@@ -180,6 +185,9 @@ export async function storeExpenses(userId: string, raw: unknown = {}, explicitS
       reference: o.orderNumber,
       amount: amount.toFixed(2),
       paidAmount: paid.toFixed(2),
+      providerPaidAmount: split?.providerPaidZar ?? "0.00",
+      walletPaidAmount: split?.walletPaidZar ?? "0.00",
+      driverCashCollectedAmount: split?.cashCollectedZar ?? "0.00",
       status:
         ["CANCELLED", "FAILED"].includes(o.status) && paid.isZero()
           ? "VOID"
@@ -289,6 +297,9 @@ export function expenseCsv(rows: ExpenseRow[]) {
         "Amount (ZAR)",
         "Paid / deducted (ZAR)",
         "Status",
+        "Provider funded (ZAR)",
+        "Wallet funded (ZAR)",
+        "Driver cash collected, not bank remittance (ZAR)",
       ],
       ...rows.map((r) => [
         johannesburgDateKey(new Date(r.date)),
@@ -298,9 +309,12 @@ export function expenseCsv(rows: ExpenseRow[]) {
         r.amount,
         r.paidAmount,
         r.status,
+        r.providerPaidAmount ?? "",
+        r.walletPaidAmount ?? "",
+        r.driverCashCollectedAmount ?? "",
       ]),
     ]
-      .map((row) => row.map((v, i) => cell(v, i === 4 || i === 5)).join(","))
+      .map((row) => row.map((v, i) => cell(v, i === 4 || i === 5 || i >= 7)).join(","))
       .join("\r\n") +
     "\r\n"
   );

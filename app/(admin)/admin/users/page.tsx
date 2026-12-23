@@ -276,8 +276,10 @@ export default async function AdminUsersPage({
                     </div>
                     <div className="text-[var(--kt-text-muted)]">
                       Combined: {s.totalOrderCount} orders · R{" "}
-                      {s.totalPaidSpendZar}
+                      {s.totalPaidSpendZar} funded
                     </div>
+                    <div>Refunded: R{s.refundedZar} · Net: R{s.netSpendZar}</div>
+                    {s.fundingEvidenceIssues > 0 && <div>Funding records require review: {s.fundingEvidenceIssues}</div>}
                   </div>
                 );
               },

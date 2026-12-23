@@ -23,7 +23,7 @@ describe("Admin customer directory connected workflows", () => {
     mock.detail.mockResolvedValue({ user: { role: "CUSTOMER", status: "ACTIVE", name: "Test customer", email: "test@example.com", createdAt: new Date() } });
     mock.summaries.mockResolvedValue(new Map([["customer-a", {
       parcelOrderCount: 2, marketplaceOrderCount: 1, parcelPaidSpendZar: "10.00", marketplacePaidSpendZar: "20.00",
-      totalPaidSpendZar: "30.00", walletAvailableZar: "5.00", loyaltyAvailablePoints: 30,
+      totalPaidSpendZar: "30.00", totalBookedValueZar: "30.00", providerPaidZar: "20.00", walletPaidZar: "5.00", cashCollectedZar: "5.00", refundedZar: "3.00", netSpendZar: "27.00", fundingEvidenceIssues: 0, walletAvailableZar: "5.00", loyaltyAvailablePoints: 30,
       loyaltyDebtPoints: 0, referralsRewarded: 0, referralsPending: 0,
     }]]));
     mock.history.mockResolvedValue({ total: 1, paymentCount: 3, rows: [{ id: "shop-a", reference: "SHOP-A", status: "CONFIRMED", createdAt: new Date(), currency: "ZAR", amount: "20.00" }] });

@@ -118,6 +118,7 @@ export const PROTECTED_NAVIGATION_REGISTRY: readonly ProtectedNavigationItem[] =
   { id: "admin-marketplace-delivery-policy", label: "Marketplace delivery", href: "/admin/marketplace-delivery-policy", icon: "card", group: "Operations", requiredPermissions: [PERMISSIONS.COMMERCIAL_CONFIGURATION_READ], contexts: C.ADMIN },
   { id: "admin-pricing", label: "Pricing", href: "/admin/pricing", icon: "card", group: "Operations", requiredPermissions: [PERMISSIONS.PRICING_READ], contexts: C.ADMIN },
   { id: "admin-delivery-configuration", label: "Delivery services and tariffs", href: "/admin/delivery-configuration", icon: "route", group: "Operations", requiredPermissions: [PERMISSIONS.COMMERCIAL_CONFIGURATION_MANAGE], contexts: C.ADMIN },
+  { id: "admin-business-modules", label: "Business modules", href: "/admin/business-modules", icon: "store", group: "Operations", requiredPermissions: [PERMISSIONS.COMMERCIAL_CONFIGURATION_MANAGE], contexts: C.ADMIN },
   { id: "admin-users", label: "Users", href: "/admin/users", icon: "people", group: "People and network", requiredPermissions: [PERMISSIONS.USERS_READ], contexts: C.ADMIN },
   { id: "admin-employees", label: "Employees", href: "/admin/employees", icon: "briefcase", group: "People and network", requiredPermissions: [PERMISSIONS.EMPLOYEES_READ], contexts: C.ADMIN },
   { id: "admin-stores", label: "Stores", href: "/admin/stores", icon: "store", group: "People and network", requiredPermissions: [PERMISSIONS.STORES_READ], contexts: C.ADMIN },

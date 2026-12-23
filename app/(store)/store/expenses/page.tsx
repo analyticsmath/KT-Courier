@@ -148,7 +148,7 @@ export default async function Page({
         </dl>
         <p className="mt-4 text-sm">
           Amounts follow recorded charges. Unpaid amounts are not counted as
-          paid. Refund credits are included only after completion.
+          paid. Refund credits are included only after completion. Driver cash collected represents customer payment, not independent bank remittance. Marketplace buyer-funded delivery legs are not business expenses.
         </p>
         <div className="mt-5 overflow-x-auto">
           <table className="w-full text-left text-sm">
@@ -180,7 +180,9 @@ export default async function Page({
                     <p className="mt-1 text-xs">{r.reference}</p>
                   </td>
                   <td className="pr-4 whitespace-nowrap">R {r.amount}</td>
-                  <td className="pr-4 whitespace-nowrap">R {r.paidAmount}</td>
+                  <td className="pr-4">R {r.paidAmount}
+                    {r.type === "DELIVERY" && <p className="mt-1 text-xs">Provider R{r.providerPaidAmount} · Wallet R{r.walletPaidAmount} · Driver cash R{r.driverCashCollectedAmount}</p>}
+                  </td>
                   <td>{r.status.toLowerCase()}</td>
                 </tr>
               ))}

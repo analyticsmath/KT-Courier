@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
+import { readCustomerTender, emptyCustomerTender, tenderPaid, tenderNet } from "./admin-customer-funding.service";
 import { UserRole, UserStatus } from "@/types/db";
 
 const MAX_CUSTOMER_SUMMARY_BATCH = 100;
@@ -19,6 +20,13 @@ export interface AdminCustomerAccountSummary {
   readonly marketplacePaidSpendZar: string;
   readonly totalOrderCount: number;
   readonly totalPaidSpendZar: string;
+  readonly totalBookedValueZar: string;
+  readonly providerPaidZar: string;
+  readonly walletPaidZar: string;
+  readonly cashCollectedZar: string;
+  readonly refundedZar: string;
+  readonly netSpendZar: string;
+  readonly fundingEvidenceIssues: number;
   readonly walletAvailableZar: string;
   readonly loyaltyAvailablePoints: number;
   readonly loyaltyDebtPoints: number;
@@ -69,34 +77,24 @@ export async function getAdminCustomerSummariesForUserIds(
   const [
     parcelCounts,
     marketplaceCounts,
-    paidPaymentsBySubject,
+    fundingByUser,
     walletAccounts,
     loyaltyAccounts,
     referralCodes,
   ] = await Promise.all([
     prisma.order.groupBy({
       by: ["customerId"],
-      where: { customerId: { in: boundedIds }, marketplaceStoreOrderBridge: { is: null } },
+      where: { customerId: { in: boundedIds }, storeId: null, isQaAcceptance: false, marketplaceStoreOrderBridge: { is: null } },
       _count: { _all: true },
+      _sum: { priceEstimate: true },
     }),
     prisma.marketplaceOrder.groupBy({
       by: ["customerUserId"],
-      where: { customerUserId: { in: boundedIds } },
+      where: { customerUserId: { in: boundedIds }, isQaAcceptance: false },
       _count: { _all: true },
+      _sum: { grandTotal: true },
     }),
-    prisma.payment.groupBy({
-      by: ["userId", "subjectType"],
-      where: {
-        userId: { in: boundedIds },
-        status: "SUCCEEDED",
-        currency: "ZAR",
-        OR: [
-          { subjectType: "COURIER_ORDER", order: { marketplaceStoreOrderBridge: { is: null } } },
-          { subjectType: "MARKETPLACE_CHECKOUT" },
-        ],
-      },
-      _sum: { amount: true },
-    }),
+    readCustomerTender(boundedIds),
     prisma.ledgerAccount.findMany({
       where: {
         purpose: "CUSTOMER_WALLET_AVAILABLE",
@@ -105,6 +103,7 @@ export async function getAdminCustomerSummariesForUserIds(
         status: "ACTIVE",
         wallet: {
           ownerType: "CUSTOMER",
+          isQaIsolated: false,
           ownerId: { in: boundedIds },
           status: "ACTIVE",
         },
@@ -150,17 +149,9 @@ export async function getAdminCustomerSummariesForUserIds(
     }
   }
 
-  const parcelSpendByUser = new Map<string, Prisma.Decimal>();
-  const marketplaceSpendByUser = new Map<string, Prisma.Decimal>();
-  for (const row of paidPaymentsBySubject) {
-    if (!row.userId || !row._sum.amount) continue;
-    const amount = new Prisma.Decimal(row._sum.amount);
-    if (row.subjectType === "COURIER_ORDER") {
-      parcelSpendByUser.set(row.userId, amount);
-    } else if (row.subjectType === "MARKETPLACE_CHECKOUT") {
-      marketplaceSpendByUser.set(row.userId, amount);
-    }
-  }
+  const bookedByUser = new Map<string, Prisma.Decimal>();
+  for (const row of parcelCounts) if (row.customerId) bookedByUser.set(row.customerId, row._sum.priceEstimate ?? new Prisma.Decimal(0));
+  for (const row of marketplaceCounts) if (row.customerUserId) bookedByUser.set(row.customerUserId, (bookedByUser.get(row.customerUserId) ?? new Prisma.Decimal(0)).add(row._sum.grandTotal ?? 0));
 
   const walletByUser = new Map<string, Prisma.Decimal>();
   for (const row of walletAccounts) {
@@ -209,9 +200,10 @@ export async function getAdminCustomerSummariesForUserIds(
   for (const userId of boundedIds) {
     const parcelCount = parcelCountByUser.get(userId) ?? 0;
     const marketplaceCount = marketplaceCountByUser.get(userId) ?? 0;
-    const parcelSpend = parcelSpendByUser.get(userId) ?? new Prisma.Decimal(0);
-    const marketplaceSpend =
-      marketplaceSpendByUser.get(userId) ?? new Prisma.Decimal(0);
+    const parcel = fundingByUser.get(userId)?.COURIER_ORDER ?? emptyCustomerTender();
+    const marketplace = fundingByUser.get(userId)?.MARKETPLACE_CHECKOUT ?? emptyCustomerTender();
+    const parcelSpend = tenderPaid(parcel);
+    const marketplaceSpend = tenderPaid(marketplace);
     const totalSpend = parcelSpend.add(marketplaceSpend);
     const walletBalance = walletByUser.get(userId) ?? new Prisma.Decimal(0);
     const loyalty = loyaltyByUser.get(userId) ?? {
@@ -233,6 +225,13 @@ export async function getAdminCustomerSummariesForUserIds(
       marketplacePaidSpendZar: marketplaceSpend.toFixed(2),
       totalOrderCount: parcelCount + marketplaceCount,
       totalPaidSpendZar: totalSpend.toFixed(2),
+      totalBookedValueZar: (bookedByUser.get(userId) ?? new Prisma.Decimal(0)).toFixed(2),
+      providerPaidZar: parcel.provider.add(marketplace.provider).toFixed(2),
+      walletPaidZar: parcel.wallet.add(marketplace.wallet).toFixed(2),
+      cashCollectedZar: parcel.cash.add(marketplace.cash).toFixed(2),
+      refundedZar: parcel.refunded.add(marketplace.refunded).toFixed(2),
+      netSpendZar: tenderNet(parcel).add(tenderNet(marketplace)).toFixed(2),
+      fundingEvidenceIssues: parcel.evidenceIssues + marketplace.evidenceIssues,
       walletAvailableZar: walletBalance.toFixed(2),
       loyaltyAvailablePoints: loyalty.availablePoints,
       loyaltyDebtPoints: loyalty.debtPoints,
