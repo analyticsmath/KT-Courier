@@ -1,3 +1,4 @@
+import { isAdminDigitalCheckout } from "@/lib/runtime/digital-checkout";
 /**
  * KT Couriers — Authoritative Commerce Activation Authority
  *
@@ -75,6 +76,7 @@ export type CommerceActivation = Readonly<{
   runtime: KtRuntimeEnvironment;
   runtimeValid: boolean;
   publicCheckoutExposed: boolean;
+  adminDigitalCheckout?: boolean;
   /** Scoped account eligibility; does not expose anonymous/public checkout. */
   controlledCheckoutEligible?: boolean;
   customerCheckoutAllowed?: boolean;
@@ -109,7 +111,8 @@ export function evaluateCommerceActivation(
     now: context.now,
   });
   const paystackState = context.paystackStateOverride ?? paystack.state;
-  const eftApproved = isPaystackEftChannelApproved(source);
+  const adminDigitalCheckout = isAdminDigitalCheckout(context.releaseAuthorization, source, context.now);
+  const eftApproved = !adminDigitalCheckout && isPaystackEftChannelApproved(source);
 
   const localFullFlow = isLocalFullFlowAllowed(source as NodeJS.ProcessEnv);
   const disposableBrowser = isDisposableBrowserValidationAllowed(source as NodeJS.ProcessEnv);
@@ -171,7 +174,7 @@ export function evaluateCommerceActivation(
         context.releaseAuthorization,
         { source, now: context.now },
       );
-      if (!authCheck.ok) {
+      if (!authCheck.ok && !adminDigitalCheckout) {
         const reason = authCheck.reason ?? "RELEASE_AUTHORIZATION_REQUIRED";
         primaryBlockReason = reason;
         reasonCodes.push(reason);
@@ -239,11 +242,11 @@ export function evaluateCommerceActivation(
   const parcelCardAllowed = customerCheckoutAllowed && parcelPolicyEligible && isCommercialOperationIncluded("PARCEL_CARD_CHECKOUT", source);
   const storeCardAllowed = customerCheckoutAllowed && storePolicyEligible && isCommercialOperationIncluded("MARKETPLACE_CHECKOUT", source);
   const eftChannelAllowed = customerCheckoutAllowed && eftApproved && isCommercialOperationIncluded("PARCEL_EFT_CHECKOUT", source);
-  const codOffered = customerCheckoutAllowed && codPolicyEligible && isCommercialOperationIncluded("COD", source);
+  const codOffered = !adminDigitalCheckout && customerCheckoutAllowed && codPolicyEligible && isCommercialOperationIncluded("COD", source);
 
   if (!isCommercialOperationIncluded("MARKETPLACE_CHECKOUT", source)) reasonCodes.push("MARKETPLACE_OUTSIDE_RELEASE_SCOPE");
-  if (!isCommercialOperationIncluded("COD", source)) reasonCodes.push("COD_OUTSIDE_RELEASE_SCOPE");
-  if (!isCommercialOperationIncluded("PARCEL_EFT_CHECKOUT", source)) reasonCodes.push("EFT_OUTSIDE_RELEASE_SCOPE");
+  if (adminDigitalCheckout || !isCommercialOperationIncluded("COD", source)) reasonCodes.push("COD_OUTSIDE_RELEASE_SCOPE");
+  if (adminDigitalCheckout || !isCommercialOperationIncluded("PARCEL_EFT_CHECKOUT", source)) reasonCodes.push("EFT_OUTSIDE_RELEASE_SCOPE");
 
   if (publicCheckoutExposed && !parcelPolicyEligible) {
     reasonCodes.push("PARCEL_CARD_POLICY_INELIGIBLE");
@@ -262,6 +265,7 @@ export function evaluateCommerceActivation(
     runtime: classification.runtime,
     runtimeValid: classification.isValid,
     publicCheckoutExposed,
+    adminDigitalCheckout,
     controlledCheckoutEligible,
     customerCheckoutAllowed,
     launchScopeVersion: publicCheckoutExposed ? context.releaseAuthorization?.launchScopeVersion ?? null : null,

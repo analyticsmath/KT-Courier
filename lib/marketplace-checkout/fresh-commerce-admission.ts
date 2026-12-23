@@ -38,6 +38,7 @@ export async function marketplaceFreshAdmissionReason(
   const controlled = context?.controlledSubject;
   return newCommerceAdmissionBlockReason("MARKETPLACE_CHECKOUT", {
     db: tx,
+    marketplaceChannel: checkout.cashRequired.gt(0) ? "COD" : channel === "EFT" ? "EFT" : undefined,
     admission: {
       launchScopeVersion: context?.launchScopeVersion,
       controlledSubject: controlled && checkout.customerUserId === controlled.userId && checkout.id === controlled.subjectId ? {

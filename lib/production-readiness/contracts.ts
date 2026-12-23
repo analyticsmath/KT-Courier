@@ -67,7 +67,7 @@ export function paymentProviderConfigurationCapability(provider: SafeProviderCon
     configured ? "READY" : "BLOCKED_CONFIGURATION",
     configured ? "CONFIGURED" : (provider.blockReason ?? "CONFIGURATION_MISSING"),
     configured
-      ? "Live Paystack configuration is present. Public activation and release-bound payment acceptance are verified separately."
+      ? "Live Paystack configuration is present. Check Customer checkout for current availability."
       : "A valid live Paystack configuration is required. Public activation is a separate release decision.",
     "FINANCE",
     { configured, active: provider.active, environment: provider.environment, activationBlockReason: provider.blockReason },

@@ -1,3 +1,4 @@
+import { digitalCheckoutConfig, supportsDigitalScope } from "@/lib/runtime/digital-checkout";
 import { subscriptionAuthorizationVaultConfigured } from "@/lib/subscriptions/providers/paystack-authorization-vault";
 import { Prisma } from "@prisma/client";
 import { PARCEL_DIGITAL_EXCLUDED_CAPABILITIES, digitalProfileDefinition, isScopedDigitalProfile } from "@/services/release-authority/src/launch-profiles.mjs";
@@ -127,6 +128,12 @@ export const CommercialControlSchema = z
   .object({
     state: z.enum(["ACTIVE", "PAUSED"]).optional(),
     paused: z.boolean().optional(),
+    digitalCheckout: z.object({
+      config: z.string().regex(/^[0-9a-f]{64}$/),
+      scopeVersion: z.number().int().nonnegative(),
+      enabledBy: z.string().min(1),
+      enabledAt: z.string().datetime(),
+    }).strict().optional(),
     reason: z.string().trim().min(5).max(300).nullable(),
     updatedByUserId: z.string().min(1).nullable(),
     updatedAt: z.string().datetime().nullable(),
@@ -137,6 +144,7 @@ export const CommercialControlSchema = z
 export type GovernedCommerceControlState = Readonly<{
   state: "ACTIVE" | "PAUSED";
   paused: boolean;
+  digitalCheckout?: z.infer<typeof CommercialControlSchema>["digitalCheckout"];
   reason: string | null;
   updatedByUserId: string | null;
   updatedAt: string | null;
@@ -930,6 +938,7 @@ export async function readGovernedCommerceControlState(
   return Object.freeze({
     state: paused ? ("PAUSED" as const) : ("ACTIVE" as const),
     paused,
+    ...(parsed.data.digitalCheckout ? { digitalCheckout: parsed.data.digitalCheckout } : {}),
     reason: parsed.data.reason,
     updatedByUserId: parsed.data.updatedByUserId,
     updatedAt: parsed.data.updatedAt,
@@ -939,7 +948,8 @@ export async function readGovernedCommerceControlState(
 
 export async function setGovernedCommerceControlState(
   actorUserId: string,
-  input: Readonly<{ paused: boolean; reason: string }>,
+  input: Readonly<{ paused: boolean; reason: string; expectedVersion?: number;
+    enableDigital?: { config: string; scopeVersion: number } }>,
   options: Readonly<{ now?: Date }> = {},
 ): Promise<GovernedCommerceControlState> {
   if (!input.reason || input.reason.trim().length < 5) {
@@ -957,9 +967,27 @@ export async function setGovernedCommerceControlState(
         where: { key: GOVERNED_COMMERCE_CONTROL_KEY },
       });
       const parsed = CommercialControlSchema.safeParse(existing?.value);
+      const version = parsed.success ? parsed.data.version : 0;
+      if (input.expectedVersion !== undefined && input.expectedVersion !== version) {
+        throw new ModuleActivationError("CONTROL_CHANGED", 409, "Checkout settings changed. Refresh before trying again.");
+      }
+      let digitalCheckout = parsed.success ? parsed.data.digitalCheckout : undefined;
+      if (input.enableDigital) {
+        const actor = await tx.user.findFirst({ where: { id: actorUserId, status: "ACTIVE", role: "SUPER_ADMIN" }, select: { id: true } });
+        if (!actor) throw new ModuleActivationError("OWNER_REQUIRED", 403, "Only an active Super Admin can open digital checkout.");
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${GOVERNED_COMMERCIAL_LAUNCH_SCOPE_KEY}))`;
+        const scope = await readGovernedCommercialLaunchScope({ db: tx, now });
+        const config = digitalCheckoutConfig(process.env);
+        if (!config || config !== input.enableDigital.config || !supportsDigitalScope(scope, process.env) ||
+            scope.version !== input.enableDigital.scopeVersion || input.paused || input.expectedVersion === undefined) {
+          throw new ModuleActivationError("DIGITAL_CONFIG_CHANGED", 409, "The payment settings changed. Refresh before opening checkout.");
+        }
+        digitalCheckout = { config, scopeVersion: scope.version, enabledBy: actor.id, enabledAt: now.toISOString() };
+      }
       const next = {
         state: input.paused ? ("PAUSED" as const) : ("ACTIVE" as const),
         paused: input.paused,
+        ...(digitalCheckout ? { digitalCheckout } : {}),
         reason: input.reason.trim(),
         updatedByUserId: actorUserId,
         updatedAt: now.toISOString(),
@@ -984,7 +1012,7 @@ export async function setGovernedCommerceControlState(
           action: "UPDATE",
           entityType: "SystemSetting",
           entityId: GOVERNED_COMMERCE_CONTROL_KEY,
-          message: `Public commerce control set to ${input.paused ? "PAUSED" : "RESUMED"}`,
+          message: input.enableDigital ? "Super Admin enabled digital customer checkout" : `Public commerce control set to ${input.paused ? "PAUSED" : "RESUMED"}`,
           metadata: next,
         },
       });

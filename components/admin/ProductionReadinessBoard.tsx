@@ -98,13 +98,12 @@ export function ProductionReadinessBoard({
   const blockers = inScope.filter(c => isBlocker(c.status));
   const blocked = blockers.length;
   const byResponsibility = summarizeReadinessResponsibility(inScope);
-  const paymentStep = closurePlan.find(step => step.id === "closure-payment_integration_acceptance");
   const filtered = view === "BLOCKERS" ? blockers : capabilities;
 
   return <section aria-labelledby="launch-gates-heading" className="space-y-7">
     <header className="space-y-2">
-      <h2 id="launch-gates-heading" className="text-xl font-semibold tracking-tight text-[var(--kt-brand-navy)]">Launch control</h2>
-      <p className="max-w-3xl text-sm leading-6 text-[var(--kt-text-soft)]">The readiness register distinguishes exact-release software certification from configuration and approval gates. Engineering-verified workflows do not assert completed live transactions or grant commercial authorization. The live capability matrix and operating grant remain separate.</p>
+      <h2 id="launch-gates-heading" className="text-xl font-semibold tracking-tight text-[var(--kt-brand-navy)]">Service diagnostics</h2>
+      <p className="max-w-3xl text-sm leading-6 text-[var(--kt-text-soft)]">Notification templates set the wording of messages. Routes and recipient policies determine who receives them. Cash remittance covers driver deposits. These settings do not determine whether a customer can pay by card.</p>
     </header>
     <section aria-label="Who needs to act" className="grid gap-3 md:grid-cols-3">
       {([
@@ -122,9 +121,9 @@ export function ProductionReadinessBoard({
     </section>
     <dl className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-[var(--kt-border)] bg-[var(--kt-border)] sm:grid-cols-3">
       {[
-        { label: "Commercial launch checks outstanding", count: blocked, subtitle: "Includes deployment evidence and business approval; not a software defect count", strong: true },
-        { label: "Verified ready", count: ready, subtitle: "Passed their configured gate", strong: false },
-        { label: "Excluded by policy", count: excluded, subtitle: "Not part of this launch", strong: false },
+        { label: "Service checks to review", count: blocked, subtitle: "Includes services outside card checkout", strong: true },
+        { label: "Verified ready", count: ready, subtitle: "Checks passed", strong: false },
+        { label: "Excluded by policy", count: excluded, subtitle: "Outside selected services", strong: false },
       ].map(k => <div key={k.label} className="space-y-3 bg-white p-5 sm:p-6">
         <dt className="text-sm font-medium text-[var(--kt-text-soft)]">{k.label}</dt>
         <dd className={`text-3xl font-semibold tracking-tight ${k.strong && blocked > 0 ? "text-[var(--kt-red)]" : "text-[var(--kt-brand-navy)]"}`}>
@@ -133,21 +132,21 @@ export function ProductionReadinessBoard({
         <p className="text-xs text-[var(--kt-text-muted)]">{k.subtitle}</p>
       </div>)}
     </dl>
-    <p className="sr-only">{blocked} launch blockers, {ready} verified ready, {excluded} excluded by policy.</p>
+    <p className="sr-only">{blocked} service checks to review, {ready} verified ready, {excluded} excluded by policy.</p>
     {matrixReconciliation && (
       <div className="rounded-xl border border-[var(--kt-border)] bg-white p-4 text-xs text-[var(--kt-text-soft)]">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="font-semibold text-[var(--kt-brand-navy)]">
-            Scope reconciliation: {matrixReconciliation.overallStatus} (in-scope register blockers: {matrixReconciliation.inScopeRegisterBlockers?.length ?? blocked}, matrix blockers: {matrixReconciliation.inScopeMatrixBlockers.length})
+            Checks across selected services · {matrixReconciliation.inScopeRegisterBlockers?.length ?? blocked} items to review
           </span>
           <span className="font-mono">
             Register ready: {ready} · Excluded by policy: {matrixReconciliation.excludedCapabilities.join(", ") || "None"}
           </span>
         </div>
-        {matrixReconciliation.fullPlatformStatus && <p className="mt-2">Full platform: <strong>{matrixReconciliation.fullPlatformStatus}</strong>. All {matrixReconciliation.fullPlatformRegisterBlockers?.length ?? blocked} register blockers are listed under All checks. {deferred.size} checks are deferred from this launch. Their evidence is shown separately.</p>}
+        {matrixReconciliation.fullPlatformStatus && <p className="mt-2">All checks includes {deferred.size} deferred items.</p>}
         {matrixReconciliation.inScopeMatrixBlockers.length > 0 && (
           <p className="mt-1 font-mono text-[11px] text-[#875224]">
-            Matrix blockers preventing unrestricted ready: {matrixReconciliation.inScopeMatrixBlockers.join(", ")}
+            Services to review · {matrixReconciliation.inScopeMatrixBlockers.join(", ")}
           </p>
         )}
       </div>
@@ -156,7 +155,7 @@ export function ProductionReadinessBoard({
       <section aria-labelledby="convergence-posture-heading" className="space-y-4 rounded-xl border border-[var(--kt-border)] bg-white p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 id="convergence-posture-heading" className="text-sm font-semibold text-[var(--kt-brand-navy)]">
-            Runtime convergence, storefront eligibility &amp; closure queue
+            Deployment and store details
           </h3>
           {convergence && (
             <span className="rounded bg-[var(--kt-surface-muted)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--kt-brand-navy)]">
@@ -182,7 +181,7 @@ export function ProductionReadinessBoard({
             <div>
               <dt className="text-[var(--kt-text-muted)]">Release Operating Grant</dt>
               <dd className="font-mono font-semibold text-[var(--kt-brand-navy)]">
-                {convergence.releaseAuthorization.status}
+                {commerceActivation?.adminDigitalCheckout ? "Digital checkout enabled by Super Admin" : convergence.releaseAuthorization.status}
                 {convergence.releaseAuthorization.remainingMs !== null
                   ? ` (${Math.floor(convergence.releaseAuthorization.remainingMs / 86_400_000)}d left${convergence.releaseAuthorization.renewalRecommended ? " · RENEW" : ""})`
                   : ""}
@@ -204,7 +203,7 @@ export function ProductionReadinessBoard({
             {" "}Store onboarding is an individual vendor/administrator operation; an incomplete store stays hidden without counting as an unfinished software workflow.
           </p>
         )}
-        {convergence && !convergence.releaseAuthorization.authorized && <div className="rounded-lg border border-[var(--kt-border)] p-3 text-xs space-y-2">
+        {convergence && !convergence.releaseAuthorization.authorized && !commerceActivation?.adminDigitalCheckout && <div className="rounded-lg border border-[var(--kt-border)] p-3 text-xs space-y-2">
           <h4 className="font-semibold">Release authorization — release operator</h4>
           <p>When the exact release is certified, deployment parity and a genuine protected-data audit are recorded, the independent release authority must validate its signed evidence. This is not a vendor setup task.</p>
           <p className="font-semibold">Independent provider configuration (not commercial approval)</p>
@@ -364,11 +363,11 @@ export function ProductionReadinessBoard({
     {capabilityMatrix.length > 0 && (
       <section aria-labelledby="capability-matrix-heading" className="space-y-3">
         <div>
-          <h3 id="capability-matrix-heading" className="font-semibold text-[var(--kt-brand-navy)]">Read-only capability &amp; live activation matrix</h3>
-          <p className="mt-1 text-sm text-[var(--kt-text-soft)]">Source implementation, runtime credentials, external entitlements, admin policy, and worker health are measured independently so no software deployment can claim live activation prematurely. Capabilities excluded from initial v1 launch policy remain activation-locked without counting as in-scope launch blockers.</p>
+          <h3 id="capability-matrix-heading" className="font-semibold text-[var(--kt-brand-navy)]">Service status</h3>
+          <p className="mt-1 text-sm text-[var(--kt-text-soft)]">Each row describes one service. See Customer checkout above for current payment availability.</p>
           <p className="mt-1 text-xs font-mono text-[var(--kt-text-soft)]">
             In-scope eligible: {capabilityMatrix.filter((r) => !excludedSet.has(r.key) && r.eligibleForLiveUse).length} / {capabilityMatrix.filter((r) => !excludedSet.has(r.key)).length}
-            {" · "}In-scope blockers: {capabilityMatrix.filter((r) => !excludedSet.has(r.key) && !r.eligibleForLiveUse).length}
+            {" · "}Services to review: {capabilityMatrix.filter((r) => !excludedSet.has(r.key) && !r.eligibleForLiveUse).length}
             {" · "}Excluded by policy (locked): {capabilityMatrix.filter((r) => excludedSet.has(r.key)).length}
           </p>
         </div>
@@ -384,16 +383,13 @@ export function ProductionReadinessBoard({
                 <th className="p-3">Admin Policy</th>
                 <th className="p-3">Worker</th>
                 <th className="p-3">Policy / Live Status</th>
-                <th className="p-3">Blocker</th>
+                <th className="p-3">Reason</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--kt-border)]">
               {capabilityMatrix.map((row) => {
                 const excludedByPolicy = excludedSet.has(row.key);
-                const actionLink = row.key === "PAYSTACK_CARD" && paymentStep
-                  ? { href: paymentStep.targetRoute, label: paymentStep.actionKind === "INDEPENDENT_REVIEW"
-                    ? "Review saved payment evidence" : "Payment acceptance" }
-                  : matrixActionLinks[row.key];
+                const actionLink = matrixActionLinks[row.key];
                 return (
                   <tr key={row.key}>
                     <td className="p-3 font-medium text-[var(--kt-brand-navy)]">{row.label}</td>
@@ -428,9 +424,9 @@ export function ProductionReadinessBoard({
       </section>
     )}
     <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--kt-border)] pb-4">
-      <div><h3 className="font-semibold text-[var(--kt-brand-navy)]">Release acceptance register</h3><p className="mt-1 text-sm text-[var(--kt-text-soft)]">{capabilities.length} evidence-backed checks · organized by responsible team</p></div>
+      <div><h3 className="font-semibold text-[var(--kt-brand-navy)]">Diagnostic details</h3><p className="mt-1 text-sm text-[var(--kt-text-soft)]">{capabilities.length} evidence-backed checks · organized by responsible team</p></div>
       <div role="group" aria-label="Filter release checks" className="inline-flex gap-1 rounded-lg border border-[var(--kt-border)] bg-white p-1">
-        {(["ALL", "BLOCKERS"] as const).map(v => <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)} className={`min-h-11 rounded-md px-4 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--kt-brand-blue)] ${view === v ? "bg-[var(--kt-brand-navy)] text-white" : "text-[var(--kt-text-soft)] hover:bg-[var(--kt-surface-muted)]"}`}>{v === "ALL" ? "All checks" : "Launch blockers"}</button>)}
+        {(["ALL", "BLOCKERS"] as const).map(v => <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)} className={`min-h-11 rounded-md px-4 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--kt-brand-blue)] ${view === v ? "bg-[var(--kt-brand-navy)] text-white" : "text-[var(--kt-text-soft)] hover:bg-[var(--kt-surface-muted)]"}`}>{v === "ALL" ? "All checks" : "Needs attention"}</button>)}
       </div>
     </div>
     {capabilities.length === 0 ? <div role="status" className="rounded-xl border border-dashed border-[var(--kt-border)] p-8 text-sm text-[var(--kt-text-soft)]">No readiness evidence available. This does not authorize launch. Check the readiness service and database connection.</div> :

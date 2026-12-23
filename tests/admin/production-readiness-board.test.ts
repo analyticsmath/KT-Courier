@@ -21,7 +21,9 @@ const capabilities: Capability[] = [
 describe("production readiness control board", () => {
   it("shows the actual gate counts and retains policy exclusions separate from blockers", () => {
     const html = renderToStaticMarkup(createElement(ProductionReadinessBoard, { capabilities }));
-    expect(html).toContain("2 launch blockers");
+    expect(html).toContain("2 service checks to review");
+    expect(html).not.toContain("Commercial launch checks outstanding");
+    expect(html).toContain("Cash remittance covers driver deposits.");
     expect(html).toContain("1 verified ready");
     expect(html).toContain("1 excluded by policy");
     expect(html).toContain("The approved 50/50 COD policy needs approval.");

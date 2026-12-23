@@ -1,3 +1,4 @@
+import { bindDigitalCheckout } from "./digital-checkout";
 import { isScopedDigitalProfile } from "@/services/release-authority/src/launch-profiles.mjs";
 import { assertSafeRemoteUrl } from "@/lib/security/safe-remote-url";
 import { classifyRuntimeEnvironment } from "@/lib/runtime/deployment-classification";
@@ -220,6 +221,14 @@ export async function resolveVerifiedCommercialReleaseAuthorization(
     if (response.status >= 500 || !serverCode) {
       return unAuthorizedSnapshot("RELEASE_AUTHORITY_UNREACHABLE", releaseSha);
     }
+    // A missing issuance is distinct from a denial, revocation, failed audit,
+    // expired grant or unreachable authority. Only the first permits the
+    // separately recorded owner decision for ordinary digital checkout.
+    if (response.status === 409 && serverCode === "RELEASE_AUTHORIZATION_NOT_FOUND" && body?.revoked !== true) {
+      const { readGovernedCommerceControlState } = await import("@/lib/governance/commercial-scope");
+      const control = await readGovernedCommerceControlState();
+      return bindDigitalCheckout(unAuthorizedSnapshot(serverCode, releaseSha), control, governedScope, env, nowDate);
+    }
     return unAuthorizedSnapshot(serverCode, releaseSha, {
       revoked: serverCode === "RELEASE_AUTHORIZATION_REVOKED",
     });
@@ -364,6 +373,12 @@ export async function resolvePublicCheckoutSurfaceContext(
     isDisposableBrowserValidationAllowed(source as NodeJS.ProcessEnv) ||
     isLocalCheckoutValidationAllowed(source as NodeJS.ProcessEnv);
 
+  if (classification.isValid && classification.runtime === "production" && !localBypass) {
+    const { readGovernedCommerceControlState } = await import("@/lib/governance/commercial-scope");
+    if ((await readGovernedCommerceControlState()).paused) {
+      return { releaseAuthorization: null, controlledAccess: null };
+    }
+  }
   const releaseAuthorization =
     switchState.globalRequested &&
     classification.isValid &&

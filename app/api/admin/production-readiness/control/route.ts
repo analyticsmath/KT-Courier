@@ -1,5 +1,7 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
+import { readCheckoutControlPanel } from "@/lib/production-readiness/checkout-control.server";
+import { digitalCheckoutConfig } from "@/lib/runtime/digital-checkout";
 import { requireAdminApiPermission } from "@/lib/auth/admin-api";
 import { PERMISSIONS } from "@/lib/auth/permission-keys";
 import { json, mutation } from "@/lib/client-platform/api";
@@ -11,7 +13,9 @@ import {
 
 const ControlSchema = z
   .object({
-    action: z.enum(["PAUSE", "RESUME"]),
+    action: z.enum(["PAUSE", "RESUME", "ENABLE_DIGITAL"]),
+    expectedVersion: z.number().int().nonnegative().optional(),
+    scopeVersion: z.number().int().nonnegative().optional(),
     reason: z.string().trim().min(5).max(300),
   })
   .strict();
@@ -24,7 +28,7 @@ export async function GET(request: NextRequest) {
   if (auth.response) return auth.response;
 
   const control = await readGovernedCommerceControlState();
-  return json({ control });
+  return json({ control: { ...control, digitalCheckout: undefined } });
 }
 
 export async function POST(request: NextRequest) {
@@ -40,18 +44,34 @@ export async function POST(request: NextRequest) {
   const parsed = ControlSchema.safeParse(body.body);
   if (!parsed.success) {
     return json(
-      { error: "Provide action (PAUSE or RESUME) and reason.", code: "INVALID_INPUT" },
+      { error: "Provide a valid checkout action and reason.", code: "INVALID_INPUT" },
       422,
     );
   }
 
   try {
+    let enableDigital;
+    if (parsed.data.action === "ENABLE_DIGITAL") {
+      if (auth.user.role !== "SUPER_ADMIN") return json({ error: "Only a Super Admin can enable live payments." }, 403);
+      const panel = await readCheckoutControlPanel();
+      const config = digitalCheckoutConfig(process.env);
+      if (!config || !panel.canEnableDigital || panel.version !== parsed.data.expectedVersion ||
+          panel.scopeVersion !== parsed.data.scopeVersion) {
+        return json({ error: "Checkout settings changed. Refresh to see the current status." }, 409);
+      }
+      enableDigital = { config, scopeVersion: panel.scopeVersion };
+    }
     const control = await setGovernedCommerceControlState(auth.user.id, {
+      expectedVersion: parsed.data.expectedVersion,
+      enableDigital,
       paused: parsed.data.action === "PAUSE",
       reason: parsed.data.reason,
     });
-    return json({ control });
+    return json({ control: { ...control, digitalCheckout: undefined } });
   } catch (error) {
+    if (error && typeof error === "object" && "code" in error && error.code === "P2034") {
+      return json({ error: "Checkout settings changed. Refresh before trying again." }, 409);
+    }
     if (error instanceof ModuleActivationError) {
       return json({ error: error.message, code: error.code }, error.status);
     }

@@ -1,3 +1,4 @@
+import { isAdminDigitalCheckout } from "@/lib/runtime/digital-checkout";
 import { PaymentError } from "../errors";
 import { readGovernedCommerceControlState } from "@/lib/governance/commercial-scope";
 import { resolveCommercialLaunchProfile, isCommercialOperationIncluded } from "@/lib/runtime/commercial-launch-profile";
@@ -143,7 +144,7 @@ export function createProductionPaymentProviderRegistry(
     configuration: [paystackResolution.state],
     launchScopeVersion: options?.releaseAuthorization?.launchScopeVersion,
     controlledAcceptanceApproved: options?.controlledAcceptanceApproved,
-    eftChannelApproved: isPaystackEftChannelApproved(source) && isCommercialOperationIncluded("PARCEL_EFT_CHECKOUT", source),
+    eftChannelApproved: !isAdminDigitalCheckout(options?.releaseAuthorization, source, options?.now) && isPaystackEftChannelApproved(source) && isCommercialOperationIncluded("PARCEL_EFT_CHECKOUT", source),
   });
 }
 

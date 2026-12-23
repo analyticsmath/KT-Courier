@@ -1,3 +1,4 @@
+import { isAdminDigitalCheckout } from "@/lib/runtime/digital-checkout";
 import { PaymentError } from "../../errors";
 import type { SafeProviderConfigurationState } from "../provider-config";
 import { classifyRuntimeEnvironment } from "@/lib/runtime/deployment-classification";
@@ -212,9 +213,10 @@ export function resolvePaystackConfiguration(
     !temporarySandboxRequested &&
     options?.controlledAcceptanceApproved === true,
   );
+  const adminDigitalCheckout = isAdminDigitalCheckout(options?.releaseAuthorization, source, options?.now);
   const releaseAuthApproved = !isProductionRuntime || rawMode !== "live" || temporarySandboxRequested
     ? true
-    : controlledApproved
+    : controlledApproved || adminDigitalCheckout
       ? true
       : Boolean(
           checkoutPublicEnabled &&
@@ -243,7 +245,7 @@ export function resolvePaystackConfiguration(
     credentialVersion,
     checkoutAuditVersion: "paystack-redirect-v1",
     configurationFingerprint: environment === "sandbox" ? "paystack-v1:sandbox" : "paystack-v1:production",
-    eftChannelEnabled: isPaystackEftChannelApproved(source),
+    eftChannelEnabled: !adminDigitalCheckout && isPaystackEftChannelApproved(source),
   });
 
   return Object.freeze({

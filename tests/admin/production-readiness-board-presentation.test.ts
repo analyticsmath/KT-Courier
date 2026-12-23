@@ -77,7 +77,7 @@ describe("ProductionReadinessBoard capability matrix scope presentation", () => 
     );
 
     expect(html).toContain("In-scope eligible: 1 / 2");
-    expect(html).toContain("In-scope blockers: 1");
+    expect(html).toContain("Services to review: 1");
     expect(html).toContain("Excluded by policy (locked): 3");
     expect(html).toContain("ELIGIBLE");
     expect(html).toContain("EXCLUDED_BY_POLICY");

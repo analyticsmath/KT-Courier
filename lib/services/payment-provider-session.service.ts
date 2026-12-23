@@ -485,6 +485,7 @@ async function reserveMarketplaceAttempt(
     if (!payment.isQaAcceptance && payment.marketplaceCheckout.cashRequired?.gt(0) && !isCommercialOperationIncluded("COD")) throw new PaymentError("PAYMENT_PROVIDER_PRODUCTION_NOT_READY", "COD_OUTSIDE_RELEASE_SCOPE");
     const admissionBlock = await newCommerceAdmissionBlockReason("MARKETPLACE_CHECKOUT", {
       db: tx, isQaAcceptance: payment.isQaAcceptance, expectedScopeVersion,
+      marketplaceChannel: payment.marketplaceCheckout.cashRequired?.gt(0) ? "COD" : paymentChannel === "EFT" ? "EFT" : undefined,
       admission: controlledAcceptanceApproved && payment.userId ? {
         controlledSubject: {
           userId: payment.userId, kind: "MARKETPLACE_CHECKOUT", subjectId: payment.marketplaceCheckoutId,

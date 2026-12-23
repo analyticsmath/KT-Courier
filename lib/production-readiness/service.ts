@@ -674,7 +674,7 @@ export async function getProductionReadiness() {
       matrixBlockers: matrixReconciliation.fullPlatformMatrixBlockers,
     },
     commercialLaunchScope,
-    commerceControl,
+    commerceControl: { ...commerceControl, digitalCheckout: undefined },
     storefrontEligibility,
     convergence,
     closurePlan,

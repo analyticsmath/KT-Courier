@@ -1,0 +1,61 @@
+import { createHash } from "node:crypto";
+import type { GovernedCommercialLaunchScopeState, GovernedCommerceControlState } from "@/lib/governance/commercial-scope";
+import { classifyRuntimeEnvironment } from "./deployment-classification";
+import { resolveCommerceSwitch, type EnvironmentRecord } from "./commerce-switch";
+import { resolveCommercialLaunchProfile } from "./commercial-launch-profile";
+import type { CommercialReleaseAuthorizationSnapshot } from "./commercial-release-authority";
+
+// An owner may open ordinary digital orders without a demonstration purchase.
+// This is deliberately separate from a signed release, COD, EFT and payouts.
+export function digitalCheckoutConfig(env: EnvironmentRecord): string | null {
+  const runtime = classifyRuntimeEnvironment(env);
+  const profile = resolveCommercialLaunchProfile(env);
+  if (!runtime.isValid || runtime.runtime !== "production" || profile === "INVALID" ||
+      !resolveCommerceSwitch(env).globalRequested || env.PAYSTACK_TEMPORARY_SANDBOX_ENABLED === "true" ||
+      env.PAYSTACK_MODE?.trim().toLowerCase() !== "live" || !env.PAYSTACK_SECRET_KEY?.trim().startsWith("sk_live_")) return null;
+  // A normal code deployment or an unrelated email setting must not cancel
+  // the owner's choice. A different payment account, site or scope must.
+  return createHash("sha256").update(JSON.stringify([
+    profile, env.PAYMENT_APP_ORIGIN?.trim(), env.NEXT_PUBLIC_APP_URL?.trim(),
+    env.PAYSTACK_CREDENTIAL_VERSION?.trim(), env.PAYSTACK_SECRET_KEY.trim(),
+  ])).digest("hex");
+}
+
+export function supportsDigitalScope(scope: GovernedCommercialLaunchScopeState, env: EnvironmentRecord): boolean {
+  if (scope.readAvailable === false) return false;
+  const profile = resolveCommercialLaunchProfile(env);
+  if (profile === "CORE_PLATFORM") {
+    return scope.status === "DEFAULT_CORE_LAUNCH_V1" || (scope.approved && scope.mode === "CORE_LAUNCH_V1");
+  }
+  return profile !== "INVALID" && scope.approved && scope.mode === profile;
+}
+
+export function hasCurrentDigitalControl(control: GovernedCommerceControlState,
+  scope: GovernedCommercialLaunchScopeState, env: EnvironmentRecord): boolean {
+  return !control.paused && !!control.digitalCheckout && supportsDigitalScope(scope, env) &&
+    control.digitalCheckout.scopeVersion === scope.version &&
+    control.digitalCheckout.config === digitalCheckoutConfig(env);
+}
+
+// Keep the server decision request-local. Neither a JSON payload nor an
+// authorization error by itself constitutes permission to take a payment.
+const decisions = new WeakMap<CommercialReleaseAuthorizationSnapshot, { config: string; until: number }>();
+export function bindDigitalCheckout(snapshot: CommercialReleaseAuthorizationSnapshot,
+  control: GovernedCommerceControlState, scope: GovernedCommercialLaunchScopeState,
+  env: EnvironmentRecord, now: Date): CommercialReleaseAuthorizationSnapshot {
+  if (snapshot.reason !== "RELEASE_AUTHORIZATION_NOT_FOUND" || snapshot.revoked || snapshot.authorized ||
+      !control.digitalCheckout || !hasCurrentDigitalControl(control, scope, env)) return snapshot;
+  const decision = Object.freeze({
+    ...snapshot,
+    launchScopeVersion: scope.version,
+    excludedCapabilities: [...scope.excludedCapabilities, "COD_DEPOSIT_AND_CASH", "PAYSTACK_EFT"],
+  });
+  decisions.set(decision, { config: control.digitalCheckout.config, until: now.getTime() + 30_000 });
+  return decision;
+}
+
+export function isAdminDigitalCheckout(snapshot: CommercialReleaseAuthorizationSnapshot | null | undefined,
+  source: EnvironmentRecord, now = new Date()): boolean {
+  const decision = snapshot && decisions.get(snapshot);
+  return !!decision && now.getTime() < decision.until && decision.config === digitalCheckoutConfig(source);
+}

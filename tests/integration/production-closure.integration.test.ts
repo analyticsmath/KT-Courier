@@ -10,6 +10,7 @@ import { createDeliveryRegion, updateDeliveryRegion } from "@/lib/services/admin
 import { createUser, uniqueTag } from "./phase7-5-fixtures";
 import type { AuthenticatedUser } from "@/types/domain";
 import { reviewedProtectedRowAudit, REQUIRED_PROTECTED_AUDIT_TABLES } from "@/scripts/audit-reviewed-production";
+import { GOVERNED_COMMERCE_CONTROL_KEY, readGovernedCommerceControlState, setGovernedCommerceControlState } from "@/lib/governance/commercial-scope";
 import { getProductionReadiness } from "@/lib/production-readiness/service";
 import { getFinanceDashboard } from "@/lib/services/finance-dashboard.service";
 import { listLedgerAccounts, listLedgerJournals } from "@/lib/services/ledger-query.service";
@@ -305,6 +306,24 @@ describe("production closure configuration transactions on isolated PostgreSQL",
       }, { env: laneEnv }),
     ).rejects.toMatchObject({ code: "SANDBOX_PAYMENT_REVOKED" });
   });
+  it("persists one administrator decision for competing checkout changes and rejects stale resumes", async () => {
+    const previous = await readGovernedCommerceControlState();
+    expect(previous.version).toBe(0);
+    try {
+      const changes = await Promise.allSettled([author, reviewer].map(actor =>
+        setGovernedCommerceControlState(actor.id, { paused: true, expectedVersion: 0, reason: "Test concurrent pause" })));
+      expect(changes.filter(item => item.status === "fulfilled")).toHaveLength(1);
+      expect(await readGovernedCommerceControlState()).toMatchObject({ version: 1, paused: true });
+      expect(await prisma.adminActivityLog.count({ where: { entityId: GOVERNED_COMMERCE_CONTROL_KEY } })).toBe(1);
+      await expect(setGovernedCommerceControlState(author.id, { paused: false, expectedVersion: 0, reason: "Stale resume" }))
+        .rejects.toMatchObject({ code: "CONTROL_CHANGED" });
+      await setGovernedCommerceControlState(reviewer.id, { paused: false, expectedVersion: 1, reason: "Resume after review" });
+      expect(await readGovernedCommerceControlState()).toMatchObject({ version: 2, paused: false });
+    } finally {
+      await prisma.systemSetting.deleteMany({ where: { key: GOVERNED_COMMERCE_CONTROL_KEY } });
+    }
+  });
+
   it("reconciles capabilityMatrix with register readiness in getProductionReadiness on PostgreSQL", async () => {
     const board = await getProductionReadiness();
     expect(board.matrixReconciliation).toBeDefined();

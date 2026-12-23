@@ -1,3 +1,4 @@
+import { hasCurrentDigitalControl } from "./digital-checkout";
 import { isScopedDigitalProfile } from "@/services/release-authority/src/launch-profiles.mjs";
 import { GOVERNED_COMMERCE_CONTROL_KEY, GOVERNED_COMMERCIAL_LAUNCH_SCOPE_KEY, readGovernedCommerceControlState, readGovernedCommercialLaunchScope, readOptionalModuleActivation } from "@/lib/governance/commercial-scope";
 import type { ActivationDbClient } from "@/lib/governance/module-activation";
@@ -29,6 +30,7 @@ export async function newCommerceAdmissionBlockReason(
     env?: EnvironmentRecord;
     isQaAcceptance?: boolean;
     expectedScopeVersion?: number | null;
+    marketplaceChannel?: "EFT" | "COD";
     admission?: NewCommerceAdmissionContext;
   }>,
 ): Promise<string | null> {
@@ -60,7 +62,8 @@ export async function newCommerceAdmissionBlockReason(
     await options.db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${GOVERNED_COMMERCE_CONTROL_KEY}))`;
     await options.db.$executeRaw`SELECT "key" FROM "SystemSetting" WHERE "key" = ${GOVERNED_COMMERCE_CONTROL_KEY} FOR UPDATE`;
   }
-  if ((await readGovernedCommerceControlState({ db: options.db })).paused) return "COMMERCIAL_ACTIVATION_PAUSED";
+  const control = await readGovernedCommerceControlState({ db: options.db });
+  if (control.paused) return "COMMERCIAL_ACTIVATION_PAUSED";
   const profile = resolveCommercialLaunchProfile(env);
   // CORE_PLATFORM must also re-read the scope. An operator can request a
   // narrower digital launch after the request's operating lease was verified.
@@ -74,6 +77,11 @@ export async function newCommerceAdmissionBlockReason(
   }
   const scope = await readGovernedCommercialLaunchScope({ db: options.db });
   if (scope.readAvailable === false) return "RELEASE_AUTHORIZATION_SCOPE_UNAVAILABLE";
+  if (control.digitalCheckout && scope.version === control.digitalCheckout.scopeVersion) {
+    if (!hasCurrentDigitalControl(control, scope, env)) return "DIGITAL_CONFIG_CHANGED";
+    if (options.marketplaceChannel || operation === "COD" || operation === "PARCEL_EFT_CHECKOUT" ||
+        operation === "ADVERTISING_CHECKOUT") return "COMMERCIAL_OPERATION_OUTSIDE_RELEASE_SCOPE";
+  }
   if (operation === "ADVERTISING_CHECKOUT") {
     if (!scope.approved || scope.excludedCapabilities.includes("ADVERTISING")) return "ADVERTISING_OUTSIDE_RELEASE_SCOPE";
     const expectedVersion = options.admission?.launchScopeVersion ?? options.expectedScopeVersion;

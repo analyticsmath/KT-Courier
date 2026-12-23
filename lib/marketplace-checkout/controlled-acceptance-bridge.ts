@@ -38,7 +38,7 @@ export async function resolveMarketplaceOperationApproval(input: {
 
   const activation = await evaluateLiveCommerceActivation(process.env);
   if (activation.localValidationBypassActive) return undefined;
-  if (activation.globalRequested && activation.runtime === "production") {
+  if (activation.globalRequested && activation.runtime === "production" && activation.publicCheckoutExposed) {
     const releaseAuthorization = await resolveVerifiedCommercialReleaseAuthorization().catch(() => null);
     return releaseAuthorization ? { releaseAuthorization } : undefined;
   }

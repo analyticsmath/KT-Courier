@@ -40,7 +40,7 @@ export function CommercialLaunchScopeControls({
       setMessage(action === "REQUEST_SCOPE"
         ? "Scope draft saved. A different authorised administrator must review it."
         : action === "APPROVE"
-          ? "Scope approval recorded. Matching deployment configuration, evidence and signed release authorisation are still required."
+          ? "Scope approval recorded. Check Customer checkout above for current availability."
           : "Scope revoked. Fresh admission under that scope is closed.");
       router.refresh();
     } catch (error) {
@@ -62,7 +62,7 @@ export function CommercialLaunchScopeControls({
     <p className="text-sm text-[var(--kt-text-soft)]">
       Parcel digital scope permits parcel bookings paid by card or wallet. The combined digital scope additionally permits certified marketplace purchases; cash, EFT and deferred programmes remain closed in both scopes.
       Paid orders still receive fulfilment, refunds and settlement through their verified financial workflows.
-      Driver commission, privacy, delivery and payment evidence remain required.
+      Changing services does not require a test purchase or a GPS demonstration.
     </p>
     {scope.approved && scope.version > 0 && <div className="rounded-lg border border-[var(--kt-border)] p-3 text-sm">
       <p className="font-medium">Approved scope reference for release authorisation</p>
