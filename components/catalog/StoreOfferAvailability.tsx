@@ -1,4 +1,6 @@
 "use client";
+
+import { currentStoreScopedHref } from "@/lib/client-platform/store-context-links";
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
@@ -13,7 +15,7 @@ export function StoreOfferAvailability({ reference, version, status }: { referen
     if (pending.current || confirmed) return;
     pending.current = true; setBusy(true); setError("");
     try {
-      const response = await fetch(`/api/store/catalog/offers/${encodeURIComponent(reference)}/${action}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ version, operationId: operation.current }) });
+      const response = await fetch(currentStoreScopedHref(`/api/store/catalog/offers/${encodeURIComponent(reference)}/${action}`), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ version, operationId: operation.current }) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error ?? "The listing could not be updated.");
       if (result.offer?.publicReference !== reference || result.offer.status !== (action === "pause" ? "PAUSED" : "ACTIVE")) throw new Error("The listing update could not be confirmed. Reload to check its current state.");

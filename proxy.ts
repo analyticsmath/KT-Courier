@@ -30,6 +30,7 @@ const PROTECTED_BROWSER_PREFIXES = [
   "/driver",
   "/account",
   "/applicant",
+  "/business-workspaces",
 ];
 
 /**

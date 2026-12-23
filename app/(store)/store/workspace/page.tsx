@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { scopeStoreHref } from "@/lib/client-platform/store-context-links";
 import { requireBusinessPage } from "@/lib/client-platform/business-auth";
 import {
   membershipAllows,
@@ -35,7 +36,7 @@ export default async function Page() {
           .map(([, label, href]) => (
             <Link
               key={href}
-              href={href}
+              href={scopeStoreHref(href, a.store.id)}
               className="border border-[var(--eo-border)] rounded-[var(--eo-radius-panel)] p-6 font-semibold "
             >
               {label}

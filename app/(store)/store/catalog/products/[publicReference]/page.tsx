@@ -1,3 +1,4 @@
+import { scopeStoreHref } from "@/lib/client-platform/store-context-links";
 import { StoreCatalogDraftSetup } from "@/components/catalog/StoreCatalogDraftSetup";
 import { requireBusinessPage } from "@/lib/client-platform/business-auth";
 import Link from "next/link";
@@ -50,13 +51,13 @@ export default async function StoreCatalogProductDetailPage({
         actions={
           <Link
             className="inline-flex min-h-11 items-center rounded-[var(--eo-radius-control)] border border-[var(--eo-line-strong)] px-3 text-sm font-semibold"
-            href="/store/catalog/products"
+            href={scopeStoreHref("/store/catalog/products", store.id)}
           >
             Back to products
           </Link>
         }
       />
-      <StoreCatalogNavigation />
+      <StoreCatalogNavigation storeId={store.id} />
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_17rem]">
         <OperationalPanel
           title="Product identity"
@@ -102,7 +103,7 @@ export default async function StoreCatalogProductDetailPage({
         <StoreCatalogProductActions key={`${product.publicReference}:${product.version}`} product={{ publicReference: product.publicReference, version: product.version, title: product.title, description: product.description }} canManage={canManage} canSubmit={canSubmit} />
       </OperationalPanel> : null}
       {editable && canManage ? <OperationalPanel title="Complete product draft" description="Add photos and prepare a store offer for an imported or existing private draft."><StoreCatalogDraftSetup key={`${product.publicReference}:${product.version}`} product={{ id: product.id, publicReference: product.publicReference, version: product.version, variants: product.variants.map(variant => ({ id: variant.id, title: variant.title })), nextMediaOrder: Math.max(-1, ...product.media.map(item => item.displayOrder)) + 1, attachedMediaReferences: product.media.map(item => item.asset.publicReference) }} hasPrimary={product.media.some(item => item.role === "PRIMARY")} canCreateOffer={!product.offers.length} /></OperationalPanel> : null}
-      {product.offers.length > 0 && <OperationalPanel title="Store offers"><ul className="space-y-2">{product.offers.map(offer => <li key={offer.publicReference}><Link className="underline" href={`/store/catalog/offers/${offer.publicReference}`}>{offer.storeSku} — manage price and listing</Link></li>)}</ul></OperationalPanel>}
+      {product.offers.length > 0 && <OperationalPanel title="Store offers"><ul className="space-y-2">{product.offers.map(offer => <li key={offer.publicReference}><Link className="underline" href={scopeStoreHref(`/store/catalog/offers/${offer.publicReference}`, store.id)}>{offer.storeSku} — manage price and listing</Link></li>)}</ul></OperationalPanel>}
       <OperationalPanel
         title="Variants"
         description="Sizes, colours or other versions sold for this product."

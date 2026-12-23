@@ -4,6 +4,7 @@ import { storeAccess } from "./store-access";
 import { membershipAllows, moduleForStorePath } from "./store-permissions";
 import { json, failure } from "./api";
 import { PlatformError } from "./contracts";
+import { scopeStoreHref } from "./store-context-links";
 export async function requireBusinessApi(path: string, explicitStoreId?: string | null) {
   const user = await getCurrentUser();
   if (!user) return json({ error: "Authentication required." }, 401);
@@ -29,13 +30,13 @@ export async function requireBusinessPage(path: string, explicitStoreId?: string
   try {
     access = await storeAccess(user.id, undefined, explicitStoreId);
   } catch {
-    redirect("/account");
+    redirect("/business-workspaces");
   }
   if (
     !access.owner &&
     path !== "/store/workspace" &&
     !membershipAllows(access.permissions, moduleForStorePath(path))
   )
-    redirect("/store/workspace");
+    redirect(scopeStoreHref("/store/workspace", access.store.id));
   return { user, ...access };
 }

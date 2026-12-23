@@ -1,3 +1,4 @@
+import { scopeStoreHref } from "@/lib/client-platform/store-context-links";
 import { requireBusinessPage } from "@/lib/client-platform/business-auth";
 import Link from "next/link";
 import { EditorialTable } from "@/components/protected-v2/data/EditorialTable";
@@ -27,7 +28,7 @@ export default async function StoreCatalogOffersPage() {
         title="Store offers"
         description="The exact variants this store proposes to sell. Price and inventory are separate canonical evidence."
       />
-      <StoreCatalogNavigation />
+      <StoreCatalogNavigation storeId={store.id} />
       {offers.length ? (
         <EditorialTable
           caption="Store catalog offers"
@@ -41,7 +42,7 @@ export default async function StoreCatalogOffersPage() {
               cell: ({ offer }) => (
                 <Link
                   className="font-mono font-semibold"
-                  href={`/store/catalog/offers/${offer.publicReference}`}
+                  href={scopeStoreHref(`/store/catalog/offers/${offer.publicReference}`, store.id)}
                 >
                   {offer.storeSku}
                 </Link>
@@ -109,7 +110,7 @@ export default async function StoreCatalogOffersPage() {
           action={
             <Link
               className="inline-flex min-h-11 items-center rounded-[var(--eo-radius-control)] bg-[var(--eo-signal)] px-4 text-sm font-semibold text-white"
-              href="/store/catalog/products/new"
+              href={scopeStoreHref("/store/catalog/products/new", store.id)}
             >
               New product
             </Link>

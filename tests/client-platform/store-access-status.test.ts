@@ -24,6 +24,15 @@ describe("owned store status restrictions", () => {
     db.store.findMany.mockResolvedValue([{ id: "store-one", status: "PENDING" }]);
     await expect(storeAccess("owner-one", "settings")).resolves.toMatchObject({ store: { id: "store-one" }, owner: true });
   });
+  it("requires an explicit choice for employees with multiple active memberships", async () => {
+    db.store.findMany.mockResolvedValue([]);
+    db.storeEmployeeMembership.findMany.mockResolvedValue([
+      { storeId: "store-one", store: { id: "store-one", status: "ACTIVE" }, permissions: ["orders"] },
+      { storeId: "store-two", store: { id: "store-two", status: "ACTIVE" }, permissions: ["orders"] },
+    ]);
+    await expect(storeAccess("employee", "orders")).rejects.toMatchObject({ code: "STORE_CONTEXT_AMBIGUOUS", status: 409 });
+    await expect(storeAccess("employee", "orders", "store-two")).resolves.toMatchObject({ store: { id: "store-two" }, owner: false });
+  });
   it("limits explicit pickup settings access to the selected authorized store", async () => {
     db.store.findMany.mockResolvedValue([]);
     db.storeEmployeeMembership.findMany.mockResolvedValue([

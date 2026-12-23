@@ -120,7 +120,8 @@ describe("employee authorization", () => {
       { store: { ...store, id: "other" }, permissions: ["orders"] },
     ]);
     await expect(storeAccess("worker", "orders")).rejects.toMatchObject({
-      status: 403,
+      status: 409,
+      code: "STORE_CONTEXT_AMBIGUOUS",
     });
   });
   it("rejects inactive user accounts even when membership is active", async () => {

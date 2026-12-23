@@ -1,4 +1,6 @@
 "use client";
+
+import { currentStoreScopedHref } from "@/lib/client-platform/store-context-links";
 import { useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -18,7 +20,7 @@ export function ProductCsvImport({ types, categories, initialJobs }: { types: { 
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [status, setStatus] = useState("");
   function change() { operation.current = ""; setJob(null); setError(""); setStatus(""); }
   async function request(url: string, body: unknown) {
-    const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const response = await fetch(currentStoreScopedHref(url), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error ?? "Import could not be completed. Retry the same operation.");
     return result.importJob as Job;

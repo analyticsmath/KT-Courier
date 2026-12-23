@@ -1,5 +1,7 @@
 "use client";
 
+import { currentStoreScopedHref, scopeStoreHref } from "@/lib/client-platform/store-context-links";
+
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { CatalogListingDraftSchema } from "@/lib/validation/catalog-listing-draft";
@@ -144,7 +146,7 @@ function draftSaveFailure(status: number, attachment = false) {
   return attachment ? "The product was saved, but an image could not be attached. Review the canonical draft before trying again." : "The product draft could not be saved. Review the highlighted fields and try again.";
 }
 
-export function StoreCatalogWizard({ productTypes, categories, draftOwnerKey, inventoryLocations = [], packageLimits = [], vatContext, existingModifierGroups = [] }: { productTypes: ProductTypeChoice[]; categories: CategoryChoice[]; draftOwnerKey: string; inventoryLocations?: { publicReference: string; name: string }[]; packageLimits?: PackageLimit[]; vatContext?: { defaultPriceIncludesTax: boolean; vatNote?: string }; existingModifierGroups?: ModifierGroupDraft[] }) {
+export function StoreCatalogWizard({ storeId, productTypes, categories, draftOwnerKey, inventoryLocations = [], packageLimits = [], vatContext, existingModifierGroups = [] }: { storeId?: string; productTypes: ProductTypeChoice[]; categories: CategoryChoice[]; draftOwnerKey: string; inventoryLocations?: { publicReference: string; name: string }[]; packageLimits?: PackageLimit[]; vatContext?: { defaultPriceIncludesTax: boolean; vatNote?: string }; existingModifierGroups?: ModifierGroupDraft[] }) {
   const [step, setStep] = useState(0);
   // The authenticated page supplies both owner and store. Never adopt the legacy unscoped draft.
   const draftKey = `${DRAFT_STORAGE_PREFIX}${draftOwnerKey}`;
@@ -195,7 +197,7 @@ export function StoreCatalogWizard({ productTypes, categories, draftOwnerKey, in
     if (!selectedType || draft.existingSearch.trim().length < 3) { setDuplicateSearch({ pending: false, message: "Choose a supported category, then enter at least three title characters.", candidates: [] }); return; }
     setDuplicateSearch({ pending: true, message: "Searching available catalog identities…", candidates: [] });
     try {
-      const response = await fetch(`/api/store/catalog/products/duplicate-search?${new URLSearchParams({ title: draft.existingSearch.trim(), productTypeCode: selectedType.code })}`, { cache: "no-store" });
+      const response = await fetch(currentStoreScopedHref(`/api/store/catalog/products/duplicate-search?${new URLSearchParams({ title: draft.existingSearch.trim(), productTypeCode: selectedType.code })}`), { cache: "no-store" });
       const body = await response.json() as { candidates?: typeof duplicateSearch.candidates };
       if (!response.ok || !Array.isArray(body.candidates)) throw new Error("Unavailable");
       setDuplicateSearch({ pending: false, message: body.candidates.length ? "Review these matching identities before creating another product." : "No matching available identity was found.", candidates: body.candidates });
@@ -259,7 +261,7 @@ export function StoreCatalogWizard({ productTypes, categories, draftOwnerKey, in
       };
       const parsed = CatalogListingDraftSchema.safeParse({ ...facts, operationId: operation.current.id });
       if (!parsed.success) { setErrors(parsed.error.issues.slice(0, 8).map(issue => `${issue.path.join(" · ")}: ${issue.message}`)); setStatus("Review the highlighted listing fields before saving."); return; }
-      const response = await fetch("/api/store/catalog/listing-drafts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(parsed.data) });
+      const response = await fetch(currentStoreScopedHref("/api/store/catalog/listing-drafts"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(parsed.data) });
       const body = await response.json().catch(() => ({})) as { error?: string; product?: { publicReference: string; offers: { publicReference: string; storeSku?: string; variant?: { title: string } }[] } };
       if (!response.ok) { setErrors([body.error ?? draftSaveFailure(response.status)]); setStatus("The listing save was not confirmed."); return; }
       if (!body.product?.offers[0]) { setErrors(["The catalog service did not return the saved listing confirmation. Retry to check this operation."]); setStatus("The listing save could not be confirmed."); return; }
@@ -273,7 +275,7 @@ export function StoreCatalogWizard({ productTypes, categories, draftOwnerKey, in
     } finally { inFlight.current = false; setSaving(false); }
   }
 
-  if (saved) return <Card><h2 className="text-xl font-bold">Listing draft saved</h2><p className="mt-3" role="status">{status}</p><div className="mt-4 space-y-3"><Link className="underline" href={`/store/catalog/products/${saved.productReference}`}>View saved product</Link><ul className="space-y-2">{saved.offers.map(offer => <li key={offer.publicReference}><Link className="underline" href={`/store/catalog/offers/${offer.publicReference}`}>View saved offer{offer.variant ? `: ${offer.variant.title}` : offer.storeSku ? `: ${offer.storeSku}` : ""}</Link></li>)}</ul><p className="text-sm">Review and submit the product and each saved offer for independent approval.</p></div></Card>;
+  if (saved) return <Card><h2 className="text-xl font-bold">Listing draft saved</h2><p className="mt-3" role="status">{status}</p><div className="mt-4 space-y-3"><Link className="underline" href={scopeStoreHref(`/store/catalog/products/${saved.productReference}`, storeId)}>View saved product</Link><ul className="space-y-2">{saved.offers.map(offer => <li key={offer.publicReference}><Link className="underline" href={scopeStoreHref(`/store/catalog/offers/${offer.publicReference}`, storeId)}>View saved offer{offer.variant ? `: ${offer.variant.title}` : offer.storeSku ? `: ${offer.storeSku}` : ""}</Link></li>)}</ul><p className="text-sm">Review and submit the product and each saved offer for independent approval.</p></div></Card>;
 
   return (
     <div className="grid min-w-0 gap-6 lg:grid-cols-[15rem_minmax(0,1fr)]">

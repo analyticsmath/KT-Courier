@@ -1,4 +1,6 @@
 "use client";
+
+import { currentStoreScopedHref } from "@/lib/client-platform/store-context-links";
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
@@ -11,7 +13,7 @@ export function StoreOfferSubmit({ reference, version }: { reference: string; ve
     pending.current = true; setBusy(true); setError("");
     if (!operation.current) operation.current = crypto.randomUUID();
     try {
-      const response = await fetch(`/api/store/catalog/offers/${reference}/submit`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ version, operationId: operation.current }) });
+      const response = await fetch(currentStoreScopedHref(`/api/store/catalog/offers/${reference}/submit`), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ version, operationId: operation.current }) });
       const result = await response.json();
       if (!response.ok) throw Error(result.error ?? "Offer submission could not be completed.");
       setStatus("Offer submitted for independent review."); router.refresh();

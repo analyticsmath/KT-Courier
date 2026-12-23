@@ -1,3 +1,4 @@
+import { scopeStoreHref } from "@/lib/client-platform/store-context-links";
 import { requireBusinessPage } from "@/lib/client-platform/business-auth";
 import Link from "next/link";
 import { EditorialTable } from "@/components/protected-v2/data/EditorialTable";
@@ -53,16 +54,16 @@ export default async function StoreOfferDetailPage({
         actions={
           <Link
             className="inline-flex min-h-11 items-center rounded-[var(--eo-radius-control)] border border-[var(--eo-line-strong)] px-3 text-sm font-semibold"
-            href="/store/catalog/offers"
+            href={scopeStoreHref("/store/catalog/offers", store.id)}
           >
             Back to offers
           </Link>
         }
       />
-      <StoreCatalogNavigation />
+      <StoreCatalogNavigation storeId={store.id} />
       <div className="flex flex-wrap gap-4 text-sm font-semibold">
-        <Link className="underline underline-offset-4" href={`/store/catalog/products/${offer.product.publicReference}`}>Manage product photos and packaging</Link>
-        <Link className="underline underline-offset-4" href="/store/catalog/inventory">Record received stock</Link>
+        <Link className="underline underline-offset-4" href={scopeStoreHref(`/store/catalog/products/${offer.product.publicReference}`, store.id)}>Manage product photos and packaging</Link>
+        <Link className="underline underline-offset-4" href={scopeStoreHref("/store/catalog/inventory", store.id)}>Record received stock</Link>
       </div>
       {["DRAFT", "NEEDS_CHANGES", "PAUSED"].includes(offer.status) && (manage.allowed || pricing.allowed) ? <OperationalPanel title="Correct offer and draft price">
         <StoreOfferEditor key={`${offer.publicReference}:${offer.version}`} offer={{ publicReference: offer.publicReference, version: offer.version, status: offer.status, merchantTitle: offer.merchantTitle, merchantDescription: offer.merchantDescription, fulfilmentMode: offer.fulfilmentMode, primaryInventoryLocationId: offer.primaryInventoryLocationId }} locations={locations} canManage={manage.allowed} canPrice={pricing.allowed} initialPrice={offer.priceVersions[0]?.amount.toFixed(2) ?? ""} initialEffectiveFrom={new Date().toISOString()} vatContext={vatContext} />

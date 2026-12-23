@@ -24,7 +24,7 @@ export default async function StoreCatalogImportsPage() {
         title="Bulk imports"
         description="Upload a CSV, review each row and create private product drafts."
       />
-      <StoreCatalogNavigation />
+      <StoreCatalogNavigation storeId={store.id} />
       {manage.allowed && <ProductCsvImport types={types.map(type => ({ id: type.id, name: `${type.name} (v${type.versionNumber})` }))} categories={categories} initialJobs={JSON.parse(JSON.stringify(imports))} />}
       <OperationalPanel title="Import safeguards" padding="compact">
         <p className="text-sm text-[var(--eo-text-secondary)]">

@@ -1,5 +1,7 @@
 "use client";
 
+import { currentStoreScopedHref } from "@/lib/client-platform/store-context-links";
+
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -36,7 +38,7 @@ export function CatalogMediaUploader({ value, onChange, productOnly = false, exc
 
   useEffect(() => {
     let active = true;
-    void fetch("/api/store/catalog/media", { cache: "no-store" }).then(async (response) => {
+    void fetch(currentStoreScopedHref("/api/store/catalog/media"), { cache: "no-store" }).then(async (response) => {
       if (!response.ok) return;
       const body = await response.json() as { assets?: SafeAsset[] };
       if (active) setAvailable((body.assets ?? []).filter((asset) => asset.status === "READY"));
@@ -66,7 +68,7 @@ export function CatalogMediaUploader({ value, onChange, productOnly = false, exc
       form.set("file", file);
       form.set("purpose", uploadPurpose);
       setPhase("UPLOADING"); setProgress(35);
-      const completeResponse = await fetch("/api/store/catalog/media/normalized", { method: "POST", headers: { "X-Catalog-Operation-Id": retryOperation.current.id }, body: form });
+      const completeResponse = await fetch(currentStoreScopedHref("/api/store/catalog/media/normalized"), { method: "POST", headers: { "X-Catalog-Operation-Id": retryOperation.current.id }, body: form });
       setPhase("VALIDATING"); setProgress(75);
       const completeBody = await completeResponse.json() as { asset?: SafeAsset; error?: string };
       if (!completeResponse.ok || completeBody.asset?.status !== "READY" || !completeBody.asset.mimeType || !completeBody.asset.byteSize || !completeBody.asset.width || !completeBody.asset.height) throw new Error(completeBody.error ?? "Image did not reach READY validation state.");

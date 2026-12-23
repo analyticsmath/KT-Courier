@@ -1,5 +1,7 @@
 "use client";
 
+import { currentStoreScopedHref } from "@/lib/client-platform/store-context-links";
+
 import { useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { StoreOfferPatchSchema, StorePriceVersionCreateSchema } from "@/lib/validation/catalog";
@@ -58,7 +60,7 @@ export function StoreOfferEditor({ offer, locations, canManage, canPrice, initia
     }
     inFlight.current = true; setBusy(action);
     try {
-      const response = await fetch(action === "offer" ? `/api/store/catalog/offers/${encodeURIComponent(offer.publicReference)}` : "/api/store/catalog/prices", {
+      const response = await fetch(currentStoreScopedHref(action === "offer" ? `/api/store/catalog/offers/${encodeURIComponent(offer.publicReference)}` : "/api/store/catalog/prices"), {
         method: action === "offer" ? "PATCH" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(parsed.data),
       });
       const body = await response.json().catch(() => null) as { error?: string; offer?: { publicReference: string; version: number }; price?: { publicReference: string } } | null;

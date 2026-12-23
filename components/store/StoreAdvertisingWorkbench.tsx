@@ -1,5 +1,7 @@
 "use client";
 
+import { currentStoreScopedHref } from "@/lib/client-platform/store-context-links";
+
 import React, { useState } from "react";
 import Link from "next/link";
 import { johannesburgDateKey, johannesburgDayStart } from "@/lib/dashboard-insights/dashboard-period";
@@ -213,7 +215,7 @@ export function StoreAdvertisingWorkbench({
         operationId: makeOperationId("op_draft"),
       };
 
-      const res = await fetch("/api/store/managed-marketing/requests", {
+      const res = await fetch(currentStoreScopedHref("/api/store/managed-marketing/requests"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -277,7 +279,7 @@ export function StoreAdvertisingWorkbench({
     setAttachingMedia((prev) => ({ ...prev, [requestReference]: true }));
     setFeedback(null);
     try {
-      const res = await fetch(`/api/store/managed-marketing/requests/${requestReference}/creatives`, {
+      const res = await fetch(currentStoreScopedHref(`/api/store/managed-marketing/requests/${requestReference}/creatives`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -322,7 +324,7 @@ export function StoreAdvertisingWorkbench({
   const handleRemoveCreative = async (requestReference: string, creativeReference: string) => {
     setFeedback(null);
     try {
-      const res = await fetch(`/api/store/managed-marketing/requests/${requestReference}/creatives/${creativeReference}`, {
+      const res = await fetch(currentStoreScopedHref(`/api/store/managed-marketing/requests/${requestReference}/creatives/${creativeReference}`), {
         method: "DELETE",
       });
       const data = await res.json();
@@ -352,7 +354,7 @@ export function StoreAdvertisingWorkbench({
     setPayingReference(request.publicReference);
     setFeedback(null);
     try {
-      const prepareResponse = await fetch(`/api/store/managed-marketing/requests/${encodeURIComponent(request.publicReference)}/payment`, {
+      const prepareResponse = await fetch(currentStoreScopedHref(`/api/store/managed-marketing/requests/${encodeURIComponent(request.publicReference)}/payment`), {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ operationId: crypto.randomUUID() }),
       });
@@ -393,7 +395,7 @@ export function StoreAdvertisingWorkbench({
 
     try {
       const operationId = makeOperationId("op_sub");
-      const res = await fetch(`/api/store/managed-marketing/requests/${reference}/submit`, {
+      const res = await fetch(currentStoreScopedHref(`/api/store/managed-marketing/requests/${reference}/submit`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ operationId }),
@@ -422,7 +424,7 @@ export function StoreAdvertisingWorkbench({
     setLoadingReport(true);
 
     try {
-      const res = await fetch(`/api/store/managed-marketing/requests/${req.publicReference}/report`);
+      const res = await fetch(currentStoreScopedHref(`/api/store/managed-marketing/requests/${req.publicReference}/report`));
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data.error || "Failed to load report data from server");

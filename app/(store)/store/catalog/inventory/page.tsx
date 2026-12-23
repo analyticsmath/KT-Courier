@@ -25,7 +25,7 @@ export default async function StoreCatalogInventoryPage() {
         title="Inventory"
         description="Track available stock by location and record the units you receive. Reserved stock stays protected."
       />
-      <StoreCatalogNavigation />
+      <StoreCatalogNavigation storeId={store.id} />
       {manage.allowed && <InventoryLocationForm />}
       {locations.length > 0 && <OperationalPanel title="Stock locations"><ul className="space-y-2 text-sm">{locations.map(location => <li key={location.publicReference} className="break-words">{location.name} · {location.status === "ACTIVE" ? "Active" : "Inactive"}{location.isPrimary ? " · Primary" : ""}</li>)}</ul></OperationalPanel>}
       {manage.allowed && <InventoryCsvUpload template={inventoryReceiptTemplate(inventory, locations).map(row => {

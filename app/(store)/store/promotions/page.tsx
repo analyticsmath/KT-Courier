@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { scopeStoreHref } from "@/lib/client-platform/store-context-links";
 import { requireBusinessPage } from "@/lib/client-platform/business-auth";
 import {
   ProtectedPageFrame,
@@ -15,7 +16,7 @@ export default async function Page() {
       <ProtectedPageHeader
         title="Promotions"
         description="Manage coupons and automatic promotions for your business catalog."
-        actions={<Button href="/store/promotions/new">New promotion</Button>}
+        actions={<Button href={scopeStoreHref("/store/promotions/new", a.store.id)}>New promotion</Button>}
       />
       <OperationalPanel title="Campaigns">
         {!campaigns.length ? (
@@ -45,7 +46,7 @@ export default async function Page() {
                 {campaigns.map((c) => (
                   <tr key={c.reference} className="border-t">
                     <td className="p-3">
-                      <Link href={`/store/promotions/${c.reference}`}>
+                      <Link href={scopeStoreHref(`/store/promotions/${c.reference}`, a.store.id)}>
                         {c.name}
                       </Link>
                     </td>

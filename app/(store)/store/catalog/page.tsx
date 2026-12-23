@@ -1,3 +1,4 @@
+import { scopeStoreHref } from "@/lib/client-platform/store-context-links";
 import { requireBusinessPage } from "@/lib/client-platform/business-auth";
 import { getStoreCommissionReadiness } from "@/lib/admin/store-commission-readiness";
 import Link from "next/link";
@@ -35,13 +36,13 @@ export default async function StoreCatalogPage() {
         actions={
           <Link
             className="inline-flex min-h-11 items-center rounded-[var(--eo-radius-control)] bg-[var(--eo-signal)] px-4 text-sm font-semibold text-white"
-            href="/store/catalog/products/new"
+            href={scopeStoreHref("/store/catalog/products/new", store.id)}
           >
             Add product
           </Link>
         }
       />
-      <StoreCatalogNavigation />
+      <StoreCatalogNavigation storeId={store.id} />
       <StoreOnboardingStatusBanner onboarding={onboarding} compact />
       {store.status === "PENDING" ? (
         <div role="status" className="rounded-[var(--eo-radius-panel)] border border-[var(--eo-border)] p-4 text-sm text-[var(--eo-text-secondary)]">

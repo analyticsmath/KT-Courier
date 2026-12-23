@@ -103,6 +103,7 @@ export async function storeAccess(
       include: { store: true },
       take: 2,
     })) ?? [];
+  if (members.length > 1) throw new PlatformError("STORE_CONTEXT_AMBIGUOUS", "Select a business before continuing.", 409);
   if (
     members.length !== 1 ||
     (section && !membershipAllows(members[0].permissions, section))

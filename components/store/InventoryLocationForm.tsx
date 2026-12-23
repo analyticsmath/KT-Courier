@@ -1,5 +1,7 @@
 "use client";
 
+import { currentStoreScopedHref } from "@/lib/client-platform/store-context-links";
+
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
@@ -21,7 +23,7 @@ export function InventoryLocationForm() {
     const trimmed = name.trim();
     if (!command.current || command.current.name !== trimmed) command.current = { name: trimmed, operationId: crypto.randomUUID() };
     try {
-      const response = await fetch("/api/store/catalog/inventory/locations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(command.current) });
+      const response = await fetch(currentStoreScopedHref("/api/store/catalog/inventory/locations"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(command.current) });
       const result = await response.json();
       if (!response.ok) throw Error(result.error ?? "The stock location could not be saved.");
       setStatus(`Stock location saved: ${result.location.name}.`); setName(""); command.current = null; router.refresh();

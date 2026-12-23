@@ -1,3 +1,4 @@
+import { scopeStoreHref } from "@/lib/client-platform/store-context-links";
 import { requireBusinessPage } from "@/lib/client-platform/business-auth";
 import Link from "next/link";
 import { publicParcelProfiles } from "@/lib/commercial/parcel-profiles";
@@ -82,15 +83,16 @@ export default async function NewStoreCatalogProductPage() {
         actions={
           <Link
             className="inline-flex min-h-11 items-center rounded-[var(--eo-radius-control)] border border-[var(--eo-line-strong)] px-3 text-sm font-semibold"
-            href="/store/catalog/products"
+            href={scopeStoreHref("/store/catalog/products", store.id)}
           >
             Back to products
           </Link>
         }
       />
-      <StoreCatalogNavigation />
+      <StoreCatalogNavigation storeId={store.id} />
       {authoringTypes.length && categories.length ? (
         <StoreCatalogWizard
+          storeId={store.id}
           key={`${user.id}:${store.id}`}
           draftOwnerKey={`${encodeURIComponent(user.id)}:${encodeURIComponent(store.id)}`}
           packageLimits={packageLimits}

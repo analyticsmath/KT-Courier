@@ -1,4 +1,6 @@
 "use client";
+
+import { currentStoreScopedHref } from "@/lib/client-platform/store-context-links";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
@@ -21,7 +23,7 @@ export function MarketingArtworkUpload() {
       return;
     }
     try {
-      const r = await fetch("/api/store/marketing-media", {
+      const r = await fetch(currentStoreScopedHref("/api/store/marketing-media"), {
         method: "POST",
         body: f,
       });

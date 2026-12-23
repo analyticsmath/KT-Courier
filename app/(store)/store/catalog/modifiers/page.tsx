@@ -19,7 +19,7 @@ export default async function StoreCatalogModifiersPage() {
         title="Modifier groups"
         description="Reusable store option groups. Modifiers remain distinct from canonical variants."
       />
-      <StoreCatalogNavigation />
+      <StoreCatalogNavigation storeId={store.id} />
       {groups.length ? (
         <div className="grid gap-4 lg:grid-cols-2">
           {groups.map((group) => (

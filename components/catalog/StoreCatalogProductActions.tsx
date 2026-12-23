@@ -1,5 +1,7 @@
 "use client";
 
+import { currentStoreScopedHref } from "@/lib/client-platform/store-context-links";
+
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
@@ -29,7 +31,7 @@ export function StoreCatalogProductActions({ product, canManage, canSubmit }: { 
     if (operation.current?.facts !== facts) operation.current = { facts, id: crypto.randomUUID() };
     inFlight.current = true; setBusy(action); setError(""); setMessage(action === "save" ? "Saving product changes…" : "Submitting the product for review…");
     try {
-      const response = await fetch(`/api/store/catalog/products/${product.publicReference}${action === "submit" ? "/submit" : ""}`, {
+      const response = await fetch(currentStoreScopedHref(`/api/store/catalog/products/${product.publicReference}${action === "submit" ? "/submit" : ""}`), {
         method: action === "save" ? "PATCH" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...data, operationId: operation.current.id }),
       });
       const body = await response.json().catch(() => null) as { error?: string; product?: { publicReference?: string; version?: number; status?: string } } | null;

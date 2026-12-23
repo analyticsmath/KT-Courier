@@ -1,7 +1,10 @@
+import Link from "next/link";
 import { getProfileAvatarUrl } from "@/lib/client-platform/profile-avatar-url";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { scopeStoreHref } from "@/lib/client-platform/store-context-links";
 import { storeAccess } from "@/lib/client-platform/store-access";
+import { PlatformError } from "@/lib/client-platform/contracts";
 import {
   membershipAllows,
   moduleForStorePath,
@@ -29,17 +32,17 @@ export default async function StoreLayout({
   let access;
   try {
     access = await storeAccess(user.id, undefined, explicitStoreId);
-  } catch {
+  } catch (error) {
     // Suspended/disabled business owners must be able to see the reason for
     // the restriction without entering the protected store workspace.
-    if (user.role === UserRole.STORE) {
+    if (user.role === UserRole.STORE && error instanceof PlatformError && error.code === "STORE_SUSPENDED") {
       const restrictedStore = await prisma.store.findFirst({
         where: { ownerUserId: user.id, status: { in: ["SUSPENDED", "DISABLED"] } },
         select: { id: true },
       });
       if (restrictedStore) redirect("/store-status");
     }
-    redirect("/account");
+    redirect("/business-workspaces");
   }
 
   const [profile, navigation, notifications] = await Promise.all([
@@ -68,12 +71,7 @@ export default async function StoreLayout({
     );
   }
 
-  const workspaceHref = (href: string) => {
-    if (!href.startsWith("/store")) return href;
-    const url = new URL(href, "https://workspace.invalid");
-    url.searchParams.set("storeId", access.store.id);
-    return url.pathname + url.search + url.hash;
-  };
+  const workspaceHref = (href: string) => scopeStoreHref(href, access.store.id);
   navigation.groups = navigation.groups.map(g=>({...g,items:g.items.map(item=>({...item,href:workspaceHref(item.href)}))}));
   navigation.mobileNavigation=navigation.mobileNavigation.map(item=>({...item,href:workspaceHref(item.href)}));
   return (
@@ -82,7 +80,7 @@ export default async function StoreLayout({
       contextLabel="Store account"
       mobileNavigation={navigation.mobileNavigation}
       navigation={navigation.groups}
-      navigationFooter={<SignOutButton />}
+      navigationFooter={<div className="space-y-2"><Link className="block text-sm underline" href="/business-workspaces">Switch business</Link><SignOutButton /></div>}
       notifications={{...notifications,href:workspaceHref(notifications.href)}}
       primaryAction={
         access.owner || membershipAllows(access.permissions, "deliveries")

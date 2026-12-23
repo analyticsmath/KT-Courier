@@ -22,7 +22,7 @@ export default async function StoreCatalogMediaPage() {
         title="Catalog media"
         description="Store-owned media evidence. Upload and association controls stay inside the existing canonical product workflow."
       />
-      <StoreCatalogNavigation />
+      <StoreCatalogNavigation storeId={store.id} />
       {assets.length ? (
         <EditorialTable
           caption="Store catalog media"

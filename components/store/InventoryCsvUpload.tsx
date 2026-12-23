@@ -1,4 +1,6 @@
 "use client";
+
+import { currentStoreScopedHref } from "@/lib/client-platform/store-context-links";
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
@@ -52,7 +54,7 @@ export function InventoryCsvUpload({ template }: { template: TemplateRow[] }) {
     setBusy(true); setError(""); setStatus("");
     let receivedResponse = false;
     try {
-      const response = await fetch("/api/store/catalog/inventory/upload", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ csv, operationId: operation.current, dryRun }) });
+      const response = await fetch(currentStoreScopedHref("/api/store/catalog/inventory/upload"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ csv, operationId: operation.current, dryRun }) });
       const result = await response.json();
       receivedResponse = true;
       if (!response.ok) { if (response.status === 409) { setCsv(""); router.refresh(); } throw Error(result.error ?? "Stock receipt could not be completed."); }

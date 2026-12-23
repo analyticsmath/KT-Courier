@@ -1,4 +1,6 @@
 "use client";
+
+import { currentStoreScopedHref } from "@/lib/client-platform/store-context-links";
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CatalogMediaUploader, type CatalogMediaDraft } from "./CatalogMediaUploader";
@@ -12,7 +14,7 @@ export function StoreCatalogDraftSetup({ product, hasPrimary, canCreateOffer }: 
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [status, setStatus] = useState("");
   const offerOperation = useRef(crypto.randomUUID());
   async function post(url: string, data: unknown) {
-    const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+    const response = await fetch(currentStoreScopedHref(url), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
     const body = await response.json(); if (!response.ok) throw new Error(body.error ?? "Draft setup failed. Reload to check saved records before retrying."); return body;
   }
   async function photos() {
@@ -35,7 +37,7 @@ export function StoreCatalogDraftSetup({ product, hasPrimary, canCreateOffer }: 
     try {
       const data = new FormData(form);
       const result = await post("/api/store/catalog/offers", { productId: product.id, variantId: String(data.get("variantId")), storeSku: String(data.get("storeSku")), inventoryTrackingMode: "TRACKED", fulfilmentMode: "COURIER_DELIVERY", sellingUnit: "EACH", quantityStep: "1", minimumQuantity: "1", operationId: offerOperation.current });
-      router.push(`/store/catalog/offers/${result.offer.publicReference}`); router.refresh();
+      router.push(currentStoreScopedHref(`/store/catalog/offers/${result.offer.publicReference}`)); router.refresh();
     } catch (failure) { setError(failure instanceof Error ? failure.message : "Offer could not be created. Check the product's offers before retrying."); router.refresh(); }
     finally { setBusy(false); }
   }

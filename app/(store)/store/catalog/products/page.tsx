@@ -1,3 +1,4 @@
+import { scopeStoreHref } from "@/lib/client-platform/store-context-links";
 import { requireBusinessPage } from "@/lib/client-platform/business-auth";
 import Link from "next/link";
 import { EditorialTable } from "@/components/protected-v2/data/EditorialTable";
@@ -34,18 +35,18 @@ export default async function StoreCatalogProductsPage({
         actions={
           <Link
             className="inline-flex min-h-11 items-center rounded-[var(--eo-radius-control)] bg-[var(--eo-signal)] px-4 text-sm font-semibold text-white"
-            href="/store/catalog/products/new"
+            href={scopeStoreHref("/store/catalog/products/new", store.id)}
           >
             New product
           </Link>
         }
       />
-      <StoreCatalogNavigation />
+      <StoreCatalogNavigation storeId={store.id} />
       <OperationalPanel title="Find products" padding="compact">
         <form
           className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_12rem_auto]"
           role="search"
-        >
+        ><input type="hidden" name="storeId" value={store.id}/>
           <label className="sr-only" htmlFor="catalog-search">
             Search products
           </label>
@@ -101,7 +102,7 @@ export default async function StoreCatalogProductsPage({
                 <div>
                   <Link
                     className="font-semibold text-[var(--eo-text)]"
-                    href={`/store/catalog/products/${product.publicReference}`}
+                    href={scopeStoreHref(`/store/catalog/products/${product.publicReference}`, store.id)}
                   >
                     {product.title}
                   </Link>
@@ -145,7 +146,7 @@ export default async function StoreCatalogProductsPage({
           action={
             <Link
               className="inline-flex min-h-11 items-center rounded-[var(--eo-radius-control)] bg-[var(--eo-signal)] px-4 text-sm font-semibold text-white"
-              href="/store/catalog/products/new"
+              href={scopeStoreHref("/store/catalog/products/new", store.id)}
             >
               New product
             </Link>
