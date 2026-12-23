@@ -1,0 +1,26 @@
+import { Prisma } from "@prisma/client";
+
+type NoticeDb = Partial<Pick<Prisma.TransactionClient,
+  "$executeRaw" | "notificationSourceReceipt" | "notificationMessage" | "notificationInboxItem" | "notificationDelivery">>;
+
+/** Serialize publication and terminal booking changes for this payment request.
+ * Both callers operate within their existing transaction. */
+export async function lockCourierPaymentNotice(db: NoticeDb, orderId: string) {
+  if (db.$executeRaw) await db.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${"courier-payment-notice:" + orderId})::bigint)`);
+}
+
+export async function supersedeCourierPaymentNotice(db: NoticeDb, orderId: string) {
+  if (!db.notificationSourceReceipt || !db.notificationMessage || !db.notificationInboxItem || !db.notificationDelivery) return;
+  await lockCourierPaymentNotice(db, orderId);
+  const receipt = await db.notificationSourceReceipt.findUnique({ where: {
+    sourceAuthority_sourceEventId: { sourceAuthority: "COURIER_ORDER", sourceEventId: `courier-booking-pending:${orderId}` },
+  } });
+  if (!receipt || receipt.aggregateReference !== orderId) return;
+  const messages = await db.notificationMessage.findMany({ where: { sourceReceiptId: receipt.id }, select: { id: true } });
+  const messageIds = messages.map(message => message.id);
+  if (!messageIds.length) return;
+  const now = new Date();
+  await db.notificationMessage.updateMany({ where: { id: { in: messageIds }, status: { in: ["CREATED", "FANOUT_COMPLETED"] } }, data: { status: "SUPERSEDED" } });
+  await db.notificationInboxItem.updateMany({ where: { messageId: { in: messageIds }, state: { not: "ARCHIVED" } }, data: { state: "ARCHIVED", archivedAt: now, expiresAt: now } });
+  await db.notificationDelivery.updateMany({ where: { messageId: { in: messageIds }, status: { in: ["PENDING", "QUEUED", "FAILED_RETRYABLE"] } }, data: { status: "SUPPRESSED", eligibilityReason: "PAYMENT_REQUEST_SUPERSEDED" } });
+}

@@ -29,6 +29,7 @@ export async function deliverQueuedEmails(limit: number) {
       } else {
         const message = await prisma.notificationMessage.findUnique({ where: { id: delivery.messageId } });
         if (!message || message.recipientUserId !== delivery.recipientUserId) { await block("MESSAGE_RECIPIENT_MISMATCH"); skipped++; continue; }
+        if (message.status === "SUPERSEDED") { await block("MESSAGE_SUPERSEDED"); skipped++; continue; }
         if (!await currentRequiredSourceRecipient(prisma, message.sourceReceiptId, delivery.recipientUserId)) { await block("SOURCE_AUTHORITY_REVOKED"); skipped++; continue; }
         let destination: string;
         const contactSnapshotId = guestContactIdFromSubject(delivery.recipientUserId);

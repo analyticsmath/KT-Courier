@@ -69,6 +69,7 @@ export async function resolveRequiredDomainPayload(db: Prisma.TransactionClient,
         customerId: true,
         orderNumber: true,
         status: true,
+        paymentDueAt: true,
         payments: {
           where: {
             subjectType: "COURIER_ORDER", status: "SUCCEEDED", successLedgerJournalId: { not: null },
@@ -94,7 +95,15 @@ export async function resolveRequiredDomainPayload(db: Prisma.TransactionClient,
     const recipient = { customerUserId: order.customerId, orderNumber: order.orderNumber };
     if (intent.eventType === "COURIER_BOOKING_PENDING_PAYMENT") {
       requireOperation(intent, `courier-booking-pending:${order.id}`);
-      return recipient;
+      if (order.status !== "PENDING" || order.payments.length > 0 ||
+          (order.paymentDueAt && order.paymentDueAt.getTime() <= Date.now())) {
+        throw new NotificationPolicyError("CLIENT_NOTIFICATION_EVENT_SUPERSEDED");
+      }
+      if (!order.paymentDueAt) return invalid();
+      const paymentDeadline = new Intl.DateTimeFormat("en-ZA", {
+        timeZone: "Africa/Johannesburg", dateStyle: "medium", timeStyle: "short",
+      }).format(order.paymentDueAt) + " SAST";
+      return { ...recipient, paymentDeadline, paymentDeadlineIso: order.paymentDueAt.toISOString() };
     }
     if (intent.eventType === "COURIER_PAYMENT_CONFIRMED") {
       const paymentRef = typeof raw.paymentReference === "string" ? raw.paymentReference : order.payments[0]?.publicReference;

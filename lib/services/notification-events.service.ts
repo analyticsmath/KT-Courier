@@ -8,6 +8,7 @@ import { prisma } from "@/lib/db/prisma";
 import type { Prisma } from "@/types/db";
 import { OrderStatus } from "@/types/db";
 import { NotificationPolicyError } from "@/lib/notifications/contracts";
+import { supersedeCourierPaymentNotice } from "@/lib/notifications/courier-pending-payment-notice";
 import { toInputJsonObject } from "@/lib/json/input-json";
 
 async function append(eventType: string, aggregateReference: string, operationId: string, safePayload: Record<string, unknown>, db: Pick<Prisma.TransactionClient, "notificationEventIntent"> = prisma) {
@@ -46,7 +47,7 @@ export async function appendOrderConfirmedInTx(db: Pick<Prisma.TransactionClient
 }
 
 export async function appendCourierBookingPendingPaymentInTx(
-  db: Partial<Pick<Prisma.TransactionClient, "notificationEventIntent">>,
+  db: Partial<Pick<Prisma.TransactionClient, "notificationEventIntent">> & Parameters<typeof supersedeCourierPaymentNotice>[0],
   order: { id: string; orderNumber: string; deliveryType: string; source: string },
 ) {
   await appendAuthorityIntent(
@@ -60,7 +61,7 @@ export async function appendCourierBookingPendingPaymentInTx(
 }
 
 export async function appendCourierPaymentConfirmedInTx(
-  db: Partial<Pick<Prisma.TransactionClient, "notificationEventIntent">>,
+  db: Partial<Pick<Prisma.TransactionClient, "notificationEventIntent">> & Parameters<typeof supersedeCourierPaymentNotice>[0],
   order: {
     id: string;
     orderNumber: string;
@@ -72,6 +73,7 @@ export async function appendCourierPaymentConfirmedInTx(
     providerPaidZar?: string;
   },
 ) {
+  await supersedeCourierPaymentNotice(db, order.id);
   await appendAuthorityIntent(
     "COURIER_ORDER",
     "COURIER_PAYMENT_CONFIRMED",
@@ -91,7 +93,7 @@ export async function appendCourierPaymentConfirmedInTx(
 }
 
 export async function appendCourierOrderAcceptedInTx(
-  db: Partial<Pick<Prisma.TransactionClient, "notificationEventIntent">>,
+  db: Partial<Pick<Prisma.TransactionClient, "notificationEventIntent">> & Parameters<typeof supersedeCourierPaymentNotice>[0],
   order: {
     id: string;
     orderNumber: string;
@@ -102,6 +104,7 @@ export async function appendCourierOrderAcceptedInTx(
     cashDueZar?: string;
   },
 ) {
+  await supersedeCourierPaymentNotice(db, order.id);
   await appendAuthorityIntent(
     "COURIER_ORDER",
     "COURIER_ACCEPTED",
@@ -134,9 +137,10 @@ export async function appendCourierPaymentFailedInTx(
 }
 
 export async function appendCourierUnpaidCancelledInTx(
-  db: Partial<Pick<Prisma.TransactionClient, "notificationEventIntent">>,
+  db: Partial<Pick<Prisma.TransactionClient, "notificationEventIntent">> & Parameters<typeof supersedeCourierPaymentNotice>[0],
   order: { id: string; orderNumber: string; reasonCode?: string },
 ) {
+  await supersedeCourierPaymentNotice(db, order.id);
   await appendAuthorityIntent(
     "COURIER_ORDER",
     "COURIER_UNPAID_CANCELLED",
@@ -147,13 +151,14 @@ export async function appendCourierUnpaidCancelledInTx(
   );
 }
 
-export async function appendOrderStatusChangedInTx(db: Pick<Prisma.TransactionClient, "notificationEventIntent">, order: { id: string; orderNumber: string; status: string; source: string; pricingSnapshot?: unknown }, historyId: string) {
+export async function appendOrderStatusChangedInTx(db: Pick<Prisma.TransactionClient, "notificationEventIntent"> & Parameters<typeof supersedeCourierPaymentNotice>[0], order: { id: string; orderNumber: string; status: string; source: string; pricingSnapshot?: unknown }, historyId: string) {
   // Marketplace execution projects a canonical COURIER_* store-order event in
   // this transaction. Its checkout recipient policy supports both account and
   // verified guest customers; the legacy customer-only route would duplicate
   // account messages and cannot resolve a guest shipment.
   const snapshot = order.pricingSnapshot;
   if (snapshot && typeof snapshot === "object" && "marketplaceStoreOrderReference" in snapshot) return;
+  if (order.status === "CANCELLED") await supersedeCourierPaymentNotice(db, order.id);
   await append("ORDER_STATUS_CHANGED", order.id, `legacy-order-status-history:${historyId}`, { orderNumber: order.orderNumber, status: order.status, source: order.source }, db);
 }
 

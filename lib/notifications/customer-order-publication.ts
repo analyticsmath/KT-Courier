@@ -7,6 +7,7 @@ import { renderNotificationTemplate, type TemplateVariable } from "./template-re
 import { assertNotificationProductionReady } from "./production-readiness";
 import { requiredDomainDefinition, requiredDomainNotificationDefinitions } from "./required-domain-definitions";
 import { resolveRequiredDomainPayload } from "./required-domain-payload";
+import { lockCourierPaymentNotice } from "./courier-pending-payment-notice";
 import { appendRequiredDomainNotificationIntents } from "./required-domain-intake";
 
 function boundedLimit(limit: number) {
@@ -23,7 +24,7 @@ export async function listPendingCustomerOrderIntents(limit: number) {
     JOIN "NotificationEventRoute" r ON r."sourceAuthority" = i."sourceAuthority" AND r."sourceEventType" = i."eventType"
     WHERE EXISTS (SELECT 1 FROM "NotificationEventRouteVersion" v WHERE v."routeId" = r.id AND v.status = 'ACTIVE')
       AND i."createdAt" >= (SELECT min(v."activatedAt") FROM "NotificationEventRouteVersion" v WHERE v."routeId" = r.id AND v."activatedAt" IS NOT NULL)
-      AND NOT EXISTS (SELECT 1 FROM "NotificationSourceReceipt" s WHERE s."sourceAuthority" = i."sourceAuthority" AND s."sourceEventId" = i."operationId" AND s.status IN ('CONSUMED', 'RECONCILIATION_REQUIRED'))
+      AND NOT EXISTS (SELECT 1 FROM "NotificationSourceReceipt" s WHERE s."sourceAuthority" = i."sourceAuthority" AND s."sourceEventId" = i."operationId" AND s.status IN ('CONSUMED', 'RECONCILIATION_REQUIRED', 'SUPPRESSED'))
     ORDER BY i."createdAt", i.id LIMIT ${boundedLimit(limit)}
   `);
 }
@@ -39,9 +40,22 @@ export async function publishCustomerOrderIntent(db: Prisma.TransactionClient, i
   const channels = (routeVersion.channelPolicy as { channels?: unknown }).channels;
   if (!Array.isArray(channels) || !channels.length || channels.some((channel) => !["IN_APP", "EMAIL"].includes(channel))) throw new NotificationPolicyError("CLIENT_NOTIFICATION_CHANNEL_NOT_SUPPORTED");
   const authority = createNotificationAuthority(db, new Map());
+  const isPaymentRequest = intent.sourceAuthority === "COURIER_ORDER" && intent.eventType === "COURIER_BOOKING_PENDING_PAYMENT";
+  if (isPaymentRequest) {
+    await lockCourierPaymentNotice(db, intent.aggregateReference);
+    const previous = await db.notificationSourceReceipt.findUnique({ where: {
+      sourceAuthority_sourceEventId: { sourceAuthority: intent.sourceAuthority, sourceEventId: intent.operationId },
+    } });
+    if (previous && ["CONSUMED", "RECONCILIATION_REQUIRED", "SUPPRESSED"].includes(previous.status)) return "SKIPPED" as const;
+  }
   let payload: Record<string, unknown>;
   try { payload = await resolveRequiredDomainPayload(db, intent); }
   catch (error) {
+    if (error instanceof NotificationPolicyError && error.code === "CLIENT_NOTIFICATION_EVENT_SUPERSEDED" && isPaymentRequest) {
+      const intake = await authority.intake.intake({ sourceAuthority: intent.sourceAuthority, sourceEventId: intent.operationId, sourceEventType: intent.eventType, aggregateReference: intent.aggregateReference, payload: { suppressionReason: error.code }, occurredAt: intent.createdAt });
+      await db.notificationSourceReceipt.update({ where: { id: intake.receipt.id }, data: { status: "SUPPRESSED" } });
+      return "SKIPPED" as const;
+    }
     if (!(error instanceof NotificationPolicyError) || error.code !== "CLIENT_NOTIFICATION_SOURCE_EVIDENCE_INVALID") throw error;
     const intake = await authority.intake.intake({ sourceAuthority: intent.sourceAuthority, sourceEventId: intent.operationId, sourceEventType: intent.eventType, aggregateReference: intent.aggregateReference, payload: { invalidSourceEvidence: true }, occurredAt: intent.createdAt });
     if (intake.receipt.status === "RECONCILIATION_REQUIRED") return "SKIPPED" as const;
@@ -64,7 +78,9 @@ export async function publishCustomerOrderIntent(db: Prisma.TransactionClient, i
   ]);
   if (template.status !== "PUBLISHED" || template.purpose !== "TRANSACTIONAL" || category.purpose !== template.purpose) throw new NotificationPolicyError("CLIENT_NOTIFICATION_TEMPLATE_NOT_SUPPORTED");
   const values = Object.fromEntries(variables.map((variable) => [variable.name, payload[variable.name as keyof typeof payload]]));
-  const expiresAt = routeVersion.expiryMinutes ? new Date(intent.createdAt.getTime() + routeVersion.expiryMinutes * 60_000) : null;
+  const routeExpiry = routeVersion.expiryMinutes ? intent.createdAt.getTime() + routeVersion.expiryMinutes * 60_000 : null;
+  const deadline = isPaymentRequest && typeof payload.paymentDeadlineIso === "string" ? Date.parse(payload.paymentDeadlineIso) : null;
+  const expiresAt = deadline !== null ? new Date(Math.min(deadline, routeExpiry ?? deadline)) : routeExpiry !== null ? new Date(routeExpiry) : null;
   const service = new NotificationService(db);
   for (const channel of new Set(channels as ("IN_APP" | "EMAIL")[])) {
     const render = (text: string) => renderNotificationTemplate({ template: text, variables: variables as TemplateVariable[], values, channel, sensitivity: template.sensitivity, actionRoute: template.actionRoute ?? undefined });
