@@ -40,7 +40,7 @@ export async function publishCustomerOrderIntent(db: Prisma.TransactionClient, i
   const channels = (routeVersion.channelPolicy as { channels?: unknown }).channels;
   if (!Array.isArray(channels) || !channels.length || channels.some((channel) => !["IN_APP", "EMAIL"].includes(channel))) throw new NotificationPolicyError("CLIENT_NOTIFICATION_CHANNEL_NOT_SUPPORTED");
   const authority = createNotificationAuthority(db, new Map());
-  const isPaymentRequest = intent.sourceAuthority === "COURIER_ORDER" && intent.eventType === "COURIER_BOOKING_PENDING_PAYMENT";
+  const isPaymentRequest = intent.sourceAuthority === "COURIER_ORDER" && ["COURIER_BOOKING_PENDING_PAYMENT", "COURIER_PAYMENT_FAILED"].includes(intent.eventType);
   if (isPaymentRequest) {
     await lockCourierPaymentNotice(db, intent.aggregateReference);
   }
@@ -79,7 +79,8 @@ export async function publishCustomerOrderIntent(db: Prisma.TransactionClient, i
   if (template.status !== "PUBLISHED" || template.purpose !== "TRANSACTIONAL" || category.purpose !== template.purpose) throw new NotificationPolicyError("CLIENT_NOTIFICATION_TEMPLATE_NOT_SUPPORTED");
   const values = Object.fromEntries(variables.map((variable) => [variable.name, payload[variable.name as keyof typeof payload]]));
   const routeExpiry = routeVersion.expiryMinutes ? intent.createdAt.getTime() + routeVersion.expiryMinutes * 60_000 : null;
-  const deadline = isPaymentRequest && typeof payload.paymentDeadlineIso === "string" ? Date.parse(payload.paymentDeadlineIso) : null;
+  const deadlineIso = isPaymentRequest ? payload.paymentDeadlineIso : payload.collectionEndsAtIso;
+  const deadline = typeof deadlineIso === "string" ? Date.parse(deadlineIso) : null;
   const expiresAt = deadline !== null ? new Date(Math.min(deadline, routeExpiry ?? deadline)) : routeExpiry !== null ? new Date(routeExpiry) : null;
   const actionRoute = ["COURIER_ORDER", "LEGACY_ORDER"].includes(intent.sourceAuthority) && typeof payload.storeCourierActionRoute === "string"
     ? payload.storeCourierActionRoute : template.actionRoute;

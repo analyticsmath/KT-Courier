@@ -9,11 +9,13 @@ const event = {
 };
 const pending = () => ({ id: "order", customerId: "buyer", orderNumber: "KT-100",
   status: "PENDING", paymentDueAt: new Date(Date.now() + 60_000), payments: [], cashOnDelivery: null });
-function fixture(order: unknown) {
+function fixture(order: unknown, intent: typeof event & { safePayload: { scheduledFor?: string; sourceEventId?: string } } = event) {
   return { order: { findUnique: vi.fn().mockResolvedValue(order) },
-    notificationSourceReceipt: { findUnique: vi.fn().mockResolvedValue({ sourceAuthority: event.sourceAuthority,
-      sourceEventType: event.eventType, aggregateReference: event.aggregateReference, sourceEventId: event.operationId }) },
-    notificationEventIntent: { findUnique: vi.fn().mockResolvedValue(event) },
+    paymentStatusHistory: { findUnique: vi.fn().mockResolvedValue({ toStatus: "FAILED", payment: { orderId: "order" } }) },
+    orderStatusHistory: { findUnique: vi.fn().mockResolvedValue({ orderId: "order", note: "Collection rescheduled to " + intent.safePayload.scheduledFor }) },
+    notificationSourceReceipt: { findUnique: vi.fn().mockResolvedValue({ sourceAuthority: intent.sourceAuthority,
+      sourceEventType: intent.eventType, aggregateReference: intent.aggregateReference, sourceEventId: intent.operationId }) },
+    notificationEventIntent: { findUnique: vi.fn().mockResolvedValue(intent) },
   } as never;
 }
 
@@ -41,17 +43,55 @@ describe("courier pending payment notice truth", () => {
   it("archives inbox content and suppresses only unsent deliveries without deleting history", async () => {
     const db = {
       $executeRaw: vi.fn(),
-      notificationSourceReceipt: { findUnique: vi.fn().mockResolvedValue({ id: "receipt", aggregateReference: "order" }) },
+      notificationSourceReceipt: { findMany: vi.fn().mockResolvedValue([{ id: "pending" }, { id: "failed" }]) },
       notificationMessage: { findMany: vi.fn().mockResolvedValue([{ id: "message" }]), updateMany: vi.fn() },
       notificationInboxItem: { updateMany: vi.fn() }, notificationDelivery: { updateMany: vi.fn() },
     };
     await supersedeCourierPaymentNotice(db as never, "order");
     expect(db.$executeRaw).toHaveBeenCalledOnce();
+    expect(db.notificationSourceReceipt.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: {
+      sourceAuthority: "COURIER_ORDER", aggregateReference: "order",
+      sourceEventType: { in: ["COURIER_BOOKING_PENDING_PAYMENT", "COURIER_PAYMENT_FAILED"] },
+    } }));
+    expect(db.notificationMessage.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { sourceReceiptId: { in: ["pending", "failed"] } },
+    }));
     expect(db.notificationInboxItem.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ state: "ARCHIVED" }) }));
     expect(db.notificationMessage.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { status: "SUPERSEDED" } }));
     expect(db.notificationDelivery.updateMany).toHaveBeenCalledWith({
       where: { messageId: { in: ["message"] }, status: { in: ["PENDING", "QUEUED", "FAILED_RETRYABLE"] } },
       data: { status: "SUPPRESSED", eligibilityReason: "PAYMENT_REQUEST_SUPERSEDED" },
     });
+  });
+});
+
+describe("retry requests and updated collection slots", () => {
+  const failed = { ...event, eventType: "COURIER_PAYMENT_FAILED",
+    operationId: "courier-payment-failed:order:attempt", safePayload: { sourceEventId: "attempt" } };
+  it("keeps the original deadline on an actionable retry", async () => {
+    const order = pending();
+    expect(await resolveRequiredDomainPayload(fixture(order, failed), failed)).toMatchObject({
+      paymentDeadlineIso: order.paymentDueAt.toISOString(), paymentDeadline: expect.stringContaining("SAST"),
+    });
+  });
+  it.each([{ status: "CANCELLED" }, { status: "CONFIRMED" }, { payments: [{ publicReference: "paid" }] },
+    { paymentDueAt: new Date(0) }])("suppresses a late failed-attempt retry after %j", async state => {
+    const db = fixture({ ...pending(), ...state }, failed);
+    await expect(resolveRequiredDomainPayload(db, failed)).rejects.toMatchObject({ code: "CLIENT_NOTIFICATION_EVENT_SUPERSEDED" });
+    expect(await currentRequiredSourceRecipient(db, "receipt", "buyer")).toBe(false);
+  });
+  it("expires changed slots at the end of the window or when the parcel progresses", async () => {
+    const scheduledFor = new Date(Date.now() + 3_600_000);
+    const notice = { ...event, eventType: "COURIER_COLLECTION_RESCHEDULED", operationId: "courier-collection-rescheduled:slot",
+      safePayload: { scheduledFor: scheduledFor.toISOString(), sourceEventId: "slot" } };
+    const order = { ...pending(), scheduledFor };
+    await expect(resolveRequiredDomainPayload(fixture(order, notice), notice)).resolves.toMatchObject({
+      collectionEndsAtIso: new Date(scheduledFor.getTime() + 1_800_000).toISOString(),
+    });
+    for (const status of ["CANCELLED", "PICKED_UP", "DELIVERED", "FAILED"]) {
+      expect(await currentRequiredSourceRecipient(fixture({ ...order, status }, notice), "receipt", "buyer")).toBe(false);
+    }
+    const expired = { ...notice, safePayload: { ...notice.safePayload, scheduledFor: new Date(0).toISOString() } };
+    expect(await currentRequiredSourceRecipient(fixture({ ...order, scheduledFor: new Date(0) }, expired), "receipt", "buyer")).toBe(false);
   });
 });

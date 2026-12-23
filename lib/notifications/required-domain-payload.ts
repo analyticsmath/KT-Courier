@@ -1,3 +1,4 @@
+import { COLLECTION_SLOT_MS } from "@/lib/client-platform/collection-schedule";
 import type { Prisma } from "@prisma/client";
 import { hasVerifiedRecoveryReceiptForNotification } from "@/lib/payments/verified-parcel-receipt";
 import { NotificationPolicyError } from "./contracts";
@@ -14,6 +15,20 @@ const invalid = (): never => { throw new NotificationPolicyError("CLIENT_NOTIFIC
 const requireOperation = (intent: Intent, operationId: string) => { if (intent.operationId !== operationId) invalid(); };
 const statusText = (status: string) => status.replaceAll("_", " ").toLowerCase();
 const object = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+
+// A payment failure is evidence about one attempt. A request to retry must
+// additionally be valid for the current booking at publication and at send.
+function paymentWindow(order: { status: string; payments: unknown[]; paymentDueAt: Date | null }) {
+  if (order.status !== "PENDING" || order.payments.length > 0 ||
+      (order.paymentDueAt && order.paymentDueAt.getTime() <= Date.now())) {
+    throw new NotificationPolicyError("CLIENT_NOTIFICATION_EVENT_SUPERSEDED");
+  }
+  if (!order.paymentDueAt) return invalid();
+  const paymentDeadline = new Intl.DateTimeFormat("en-ZA", {
+    timeZone: "Africa/Johannesburg", dateStyle: "medium", timeStyle: "short",
+  }).format(order.paymentDueAt) + " SAST";
+  return { paymentDeadline, paymentDeadlineIso: order.paymentDueAt.toISOString() };
+}
 
 /** Destinations and recipient IDs are always reconstructed from canonical ownership. */
 export async function resolveRequiredDomainPayload(db: Prisma.TransactionClient, intent: Intent): Promise<Record<string, unknown>> {
@@ -98,15 +113,7 @@ export async function resolveRequiredDomainPayload(db: Prisma.TransactionClient,
     const recipient = await resolveCourierBookingRecipient(db, order);
     if (intent.eventType === "COURIER_BOOKING_PENDING_PAYMENT") {
       requireOperation(intent, `courier-booking-pending:${order.id}`);
-      if (order.status !== "PENDING" || order.payments.length > 0 ||
-          (order.paymentDueAt && order.paymentDueAt.getTime() <= Date.now())) {
-        throw new NotificationPolicyError("CLIENT_NOTIFICATION_EVENT_SUPERSEDED");
-      }
-      if (!order.paymentDueAt) return invalid();
-      const paymentDeadline = new Intl.DateTimeFormat("en-ZA", {
-        timeZone: "Africa/Johannesburg", dateStyle: "medium", timeStyle: "short",
-      }).format(order.paymentDueAt) + " SAST";
-      return { ...recipient, paymentDeadline, paymentDeadlineIso: order.paymentDueAt.toISOString() };
+      return { ...recipient, ...paymentWindow(order) };
     }
     if (intent.eventType === "COURIER_PAYMENT_CONFIRMED") {
       const paymentRef = typeof raw.paymentReference === "string" ? raw.paymentReference : order.payments[0]?.publicReference;
@@ -173,15 +180,20 @@ export async function resolveRequiredDomainPayload(db: Prisma.TransactionClient,
         return invalid();
       }
       requireOperation(intent, `courier-payment-failed:${order.id}:${historyId}`);
-      return recipient;
+      return { ...recipient, ...paymentWindow(order) };
     }
     if (intent.eventType === "COURIER_COLLECTION_RESCHEDULED") {
       if (typeof raw.sourceEventId !== "string" || typeof raw.scheduledFor !== "string") return invalid();
       requireOperation(intent, `courier-collection-rescheduled:${raw.sourceEventId}`);
       const history = await db.orderStatusHistory.findUnique({ where: { id: raw.sourceEventId } });
       if (!history || history.orderId !== order.id || history.note !== "Collection rescheduled to " + raw.scheduledFor) return invalid();
-      if (order.status === "CANCELLED" || !order.scheduledFor || order.scheduledFor.toISOString() !== raw.scheduledFor) throw new NotificationPolicyError("CLIENT_NOTIFICATION_EVENT_SUPERSEDED");
-      return { ...recipient, collectionTime: new Intl.DateTimeFormat("en-ZA", { timeZone: "Africa/Johannesburg", dateStyle: "medium", timeStyle: "short" }).format(order.scheduledFor) + " SAST" };
+      if (!["PENDING", "CONFIRMED", "PICKUP_SCHEDULED"].includes(order.status) ||
+          !order.scheduledFor || order.scheduledFor.toISOString() !== raw.scheduledFor ||
+          order.scheduledFor.getTime() + COLLECTION_SLOT_MS <= Date.now()) {
+        throw new NotificationPolicyError("CLIENT_NOTIFICATION_EVENT_SUPERSEDED");
+      }
+      return { ...recipient, collectionEndsAtIso: new Date(order.scheduledFor.getTime() + COLLECTION_SLOT_MS).toISOString(),
+        collectionTime: new Intl.DateTimeFormat("en-ZA", { timeZone: "Africa/Johannesburg", dateStyle: "medium", timeStyle: "short" }).format(order.scheduledFor) + " SAST" };
     }
     if (intent.eventType === "COURIER_UNPAID_CANCELLED") {
       requireOperation(intent, `courier-unpaid-cancelled:${order.id}`);

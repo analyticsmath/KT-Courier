@@ -12,11 +12,18 @@ export async function lockCourierPaymentNotice(db: NoticeDb, orderId: string) {
 export async function supersedeCourierPaymentNotice(db: NoticeDb, orderId: string) {
   if (!db.notificationSourceReceipt || !db.notificationMessage || !db.notificationInboxItem || !db.notificationDelivery) return;
   await lockCourierPaymentNotice(db, orderId);
-  const receipt = await db.notificationSourceReceipt.findUnique({ where: {
-    sourceAuthority_sourceEventId: { sourceAuthority: "COURIER_ORDER", sourceEventId: `courier-booking-pending:${orderId}` },
-  } });
-  if (!receipt || receipt.aggregateReference !== orderId) return;
-  const messages = await db.notificationMessage.findMany({ where: { sourceReceiptId: receipt.id }, select: { id: true } });
+  const receipts = await db.notificationSourceReceipt.findMany({
+    where: {
+      sourceAuthority: "COURIER_ORDER", aggregateReference: orderId,
+      sourceEventType: { in: ["COURIER_BOOKING_PENDING_PAYMENT", "COURIER_PAYMENT_FAILED"] },
+    },
+    select: { id: true },
+  });
+  if (!receipts.length) return;
+  const messages = await db.notificationMessage.findMany({
+    where: { sourceReceiptId: { in: receipts.map(receipt => receipt.id) } },
+    select: { id: true },
+  });
   const messageIds = messages.map(message => message.id);
   if (!messageIds.length) return;
   const now = new Date();
