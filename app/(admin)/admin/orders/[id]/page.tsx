@@ -60,7 +60,7 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
     getAdminCodDeliveryReadiness(user, id),
     getOrderDocumentAvailability(id),
     listTrackingShareGrants({ user, orderId: id }).catch(() => ({ grants: [] })),
-    prisma.order.findUnique({ where: { id }, select: { isQaAcceptance: true, qaAcceptanceRunId: true } }),
+    prisma.order.findUnique({ where: { id }, select: { isQaAcceptance: true, qaAcceptanceRunId: true, custodyEstablishedAt: true, marketplaceStoreOrderBridge: { select: { id: true } } } }),
     prisma.deliveryReview.findUnique({ where: { orderId: id }, select: { rating: true, body: true, createdAt: true, response: true } }),
     prisma.driverReview.findUnique({ where: { orderId: id }, select: { rating: true, body: true, createdAt: true, driver: { select: { displayName: true, driverCode: true } } } }),
     prisma.shipmentPackagePolicyDeclaration.findUnique({ where: { orderId: id }, select: { classification: true, fragile: true, highValue: true, declaredValue: true, currency: true, packagingConfirmed: true, insuranceRequested: true, acceptedAt: true, policyVersion: { select: { stableKey: true, versionNumber: true } } } }),
@@ -129,7 +129,7 @@ export default async function AdminOrderDetailPage({ params }: { params: Promise
             codReadiness.reportedBy === user.id ? <p className="mt-3 text-sm">A different authorized cash reviewer must review this report.</p> : <CodDeliveryExceptionAction orderId={id} mode="review" evidence={[]} />
           ) : canManageStatus && isDeliveryAttemptEligible(order.status) && codReadiness.status === "READY_FOR_COLLECTION" && codReadiness.cashOutstanding !== "0.00" && codReadiness.reviewStatus !== "PHYSICAL_DELIVERY_VERIFIED" ? <CodDeliveryExceptionAction orderId={id} mode="report" evidence={deliveryEvidence.map(item => ({ reference: item.reference, label: item.driver }))} /> : null}
         </OperationalPanel> : null}
-        {canManageStatus && order.scheduledFor && ["PENDING", "CONFIRMED", "PICKUP_SCHEDULED"].includes(order.status) && <OperationalPanel title="Reschedule collection"><CourierCollectionReschedule key={String(order.scheduledFor)} orderId={order.id} scheduledFor={new Date(order.scheduledFor).toISOString()} /></OperationalPanel>}
+        {canManageStatus && order.scheduledFor && !activeAssignment && orderQa && !orderQa.custodyEstablishedAt && !orderQa.marketplaceStoreOrderBridge && ["PENDING", "CONFIRMED", "PICKUP_SCHEDULED"].includes(order.status) && <OperationalPanel title="Reschedule collection"><CourierCollectionReschedule key={String(order.scheduledFor)} orderId={order.id} scheduledFor={new Date(order.scheduledFor).toISOString()} /></OperationalPanel>}
         <OperationalPanel title="Administrative state" tone="subtle"><dl className="eo-definition-list"><div><dt>Source</dt><dd>{order.source}</dd></div><div><dt>Region</dt><dd>{order.deliveryRegionName ?? "Not matched"}</dd></div><div><dt>Scheduled</dt><dd>{order.scheduledFor ? formatDateTime(order.scheduledFor) : "Not scheduled"}</dd></div>{order.paymentDueAt ? <div><dt>Payment deadline</dt><dd>{formatDateTime(order.paymentDueAt)}</dd></div> : null}</dl></OperationalPanel>
       </>}
     >

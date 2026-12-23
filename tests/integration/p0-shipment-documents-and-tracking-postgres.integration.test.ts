@@ -23,6 +23,7 @@ import {
 } from "@/lib/services/company-profile.service";
 import { createPublicQuote } from "@/lib/client-platform/delivery.service";
 import { DeliveryConfigurationSchema } from "@/lib/client-platform/contracts";
+import { rescheduleCourierCollection } from "@/lib/services/courier-collection-reschedule.service";
 import { createOrder } from "@/lib/services/orders.service";
 import { transitionOrderStatusInTx } from "@/lib/services/order-status.service";
 import { adminManualDeliveryComplete } from "@/lib/services/delivery-execution.service";
@@ -116,7 +117,7 @@ function createStubPaystackRegistry(merchantReferenceCapture: { value?: string }
     {
       mode: "live",
       environment: "production",
-      secretKey: "sk_live_disposable_mock_key_0000",
+      secretKey: randomUUID(),
       appOrigin: "http://127.0.0.1:3000",
       apiBaseUrl: "https://api.paystack.co",
       credentialVersion: "disposable-fixture-v1",
@@ -278,6 +279,10 @@ describe("P0 Shipment Documents, CompanyProfile SAVEPOINT, POD & Scoped Tracking
             turnaround: "Same day",
             provinces: ["Gauteng"],
             regionIds: [reg.id],
+            collectionSchedule: {
+              weekdays: [1, 2, 3, 4, 5, 6, 7], opens: "00:00", closes: "24:00",
+              capacityPerSlot: 1, leadHours: 1, advanceDays: 7, closedDates: [],
+            },
             tariffs: {
               SMALL: { baseFee: "180.00", perKmRate: "0.00", maximumWeightKg: null, minimumCharge: null },
               MEDIUM: { baseFee: "220.00", perKmRate: "0.00", maximumWeightKg: null, minimumCharge: null },
@@ -404,7 +409,7 @@ describe("P0 Shipment Documents, CompanyProfile SAVEPOINT, POD & Scoped Tracking
     }
   });
 
-  async function createSettledOrderViaPaystackVerify(opts?: { settlePayment?: boolean }) {
+  async function createSettledOrderViaPaystackVerify(opts?: { settlePayment?: boolean; scheduledFor?: string }) {
     const publicQuote = await createPublicQuote({
       serviceKey: deliveryServiceKey,
       parcelSize: "SMALL",
@@ -450,6 +455,7 @@ describe("P0 Shipment Documents, CompanyProfile SAVEPOINT, POD & Scoped Tracking
           pickupAddress: bookingMeta.pickupAddress as Parameters<typeof createOrder>[1]["pickupAddress"],
           dropoffAddress: bookingMeta.dropoffAddress as Parameters<typeof createOrder>[1]["dropoffAddress"],
           actualWeightKg: bookingMeta.actualWeightKg,
+          scheduledFor: opts?.scheduledFor,
           pricingQuoteId: publicQuote.id,
           recipientName: "Lerato Dlamini",
           recipientPhone: "+27825550202",
@@ -865,6 +871,47 @@ describe("P0 Shipment Documents, CompanyProfile SAVEPOINT, POD & Scoped Tracking
     const podSnap = podDocRow.payloadSnapshot as Record<string, unknown>;
     expect(podSnap.proofMethod).toBe("ADMIN_MANUAL");
     expect(podSnap.otpVerifiedAtIso).toBeNull();
+  });
+
+  it("atomically replaces a paid collection waybill and prevents void recovery", async () => {
+    const start = Math.ceil(Date.now() / 1_800_000) * 1_800_000 + 86_400_000;
+    const scheduledFor = new Date(start).toISOString();
+    const { order } = await createSettledOrderViaPaystackVerify({ scheduledFor });
+    const change = {
+      orderId: order.id, actorUserId: adminUser.id, expectedScheduledFor: scheduledFor,
+      scheduledFor: new Date(start + 1_800_000), reason: "Private reschedule reason",
+    };
+    await expect(rescheduleCourierCollection({ ...change, scheduledFor: new Date(start) }))
+      .rejects.toMatchObject({ code: "COLLECTION_SLOT_UNCHANGED" });
+    await expect(rescheduleCourierCollection(change)).resolves.toMatchObject({ waybillRevision: 2 });
+    await expect(rescheduleCourierCollection(change)).rejects.toMatchObject({ code: "COLLECTION_SLOT_CHANGED" });
+    const docs = await prisma.shipmentDocument.findMany({ where: { orderId: order.id }, orderBy: { revision: "asc" } });
+    expect(docs).toHaveLength(2);
+    expect(docs[0]).toMatchObject({ status: "SUPERSEDED", payloadSnapshot: { scheduledForIso: scheduledFor } });
+    expect(docs[1]).toMatchObject({ status: "ISSUED", supersedesId: docs[0].id,
+      payloadSnapshot: { scheduledForIso: change.scheduledFor.toISOString() } });
+    const download = () => downloadAuthorizedShipmentDocumentPdf({ user: custOwner, orderId: order.id, type: "WAYBILL" });
+    await expect(download()).resolves.toMatchObject({ revision: 2 });
+    const events = await prisma.notificationEventIntent.findMany({ where: {
+      OR: [{ aggregateReference: order.id, eventType: "COURIER_COLLECTION_RESCHEDULED" },
+        { aggregateReference: { startsWith: "collection-reschedule:" }, eventType: "PARCEL_PICKUP_SCHEDULED" }],
+    } });
+    expect(events).toHaveLength(2);
+    expect(JSON.stringify(events)).not.toContain(change.reason);
+    await prisma.shipmentDocument.update({ where: { id: docs[1].id }, data: { status: "VOID" } });
+    await expect(download()).rejects.toMatchObject({ code: "DOCUMENT_INTEGRITY_ERROR" });
+    expect((await getOrderDocumentAvailability(order.id)).waybill).toMatchObject({ issued: false, eligible: false });
+    expect(await prisma.shipmentDocument.count({ where: { orderId: order.id } })).toBe(2);
+  });
+
+  it("rechecks dispatch eligibility before streaming an issued waybill", async () => {
+    const { order } = await createSettledOrderViaPaystackVerify();
+    await prisma.order.update({ where: { id: order.id }, data: { status: "CANCELLED" } });
+    await expect(downloadAuthorizedShipmentDocumentPdf({ user: custOwner, orderId: order.id, type: "WAYBILL" }))
+      .rejects.toMatchObject({ code: "WAYBILL_NOT_ELIGIBLE" });
+    expect((await getOrderDocumentAvailability(order.id)).waybill).toMatchObject({
+      issued: true, eligible: false, reasonUnavailable: expect.stringContaining("not active"),
+    });
   });
 
   it("P0-B: Scoped tracking grants store SHA-256 only, hide PII/GPS/money/OTP, and revoke immediately", async () => {

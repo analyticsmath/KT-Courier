@@ -228,9 +228,21 @@ export async function issueShipmentDocumentInTx(
   await assertOrderEligibleForDocument(tx, order, args.type);
 
   const existingIssued = await tx.shipmentDocument.findFirst({
-    where: { orderId: order.id, type: args.type, status: "ISSUED" },
+    where: { orderId: order.id, type: args.type },
     orderBy: [{ revision: "desc" }],
   });
+
+  // Missing history may be backfilled. A withdrawn document must stay withdrawn.
+  if (existingIssued && existingIssued.status !== "ISSUED") {
+    throw new ShipmentDocumentError(
+      "DOCUMENT_INTEGRITY_ERROR", 409, "This document has been withdrawn. Contact operations for review.",
+    );
+  }
+  if (existingIssued && args.type === "POD" && existingIssued.proofOfDeliveryId !== order.proofOfDelivery?.id) {
+    throw new ShipmentDocumentError(
+      "DOCUMENT_INTEGRITY_ERROR", 409, "The POD does not match the verified delivery proof.",
+    );
+  }
 
   if (existingIssued && !args.allowSupersede) {
     return {
@@ -243,12 +255,7 @@ export async function issueShipmentDocumentInTx(
     };
   }
 
-  const latestRevisionRow = await tx.shipmentDocument.findFirst({
-    where: { orderId: order.id, type: args.type },
-    orderBy: [{ revision: "desc" }],
-    select: { revision: true },
-  });
-  const nextRevision = (latestRevisionRow?.revision ?? 0) + 1;
+  const nextRevision = (existingIssued?.revision ?? 0) + 1;
   const documentRef = makeDocumentRef(args.type, order.orderNumber, nextRevision);
   const issuerRef = `${args.type}:${order.orderNumber}:R${nextRevision}`;
 
@@ -446,47 +453,25 @@ export async function downloadAuthorizedShipmentDocumentPdf(args: {
     explicitStoreId: args.explicitStoreId,
   });
 
-  // Always check order state + eligibility before issuing or streaming historical snapshot.
-  const order = await prisma.order.findUnique({
-    where: { id: context.orderId },
-    select: DOCUMENT_ORDER_SELECT,
-  });
-  if (!order) {
-    throw new ShipmentDocumentError("ORDER_NOT_FOUND", 404, "Shipment order was not found.");
-  }
-
-  let docRow = await prisma.shipmentDocument.findFirst({
-    where: { orderId: context.orderId, type: args.type, status: "ISSUED" },
-    orderBy: [{ revision: "desc" }],
-  });
-
-  if (!docRow) {
-    // Eligible confirmed or delivered order created prior to document table rollout:
-    // materialize an immutable snapshot once when active CompanyProfileVersion exists.
-    await assertOrderEligibleForDocument(prisma, order, args.type);
-    const issued = await withPaymentDatabaseRetry(() =>
-      prisma.$transaction((tx) =>
-        issueShipmentDocumentInTx(tx, {
-          orderId: context.orderId,
-          type: args.type,
-          actorUserId: context.actorUserId,
-          actorRole: context.viewerRole,
-          sourceEventRef: `lazy-issue:${args.type}:${context.viewerRole}`,
-        }),
-      ),
-    );
-    docRow = await prisma.shipmentDocument.findUnique({ where: { id: issued.documentId } });
-  } else if (args.type === "POD" && !docRow.proofOfDeliveryId) {
-    throw new ShipmentDocumentError(
-      "DOCUMENT_INTEGRITY_ERROR",
-      409,
-      "Stored POD document lacks a verified ProofOfDelivery link.",
-    );
-  }
-
-  if (!docRow) {
-    throw new ShipmentDocumentError("DOCUMENT_NOT_FOUND", 404, "Requested shipment document was not found.");
-  }
+  // Read the current revision under the same order lock used for rescheduling
+  // and issuance. Recheck payment, custody status and proof even for existing PDFs.
+  const { order, docRow } = await withPaymentDatabaseRetry(() =>
+    prisma.$transaction(async (tx) => {
+      const issued = await issueShipmentDocumentInTx(tx, {
+        orderId: context.orderId,
+        type: args.type,
+        actorUserId: context.actorUserId,
+        actorRole: context.viewerRole,
+        sourceEventRef: `lazy-issue:${args.type}:${context.viewerRole}`,
+      });
+      const order = await tx.order.findUniqueOrThrow({
+        where: { id: context.orderId },
+        select: { orderNumber: true, isQaAcceptance: true, scheduledFor: true },
+      });
+      const docRow = await tx.shipmentDocument.findUniqueOrThrow({ where: { id: issued.documentId } });
+      return { order, docRow };
+    }),
+  );
 
   const storedPayload = docRow.payloadSnapshot as unknown as ShipmentWaybillPayload | ShipmentPodPayload;
   if (!storedPayload || storedPayload.kind !== args.type) {
@@ -497,8 +482,14 @@ export async function downloadAuthorizedShipmentDocumentPdf(args: {
     );
   }
 
+  if (storedPayload.kind === "WAYBILL" && (storedPayload.scheduledForIso ?? null) !== (order.scheduledFor?.toISOString() ?? null)) {
+    throw new ShipmentDocumentError(
+      "DOCUMENT_INTEGRITY_ERROR", 409, "Collection has changed. Ask operations to reissue the waybill before printing.",
+    );
+  }
+
   const authoritativePayload: ShipmentWaybillPayload | ShipmentPodPayload =
-    (order as { isQaAcceptance?: boolean }).isQaAcceptance
+    order.isQaAcceptance
       ? { ...storedPayload, isQaAcceptance: true }
       : storedPayload;
   const viewerPayload = sanitizePayloadForViewerRole(authoritativePayload, context.viewerRole);
@@ -551,8 +542,9 @@ export async function getOrderDocumentAvailability(orderId: string): Promise<Ord
       },
     }),
     prisma.shipmentDocument.findMany({
-      where: { orderId, status: "ISSUED" },
-      select: { type: true, documentRef: true, revision: true, issuedAt: true },
+      where: { orderId },
+      orderBy: { revision: "desc" },
+      select: { type: true, status: true, proofOfDeliveryId: true, documentRef: true, revision: true, issuedAt: true },
     }),
   ]);
 
@@ -582,10 +574,17 @@ export async function getOrderDocumentAvailability(orderId: string): Promise<Ord
     }
   }
 
-  const podEligible = Boolean(
+  if (waybillDoc && waybillDoc.status !== "ISSUED") {
+    waybillEligible = false;
+    waybillReason = "Waybill withdrawn. Contact operations for review.";
+  }
+  const invalidPod = Boolean(podDoc && (podDoc.status !== "ISSUED" || podDoc.proofOfDeliveryId !== order?.proofOfDelivery?.id));
+  const podEligible = !invalidPod && Boolean(
     order && POD_ELIGIBLE_STATUSES.has(order.status) && order.proofOfDelivery,
   );
-  const podReason = !order
+  const podReason = invalidPod
+    ? "POD withdrawn or inconsistent with the delivery proof. Contact operations for review."
+    : !order
     ? "Order unavailable."
     : podEligible
       ? null
@@ -595,20 +594,20 @@ export async function getOrderDocumentAvailability(orderId: string): Promise<Ord
     hasActiveCompanyProfile: Boolean(company),
     waybill: {
       eligible: waybillEligible,
-      issued: Boolean(waybillDoc),
+      issued: waybillDoc?.status === "ISSUED",
       documentRef: waybillDoc?.documentRef ?? null,
       revision: waybillDoc?.revision ?? null,
       issuedAtIso: waybillDoc?.issuedAt.toISOString() ?? null,
-      reasonUnavailable: waybillDoc ? null : waybillReason,
+      reasonUnavailable: waybillReason,
     },
     pod: {
       eligible: podEligible,
-      issued: Boolean(podDoc),
+      issued: podDoc?.status === "ISSUED",
       documentRef: podDoc?.documentRef ?? null,
       revision: podDoc?.revision ?? null,
       issuedAtIso: podDoc?.issuedAt.toISOString() ?? null,
       proofMethod: order?.proofOfDelivery?.method ?? null,
-      reasonUnavailable: podDoc ? null : podReason,
+      reasonUnavailable: podReason,
     },
   };
 }

@@ -16,7 +16,9 @@ export function CourierCollectionReschedule({ orderId, scheduledFor }: { orderId
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error ?? "Could not reschedule collection.");
-      setMessage("Collection slot updated. The original payment remains attached."); setSlot(""); setReason(""); router.refresh();
+      setMessage(result.waybillRevision
+        ? `Collection updated. Replace earlier printouts with waybill revision ${result.waybillRevision}.`
+        : "Collection updated. The original payment terms still apply."); setSlot(""); setReason(""); router.refresh();
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not reschedule collection."); }
     finally { setBusy(false); }
   }
