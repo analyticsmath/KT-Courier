@@ -13,7 +13,7 @@ it("restores the original commercial override while preserving unrelated permiss
     await act(async () => [...host.querySelectorAll("button")].find(item => item.textContent === "Grant reviewer access")!.click());
     expect(JSON.parse(fetcher.mock.calls[1][1].body)).toMatchObject({ mode: "MERGE", overrides: [{ permissionKey: "commercial_configuration.manage", effect: "ALLOW" }] });
     await act(async () => [...host.querySelectorAll("button")].find(item => item.textContent === "Restore original reviewer access")!.click());
-    expect(JSON.parse(fetcher.mock.calls[3][1].body)).toEqual({ mode: "REPLACE", overrides: [{ permissionKey: "other.read", effect: "DENY", reason: "subsequently changed" }, { permissionKey: "commercial_configuration.manage", effect: "DENY", reason: "original deny" }] });
+    expect(JSON.parse(fetcher.mock.calls[3][1].body)).toEqual({ mode: "MERGE", overrides: [{ permissionKey: "commercial_configuration.manage", effect: "DENY", reason: "original deny" }] });
     expect(localStorage.getItem("kt-temporary-commercial-review:reviewer")).toBeNull();
   } finally { await act(async () => root.unmount()); host.remove(); localStorage.clear(); vi.unstubAllGlobals(); }
 });
@@ -27,7 +27,7 @@ it("requires a reviewed baseline for receipt-free recovery and preserves unrelat
     expect(remove.disabled).toBe(true);
     await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
     await act(async () => remove.click());
-    expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({ mode: "REPLACE", overrides: [{ permissionKey: "other.read", effect: "DENY", reason: "retain" }] });
+    expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({ mode: "RESET", overrides: [{ permissionKey: "commercial_configuration.manage", effect: "ALLOW" }] });
   } finally { await act(async () => root.unmount()); host.remove(); localStorage.clear(); vi.unstubAllGlobals(); }
 });
 
@@ -42,7 +42,7 @@ it("isolates temporary commission approval access from commercial packaging gran
     await act(async () => [...host.querySelectorAll("button")].find(item => item.textContent === "Grant reviewer access")!.click());
     expect(JSON.parse(fetcher.mock.calls[1][1].body)).toMatchObject({ mode: "MERGE", overrides: [{ permissionKey: "commission_plans.approve", effect: "ALLOW" }] });
     await act(async () => [...host.querySelectorAll("button")].find(item => item.textContent === "Restore original reviewer access")!.click());
-    expect(JSON.parse(fetcher.mock.calls[3][1].body)).toEqual({ mode: "REPLACE", overrides: [{ permissionKey: "commercial_configuration.manage", effect: "ALLOW", reason: "separate review" }] });
+    expect(JSON.parse(fetcher.mock.calls[3][1].body)).toEqual({ mode: "RESET", overrides: [{ permissionKey: "commission_plans.approve", effect: "ALLOW" }] });
     expect(localStorage.getItem("kt-temporary-commission-review:reviewer")).toBeNull();
     expect(localStorage.getItem("kt-temporary-commercial-review:reviewer")).toBe("null");
   } finally { await act(async () => root.unmount()); host.remove(); localStorage.clear(); vi.unstubAllGlobals(); }
@@ -60,7 +60,7 @@ it("grants only production evidence review and restores the baseline without alt
     await act(async () => [...host.querySelectorAll("button")].find(item => item.textContent === "Grant reviewer access")!.click());
     expect(JSON.parse(fetcher.mock.calls[1][1].body)).toMatchObject({ mode: "MERGE", overrides: [{ permissionKey: "system_readiness.manage", effect: "ALLOW" }] });
     await act(async () => [...host.querySelectorAll("button")].find(item => item.textContent === "Restore original reviewer access")!.click());
-    expect(JSON.parse(fetcher.mock.calls[3][1].body)).toEqual({ mode: "REPLACE", overrides: [...original, { permissionKey: "other.read", effect: "DENY", reason: "new independent change" }] });
+    expect(JSON.parse(fetcher.mock.calls[3][1].body)).toEqual({ mode: "RESET", overrides: [{ permissionKey: "system_readiness.manage", effect: "ALLOW" }] });
     expect(localStorage.getItem("kt-temporary-readiness-review:reviewer")).toBeNull();
     expect(localStorage.getItem("kt-temporary-commercial-review:reviewer")).toBe("null");
   } finally { await act(async () => root.unmount()); host.remove(); localStorage.clear(); vi.unstubAllGlobals(); }

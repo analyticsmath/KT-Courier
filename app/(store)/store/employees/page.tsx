@@ -6,8 +6,8 @@ import { ProtectedPageHeader } from "@/components/protected-v2/surfaces/Protecte
 import { OperationalPanel } from "@/components/protected-v2/surfaces/OperationalPanel";
 export default async function Page() {
   const a=await requireBusinessPage("/store/employees");
-  const employees=await prisma.storeEmployeeMembership.findMany({where:{storeId:a.store.id,status:{not:"REMOVED"}},select:{id:true,email:true,roleLabel:true,permissions:true,status:true,inviteExpiresAt:true},orderBy:{createdAt:"desc"}});
-  const initialEmployees=employees.map(e=>({...e,permissions:e.permissions as BusinessEmployee["permissions"],inviteExpiresAt:e.inviteExpiresAt?.toISOString()??null}));
+  const employees=await prisma.storeEmployeeMembership.findMany({where:{storeId:a.store.id,status:{not:"REMOVED"}},select:{id:true,email:true,roleLabel:true,permissions:true,status:true,updatedAt:true,inviteExpiresAt:true},orderBy:{createdAt:"desc"}});
+  const initialEmployees=employees.map(e=>({...e,updatedAt:e.updatedAt.toISOString(),permissions:e.permissions as BusinessEmployee["permissions"],inviteExpiresAt:e.inviteExpiresAt?.toISOString()??null}));
   return (
     <ProtectedPageFrame>
       <ProtectedPageHeader
@@ -16,7 +16,7 @@ export default async function Page() {
         description="Invite team members and assign only the modules they need."
       />
       <OperationalPanel title="Team access">
-        <BusinessEmployees initialEmployees={initialEmployees} storeId={a.store.id} />
+        <BusinessEmployees key={a.store.id} initialEmployees={initialEmployees} storeId={a.store.id} />
       </OperationalPanel>
     </ProtectedPageFrame>
   );

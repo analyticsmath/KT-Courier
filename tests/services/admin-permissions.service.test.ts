@@ -202,6 +202,32 @@ describe("admin permission service", () => {
     expect(tx.userPermission.upsert).toHaveBeenCalledWith(expect.objectContaining({ create: expect.objectContaining({ permissionId: "publish" }) }));
   });
 
+  it("only removes the selected reviewer override with its expected effect", async () => {
+    const key = PERMISSIONS.STORES_APPROVE;
+    prismaMock.user.findUnique.mockResolvedValue(targetUser());
+    prismaMock.permission.findMany.mockResolvedValue([{ id: "approve", key }]);
+    prismaMock.rolePermission.findMany.mockResolvedValue([]);
+    prismaMock.userPermission.findMany.mockResolvedValue([]);
+    const tx = { userPermission: { deleteMany: vi.fn().mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 }), upsert: vi.fn() } };
+    prismaMock.$transaction.mockImplementation(async callback => callback(tx));
+    const undo = () => updateUserPermissionOverrides({ userId: "target-admin", mode: "RESET", overrides: [{ permissionKey: key, effect: PermissionEffect.ALLOW }], actor: { id: "owner", role: UserRole.SUPER_ADMIN } });
+    await undo();
+    expect(tx.userPermission.deleteMany).toHaveBeenCalledExactlyOnceWith({ where: { userId: "target-admin", permissionId: "approve", effect: "ALLOW" } });
+    expect(tx.userPermission.upsert).not.toHaveBeenCalled();
+    await expect(undo()).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(recordAdminActivityMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["RESET", "REPLACE"] as const)("prevents a delegated administrator from clearing other overrides via %s", async mode => {
+    prismaMock.user.findUnique.mockResolvedValue(targetUser());
+    hasPermissionMock.mockResolvedValue(true);
+    await expect(updateUserPermissionOverrides({
+      userId: "target-admin", mode, actor: { id: "other", role: UserRole.ADMIN },
+      overrides: [{ permissionKey: PERMISSIONS.STORES_APPROVE, effect: PermissionEffect.DENY }],
+    })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+  });
+
   it("rejects unknown override keys without creating registry entries", async () => {
     prismaMock.user.findUnique.mockResolvedValue(targetUser());
     prismaMock.permission.findMany.mockResolvedValue([]);

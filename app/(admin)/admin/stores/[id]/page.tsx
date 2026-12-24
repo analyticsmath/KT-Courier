@@ -305,6 +305,7 @@ export default async function AdminStoreDossier({ params }: { params: Promise<{ 
     <div id="checkout-certification">
       <OperationalPanel title="Independent checkout and route certification"
         description="Store certification requires two authorized reviewers (both holding stores.approve and orders.read) and evidence matching the mapped collection address, coverage region and active service versions.">
+        {admin.role === "SUPER_ADMIN" && <Link className="mb-3 inline-block underline" href="/admin/employees#checkout-reviewer">Check or assign access for the second store reviewer</Link>}
         {!isCertifiableStatus ? (
           <div className="space-y-2 text-sm">
             <p className="font-semibold text-amber-800">

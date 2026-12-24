@@ -2,6 +2,8 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EmployeeAccounts, EmployeePermissions } from "@/components/admin/EmployeeAccounts";
+import { BusinessEmployees } from "@/components/forms/BusinessEmployees";
 import { ReviewerAccessForm } from "@/components/admin/NotificationReviewerAccessForm";
 import { RetentionPoliciesManager, type RetentionPolicyItem } from "@/components/admin/RetentionPoliciesManager";
 
@@ -46,6 +48,62 @@ describe("Scoped reviewer decisions", () => {
     expect(JSON.parse(send.mock.calls[0][1].body)).toEqual({
       mode: "MERGE", overrides: keys.map(permissionKey => ({ permissionKey, effect: "ALLOW", reason: "Authorized role assignment" })),
     });
+  });
+
+  it("checks account creation, clears passwords and confirms suspension through the server", async () => {
+    const employee = { id: "reviewer", role: "ADMIN", email: "reviewer@example.test", status: "ACTIVE" };
+    const send = vi.fn().mockResolvedValueOnce(Response.json(employee, { status: 201 }))
+      .mockResolvedValueOnce(Response.json({ ...employee, status: "SUSPENDED" }));
+    vi.stubGlobal("fetch", send);
+    await act(async () => root.render(React.createElement(EmployeeAccounts, { employees: [employee], canUpdate: true })));
+    const edit = (name: string, value: string) => input(host.querySelector<HTMLInputElement>(`[name="${name}"]`)!, value);
+    const submit = async () => act(async () => { host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+    await edit("name", "Reviewer");
+    await edit("email", employee.email);
+    await edit("password", "local-test-secret");
+    await edit("confirmPassword", "other-test-secret");
+    await submit();
+    expect(send).not.toHaveBeenCalled();
+    await edit("confirmPassword", "local-test-secret");
+    await submit();
+    expect(send.mock.calls[0][0]).toBe("/api/admin/employees");
+    expect(JSON.parse(send.mock.calls[0][1].body)).toEqual({ email: employee.email, name: "Reviewer", password: "local-test-secret" });
+    expect(host.querySelector<HTMLInputElement>('[name="password"]')!.value).toBe("");
+    await input(host.querySelector("select")!, employee.id);
+    await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    await act(async () => host.querySelectorAll("button")[1].click());
+    expect(send.mock.calls[1][0]).toBe("/api/admin/employees/reviewer");
+    expect(JSON.parse(send.mock.calls[1][1].body)).toEqual({ status: "SUSPENDED" });
+  });
+
+  it("assigns only missing store approval and confirms all three reviewer permissions", async () => {
+    const user = { id: "reviewer", role: "ADMIN", email: "reviewer@example.test", status: "ACTIVE" };
+    const defaults = ["orders.read", "stores.read"];
+    const key = "stores.approve";
+    const snapshot = { user, effectivePermissionKeys: defaults, overrides: [], rolePermissions: { enabledPermissionKeys: defaults } };
+    const send = vi.fn().mockResolvedValueOnce(Response.json(snapshot))
+      .mockResolvedValueOnce(Response.json({ ...snapshot, effectivePermissionKeys: [...defaults, key], overrides: [{ permissionKey: key, effect: "ALLOW" }] }));
+    vi.stubGlobal("fetch", send);
+    await act(async () => root.render(React.createElement(EmployeePermissions, { employees: [user], choices: [{ key, name: "Approve stores", description: "Change status" }] })));
+    await input(host.querySelector("select")!, user.id);
+    expect(host.textContent).toContain("Missing for checkout review — stores.approve");
+    await input(host.querySelectorAll("select")[2], "ALLOW");
+    await input(host.querySelector("textarea")!, "Store reviewer");
+    await act(async () => host.querySelector("input")!.click());
+    await act(async () => host.querySelector("button")!.click());
+    expect(JSON.parse(send.mock.calls[1][1].body)).toEqual({ mode: "MERGE", overrides: [{ permissionKey: key, effect: "ALLOW", reason: "Store reviewer" }] });
+    expect(host.textContent).toContain("has the permissions for checkout review");
+  });
+
+  it("removes the previous finance selection after cancelling a store staff edit", async () => {
+    await act(async () => root.render(React.createElement(BusinessEmployees, { storeId: "shop", initialEmployees: [{
+      id: "member", email: "finance@example.test", status: "ACTIVE", roleLabel: "Finance", permissions: ["finance"],
+      inviteExpiresAt: null, updatedAt: new Date().toISOString(),
+    }] })));
+    for (const label of ["Edit access", "Cancel edit"])
+      await act(async () => [...host.querySelectorAll("button")].find(button => button.textContent === label)!.click());
+    expect([...host.querySelectorAll("input:checked")].map(el => el.parentElement?.textContent)).toEqual(["Orders", "Deliveries"]);
+    expect(host.querySelector<HTMLInputElement>("#employee-role")!.value).toBe("Operations");
   });
 
   it("clears a duration and prevents reusing an attestation for a different version", async () => {

@@ -6,6 +6,7 @@ import { ownedBusiness } from "./store-access";
 import { STORE_MODULES } from "./store-permissions";
 export const EmployeeInviteSchema = z
   .object({
+    expectedUpdatedAt: z.iso.datetime().optional(),
     email: z.email().transform((v) => v.trim().toLowerCase()),
     roleLabel: z.string().trim().min(2).max(80),
     permissions: z.array(z.enum(STORE_MODULES)).max(STORE_MODULES.length),
@@ -14,6 +15,7 @@ export const EmployeeInviteSchema = z
 export const EmployeeUpdateSchema = z
   .object({
     id: z.string().cuid(),
+    expectedUpdatedAt: z.iso.datetime().optional(),
     roleLabel: z.string().trim().min(2).max(80),
     permissions: z.array(z.enum(STORE_MODULES)).max(STORE_MODULES.length),
     status: z.enum(["ACTIVE", "DISABLED", "REMOVED"]),
@@ -35,7 +37,7 @@ export async function inviteEmployee(
     );
   const token = randomBytes(32).toString("hex");
   const data = {
-    ...input,
+    email: input.email, roleLabel: input.roleLabel,
     permissions: [...new Set(input.permissions)],
     inviteTokenHash: hash(token),
     inviteExpiresAt: new Date(Date.now() + 7 * 86400000),
@@ -49,13 +51,23 @@ export async function inviteEmployee(
     const prior = await tx.storeEmployeeMembership.findUnique({
       where: { storeId_email: { storeId: store.id, email: input.email } },
     });
+    if (input.expectedUpdatedAt && (prior?.status !== "INVITED" || input.expectedUpdatedAt !== prior.updatedAt.toISOString()))
+      throw new PlatformError("EMPLOYEE_CHANGED", "The invitation changed. Refresh the team list first.", 409);
     if (prior && ["ACTIVE", "DISABLED"].includes(prior.status))
       throw new PlatformError(
         "EMPLOYEE_EXISTS",
         "Edit this employee's existing access.",
         409,
       );
-    const row = await tx.storeEmployeeMembership.upsert({
+    // Do not overwrite an invitation accepted or revoked during replacement.
+    const row = prior ? await tx.storeEmployeeMembership.update({
+      where: { id: prior.id, status: prior.status, updatedAt: prior.updatedAt },
+      data,
+    }).catch((error: unknown) => {
+      if (error && typeof error === "object" && "code" in error && error.code === "P2025")
+        throw new PlatformError("EMPLOYEE_CHANGED", "The invitation changed. Refresh the team list first.", 409);
+      throw error;
+    }) : await tx.storeEmployeeMembership.upsert({
       where: { storeId_email: { storeId: store.id, email: input.email } },
       create: { ...data, storeId: store.id },
       update: data,
@@ -176,14 +188,26 @@ export async function updateEmployee(
     });
     if (!row)
       throw new PlatformError("EMPLOYEE_NOT_FOUND", "Employee not found.", 404);
+    const stale = () => new PlatformError("EMPLOYEE_CHANGED", "This membership changed. Refresh the team list before editing access.", 409);
+    if (row.status === "REMOVED" || (input.expectedUpdatedAt && input.expectedUpdatedAt !== row.updatedAt.toISOString())) throw stale();
     if (!row.userId && input.status !== "REMOVED")
       throw new PlatformError(
         "INVITATION_UNACCEPTED",
         "This invitation must be accepted before enabling access.",
         409,
       );
-    const updated = await tx.storeEmployeeMembership.update({
-      where: { id: row.id },
+    if (input.status === "ACTIVE" && row.status === "DISABLED" && row.userId) {
+      // The employee may have joined a different business while disabled.
+      // Serialize this decision with acceptance of another invitation.
+      const userId = row.userId;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`employee-user:${userId}`}))`;
+      if (await tx.store.count({ where: { ownerUserId: userId } }) ||
+          await tx.storeEmployeeMembership.count({ where: { userId, status: "ACTIVE", storeId: { not: store.id } } })) {
+        throw new PlatformError("BUSINESS_CONTEXT_CONFLICT", "This account already belongs to another active business.", 409);
+      }
+    }
+    const updated = await tx.storeEmployeeMembership.updateMany({
+      where: { id: row.id, storeId: store.id, status: row.status, updatedAt: row.updatedAt },
       data: {
         roleLabel: input.roleLabel,
         permissions: [...new Set(input.permissions)],
@@ -193,6 +217,7 @@ export async function updateEmployee(
           : {}),
       },
     });
+    if (updated.count !== 1) throw stale();
     await tx.adminActivityLog.create({
       data: {
         actorUserId: actorId,
@@ -207,6 +232,6 @@ export async function updateEmployee(
         },
       },
     });
-    return { id: updated.id, status: updated.status };
+    return { id: row.id, status: input.status };
   });
 }

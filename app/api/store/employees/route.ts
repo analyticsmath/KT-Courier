@@ -24,6 +24,7 @@ export async function GET() {
           permissions: true,
           status: true,
           acceptedAt: true,
+          updatedAt: true,
           inviteExpiresAt: true,
         },
         orderBy: { createdAt: "desc" },

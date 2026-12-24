@@ -43,6 +43,29 @@ describe("business employee lifecycle on isolated PostgreSQL", { timeout: 20_000
     expect(logs.filter(log => log.actorUserId === source.employee.id)).toHaveLength(1);
     expect(logs.filter(log => log.actorUserId === source.owner.id)).toHaveLength(4);
   });
+  it("replaces only current invitations and rejects stale edits and removed memberships", async () => {
+    const { employee, owner, membership, token } = await foundation();
+    const input = { email: employee.email, roleLabel: "Accounts", permissions: ["finance.reports"] as ["finance.reports"], expectedUpdatedAt: membership.updatedAt.toISOString() };
+    const replacement = await inviteEmployee(owner.id, input);
+    await expect(acceptEmployeeInvitation(employee.id, token)).rejects.toMatchObject({ code: "INVITATION_INVALID" });
+    await expect(inviteEmployee(owner.id, input)).rejects.toMatchObject({ code: "EMPLOYEE_CHANGED" });
+    await acceptEmployeeInvitation(employee.id, new URL(replacement.invitationPath, "https://example.test").searchParams.get("token")!);
+    const update = { id: membership.id, roleLabel: input.roleLabel, permissions: input.permissions };
+    await expect(updateEmployee(owner.id, { ...update, expectedUpdatedAt: input.expectedUpdatedAt, status: "REMOVED" })).rejects.toMatchObject({ code: "EMPLOYEE_CHANGED" });
+    await updateEmployee(owner.id, { ...update, status: "REMOVED" });
+    await expect(updateEmployee(owner.id, { ...update, status: "ACTIVE" })).rejects.toMatchObject({ code: "EMPLOYEE_CHANGED" });
+    await expect(storeAccess(employee.id, "finance.reports")).rejects.toMatchObject({ code: "STORE_ACCESS_DENIED" });
+  });
+  it("does not reactivate a disabled membership after the employee joins another store", async () => {
+    const a = await foundation(), b = await foundation();
+    const edit = { id: a.membership.id, roleLabel: "Orders", permissions: ["orders"] as ["orders"] };
+    await acceptEmployeeInvitation(a.employee.id, a.token);
+    await updateEmployee(a.owner.id, { ...edit, status: "DISABLED" });
+    const next = await inviteEmployee(b.owner.id, { email: a.employee.email, roleLabel: "Chat", permissions: ["chat"] });
+    await acceptEmployeeInvitation(a.employee.id, new URL(next.invitationPath, "https://example.test").searchParams.get("token")!);
+    await expect(updateEmployee(a.owner.id, { ...edit, status: "ACTIVE" })).rejects.toMatchObject({ code: "BUSINESS_CONTEXT_CONFLICT" });
+    expect(await storeAccess(a.employee.id, "chat")).toMatchObject({ store: { id: b.store.id } });
+  });
   it("commits one concurrent acceptance and refuses reuse of the cleared token", async () => {
     const source = await foundation();
     const results = await Promise.allSettled([acceptEmployeeInvitation(source.employee.id, source.token), acceptEmployeeInvitation(source.employee.id, source.token)]);

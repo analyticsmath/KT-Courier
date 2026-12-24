@@ -6,7 +6,7 @@ export const RolePermissionsUpdateSchema = z.object({
 });
 
 export const UserPermissionOverridesUpdateSchema = z.object({
-  mode: z.enum(["REPLACE", "MERGE"]).default("REPLACE"),
+  mode: z.enum(["REPLACE", "MERGE", "RESET"]).default("REPLACE"),
   overrides: z
     .array(
       z.object({
@@ -16,6 +16,8 @@ export const UserPermissionOverridesUpdateSchema = z.object({
       })
     )
     .default([]),
+}).refine(data => data.mode !== "RESET" || data.overrides.length === 1, {
+  message: "Reset exactly one reviewed override.",
 });
 
 export function parseUserRole(value: string): UserRole | null {

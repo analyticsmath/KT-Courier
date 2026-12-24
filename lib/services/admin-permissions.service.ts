@@ -339,7 +339,7 @@ async function assertCanUpdateUserOverrides(args: {
 
 export async function updateUserPermissionOverrides(args: {
   userId: string;
-  mode?: "REPLACE" | "MERGE";
+  mode?: "REPLACE" | "MERGE" | "RESET";
   overrides: UserPermissionOverrideInput[];
   actor: PermissionActor;
   request?: Request;
@@ -354,8 +354,14 @@ export async function updateUserPermissionOverrides(args: {
     request: args.request,
   });
 
+  // A bulk replacement also removes omitted denied permissions. Only the
+  // owner may restore defaults or replace an entire permission set.
+  if (args.mode !== "MERGE") assertSuperAdmin(args.actor);
+  if (args.mode === "RESET" && (target.role !== UserRole.ADMIN || args.overrides.length !== 1)) {
+    throw new PermissionServiceError("VALIDATION", "Select one administrator override to reset.");
+  }
   const permissionsByKey = await loadPermissionsByKey(
-    args.overrides.map((override) => override.permissionKey), true
+    args.overrides.map((override) => override.permissionKey), args.mode !== "RESET"
   );
 
   const seen = new Set<string>();
@@ -374,6 +380,15 @@ export async function updateUserPermissionOverrides(args: {
       (override) => permissionsByKey.get(override.permissionKey)!.id
     );
 
+    if (args.mode === "RESET") {
+      const removed = await tx.userPermission.deleteMany({
+        where: { userId: target.id, permissionId: permissionIdsToKeep[0], effect: args.overrides[0].effect },
+      });
+      if (removed.count !== 1) {
+        throw new PermissionServiceError("CONFLICT", "Access changed. Refresh the administrator before continuing.");
+      }
+      return;
+    }
     if (args.mode !== "MERGE") {
       await tx.userPermission.deleteMany({
         where: {

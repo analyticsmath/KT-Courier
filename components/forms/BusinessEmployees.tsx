@@ -16,6 +16,7 @@ export type BusinessEmployee = {
   permissions: StoreModule[];
   status: string;
   inviteExpiresAt: string | null;
+  updatedAt: string;
 };
 export function BusinessEmployees({initialEmployees,storeId}:{initialEmployees:BusinessEmployee[];storeId?:string}) {
   const [rows, setRows] = useState<BusinessEmployee[]>(initialEmployees),
@@ -30,6 +31,12 @@ export function BusinessEmployees({initialEmployees,storeId}:{initialEmployees:B
     [link, setLink] = useState(""),
     [busy, setBusy] = useState(false);
   const endpoint = "/api/store/employees" + (storeId ? "?storeId=" + encodeURIComponent(storeId) : "");
+  function resetForm() {
+    setEditing(null);
+    setRole("Operations");
+    setPermissions([...STORE_ROLE_PRESETS.Operations]);
+    setEmail("");
+  }
   async function refresh() {
     const r = await fetch(endpoint, { cache: "no-store" });
     const b = await r.json();
@@ -38,7 +45,8 @@ export function BusinessEmployees({initialEmployees,storeId}:{initialEmployees:B
   }
   async function save(
     status?: "ACTIVE" | "DISABLED" | "REMOVED",
-    employee = editing,
+    employee: BusinessEmployee | null = editing,
+    replace?: BusinessEmployee,
   ) {
     setBusy(true);
     setMessage("");
@@ -51,11 +59,13 @@ export function BusinessEmployees({initialEmployees,storeId}:{initialEmployees:B
           employee
             ? {
                 id: employee.id,
+                expectedUpdatedAt: employee.updatedAt,
                 roleLabel: status ? employee.roleLabel : role,
                 permissions: status ? employee.permissions : permissions,
                 status: status ?? employee.status,
               }
-            : { email, roleLabel: role, permissions },
+            : replace ? { email: replace.email, roleLabel: replace.roleLabel, permissions: replace.permissions, expectedUpdatedAt: replace.updatedAt }
+              : { email, roleLabel: role, permissions },
         ),
       });
       const b = await r.json();
@@ -67,9 +77,10 @@ export function BusinessEmployees({initialEmployees,storeId}:{initialEmployees:B
           ? "Employee access updated."
           : "Invitation created. Share the link with the invited employee.",
       );
-      setEditing(null);
-      setEmail("");
-      await refresh();
+      resetForm();
+      try { await refresh(); } catch {
+        setMessage("Saved. Refresh this page to see the updated team before making further changes.");
+      }
     } catch (e) {
       setMessage(e instanceof Error ? e.message : "Please retry.");
     } finally {
@@ -88,6 +99,7 @@ export function BusinessEmployees({initialEmployees,storeId}:{initialEmployees:B
         <h2 className="text-xl font-semibold">
           {editing ? "Edit employee access" : "Invite an employee"}
         </h2>
+        <fieldset className="min-w-0 space-y-5" disabled={busy}>
         <div>
           <Label htmlFor="employee-email">Email address</Label>
           <Input
@@ -159,14 +171,14 @@ export function BusinessEmployees({initialEmployees,storeId}:{initialEmployees:B
               variant="secondary"
               type="button"
               onClick={() => {
-                setEditing(null);
-                setEmail("");
+                resetForm();
               }}
             >
               Cancel edit
             </Button>
           )}
         </div>
+        </fieldset>
       </form>
       {message && <p role="status">{message}</p>}
       {link && (
@@ -211,7 +223,13 @@ export function BusinessEmployees({initialEmployees,storeId}:{initialEmployees:B
                 ? row.permissions.join(", ")
                 : "No modules assigned"}
             </p>
+            {row.status === "INVITED" && <p className="text-sm">
+              {row.inviteExpiresAt ? "Link expires " + new Date(row.inviteExpiresAt).toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg" }) + " SAST. " : ""}
+              Creating a replacement link invalidates the previous one.
+            </p>}
             <div className="flex flex-wrap gap-2">
+              {row.status === "INVITED" && <Button size="sm" type="button" disabled={busy}
+                onClick={() => void save(undefined, null, row)}>Replace invitation link</Button>}
               {["ACTIVE", "DISABLED"].includes(row.status) && (
                 <>
                   <Button
@@ -219,6 +237,8 @@ export function BusinessEmployees({initialEmployees,storeId}:{initialEmployees:B
                     variant="secondary"
                     disabled={busy}
                     onClick={() => {
+                      setMessage("");
+                      setLink("");
                       setEditing(row);
                       setEmail(row.email);
                       setRole(row.roleLabel);
