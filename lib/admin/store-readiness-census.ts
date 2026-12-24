@@ -21,7 +21,7 @@ const storeSelect = {
 } satisfies Prisma.StoreSelect;
 
 type CensusStore = Prisma.StoreGetPayload<{ select: typeof storeSelect }>;
-export type CensusFilter = "ALL" | "EXCEPTIONS" | "PUBLIC" | "QA" | "DISABLED" | "FOLLOW_UP_DUE";
+export type CensusFilter = "ALL" | "ACTIVE" | "EXCEPTIONS" | "PUBLIC" | "QA" | "DISABLED" | "FOLLOW_UP_DUE";
 export type CensusRow = {
   storeId: string; reference: string; slug: string; status: string; isQa: boolean;
   offers: StoreOfferCounts; publicDiscoverable: boolean; certificationAt: string | null; projectionAt: string | null;
@@ -82,12 +82,13 @@ export function classifyCensusStore(store: CensusStore, facts: Facts): CensusRow
   };
 }
 
-export const CENSUS_FILTERS = ["ALL", "EXCEPTIONS", "PUBLIC", "QA", "DISABLED", "FOLLOW_UP_DUE"] as const;
+export const CENSUS_FILTERS = ["ALL", "ACTIVE", "EXCEPTIONS", "PUBLIC", "QA", "DISABLED", "FOLLOW_UP_DUE"] as const;
 export function parseCensusFilter(raw: string | null | undefined): CensusFilter {
   return CENSUS_FILTERS.includes(raw as CensusFilter) ? raw as CensusFilter : "EXCEPTIONS";
 }
 export function matchesCensusFilter(row: CensusRow, filter: CensusFilter): boolean {
   if (filter === "ALL") return true;
+  if (filter === "ACTIVE") return !row.isQa && row.status === "ACTIVE";
   if (filter === "QA") return row.isQa;
   if (filter === "DISABLED") return !row.isQa && row.status === "DISABLED";
   if (filter === "FOLLOW_UP_DUE") return !row.isQa && row.status !== "DISABLED" && row.followUpDue;
@@ -128,6 +129,7 @@ export async function readStoreReadinessCensus(input: { filter: CensusFilter; pa
       const identityIds = new Set(identities.map(row => row.storeId));
       for (const store of stores) {
         const row = classifyCensusStore(store, { identity: identityIds.has(store.id), operationalPolicy: Boolean(operationalPolicy), commission: commissionPlans.get(store.id)?.ready === true, commissionStatus: commissionPlans.get(store.id)?.status ?? "MISSING", globalRevision, offers: products.get(store.id) ?? noStoreOffers, discoverable: publicIds.has(store.id), now, followUp: followUps.get(store.id) });
+        const included = matchesCensusFilter(row, input.filter);
         counts.total++;
         if (row.isQa) counts.qa++;
         else if (row.status === "DISABLED") counts.disabled++;
@@ -139,10 +141,12 @@ export async function readStoreReadinessCensus(input: { filter: CensusFilter; pa
           if (row.publicDiscoverable) counts.public++;
           if (matchesCensusFilter(row, "EXCEPTIONS")) {
             counts.exceptions++;
-            for (const reason of row.blockers) reasonCounts.set(reason, (reasonCounts.get(reason) ?? 0) + 1);
+            if (included) {
+              for (const reason of row.blockers) reasonCounts.set(reason, (reasonCounts.get(reason) ?? 0) + 1);
+            }
           }
         }
-        if (matchesCensusFilter(row, input.filter)) {
+        if (included) {
           if (matched >= (page - 1) * pageSize && rows.length < pageSize) rows.push(row);
           matched++;
         }

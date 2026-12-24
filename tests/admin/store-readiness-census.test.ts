@@ -101,5 +101,14 @@ describe("fleet-wide store readiness census", () => {
     expect(result.reasons.find(r => r.reason === "Saved collection address missing")?.count).toBe(103);
     expect(tx.store.findMany.mock.calls[1][0].where).toEqual({ id: { gt: "store-099" } });
     expect(transaction.mock.calls[0][1]).toMatchObject({ isolationLevel: "RepeatableRead" });
+
+    // Active-only totals must cover the selected cohort across all pages.
+    for (const index of [0, 101, 104]) stores[index].status = "ACTIVE";
+    tx.store.findMany.mockResolvedValueOnce(stores.slice(0,100)).mockResolvedValueOnce(stores.slice(100));
+    const active = await readStoreReadinessCensus({ filter: parseCensusFilter("ACTIVE"), page: 2, pageSize: 1 });
+    expect(active.counts).toMatchObject({ active: 2, exceptions: 103 });
+    expect(active.total).toBe(2);
+    expect(active.rows.map(row => row.storeId)).toEqual(["store-104"]);
+    expect(active.reasons.find(r => r.reason === "No published products available")?.count).toBe(2);
   });
 });

@@ -22,7 +22,7 @@ export default async function StoreReadinessCensusPage({ searchParams }: { searc
           {Object.entries(census.counts).map(([key,value]) => <div key={key} className="rounded-lg border p-3"><dt className="text-sm capitalize">{key}</dt><dd className="text-2xl font-semibold">{value}</dd></div>)}
         </dl>
       </OperationalPanel>
-      <OperationalPanel title="Overlapping exception reasons" description="A store can have multiple reasons. Fix genuine missing business information and review evidence before attempting checkout or publication again.">
+      <OperationalPanel title="Commercial exceptions in this filter" description={`Across all pages for ${filter.toLowerCase().replaceAll("_", " ")} (${census.total} stores). A store may have several issues. QA and disabled accounts are excluded from these counts.`}>
         {census.reasons.length ? <ul className="grid gap-2 sm:grid-cols-2">{census.reasons.map(({reason,count}) => <li key={reason} className="flex justify-between gap-3 rounded border p-2 text-sm"><span>{reason}</span><strong>{count}</strong></li>)}</ul> : <p>No exceptions for non-QA, non-disabled stores in this snapshot.</p>}
       </OperationalPanel>
       <OperationalPanel title="Store-by-store evidence">

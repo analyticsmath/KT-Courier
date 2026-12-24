@@ -100,6 +100,9 @@ describe("Public marketplace status", () => {
     const none = view({ nonQaActiveStores: 39, publiclyCertifiedActiveStores: 0 });
     expect(none).toContain("None of the 39 active stores");
     expect(none).toContain("status=CHECKOUT_BLOCKED");
+    expect(none).toContain('href="/admin/stores/readiness-census?filter=ACTIVE"');
+    expect(none).toContain("all 39 active stores");
+    expect(view(null)).not.toContain("filter=ACTIVE");
     expect(view({ nonQaActiveStores: 39, publiclyCertifiedActiveStores: 2 })).toContain("2 of 39");
   });
 

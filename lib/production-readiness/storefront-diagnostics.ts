@@ -41,6 +41,7 @@ export async function diagnoseStorefrontProjectionEligibility(
           slug: string;
           status: string;
           isQaAcceptance: boolean;
+          _count: { catalogOffers: number };
           checkoutCertification?: {
             status: string;
             preparedByUserId: string;
@@ -72,6 +73,11 @@ export async function diagnoseStorefrontProjectionEligibility(
         slug: true,
         status: true,
         isQaAcceptance: true,
+        // Count source offers even for stores without an active directory listing.
+        // Match the publishedOffer predicate used by the store readiness census.
+        _count: {
+          select: { catalogOffers: { where: { status: "ACTIVE", publicationStatus: "PUBLISHED" } } },
+        },
         checkoutCertification: {
           select: storeCertificationReviewSelect,
         },
@@ -81,7 +87,7 @@ export async function diagnoseStorefrontProjectionEligibility(
             publishedOfferCount: true,
           },
         },
-      },
+      } satisfies Prisma.StoreSelect,
       orderBy: { id: "asc" },
     });
   } catch {
@@ -149,7 +155,11 @@ export async function diagnoseStorefrontProjectionEligibility(
       reasons.push(
         doc ? `PROJECTION_${doc.publicStatus}` : "PROJECTION_MISSING",
       );
-    } else if ((doc.publishedOfferCount ?? 0) <= 0) {
+    } else if (doc.publishedOfferCount <= 0 && store._count.catalogOffers > 0) {
+      projectionMissingOrInactive += 1;
+      reasons.push("PROJECTION_HAS_NO_CURRENT_OFFERS");
+    }
+    if (store._count.catalogOffers === 0) {
       zeroPublishedOffers += 1;
       reasons.push("ZERO_PUBLISHED_OFFERS");
     }
@@ -179,7 +189,7 @@ export async function diagnoseStorefrontProjectionEligibility(
   const summary =
     nonQaActiveStores === publiclyCertifiedActiveStores
       ? `${publiclyCertifiedActiveStores}/${nonQaActiveStores} non-QA active stores are publicly certified and projected.`
-      : `${nonQaActiveStores} active non-QA DB stores vs ${publiclyCertifiedActiveStores} publicly certified stores: ${missingCertification} missing StoreCheckoutCertification, ${certificationNotApproved} pending/unapproved certification, ${certificationSelfApproved} missing independent approval, ${certificationExpired} expired certification, ${projectionMissingOrInactive} missing/inactive StorefrontStoreDocument, ${zeroPublishedOffers} with zero published offers, ${excludedByPublicQuery} excluded by current checkout evidence.`;
+      : `${nonQaActiveStores} active non-QA DB stores vs ${publiclyCertifiedActiveStores} publicly certified stores: ${missingCertification} without a checkout certificate, ${certificationNotApproved} pending/unapproved certification, ${certificationSelfApproved} missing independent approval, ${certificationExpired} expired certification, ${projectionMissingOrInactive} missing, inactive or empty directory listings, ${zeroPublishedOffers} with no published catalogue offers across all active non-QA stores, ${excludedByPublicQuery} excluded by current checkout evidence. A store may have several issues.`;
 
   return Object.freeze({
     totalStores: stores.length,

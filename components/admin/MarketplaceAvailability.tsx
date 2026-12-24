@@ -18,5 +18,8 @@ export function MarketplaceAvailability({ counts }: { counts: StoreCounts | null
     <Link className="inline-block py-2 underline" href={counts?.nonQaActiveStores === 0 ? "/admin/stores?status=PENDING" : "/admin/stores?status=CHECKOUT_BLOCKED"}>
       {counts?.nonQaActiveStores === 0 ? "Review store applications" : "Review stores that need checkout setup"}
     </Link>
+    {counts && counts.nonQaActiveStores > 0 && <Link className="block w-fit py-2 underline" href="/admin/stores/readiness-census?filter=ACTIVE">
+      View setup requirements for all {counts.nonQaActiveStores} active stores
+    </Link>}
   </section>;
 }

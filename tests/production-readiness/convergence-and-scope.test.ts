@@ -85,6 +85,7 @@ describe("P3-FIX-04 & §8 Convergence DTO, Storefront Eligibility Diagnostics, a
         findMany: vi.fn(async () => [
           {
             id: "st-missing-cert",
+            _count: { catalogOffers: 0 },
             slug: "store-1",
             status: "ACTIVE",
             isQaAcceptance: false,
@@ -93,6 +94,7 @@ describe("P3-FIX-04 & §8 Convergence DTO, Storefront Eligibility Diagnostics, a
           },
           {
             id: "st-pending-cert",
+            _count: { catalogOffers: 3 },
             slug: "store-2",
             status: "ACTIVE",
             isQaAcceptance: false,
@@ -107,6 +109,7 @@ describe("P3-FIX-04 & §8 Convergence DTO, Storefront Eligibility Diagnostics, a
           },
           {
             id: "st-ok",
+            _count: { catalogOffers: 12 },
             slug: "store-3",
             status: "ACTIVE",
             isQaAcceptance: false,
@@ -121,6 +124,7 @@ describe("P3-FIX-04 & §8 Convergence DTO, Storefront Eligibility Diagnostics, a
           },
           {
             id: "st-qa",
+            _count: { catalogOffers: 0 },
             slug: "qa-store",
             status: "ACTIVE",
             isQaAcceptance: true,
@@ -148,9 +152,11 @@ describe("P3-FIX-04 & §8 Convergence DTO, Storefront Eligibility Diagnostics, a
       certificationSelfApproved: 1,
       certificationExpired: 0,
       projectionMissingOrInactive: 2,
-      zeroPublishedOffers: 0,
+      zeroPublishedOffers: 1,
       excludedByPublicQuery: 0,
     });
+    expect(diag?.sampleStores.find(x => x.storeId === "st-missing-cert")?.reasons).toContain("ZERO_PUBLISHED_OFFERS");
+    expect(diag?.sampleStores.find(x => x.storeId === "st-pending-cert")?.reasons).not.toContain("ZERO_PUBLISHED_OFFERS");
     expect(diag?.summary).toContain("3 active non-QA DB stores vs 1 publicly certified stores");
 
     mockDb.$queryRaw.mockResolvedValueOnce([]);
