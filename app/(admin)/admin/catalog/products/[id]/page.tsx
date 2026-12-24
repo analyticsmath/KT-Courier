@@ -16,6 +16,7 @@ import { prisma } from "@/lib/db/prisma";
 import { storefrontPublicExposureAllowed } from "@/lib/storefront/storefront-production-lock";
 import { formatDateTime } from "@/lib/utils/formatters";
 import { CatalogOfferPublicationActions } from "@/components/catalog/CatalogOfferPublicationActions";
+import { StoreCatalogProductActions } from "@/components/catalog/StoreCatalogProductActions";
 import { CatalogModerationImage } from "@/components/catalog/CatalogModerationImage";
 
 export default async function AdminCatalogProductDetailPage({ params }: { params: Promise<{ id: string }> }) {
@@ -24,7 +25,7 @@ export default async function AdminCatalogProductDetailPage({ params }: { params
   const product = await prisma.catalogProduct.findUnique({
     where: { id },
     include: {
-      sourceStore: { select: { name: true, slug: true } },
+      sourceStore: { select: { name: true, slug: true, status: true } },
       primaryCategory: { select: { path: true, name: true } },
       productTypeDefinition: { select: { code: true, name: true } },
       variants: { select: { id: true, publicReference: true, title: true } },
@@ -58,6 +59,15 @@ export default async function AdminCatalogProductDetailPage({ params }: { params
       <OperationalPanel title="Product identity" description="Canonical identity and ownership context only; private structured compliance values are not rendered here.">
         <CommerceDefinitionList items={[{ label: "Reference", value: product.publicReference }, { label: "Source store", value: product.sourceStore?.name ?? "Platform record" }, { label: "Category", value: product.primaryCategory.path }, { label: "Product type", value: `${product.productTypeDefinition.code} v${product.productTypeVersionNumber}` }, { label: "Condition", value: product.condition }, { label: "Modified", value: <time>{formatDateTime(product.updatedAt)}</time> }]} />
       </OperationalPanel>
+      {user.role === "SUPER_ADMIN" && product.scope === "STORE_PRIVATE" && product.sourceStoreId
+        && product.sourceStore && ["PENDING", "ACTIVE"].includes(product.sourceStore.status)
+        && ["DRAFT", "NEEDS_CHANGES"].includes(product.status) && (
+          <OperationalPanel title="Edit product draft" description="Save corrections for the store owner to review and submit. Your administrator account is recorded with the change.">
+            <StoreCatalogProductActions key={product.publicReference + ":" + product.version}
+              managedStoreId={product.sourceStoreId} canManage canSubmit={false}
+              product={{ publicReference: product.publicReference, version: product.version, title: product.title, description: product.description }} />
+          </OperationalPanel>
+        )}
       <OperationalPanel title="Store offers and inventory projection" description="Price and inventory evidence are read from canonical offer records; no amount or availability is calculated in the browser.">
         {product.offers.length ? <ul className={commerceAdminStyles.safeList}>{product.offers.map((offer) => <li key={offer.id}><strong>{offer.store.name} · {offer.storeSku}</strong><span>{offer.priceVersions[0] ? `${offer.priceVersions[0].amount.toString()} ${offer.priceVersions[0].currency}` : "No current price record"} · {offer.inventoryItem?.levels.length ?? 0} inventory record(s)</span><span><ProtectedStatus label={presentCommerceStatus(offer.status).label} tone={presentCommerceStatus(offer.status).tone} /> <ProtectedStatus label={presentCommerceStatus(offer.publicationStatus).label} tone={presentCommerceStatus(offer.publicationStatus).tone} /></span></li>)}</ul> : <ProtectedState kind="empty" title="No store offer records" description="This product has no canonical store offer projection." />}
       </OperationalPanel>

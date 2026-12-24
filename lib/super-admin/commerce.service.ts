@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { prisma } from "@/lib/db/prisma";
 import { generateSlug, generateUniqueSlug } from "@/lib/utils/slug";
-import { CatalogProductCreateSchema, StoreOfferCreateSchema, StorePriceVersionCreateSchema } from "@/lib/validation/catalog";
-import { createStorePrivateCatalogProduct } from "@/lib/services/catalog-product.service";
+import { CatalogPublicReferenceParamsSchema, CatalogProductPatchSchema, CatalogProductCreateSchema, StoreOfferCreateSchema, StorePriceVersionCreateSchema } from "@/lib/validation/catalog";
+import { createStorePrivateCatalogProduct, updateStoreCatalogProduct } from "@/lib/services/catalog-product.service";
 import { createStoreCatalogOffer } from "@/lib/services/store-offer.service";
 import { createStoreOfferPriceVersion } from "@/lib/services/store-price.service";
 
@@ -14,6 +14,12 @@ export const ManagedStoreSchema = z.object({
   postalCode: z.string().trim().max(20).optional(),
 }).strict();
 export const ManagedProductSchema = CatalogProductCreateSchema.extend({ storeId: z.string().min(15).max(64), scope: z.literal("STORE_PRIVATE") }).strict();
+const managedProductTextSchema = CatalogProductPatchSchema.pick({
+  title: true, description: true, version: true, operationId: true,
+}).required().extend({
+  storeId: ManagedProductSchema.shape.storeId,
+  publicReference: CatalogPublicReferenceParamsSchema.shape.publicReference,
+}).strict();
 export const ManagedOfferSchema = StoreOfferCreateSchema.extend({ storeId: z.string().min(15).max(64) }).strict();
 export const ManagedPriceSchema = StorePriceVersionCreateSchema.extend({ storeId: z.string().min(15).max(64) }).strict();
 export class ManagedCommerceError extends Error {
@@ -61,6 +67,17 @@ export async function createManagedProduct(actorUserId: string, input: unknown) 
   const { storeId, ...draft } = parsed.data;
   await editableStore(storeId);
   return createStorePrivateCatalogProduct(storeId, actorUserId, draft);
+}
+
+export async function updateManagedProductText(actorUserId: string, input: unknown) {
+  const parsed = managedProductTextSchema.safeParse(input);
+  if (!parsed.success) throw new ManagedCommerceError("PRODUCT_INPUT_INVALID", "Check the product reference, title and description.");
+  const { storeId, publicReference, ...changes } = parsed.data;
+  await editableStore(storeId);
+  // The canonical write checks ownership, editable state, replay and version,
+  // then records the administrator as the actor on the catalog event.
+  const product = await updateStoreCatalogProduct(storeId, publicReference, actorUserId, changes);
+  return { publicReference: product.publicReference, version: product.version, status: product.status };
 }
 
 export async function createManagedOffer(actorUserId: string, input: unknown) {

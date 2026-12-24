@@ -81,7 +81,7 @@ export async function storeProductGet(request: NextRequest, publicReference: str
 export async function storeProductPatch(request: NextRequest, publicReference: string) {
   const prepared = await storeMutation(request, PERMISSIONS.CATALOG_MANAGE, `/api/store/catalog/products/${publicReference}`); if (!("body" in prepared)) return prepared.response;
   const parsed = CatalogProductPatchSchema.safeParse(prepared.body); if (!parsed.success) return invalid();
-  try { return catalogJson({ product: await updateStoreCatalogProduct(prepared.store.id, publicReference, prepared.user.id, parsed.data as never) }); } catch (error) { return catalogApiError(error); }
+  try { return catalogJson({ product: await updateStoreCatalogProduct(prepared.store.id, publicReference, prepared.user.id, parsed.data) }); } catch (error) { return catalogApiError(error); }
 }
 
 export async function storeProductAction(request: NextRequest, publicReference: string, action: "submit" | "archive") {

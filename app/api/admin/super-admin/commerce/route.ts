@@ -4,7 +4,7 @@ import { prepareCatalogMutation, catalogApiError, catalogJson } from "@/lib/cata
 import { createManagedModifierGroup } from "@/lib/super-admin/modifier.service";
 import { importManagedCatalogDrafts } from "@/lib/super-admin/bulk-catalog";
 import { createManagedStoreInvitation } from "@/lib/super-admin/store-invitation";
-import { ManagedCommerceError, createManagedStore, createManagedProduct, createManagedOffer, createManagedPrice } from "@/lib/super-admin/commerce.service";
+import { ManagedCommerceError, createManagedStore, createManagedProduct, updateManagedProductText, createManagedOffer, createManagedPrice } from "@/lib/super-admin/commerce.service";
 
 /** Super Admin authoring is separate from seller, catalog and finance approval. */
 export async function POST(request: NextRequest) {
@@ -21,6 +21,7 @@ export async function POST(request: NextRequest) {
       case "INVITE_STORE_OWNER": return catalogJson({ invitation: await createManagedStoreInvitation(auth.user.id,data) },201);
       case "CREATE_STORE": return catalogJson({ store: await createManagedStore(auth.user.id, data) }, 201);
       case "CREATE_PRODUCT_DRAFT": return catalogJson({ product: await createManagedProduct(auth.user.id, data) }, 201);
+      case "UPDATE_PRODUCT_TEXT": return catalogJson({ product: await updateManagedProductText(auth.user.id, data) });
       case "CREATE_OFFER_DRAFT": return catalogJson({ offer: await createManagedOffer(auth.user.id, data) }, 201);
       case "CREATE_PRICE_DRAFT": return catalogJson({ price: await createManagedPrice(auth.user.id, data) }, 201);
       case "CREATE_PRICED_ATTRIBUTES": return catalogJson({ modifierGroup: await createManagedModifierGroup(auth.user.id, data) }, 201);

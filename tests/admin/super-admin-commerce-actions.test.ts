@@ -3,13 +3,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   user: { findUnique: vi.fn() }, store: { count: vi.fn(), findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn() },
   adminActivityLog: { create: vi.fn() }, queryRaw: vi.fn(),
-  product: vi.fn(), offer: vi.fn(), price: vi.fn(),
+  product: vi.fn(), update: vi.fn(), offer: vi.fn(), price: vi.fn(),
 }));
 vi.mock("@/lib/db/prisma", () => ({ prisma: { $transaction: async (fn: (tx:Record<string,unknown>)=>unknown) => fn({ user: mocks.user, store: mocks.store, adminActivityLog: mocks.adminActivityLog, $queryRaw: mocks.queryRaw }), store: mocks.store } }));
-vi.mock("@/lib/services/catalog-product.service", () => ({ createStorePrivateCatalogProduct: mocks.product }));
+vi.mock("@/lib/services/catalog-product.service", () => ({ createStorePrivateCatalogProduct: mocks.product, updateStoreCatalogProduct: mocks.update }));
 vi.mock("@/lib/services/store-offer.service", () => ({ createStoreCatalogOffer: mocks.offer }));
 vi.mock("@/lib/services/store-price.service", () => ({ createStoreOfferPriceVersion: mocks.price }));
-import { createManagedStore, createManagedProduct, createManagedOffer, createManagedPrice, ManagedCommerceError } from "@/lib/super-admin/commerce.service";
+import { createManagedStore, createManagedProduct, updateManagedProductText, createManagedOffer, createManagedPrice, ManagedCommerceError } from "@/lib/super-admin/commerce.service";
 
 const owner={ id:"store-owner-1", role:"STORE", status:"ACTIVE", emailVerifiedAt:new Date(), storeProfile:{ id:"store-profile-1" } };
 const store={ id:"store-fixture-00000001", name:"Test Grocers", status:"ACTIVE" };
@@ -49,6 +49,21 @@ describe("super admin managed store onboarding", () => {
 });
 
 describe("governed super admin catalog drafting",()=>{
+  it("keeps managed product corrections scoped to editable stores, draft text and the original version", async () => {
+    const publicReference = "CP-" + "F".repeat(32);
+    const changes = { title: "Updated apples", description: null, version: 2, operationId: "replay-text-001" };
+    const input = { ...changes, storeId: store.id, publicReference };
+    const saved = { publicReference, status: "NEEDS_CHANGES", version: 3 };
+    mocks.update.mockResolvedValue({ ...saved, complianceValues: { private: true } });
+    await expect(updateManagedProductText("superadmin-1", input)).resolves.toEqual(saved);
+    expect(mocks.update).toHaveBeenCalledWith(store.id, publicReference, "superadmin-1", changes);
+    for (const extra of [{ status: "ACTIVE" }, { amount: "20.00" }, { version: 0 }, { title: "<b>Bad</b>" }]) {
+      await expect(updateManagedProductText("superadmin-1", { ...input, ...extra })).rejects.toMatchObject({ code: "PRODUCT_INPUT_INVALID" });
+    }
+    mocks.store.findFirst.mockResolvedValue(null);
+    await expect(updateManagedProductText("superadmin-1", input)).rejects.toMatchObject({ code: "STORE_NOT_EDITABLE" });
+    expect(mocks.update).toHaveBeenCalledTimes(1);
+  });
   it("creates a private unapproved product on behalf of the selected store",async()=>{
     mocks.product.mockResolvedValue({id:"product-draft",status:"DRAFT"});
     const result=await createManagedProduct("superadmin-1",{storeId:"store-fixture-00000001",scope:"STORE_PRIVATE",productTypeDefinitionId:"x".repeat(22),primaryCategoryId:"y".repeat(22),title:"Red Apples 1 kg",operationId:"create-20261025"});

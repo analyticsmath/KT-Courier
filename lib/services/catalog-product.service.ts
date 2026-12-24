@@ -1,3 +1,5 @@
+import type { z } from "zod";
+import type { CatalogProductPatchSchema } from "@/lib/validation/catalog";
 import { assertSellerModuleOpen } from "@/lib/catalog/seller-module-eligibility";
 import { lockAndCheckStoreQuota } from "@/lib/subscriptions/store-quota.service";
 import { prisma } from "@/lib/db/prisma";
@@ -142,7 +144,7 @@ export async function createStorePrivateCatalogProduct(storeId: string, actorUse
   });
 }
 
-export async function updateStoreCatalogProduct(storeId: string, publicReference: string, actorUserId: string, input: Partial<CatalogProductDraftInput> & { version: number; operationId: string }) {
+export async function updateStoreCatalogProduct(storeId: string, publicReference: string, actorUserId: string, input: z.infer<typeof CatalogProductPatchSchema>) {
   return prisma.$transaction(async (tx) => {
     const receipt = await productCommandReceipt(tx, storeId, publicReference, actorUserId, "DRAFT_UPDATED", input);
     const current = await tx.catalogProduct.findUnique({ where: { publicReference }, include: { productTypeDefinition: true } });

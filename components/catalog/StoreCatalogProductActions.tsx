@@ -10,7 +10,7 @@ import { Label } from "@/components/ui/Label";
 import { Textarea } from "@/components/ui/Textarea";
 
 type Product = { publicReference: string; version: number; title: string; description: string | null };
-export function StoreCatalogProductActions({ product, canManage, canSubmit }: { product: Product; canManage: boolean; canSubmit: boolean }) {
+export function StoreCatalogProductActions({ product, canManage, canSubmit, managedStoreId }: { product: Product; canManage: boolean; canSubmit: boolean; managedStoreId?: string }) {
   const router = useRouter();
   const [title, setTitle] = useState(product.title);
   const [description, setDescription] = useState(product.description ?? "");
@@ -24,15 +24,23 @@ export function StoreCatalogProductActions({ product, canManage, canSubmit }: { 
 
   function reportError(text: string) { setError(text); errorSummary.current?.focus(); }
   async function command(action: "save" | "submit") {
-    if (inFlight.current || (action === "save" && !canManage) || (action === "submit" && (!canSubmit || changed))) return;
+    if (inFlight.current || (action === "save" && !canManage) || (action === "submit" && (managedStoreId || !canSubmit || changed))) return;
     const data = action === "save" ? { version: product.version, title: title.trim(), description: description.trim() || null } : { version: product.version };
     if (action === "save" && (title.trim().length < 3 || title.trim().length > 180 || /<\/?[a-z][^>]*>/i.test(title + description))) { reportError("Use a product title of 3–180 characters and plain text without HTML."); return; }
-    const facts = JSON.stringify([product.publicReference, action, data]);
+    const facts = JSON.stringify([managedStoreId, product.publicReference, action, data]);
     if (operation.current?.facts !== facts) operation.current = { facts, id: crypto.randomUUID() };
     inFlight.current = true; setBusy(action); setError(""); setMessage(action === "save" ? "Saving product changes…" : "Submitting the product for review…");
     try {
-      const response = await fetch(currentStoreScopedHref(`/api/store/catalog/products/${product.publicReference}${action === "submit" ? "/submit" : ""}`), {
-        method: action === "save" ? "PATCH" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...data, operationId: operation.current.id }),
+      const payload = { ...data, operationId: operation.current.id };
+      const endpoint = managedStoreId ? "/api/admin/super-admin/commerce"
+        : currentStoreScopedHref(`/api/store/catalog/products/${product.publicReference}${action === "submit" ? "/submit" : ""}`);
+      const response = await fetch(endpoint, {
+        method: action === "save" && !managedStoreId ? "PATCH" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(managedStoreId ? {
+          action: "UPDATE_PRODUCT_TEXT",
+          data: { ...payload, storeId: managedStoreId, publicReference: product.publicReference },
+        } : payload),
       });
       const body = await response.json().catch(() => null) as { error?: string; product?: { publicReference?: string; version?: number; status?: string } } | null;
       if (!response.ok) { reportError(body?.error ?? (response.status === 403 ? "Your product access is unavailable. Contact the business owner." : "The product could not be updated. Refresh the record and review it before retrying.")); setMessage(""); return; }
@@ -53,7 +61,7 @@ export function StoreCatalogProductActions({ product, canManage, canSubmit }: { 
       <div><Label htmlFor="product-edit-description">Description</Label><Textarea id="product-edit-description" maxLength={10_000} disabled={busy !== null} value={description} onChange={event => { setDescription(event.target.value); setError(""); setMessage(""); }} /></div>
       <Button type="submit" loading={busy === "save"} disabled={busy !== null}>Save product changes</Button>
     </form> : null}
-    {canSubmit ? <div className="space-y-3">
+    {canSubmit && !managedStoreId ? <div className="space-y-3">
       <p id="product-submit-help" className="text-sm text-[var(--eo-text-secondary)]">{changed ? "Save your product changes before submitting for review." : "Submit this saved product and its attached images for catalog review."}</p>
       <Button type="button" variant="secondary" loading={busy === "submit"} disabled={busy !== null || changed} aria-describedby="product-submit-help" onClick={() => void command("submit")}>Submit product for review</Button>
     </div> : null}

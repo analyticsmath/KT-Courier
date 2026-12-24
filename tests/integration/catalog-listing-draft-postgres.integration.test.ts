@@ -1,3 +1,4 @@
+import { updateManagedProductText } from "@/lib/super-admin/commerce.service";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createHash, randomUUID } from "node:crypto";
 import { prisma } from "@/lib/db/prisma";
@@ -42,6 +43,27 @@ async function submittedListing() {
 
 describe("canonical store product commands on isolated PostgreSQL", { timeout: 20_000 }, () => {
   beforeAll(() => requireDisposableStoreSettlementDatabase());
+  it("attributes managed draft edits, rejects other sellers and preserves submission authority", async () => {
+    const source = await foundation();
+    const other = await foundation();
+    const admin = await prisma.user.create({ data: { role: "SUPER_ADMIN", status: "ACTIVE", email: `draft-editor-${randomUUID()}@example.test` } });
+    const draft = await createStoreCatalogListingDraft(source.store.id, source.user.id, source.input);
+    const command = {
+      operationId: randomUUID(), storeId: source.store.id, publicReference: draft.publicReference,
+      version: draft.version, title: "Revised product title", description: "Corrected product description.",
+    };
+    await expect(updateManagedProductText(admin.id, { ...command, storeId: other.store.id })).rejects.toMatchObject({ code: "CATALOG_OWNERSHIP_DENIED" });
+    const saved = await updateManagedProductText(admin.id, command);
+    expect(saved).toEqual({ publicReference: draft.publicReference, version: draft.version + 1, status: "DRAFT" });
+    await expect(updateManagedProductText(admin.id, command)).resolves.toEqual(saved);
+    expect(await prisma.catalogAuditHistory.count({ where: {
+      actorUserId: admin.id, action: "DRAFT_UPDATED", aggregateReference: draft.publicReference,
+    } })).toBe(1);
+    const submitted = await submitStoreCatalogProduct(source.store.id, draft.publicReference, source.user.id, { operationId: randomUUID(), version: saved.version });
+    expect(submitted).toMatchObject({ title: command.title, description: command.description, status: "SUBMITTED", publicationStatus: "DRAFT" });
+    await expect(updateManagedProductText(admin.id, { ...command, operationId: randomUUID(), version: submitted.version }))
+      .rejects.toMatchObject({ code: "PRODUCT_NOT_EDITABLE" });
+  });
   it("serializes concurrent draft edits with one audit, event and receipt", async () => {
     const source = await foundation(); const draft = await createStoreCatalogListingDraft(source.store.id, source.user.id, source.input);
     const command = { operationId: randomUUID(), version: draft.version, title: "Disposable updated product", description: "Canonical edited description for transaction validation." };

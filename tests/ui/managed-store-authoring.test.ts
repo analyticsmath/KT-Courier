@@ -1,0 +1,61 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { SuperAdminCommerceDesk } from "@/components/admin/SuperAdminCommerceDesk";
+import { StoreCatalogProductActions } from "@/components/catalog/StoreCatalogProductActions";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+let host: HTMLDivElement;
+let root: ReturnType<typeof createRoot>;
+const send = vi.fn();
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("fetch", send);
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  vi.unstubAllGlobals();
+});
+it("allows the first vendor invitation before any store exists", async () => {
+  await act(async () => root.render(createElement(SuperAdminCommerceDesk, {
+    stores: [], types: [], categories: [], products: [], offers: [],
+  })));
+  const select = (name: string) => [...host.querySelectorAll("button")].find(b => b.textContent === name)!.click();
+  await act(async () => select("Invite vendor"));
+  const submit = () => host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  expect(submit().disabled).toBe(false);
+  const data = { storeName: "Apples", contactName: "Store Owner", email: "vendor@example.test" };
+  for (const [name, value] of Object.entries(data)) host.querySelector<HTMLInputElement>(`input[name="${name}"]`)!.value = value;
+  send.mockResolvedValue({ ok: true, json: async () => ({ invitation: { signupUrl: "/signup?invite=sample" } }) });
+  await act(async () => submit().click());
+  expect(JSON.parse(send.mock.calls[0][1].body)).toEqual({ action: "INVITE_STORE_OWNER", data });
+  expect(host.textContent).toContain("/signup?invite=sample");
+  await act(async () => select("New product"));
+  expect(submit().disabled).toBe(true);
+  await act(async () => select("Invite vendor"));
+  expect(host.textContent).not.toContain("/signup?invite=sample");
+});
+it("saves a managed draft under the administrator's session without offering seller submission", async () => {
+  const product = { publicReference: "CP-" + "B".repeat(32), title: "Apples", version: 3, description: null };
+  await act(async () => root.render(createElement(StoreCatalogProductActions, {
+    product, canManage: true, canSubmit: false, managedStoreId: "managed-store",
+  })));
+  expect(host.textContent).not.toContain("Submit product for review");
+  const input = host.querySelector<HTMLInputElement>("#product-edit-title")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Fresh apples");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  send.mockResolvedValue({ ok: true, json: async () => ({ product: { ...product, version: 4, status: "DRAFT" } }) });
+  await act(async () => host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click());
+  expect(send).toHaveBeenCalledWith("/api/admin/super-admin/commerce", expect.objectContaining({ method: "POST" }));
+  expect(JSON.parse(send.mock.calls[0][1].body)).toMatchObject({
+    action: "UPDATE_PRODUCT_TEXT", data: { ...product, title: "Fresh apples", storeId: "managed-store", operationId: expect.any(String) },
+  });
+  expect(host.textContent).toContain("Product confirmed as draft");
+});
