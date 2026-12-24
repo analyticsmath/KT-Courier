@@ -94,8 +94,14 @@ export async function resolveMarketplaceCartLine(
   const category = offer.product.primaryCategory;
   if (category?.businessModuleId && (!category.businessModule?.enabled || !category.businessModule.publicEnabled || category.businessModule.archivedAt || category.businessModule.kind === "COURIER")) throw new MarketplaceCheckoutError("CART_LINE_INVALID", "This product's business module is unavailable.");
   if (offer.sellingUnit === "VARIABLE_WEIGHT" && !offer.packagedQuantity) throw new MarketplaceCheckoutError("CART_LINE_INVALID", "Variable-weight items cannot be checked out yet.");
-  const price = await database.storeOfferPriceVersion.findFirst({ where: { offerId: offer.id, status: "ACTIVE", effectiveFrom: { lte: new Date() }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: new Date() } }] }, orderBy: { versionNumber: "desc" } });
-  if (!price || price.currency !== "ZAR") throw new MarketplaceCheckoutError("CART_LINE_INVALID", "The selected item has no active price.");
+  const now = new Date();
+  const price = await database.storeOfferPriceVersion.findFirst({
+    where: {
+      id: offer.currentPriceVersionId ?? "", offerId: offer.id, status: "ACTIVE", currency: "ZAR",
+      effectiveFrom: { lte: now }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: now } }],
+    },
+  });
+  if (!price || price.currency !== "ZAR" || Number(price.amount) <= 0) throw new MarketplaceCheckoutError("CART_LINE_INVALID", "The selected item has no active price.");
   const attached = new Map(offer.modifierGroups.map((link) => [link.group.publicReference, link.group]));
   const modifierSnapshots: Array<NonNullable<CartLineSelection["modifierSnapshots"]>[number]> = [];
   const selections = input.modifiers.map((selection) => {

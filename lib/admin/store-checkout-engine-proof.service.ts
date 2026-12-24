@@ -781,6 +781,7 @@ export async function runDisposableStoreCheckoutEngineProof(
                 const dbPrice = dbOffer
                   ? await tx.storeOfferPriceVersion.findFirst({
                       where: {
+                        id: dbOffer.currentPriceVersionId ?? "",
                         offerId: dbOffer.id,
                         publicReference: line.priceVersion,
                         status: "ACTIVE",

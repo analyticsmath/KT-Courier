@@ -15,8 +15,30 @@ export async function getCustomerStoreOrderActions(input: { marketplaceOrderRefe
     selectedChoices.set(evidence.orderLineId, Array.isArray(evidence.choices) ? evidence.choices.flatMap(choice => typeof choice?.offerReference === "string" ? [choice.offerReference] : []) : []);
   }
   const variants = order.substitutions.length ? await prisma.catalogProductVariant.findMany({ where: { publicReference: { in: order.substitutions.map(proposal => proposal.substituteVariantReference) } }, select: { publicReference: true, title: true, product: { select: { title: true } } } }) : [];
-  const replacementRows = await prisma.storeCatalogOffer.findMany({ where: { storeId: order.storeId, status: "ACTIVE", publicationStatus: "PUBLISHED" }, select: { publicReference: true, product: { select: { title: true } }, variant: { select: { publicReference: true, title: true } }, priceVersions: { where: { status: "ACTIVE", currency: "ZAR", effectiveFrom: { lte: new Date() }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: new Date() } }] }, orderBy: { versionNumber: "desc" }, take: 1, select: { amount: true } } }, orderBy: { publicReference: "asc" }, take: 100 });
-  const replacements = replacementRows.filter(item => item.priceVersions.length).map(item => ({ offerReference: item.publicReference, variantReference: item.variant.publicReference, label: `${item.product.title} — ${item.variant.title} · R ${item.priceVersions[0].amount.toFixed(2)}` }));
+  const now = new Date();
+  const replacementRows = await prisma.storeCatalogOffer.findMany({
+    where: {
+      storeId: order.storeId, status: "ACTIVE", publicationStatus: "PUBLISHED", variant: { status: "ACTIVE" },
+      currentPriceVersion: { is: {
+        status: "ACTIVE", currency: "ZAR", amount: { gt: 0 }, effectiveFrom: { lte: now },
+        OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: now } }],
+      } },
+    },
+    select: {
+      id: true, publicReference: true, product: { select: { title: true } },
+      variant: { select: { publicReference: true, title: true } },
+      currentPriceVersion: { select: { offerId: true, amount: true } },
+    },
+    orderBy: { publicReference: "asc" }, take: 100,
+  });
+  const replacements = replacementRows.flatMap(item => {
+    const price = item.currentPriceVersion;
+    if (!price || price.offerId !== item.id) return [];
+    return [{
+      offerReference: item.publicReference, variantReference: item.variant.publicReference,
+      label: `${item.product.title} — ${item.variant.title} · R ${price.amount.toFixed(2)}`,
+    }];
+  });
   return { replacements, financialStatus: order.financialResolutionStatus, storeOrderReference: order.publicReference, canCancel: ["PENDING_STORE_REVIEW", "REVIEWING", "CUSTOMER_ACTION_REQUIRED"].includes(order.acceptanceStatus) && order.preparationStatus === "NOT_STARTED", lines: order.lines.filter(line => line.fulfilment).map(line => ({ id: line.id, title: line.title, quantity: line.quantity, selectedChoiceReferences: selectedChoices.get(line.id) ?? [], preference: line.fulfilment!.substitutionPreference, canChange: order.preparationStatus === "NOT_STARTED" && !["ACCEPTED", "REJECTED", "TIMED_OUT"].includes(order.acceptanceStatus) && line.fulfilment!.issues.length === 0 })), proposals: order.substitutions.map(proposal => ({ reference: proposal.publicReference, title: variants.find(variant => variant.publicReference === proposal.substituteVariantReference)?.product.title ?? "Replacement item", variantTitle: variants.find(variant => variant.publicReference === proposal.substituteVariantReference)?.title ?? "Standard item", quantity: proposal.substituteQuantity, amount: proposal.customerCharge.toFixed(2), originalAmount: proposal.originalRemainingCharge.toFixed(2), expiresAt: proposal.expiresAt.toISOString() })) };
 }
 export type CustomerStoreOrderActions = Awaited<ReturnType<typeof getCustomerStoreOrderActions>>;

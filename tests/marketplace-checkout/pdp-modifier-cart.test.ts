@@ -91,6 +91,7 @@ describe("Phase 1 Acceptance: PDP Interactive Modifiers & Server-Authoritative C
 
   describe("resolveMarketplaceCartLine server-authoritative modifier validation", () => {
     const offerWithModifiers = {
+      currentPriceVersionId: "price-id-1",
       id: "offer-id-1",
       publicReference: "offer-pizza-1",
       storeId: "store-pizza-palace",
@@ -165,6 +166,9 @@ describe("Phase 1 Acceptance: PDP Interactive Modifiers & Server-Authoritative C
       const resolved = await resolveMarketplaceCartLine({
         offerReference: "offer-pizza-1", variantReference: "var-large", quantity: 10,
         modifiers: [{ groupReference: "grp-crust", optionReference: "opt-thin", quantity: 1 }],
+      });
+      expect(mockPrisma.storeOfferPriceVersion.findFirst).toHaveBeenCalledWith({
+        where: expect.objectContaining({ id: "price-id-1", offerId: "offer-id-1", status: "ACTIVE", currency: "ZAR" }),
       });
       expect(resolved).toMatchObject({ sellingUnit: "PACK", unitPrice: "95.00", quantity: 10, priceVersion: "price-ver-1" });
     });
