@@ -25,6 +25,7 @@ vi.mock("@/lib/storefront/search/storefront-search-adapter", () => ({
   },
 }));
 
+import { GET as readIndex } from "@/app/(public)/shop/sitemap.xml/route";
 import sitemap from "@/app/(public)/shop/sitemap";
 
 test("sitemap service only reads current canonical adapter documents behind the source lock", () => {
@@ -51,6 +52,29 @@ describe("storefront sitemap runtime behavior", () => {
     expect(sitemapMocks.listCategories).not.toHaveBeenCalled();
     expect(sitemapMocks.listStores).not.toHaveBeenCalled();
     expect(sitemapMocks.search).not.toHaveBeenCalled();
+  });
+
+  it("serves the robots index and names the five generated XML routes only when exposed", async () => {
+    expect(await (await readIndex()).text()).not.toContain("<loc>");
+    sitemapMocks.exposureAllowed = true;
+    const response = await readIndex();
+    expect(response.headers.get("content-type")).toContain("application/xml");
+    const xml = await response.text();
+    expect(xml.match(/<loc>/g)).toHaveLength(5);
+    for (const segment of ["categories", "products", "variants", "stores", "collections"]) {
+      expect(xml).toContain(`/shop/sitemap/${segment}.xml</loc>`);
+    }
+  });
+
+  it("includes later stores and variants without repeating duplicate offers", async () => {
+    sitemapMocks.exposureAllowed = true;
+    sitemapMocks.listStores.mockResolvedValueOnce(Array(100).fill({ slug: "tea-store" })).mockResolvedValueOnce([{ slug: "coffee-store" }]);
+    const item = { indexable: true, productReference: "CP-TEA", productSlug: "tea", variantReference: "CV-500G" };
+    sitemapMocks.search.mockResolvedValueOnce(Array(200).fill(item)).mockResolvedValueOnce([{ ...item, variantReference: "CV-1KG" }]);
+    expect(await sitemap({ id: Promise.resolve("stores") })).toHaveLength(2);
+    expect(await sitemap({ id: Promise.resolve("variants") })).toHaveLength(2);
+    expect(sitemapMocks.listStores).toHaveBeenLastCalledWith({ limit: 100, offset: 100 });
+    expect(sitemapMocks.search).toHaveBeenLastCalledWith({ limit: 200, offset: 200 });
   });
 
   it("emits only canonical category URLs", async () => {
