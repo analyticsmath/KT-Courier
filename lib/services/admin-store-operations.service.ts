@@ -2,20 +2,10 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { liveStoreReviewOrder } from "@/lib/client-platform/store-review-policy";
 import { hasPermission } from "@/lib/auth/permissions";
-import { dashboardWindow, johannesburgDateRange } from "@/lib/dashboard-insights/dashboard-period";
-import type { DashboardPeriod } from "@/lib/dashboard-insights/types";
+import { storeReportWindow, type StoreReportPeriod, type StoreReportingRange } from "@/lib/admin/store-reporting-period";
 import type { AuthenticatedUser } from "@/types/domain";
 
-export type StoreReportingRange = { from: string; to: string };
-export function parseStoreReportingRange(from?: string, to?: string, now = new Date()): StoreReportingRange | null {
-  if (!from || !to || !/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return null;
-  const start = new Date(from + "T00:00:00.000Z");
-  const end = new Date(to + "T00:00:00.000Z");
-  if (!Number.isFinite(start.valueOf()) || !Number.isFinite(end.valueOf()) ||
-      start.toISOString().slice(0, 10) !== from || end.toISOString().slice(0, 10) !== to ||
-      start > end || start.getTime() - 7200000 > now.getTime() || end.getTime() - start.getTime() > 366 * 86400000) return null;
-  return { from, to };
-}
+export { parseStoreReportingRange, type StoreReportingRange } from "@/lib/admin/store-reporting-period";
 type RankedItem = { productReference: string; storeId: string; title: string; units: bigint; sales: Prisma.Decimal };
 type RatedItem = { productReference: string; storeId: string; title: string; reviewCount: bigint; rating: Prisma.Decimal };
 export type StoreOperationsBucket = "WAITING_FOR_STORE" | "ACCEPTED" | "PACKING" | "OUT_FOR_DELIVERY" |
@@ -40,7 +30,7 @@ export function classifyLiveStoreOrder(order: {
 /** Read-only canonical live-store operations and paid sales; no synthetic metrics. */
 export async function getStoreOperationsSnapshot(
   actor: AuthenticatedUser,
-  period: DashboardPeriod,
+  period: StoreReportPeriod,
   now = new Date(),
   range?: StoreReportingRange | null,
   selection?: { bucket?: string; page?: string; sellerReview?: string; productReview?: string },
@@ -52,17 +42,11 @@ export async function getStoreOperationsSnapshot(
   if (!["ADMIN", "SUPER_ADMIN"].includes(actor.role) || actor.status !== "ACTIVE" || !storesAllowed || !ordersAllowed) {
     throw new Error("Store and order reporting permissions are required.");
   }
-  const defaultWindow = dashboardWindow(period, now);
-  const custom = range && parseStoreReportingRange(range.from, range.to, now);
-  const window = custom ? {
-    start: johannesburgDateRange(custom.from, custom.to).start,
-    end: new Date(Math.min(now.getTime(), johannesburgDateRange(custom.from, custom.to).end.getTime() - 1)),
-    label: `${custom.from} – ${custom.to} · Johannesburg`,
-  } : defaultWindow;
+  const window = storeReportWindow(period, now, range);
   const createdAt = { gte: window.start, lte: window.end };
   const selectedSellerReview = typeof selection?.sellerReview === "string" && /^c[a-z0-9]{24,35}$/.test(selection.sellerReview) ? selection.sellerReview : null;
   const selectedProductReview = typeof selection?.productReview === "string" && /^c[a-z0-9]{24,35}$/.test(selection.productReview) ? selection.productReview : null;
-  const live = { operationalScope: "LIVE", isQaAcceptance: false, marketplaceOrder: { isQaAcceptance: false } } as const;
+  const live = { operationalScope: "LIVE", isQaAcceptance: false, store: { isQaAcceptance: false }, marketplaceOrder: { isQaAcceptance: false } } as const;
   const ongoing: Prisma.MarketplaceStoreOrderWhereInput = {
     ...live, createdAt, status: { not: "CANCELLED" }, derivedStatus: { notIn: ["DELIVERED", "REJECTED_OR_CANCELLED"] },
     financialResolutionStatus: { not: "REFUND_COMPLETED" },
@@ -75,9 +59,10 @@ export async function getStoreOperationsSnapshot(
     ...ongoing, deliveryBridge: { courierOrder: { assignments: { some: { status: "ACCEPTED" } } } },
   };
   const failedPayment: Prisma.PaymentAttemptWhereInput = {
-    createdAt, status: "FAILED", payment: { marketplaceCheckout: { isQaAcceptance: false } },
+    createdAt, status: "FAILED", payment: { isQaAcceptance: false, marketplaceCheckout: { isQaAcceptance: false } },
   };
-  const [states, failures, topStoresByPaidSales, topItemsByPaidSales, ratedItems, allStores, pendingStores, approvedStores, totalProducts, unassignedCount, driverAcceptedCount, recentReviews, recentSellerReviews] = await Promise.all([
+  const suppliedProduct = { offers: { some: { store: { isQaAcceptance: false } } } };
+  const [states, failures, topStoresByPaidSales, topItemsByPaidSales, ratedItems, allStores, pendingStores, approvedStores, totalProducts, newStores, newProducts, unassignedCount, driverAcceptedCount, recentReviews, recentSellerReviews] = await Promise.all([
     prisma.marketplaceStoreOrder.groupBy({
       by: ["status", "derivedStatus", "financialResolutionStatus"],
       where: { ...live, createdAt },
@@ -102,6 +87,7 @@ export async function getStoreOperationsSnapshot(
       FROM "MarketplaceOrderLine" l
       JOIN "MarketplaceStoreOrder" so ON so.id = l."marketplaceStoreOrderId"
       JOIN "MarketplaceOrder" o ON o.id = so."marketplaceOrderId"
+      JOIN "Store" seller ON seller.id = so."storeId" AND NOT seller."isQaAcceptance"
       JOIN "Payment" p ON p.id = o."paymentId"
       WHERE so."operationalScope" = 'LIVE' AND NOT so."isQaAcceptance" AND NOT o."isQaAcceptance"
         AND p.status = 'SUCCEEDED' AND NOT p."isQaAcceptance" AND so."createdAt" BETWEEN ${window.start} AND ${window.end}
@@ -115,6 +101,7 @@ export async function getStoreOperationsSnapshot(
       JOIN "MarketplaceOrderLine" l ON l.id = r."orderLineId"
       JOIN "MarketplaceStoreOrder" so ON so.id = l."marketplaceStoreOrderId"
       JOIN "MarketplaceOrder" o ON o.id = so."marketplaceOrderId"
+      JOIN "Store" seller ON seller.id = so."storeId" AND NOT seller."isQaAcceptance"
       WHERE so."operationalScope" = 'LIVE' AND NOT so."isQaAcceptance" AND NOT o."isQaAcceptance"
         AND r."createdAt" BETWEEN ${window.start} AND ${window.end}
       GROUP BY l."productReference", so."storeId"
@@ -123,7 +110,9 @@ export async function getStoreOperationsSnapshot(
     prisma.store.count({ where: { isQaAcceptance: false } }),
     prisma.store.count({ where: { status: "PENDING", isQaAcceptance: false } }),
     prisma.store.count({ where: { status: "ACTIVE", isQaAcceptance: false } }),
-    prisma.catalogProduct.count({ where: { offers: { some: { store: { isQaAcceptance: false } } } } }),
+    prisma.catalogProduct.count({ where: suppliedProduct }),
+    prisma.store.count({ where: { isQaAcceptance: false, createdAt } }),
+    prisma.catalogProduct.count({ where: { ...suppliedProduct, createdAt } }),
     prisma.marketplaceStoreOrder.count({ where: unassigned }),
     prisma.marketplaceStoreOrder.count({ where: driverAccepted }),
     prisma.marketplaceProductReview.findMany({
@@ -177,7 +166,7 @@ export async function getStoreOperationsSnapshot(
       rows: rows.map(row => ({ id: row.id, reference: row.publicReference, name: row.store.name, status: row.derivedStatus, amount: row.groupTotal.toFixed(2), createdAt: row.createdAt })) };
   })() : null;
   return {
-    period, windowLabel: window.label, customRange: custom || null, totalProducts,
+    period, windowLabel: window.label, customRange: window.custom, totalProducts, newStores, newProducts,
     counts, unassignedCount, driverAcceptedCount, drilldown, recentReviews, recentSellerReviews, selectedSellerReview, selectedProductReview, totalStoreOrders: states.reduce((sum, row) => sum + row._count._all, 0),
     failedMarketplacePaymentAttempts: failures,
     accountCounts: { total: allStores, pending: pendingStores, active: approvedStores },

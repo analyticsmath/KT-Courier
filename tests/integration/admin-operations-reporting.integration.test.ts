@@ -32,6 +32,23 @@ describe("phase 2 admin store and cash reporting on real isolated PostgreSQL", (
     expect(result.failedMarketplacePaymentAttempts).toBeGreaterThanOrEqual(0);
     expect(await prisma.marketplaceOrder.count()).toBe(before);
   });
+  it("counts sellers from Johannesburg midnight, excluding older accounts and test stores", async () => {
+    const now = new Date("2025-03-03T01:00:00+02:00");
+    const before = await getStoreOperationsSnapshot(actor(), "THIS_WEEK", now);
+    const slug = "report-" + randomUUID();
+    try {
+      await prisma.store.createMany({ data: [
+        { name: "Before Monday", slug: slug + "-before", createdAt: new Date("2025-03-02T21:59:59.999Z") },
+        { name: "Monday", slug: slug + "-new", createdAt: new Date("2025-03-02T22:00:00Z") },
+        { name: "QA", slug: slug + "-qa", createdAt: new Date("2025-03-02T22:00:00Z"), isQaAcceptance: true },
+      ] });
+      const week = await getStoreOperationsSnapshot(actor(), "THIS_WEEK", now);
+      expect(week.newStores).toBe(before.newStores + 1);
+      expect(week.accountCounts.total).toBe(before.accountCounts.total + 2);
+    } finally {
+      await prisma.store.deleteMany({ where: { slug: { startsWith: slug } } });
+    }
+  });
   it("includes inactive drivers in daily finance oversight because custody may outlast deactivation", async () => {
     const outsider = await prisma.user.create({ data: {
       email: "inactive-p2-" + randomUUID() + "@example.test", role: "DRIVER", status: "ACTIVE",

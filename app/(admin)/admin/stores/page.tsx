@@ -18,7 +18,7 @@ import { StoreCheckoutBatchPreparation } from "@/components/admin/StoreCheckoutB
 import { StoreAccountStatusActions } from "@/components/admin/StoreAccountStatusActions";
 import { getStoreOperationsSnapshot, parseStoreReportingRange } from "@/lib/services/admin-store-operations.service";
 import { StoreOperationsPanel } from "@/components/admin/StoreOperationsPanel";
-import { parseDashboardPeriod } from "@/lib/dashboard-insights/dashboard-period";
+import { parseStoreReportPeriod } from "@/lib/admin/store-reporting-period";
 import { directoryViews, storeDirectoryViews, parseStoreDirectory, countFields, ratingChoices, type StoreDirectoryView } from "@/lib/admin/store-directory-filters";
 
 export const metadata: Metadata = { title: "Store administration" };
@@ -52,7 +52,7 @@ export default async function AdminStoresPage({ searchParams }: { searchParams: 
   ]);
   const now = new Date();
   const customRange = parseStoreReportingRange(filters.from, filters.to, now);
-  const metrics = canReadOrderReports ? await getStoreOperationsSnapshot(user, parseDashboardPeriod(filters.period), now, customRange, { bucket: filters.bucket, page: filters.orderPage, sellerReview: filters.sellerReview, productReview: filters.productReview }) : null;
+  const metrics = canReadOrderReports ? await getStoreOperationsSnapshot(user, parseStoreReportPeriod(filters.period), now, customRange, { bucket: filters.bucket, page: filters.orderPage, sellerReview: filters.sellerReview, productReview: filters.productReview }) : null;
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
   if (page > pageCount) redirect(filterHref(selectedFilter, pageCount));
   const followUps = await readStoreApplicationFollowUpSummaries(stores.map(store => store.id));

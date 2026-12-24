@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { storeReportWindow } from "@/lib/admin/store-reporting-period";
 import { Prisma } from "@prisma/client";
 
 const mocks = vi.hoisted(() => ({
@@ -73,6 +74,29 @@ describe("admin store operations are rooted in canonical LIVE orders and verifie
     const filter = mocks.marketplaceStoreOrder.findMany.mock.calls[0][0].where;
     expect(filter.createdAt.gte.toISOString()).toBe("2026-11-06T22:00:00.000Z");
     expect(filter.OR).toEqual([{ status: "SETTLED", derivedStatus: "PREPARING", financialResolutionStatus: "UNCHANGED" }]);
+  });
+  it("uses the local Monday and month boundaries, including a week spanning New Year", async () => {
+    const now = new Date("2027-01-01T00:15:00+02:00");
+    expect(storeReportWindow("THIS_WEEK", now).start.toISOString()).toBe("2026-12-27T22:00:00.000Z");
+    expect(storeReportWindow("THIS_MONTH", now).start.toISOString()).toBe("2026-12-31T22:00:00.000Z");
+    expect(storeReportWindow("THIS_WEEK", new Date("2026-11-01T22:01:00Z")).start.toISOString()).toBe("2026-11-01T22:00:00.000Z");
+    mocks.store.count.mockResolvedValueOnce(3);
+    mocks.catalogProduct.count.mockResolvedValueOnce(12).mockResolvedValueOnce(2);
+    const snapshot = await getStoreOperationsSnapshot(actor as never, "THIS_MONTH", now);
+    expect(snapshot).toMatchObject({ newStores: 3, newProducts: 2, totalProducts: 12, accountCounts: { total: 10 } });
+    const createdAt = { gte: new Date("2026-12-31T22:00:00Z"), lte: now };
+    expect(mocks.catalogProduct.count).toHaveBeenCalledWith({ where: { createdAt, offers: { some: { store: { isQaAcceptance: false } } } } });
+    expect(mocks.store.count).toHaveBeenCalledWith({ where: { createdAt, isQaAcceptance: false } });
+    expect(mocks.marketplaceStoreOrder.groupBy.mock.calls[0][0].where).toMatchObject({ createdAt, store: { isQaAcceptance: false } });
+    expect(mocks.paymentAttempt.count.mock.calls[0][0].where).toMatchObject({ createdAt, payment: { isQaAcceptance: false } });
+  });
+  it("validates the inclusive range once and falls back for a 367-day request", () => {
+    const now = new Date("2027-01-08T12:00:00Z");
+    expect(parseStoreReportingRange("2026-01-01", "2027-01-01", now)).not.toBeNull();
+    const range = { from: "2026-01-01", to: "2027-01-02" };
+    expect(parseStoreReportingRange(range.from, range.to, now)).toBeNull();
+    expect(storeReportWindow("THIS_MONTH", now, range)).toMatchObject({ custom: null, start: new Date("2026-12-31T22:00:00Z") });
+    expect(storeReportWindow("THIS_MONTH", now, { from: "2026-01-01", to: "2026-01-01" }).end.toISOString()).toBe("2026-01-01T21:59:59.999Z");
   });
   it("prevents reading commercial order reports without BOTH store and order permission", async () => {
     mocks.hasPermission.mockResolvedValueOnce(true).mockResolvedValueOnce(false);

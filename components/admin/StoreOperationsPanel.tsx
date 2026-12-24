@@ -1,9 +1,12 @@
 import Link from "next/link";
 import type { getStoreOperationsSnapshot } from "@/lib/services/admin-store-operations.service";
-import type { DashboardPeriod } from "@/lib/dashboard-insights/types";
+import type { StoreReportPeriod } from "@/lib/admin/store-reporting-period";
 
 type Snapshot = Awaited<ReturnType<typeof getStoreOperationsSnapshot>>;
-const PERIODS: readonly DashboardPeriod[] = ["TODAY", "7_DAYS", "30_DAYS", "12_WEEKS"];
+const PERIODS: Record<StoreReportPeriod, string> = {
+  TODAY: "Today", THIS_WEEK: "This week", THIS_MONTH: "This month",
+  "7_DAYS": "7 days", "30_DAYS": "30 days", "12_WEEKS": "12 weeks",
+};
 const LABELS: Record<string, string> = {
   WAITING_FOR_STORE: "Awaiting store review", ACCEPTED: "Accepted", PACKING: "Packing / ready",
   OUT_FOR_DELIVERY: "Out for delivery", DELIVERED: "Delivered", CANCELLED: "Cancelled",
@@ -14,6 +17,10 @@ const LABELS: Record<string, string> = {
 export function StoreOperationsPanel({ snapshot, statusFilter, directory = {} }: { snapshot: Snapshot; statusFilter: string; directory?: Record<string, string> }) {
   const directoryQuery = { ...directory, status: statusFilter };
   const directoryHref = "/admin/stores?" + new URLSearchParams(directoryQuery).toString();
+  const reportHref = "/admin/stores?" + new URLSearchParams({
+    ...directoryQuery, period: snapshot.period, ...snapshot.customRange,
+    ...(snapshot.drilldown && { bucket: snapshot.drilldown.bucket, orderPage: String(snapshot.drilldown.page) }),
+  }).toString();
   const bucketHref = (bucket: string, page = 1) => {
     const params = new URLSearchParams({ ...directoryQuery, period: snapshot.period, bucket, orderPage: String(page) });
     if (snapshot.customRange) { params.set("from", snapshot.customRange.from); params.set("to", snapshot.customRange.to); }
@@ -23,7 +30,7 @@ export function StoreOperationsPanel({ snapshot, statusFilter, directory = {} }:
     <section className="space-y-6">
       <div id="seller-reviews" className="space-y-3">
         <h3 className="font-semibold">{snapshot.selectedSellerReview ? "Seller review from alert" : "Recent verified seller reviews"}</h3>
-        {snapshot.selectedSellerReview && <Link href={directoryHref} className="text-sm underline">View all recent seller reviews</Link>}
+        {snapshot.selectedSellerReview && <Link href={reportHref} className="text-sm underline">View all recent seller reviews</Link>}
         {snapshot.recentSellerReviews.length ? snapshot.recentSellerReviews.map(review => <article key={review.id} className="rounded border p-3">
           <p className="text-sm font-semibold">{review.marketplaceStoreOrder.store.name} · {review.rating}/5 {review.rating <= 2 && <span className="text-[var(--kt-red)]">(Low rating)</span>}</p>
           <p className="text-xs">{review.marketplaceStoreOrder.publicReference} · {review.createdAt.toLocaleDateString("en-ZA", { timeZone: "Africa/Johannesburg" })}</p>
@@ -37,17 +44,18 @@ export function StoreOperationsPanel({ snapshot, statusFilter, directory = {} }:
           <p className="mt-1 text-sm text-[var(--kt-text-soft)]">{snapshot.windowLabel}</p>
         </div>
         <nav aria-label="Store performance reporting period" className="flex flex-wrap gap-2">
-          {PERIODS.map(period =>
-            <Link key={period} href={directoryHref + "&period=" + period}
+          {Object.entries(PERIODS).map(([period, label]) =>
+            <Link key={period} href={directoryHref + "&period=" + period + (snapshot.drilldown ? "&bucket=" + snapshot.drilldown.bucket : "")}
               aria-current={!snapshot.customRange && snapshot.period === period ? "page" : undefined}
               className={"rounded-full border px-3 py-2 text-sm font-medium " +
-                (snapshot.period === period ? "border-[var(--kt-brand-navy)] bg-[var(--kt-brand-navy)] text-white" : "border-[var(--kt-border)]")}>
-              {period === "TODAY" ? "Today" : period === "7_DAYS" ? "7 days" : period === "30_DAYS" ? "30 days" : "12 weeks"}
+                (!snapshot.customRange && snapshot.period === period ? "border-[var(--kt-brand-navy)] bg-[var(--kt-brand-navy)] text-white" : "border-[var(--kt-border)]")}>
+              {label}
             </Link>,
           )}
         </nav>
         <form action="/admin/stores" method="get" className="flex flex-wrap items-end gap-3 text-sm">
           {Object.entries(directoryQuery).map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />)}
+          {snapshot.drilldown && <input type="hidden" name="bucket" value={snapshot.drilldown.bucket} />}
           <label className="flex flex-col gap-1">From (SAST)<input className="rounded border border-[var(--kt-border)] p-2" type="date" name="from" defaultValue={snapshot.customRange?.from} required /></label>
           <label className="flex flex-col gap-1">To (SAST)<input className="rounded border border-[var(--kt-border)] p-2" type="date" name="to" defaultValue={snapshot.customRange?.to} required /></label>
           <button type="submit" className="eo-filter-submit">Apply date range</button>
@@ -55,11 +63,13 @@ export function StoreOperationsPanel({ snapshot, statusFilter, directory = {} }:
       </div>
       <dl className="grid gap-3 sm:grid-cols-3">
         {[
-          ["Store accounts", String(snapshot.accountCounts.total)],
-          ["Catalog products supplied by stores", String(snapshot.totalProducts)],
-          ["Active store accounts", String(snapshot.accountCounts.active)],
-          ["Awaiting approval", String(snapshot.accountCounts.pending)],
-          ["Live store orders", String(snapshot.totalStoreOrders)],
+          ["Stores added in period", String(snapshot.newStores)],
+          ["Store products added in period", String(snapshot.newProducts)],
+          ["Store orders in period", String(snapshot.totalStoreOrders)],
+          ["Store accounts · all dates", String(snapshot.accountCounts.total)],
+          ["Store products · all dates", String(snapshot.totalProducts)],
+          ["Active accounts now", String(snapshot.accountCounts.active)],
+          ["Awaiting approval now", String(snapshot.accountCounts.pending)],
           ["Failed payment attempts", String(snapshot.failedMarketplacePaymentAttempts)],
           ["Action-required orders", String(snapshot.counts.REQUIRES_ACTION)],
         ].map(([label, value]) => <div key={label} className="rounded-xl border border-[var(--kt-border)] bg-[var(--kt-surface-muted)] p-4">
@@ -122,7 +132,7 @@ export function StoreOperationsPanel({ snapshot, statusFilter, directory = {} }:
       </div>
       <div className="space-y-3">
         <h3 className="font-semibold">{snapshot.selectedProductReview ? "Product review from alert" : "Recent verified product reviews"}</h3>
-        {snapshot.selectedProductReview && <Link href={directoryHref} className="text-sm underline">View all recent product reviews</Link>}
+        {snapshot.selectedProductReview && <Link href={reportHref} className="text-sm underline">View all recent product reviews</Link>}
         {snapshot.recentReviews.length ? snapshot.recentReviews.map(review => <article key={review.id} className="rounded border p-3">
           <p className="text-sm font-semibold">{review.orderLine.title} · {review.orderLine.marketplaceStoreOrder.store.name} · {review.rating}/5 {review.rating <= 2 && <span className="text-[var(--kt-red)]">(Low rating)</span>}</p>
           <p className="text-xs">{review.orderLine.marketplaceStoreOrder.publicReference} · {review.createdAt.toLocaleDateString("en-ZA", { timeZone: "Africa/Johannesburg" })}</p>
