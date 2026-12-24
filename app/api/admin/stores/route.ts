@@ -3,7 +3,7 @@ import { requireAdminApiPermission } from "@/lib/auth/admin-api";
 import { PERMISSIONS } from "@/lib/auth/permission-keys";
 import { listStores } from "@/lib/services/admin-stores.service";
 import { paginated, parsePagination } from "@/lib/api/response";
-import { StoreStatus } from "@/types/db";
+import { parseStoreDirectory } from "@/lib/admin/store-directory-filters";
 
 export async function GET(req: NextRequest) {
   const auth = await requireAdminApiPermission(PERMISSIONS.STORES_READ, {
@@ -14,18 +14,16 @@ export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
   const { page, pageSize } = parsePagination(sp);
 
-  const status = sp.get("status") as StoreStatus | null;
+  const { options } = parseStoreDirectory(Object.fromEntries(sp), "ALL");
   const featuredParam = sp.get("featured");
   const featured =
     featuredParam === "true" ? true : featuredParam === "false" ? false : undefined;
-  const search = sp.get("search")?.trim() || undefined;
 
   const { data, total } = await listStores({
-    status: status ?? undefined,
+    ...options,
     featured,
-    search,
-    missingDefaultPickup: sp.get("missingDefaultPickup") === "true",
-    checkoutBlocked: sp.get("checkoutBlocked") === "true",
+    missingDefaultPickup: options.missingDefaultPickup || sp.get("missingDefaultPickup") === "true",
+    checkoutBlocked: options.checkoutBlocked || sp.get("checkoutBlocked") === "true",
     page,
     pageSize,
   });

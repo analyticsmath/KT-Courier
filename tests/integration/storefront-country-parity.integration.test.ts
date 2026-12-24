@@ -823,10 +823,13 @@ describe("P1: Merchant pickup country-code parity & negative controls on real Po
       await persistEngineProofCertificationSnapshot(s);
       const counts = async () => (await readStoreOfferCounts(prisma, [s.storeId])).get(s.storeId);
       expect(await counts()).toEqual({ published: 1, searchable: 1, current: 1, sellable: 1 });
+      const liveListings = () => listStores({ search: s.storeSlug, live: true, metrics: { minProducts: 1, maxProducts: 1, maxOrders: 0 }, page: 1, pageSize: 1 });
+      expect(await liveListings()).toMatchObject({ total: 1, data: [{ id: s.storeId }] });
       // The fixture has eight units. The document remains searchable in the index.
       const offer = await prisma.storeCatalogOffer.findFirstOrThrow({ where: { storeId: s.storeId } });
       await prisma.storeCatalogOffer.update({ where: { id: offer.id }, data: { minimumQuantity: 9 } });
       expect(await counts()).toEqual({ published: 1, searchable: 1, current: 1, sellable: 0 });
+      expect(await liveListings()).toEqual({ total: 0, data: [] });
       const blocked = await listStores({ search: s.storeSlug, checkoutBlocked: true, page: 1, pageSize: 10 });
       expect(blocked.data.find(row => row.id === s.storeId)?.checkoutBlockers)
         .toContain("No current offer has enough stock at an active location for its minimum quantity");

@@ -11,9 +11,11 @@ const LABELS: Record<string, string> = {
   UNASSIGNED: "Unassigned orders", DRIVER_ACCEPTED: "Accepted by drivers", PAYMENT_FAILED: "Failed payment attempts",
 };
 
-export function StoreOperationsPanel({ snapshot, statusFilter }: { snapshot: Snapshot; statusFilter: string }) {
+export function StoreOperationsPanel({ snapshot, statusFilter, directory = {} }: { snapshot: Snapshot; statusFilter: string; directory?: Record<string, string> }) {
+  const directoryQuery = { ...directory, status: statusFilter };
+  const directoryHref = "/admin/stores?" + new URLSearchParams(directoryQuery).toString();
   const bucketHref = (bucket: string, page = 1) => {
-    const params = new URLSearchParams({ status: statusFilter, period: snapshot.period, bucket, orderPage: String(page) });
+    const params = new URLSearchParams({ ...directoryQuery, period: snapshot.period, bucket, orderPage: String(page) });
     if (snapshot.customRange) { params.set("from", snapshot.customRange.from); params.set("to", snapshot.customRange.to); }
     return "/admin/stores?" + params.toString() + "#store-order-drilldown";
   };
@@ -21,7 +23,7 @@ export function StoreOperationsPanel({ snapshot, statusFilter }: { snapshot: Sna
     <section className="space-y-6">
       <div id="seller-reviews" className="space-y-3">
         <h3 className="font-semibold">{snapshot.selectedSellerReview ? "Seller review from alert" : "Recent verified seller reviews"}</h3>
-        {snapshot.selectedSellerReview && <Link href="/admin/stores?status=ALL" className="text-sm underline">View all recent seller reviews</Link>}
+        {snapshot.selectedSellerReview && <Link href={directoryHref} className="text-sm underline">View all recent seller reviews</Link>}
         {snapshot.recentSellerReviews.length ? snapshot.recentSellerReviews.map(review => <article key={review.id} className="rounded border p-3">
           <p className="text-sm font-semibold">{review.marketplaceStoreOrder.store.name} · {review.rating}/5 {review.rating <= 2 && <span className="text-[var(--kt-red)]">(Low rating)</span>}</p>
           <p className="text-xs">{review.marketplaceStoreOrder.publicReference} · {review.createdAt.toLocaleDateString("en-ZA", { timeZone: "Africa/Johannesburg" })}</p>
@@ -36,7 +38,7 @@ export function StoreOperationsPanel({ snapshot, statusFilter }: { snapshot: Sna
         </div>
         <nav aria-label="Store performance reporting period" className="flex flex-wrap gap-2">
           {PERIODS.map(period =>
-            <Link key={period} href={"/admin/stores?status=" + encodeURIComponent(statusFilter) + "&period=" + period}
+            <Link key={period} href={directoryHref + "&period=" + period}
               aria-current={!snapshot.customRange && snapshot.period === period ? "page" : undefined}
               className={"rounded-full border px-3 py-2 text-sm font-medium " +
                 (snapshot.period === period ? "border-[var(--kt-brand-navy)] bg-[var(--kt-brand-navy)] text-white" : "border-[var(--kt-border)]")}>
@@ -45,7 +47,7 @@ export function StoreOperationsPanel({ snapshot, statusFilter }: { snapshot: Sna
           )}
         </nav>
         <form action="/admin/stores" method="get" className="flex flex-wrap items-end gap-3 text-sm">
-          <input type="hidden" name="status" value={statusFilter} />
+          {Object.entries(directoryQuery).map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />)}
           <label className="flex flex-col gap-1">From (SAST)<input className="rounded border border-[var(--kt-border)] p-2" type="date" name="from" defaultValue={snapshot.customRange?.from} required /></label>
           <label className="flex flex-col gap-1">To (SAST)<input className="rounded border border-[var(--kt-border)] p-2" type="date" name="to" defaultValue={snapshot.customRange?.to} required /></label>
           <button type="submit" className="eo-filter-submit">Apply date range</button>
@@ -120,7 +122,7 @@ export function StoreOperationsPanel({ snapshot, statusFilter }: { snapshot: Sna
       </div>
       <div className="space-y-3">
         <h3 className="font-semibold">{snapshot.selectedProductReview ? "Product review from alert" : "Recent verified product reviews"}</h3>
-        {snapshot.selectedProductReview && <Link href="/admin/stores?status=ALL" className="text-sm underline">View all recent product reviews</Link>}
+        {snapshot.selectedProductReview && <Link href={directoryHref} className="text-sm underline">View all recent product reviews</Link>}
         {snapshot.recentReviews.length ? snapshot.recentReviews.map(review => <article key={review.id} className="rounded border p-3">
           <p className="text-sm font-semibold">{review.orderLine.title} · {review.orderLine.marketplaceStoreOrder.store.name} · {review.rating}/5 {review.rating <= 2 && <span className="text-[var(--kt-red)]">(Low rating)</span>}</p>
           <p className="text-xs">{review.orderLine.marketplaceStoreOrder.publicReference} · {review.createdAt.toLocaleDateString("en-ZA", { timeZone: "Africa/Johannesburg" })}</p>

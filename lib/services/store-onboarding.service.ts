@@ -292,7 +292,7 @@ export function deriveStoreOnboardingProjection(
   } else if (facts.storeStatus !== "ACTIVE") {
     shopState = "ACCOUNT_APPLICATION";
     shopStateSummary =
-      "Your business application is awaiting KT Couriers approval. While it is reviewed, you can submit your legal seller identity, save your collection address, create stock locations, and prepare product drafts.";
+      "Your account is pending approval. Check the business profile section for your submission status and any requested updates. You can also submit your seller identity, save your collection address, create stock locations and prepare product drafts.";
   } else if (storeCertifiedForCheckout && !facts.marketplaceCheckoutAvailable) {
     shopState = "SHOP_PAUSED";
     shopStateSummary = "Your checkout certification is current. Public purchasing is awaiting platform-wide marketplace activation by KT Couriers; do not repeat your checkout certification.";

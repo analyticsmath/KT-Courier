@@ -1,3 +1,5 @@
+import { matchesStoreMetrics, type StoreMetricsFilter } from "@/lib/admin/store-directory-filters";
+import { readStoreApplicationFollowUpSummaries } from "@/lib/admin/store-application-follow-up";
 import { getStoreCommissionReadinessBatch } from "@/lib/admin/store-commission-readiness";
 import { noStoreOffers, readPublicStoreIds, readStoreOfferCounts } from "@/lib/storefront/sql-store-publication";
 import { Prisma } from "@prisma/client";
@@ -20,6 +22,10 @@ import { getGlobalCommercePolicyRevision } from "@/lib/admin/commerce-readiness-
 
 export interface AdminStoreListOptions {
   status?: StoreStatus;
+  draft?: boolean;
+  submitted?: boolean;
+  live?: boolean;
+  metrics?: StoreMetricsFilter;
   missingDefaultPickup?: boolean;
   checkoutBlocked?: boolean;
   featured?: boolean;
@@ -33,6 +39,28 @@ export interface AdminStoreListResult {
   total: number;
 }
 
+async function readStoreMetrics(ids: string[]) {
+  return ids.length ? await prisma.$queryRaw<Array<{
+    id: string; productCount: number; marketplaceOrderCount: number; sellerRatingAverage: number | null; sellerRatingCount: number;
+  }>>(Prisma.sql`
+    SELECT s.id,
+      (SELECT COUNT(DISTINCT offer."productId")::int FROM "StoreCatalogOffer" offer
+        WHERE offer."storeId" = s.id AND offer.status <> 'ARCHIVED') AS "productCount",
+      (SELECT COUNT(*)::int FROM "MarketplaceStoreOrder" so JOIN "MarketplaceOrder" mo ON mo.id = so."marketplaceOrderId"
+        WHERE so."storeId" = s.id AND so."operationalScope" = 'LIVE' AND NOT so."isQaAcceptance" AND NOT mo."isQaAcceptance") AS "marketplaceOrderCount",
+      reviews.average AS "sellerRatingAverage", COALESCE(reviews.count, 0)::int AS "sellerRatingCount"
+    FROM "Store" s
+    LEFT JOIN LATERAL (
+      SELECT AVG(r.rating)::float8 AS average, COUNT(*)::int AS count
+      FROM "MarketplaceStoreReview" r JOIN "MarketplaceStoreOrder" so ON so.id = r."marketplaceStoreOrderId"
+      JOIN "MarketplaceOrder" mo ON mo.id = so."marketplaceOrderId"
+      WHERE so."storeId" = s.id AND so."operationalScope" = 'LIVE'
+        AND NOT so."isQaAcceptance" AND NOT mo."isQaAcceptance" AND NOT s."isQaAcceptance" AND mo."customerUserId" IS NOT NULL
+    ) reviews ON true
+    WHERE s.id IN (${Prisma.join(ids)})
+  `) : [];
+}
+
 export async function listStores(
   opts: AdminStoreListOptions
 ): Promise<AdminStoreListResult> {
@@ -40,7 +68,7 @@ export async function listStores(
   const needsCompleteInventory = Boolean(missingDefaultPickup || checkoutBlocked);
   const skip = (page - 1) * pageSize;
 
-  const where = {
+  const where: Prisma.StoreWhereInput = {
     ...(status && { status }),
     ...(featured !== undefined && { featured }),
     ...(search && {
@@ -53,11 +81,45 @@ export async function listStores(
     }),
   };
 
+  // Filter across all matching IDs before applying page offsets. Fetch owners,
+  // addresses and checkout evidence only for surviving candidates.
+  let candidateMetrics: Awaited<ReturnType<typeof readStoreMetrics>> | undefined;
+  const metricFilter = opts.metrics;
+  const filterMetrics = metricFilter && Object.keys(metricFilter).length > 0;
+  if (opts.draft || opts.submitted || opts.live || filterMetrics) {
+    if (opts.draft || opts.submitted) where.status = "PENDING";
+    if (opts.live) where.status = "ACTIVE";
+    const candidates = await prisma.store.findMany({ where, select: { id: true } });
+    const matching: string[] = [];
+    if (filterMetrics) candidateMetrics = [];
+    for (let start = 0; start < candidates.length; start += 250) {
+      let ids = candidates.slice(start, start + 250).map(row => row.id);
+      if (opts.draft || opts.submitted) {
+        const applications = await readStoreApplicationFollowUpSummaries(ids);
+        ids = ids.filter(id => {
+          const application = applications.get(id);
+          return opts.draft ? !application?.submittedAt : Boolean(application?.submittedAt && !application.requestedItem);
+        });
+      }
+      if (opts.live) {
+        const published = await readPublicStoreIds(prisma, ids);
+        ids = ids.filter(id => published.has(id));
+      }
+      if (filterMetrics && candidateMetrics) {
+        const rows = (await readStoreMetrics(ids)).filter(row => matchesStoreMetrics(row, metricFilter));
+        candidateMetrics.push(...rows);
+        ids = rows.map(row => row.id);
+      }
+      matching.push(...ids);
+    }
+    if (!matching.length) return { data: [], total: 0 };
+    where.id = { in: matching };
+  }
   const [stores, total] = await Promise.all([
     prisma.store.findMany({
       where,
       ...(needsCompleteInventory ? {} : { skip, take: pageSize }),
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { id: "asc" }],
       include: {
         ownerUser: true,
         defaultPickupAddress: true,
@@ -123,33 +185,13 @@ export async function listStores(
   });
   // These are operator-facing read-only filters, not a change to payment,
   // publication, certification or any merchant account state.
-  const filtered = missingDefaultPickup
-    ? mapped.filter((store) => !store.pickupReadiness.checkoutPickupConfigured)
-    : checkoutBlocked
-      ? mapped.filter((store) => store.checkoutBlockers.length > 0)
-      : mapped;
+  const filtered = mapped.filter(store =>
+    (!missingDefaultPickup || !store.pickupReadiness.checkoutPickupConfigured)
+    && (!checkoutBlocked || store.checkoutBlockers.length > 0));
   const pageRows = needsCompleteInventory ? filtered.slice(skip, skip + pageSize) : filtered;
-  // Restrict aggregate work to the displayed page. Count distinct canonical
+  // Reuse filtered metrics or read only the displayed page. Count distinct canonical
   // products (not variant offers), live marketplace orders, and seller reviews.
-  const metrics = pageRows.length ? await prisma.$queryRaw<Array<{
-    id: string; productCount: number; marketplaceOrderCount: number; sellerRatingAverage: number | null; sellerRatingCount: number;
-  }>>(Prisma.sql`
-    SELECT s.id,
-      (SELECT COUNT(DISTINCT offer."productId")::int FROM "StoreCatalogOffer" offer
-        WHERE offer."storeId" = s.id AND offer.status <> 'ARCHIVED') AS "productCount",
-      (SELECT COUNT(*)::int FROM "MarketplaceStoreOrder" so JOIN "MarketplaceOrder" mo ON mo.id = so."marketplaceOrderId"
-        WHERE so."storeId" = s.id AND so."operationalScope" = 'LIVE' AND NOT so."isQaAcceptance" AND NOT mo."isQaAcceptance") AS "marketplaceOrderCount",
-      reviews.average AS "sellerRatingAverage", COALESCE(reviews.count, 0)::int AS "sellerRatingCount"
-    FROM "Store" s
-    LEFT JOIN LATERAL (
-      SELECT AVG(r.rating)::float8 AS average, COUNT(*)::int AS count
-      FROM "MarketplaceStoreReview" r JOIN "MarketplaceStoreOrder" so ON so.id = r."marketplaceStoreOrderId"
-      JOIN "MarketplaceOrder" mo ON mo.id = so."marketplaceOrderId"
-      WHERE so."storeId" = s.id AND so."operationalScope" = 'LIVE'
-        AND NOT so."isQaAcceptance" AND NOT mo."isQaAcceptance" AND NOT s."isQaAcceptance" AND mo."customerUserId" IS NOT NULL
-    ) reviews ON true
-    WHERE s.id IN (${Prisma.join(pageRows.map(store => store.id))})
-  `) : [];
+  const metrics = candidateMetrics ?? await readStoreMetrics(pageRows.map(row => row.id));
   const byId = new Map(metrics.map(row => [row.id, row]));
   return {
     data: pageRows.map(store => ({ ...store, productCount: byId.get(store.id)?.productCount ?? 0,

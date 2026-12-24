@@ -64,6 +64,10 @@ describe("Section 4 functional gaps verified against isolated PostgreSQL", () =>
     const second = await prisma.user.create({ data: { email: `${marker}-followup-admin-b@example.test`, role: "ADMIN", status: "ACTIVE", name: "Reviewer B" } });
     const store = await prisma.store.create({ data: { name: "Follow-up store", slug: `followup-${tag}`, ownerUserId: owner.id, status: "PENDING" } });
     try {
+      const drafts = () => listStores({ search: store.slug, draft: true, page: 1, pageSize: 1 });
+      const submitted = () => listStores({ search: store.slug, submitted: true, page: 1, pageSize: 1 });
+      expect(await submitted()).toEqual({ total: 0, data: [] });
+      expect(await drafts()).toMatchObject({ total: 1, data: [{ id: store.id }] });
       const claims = await Promise.allSettled([first, second].map(actor => saveStoreApplicationFollowUp(store.id, actor, { action: "CLAIM", expectedEventId: null })));
       expect(claims.filter(result => result.status === "fulfilled")).toHaveLength(1);
       expect(claims.filter(result => result.status === "rejected")).toHaveLength(1);
@@ -98,6 +102,8 @@ describe("Section 4 functional gaps verified against isolated PostgreSQL", () =>
       expect(sent.filter(result => result.status === "fulfilled")).toHaveLength(1);
       expect(sent.find(result => result.status === "rejected")).toMatchObject({ reason: { code: "FOLLOW_UP_CHANGED" } });
       const reviewed = await readStoreApplicationFollowUp(store.id);
+      expect(await drafts()).toEqual({ total: 0, data: [] });
+      expect(await submitted()).toMatchObject({ total: 1, data: [{ id: store.id }] });
       expect(reviewed.nextContactDate).toBeUndefined();
       expect(reviewed.history[1].nextContactDate).toBe("2027-01-12");
       expect(reviewed).toMatchObject({ assignedToUserId: initial.assignedToUserId, contactStatus: "READY_FOR_REVIEW" });
@@ -107,6 +113,10 @@ describe("Section 4 functional gaps verified against isolated PostgreSQL", () =>
       expect(await prisma.notificationEventIntent.count({ where: {
         eventType: "NEW_STORE_APPLICATION", aggregateReference: `profile-review:${reviewed.lastEventId}`,
       } })).toBe(1);
+      await saveStoreApplicationFollowUp(store.id, first, {
+        action: "REQUEST_CORRECTION", item: "HOURS", expectedEventId: reviewed.lastEventId,
+      });
+      expect(await submitted()).toEqual({ total: 0, data: [] });
       await prisma.notificationEventIntent.deleteMany({ where: { aggregateReference: `profile-review:${reviewed.lastEventId}` } });
       expect((await prisma.store.findUniqueOrThrow({ where: { id: store.id } })).status).toBe("PENDING");
     } finally {
@@ -445,6 +455,16 @@ describe("Section 4 functional gaps verified against isolated PostgreSQL", () =>
     await expect(listStoreSellerReviews(sellerA.id)).resolves.toContainEqual(expect.objectContaining({ id: createdSellerReview.id, response: "Thank you for your feedback." }));
     const sellerAlerts = await prisma.notificationEventIntent.findMany({ where: { sourceAuthority: "ADMIN_ALERT", operationId: { startsWith: "admin-alert:" }, aggregateReference: `store-review:${createdSellerReview.id}` }, select: { eventType: true } });
     expect(sellerAlerts.map(row => row.eventType).sort()).toEqual(["LOW_RATED_REVIEW", "NEW_REVIEW"]);
+    // A first-page search must find the older rated store, even with a
+    // newer unrated match and page size one.
+    const query = { search: tag, status: "ACTIVE" as const, page: 1, pageSize: 1 };
+    const rated = { minOrders: 1, maxOrders: 1, maxProducts: 0, rating: "2" as const };
+    expect(await listStores({ ...query, metrics: rated })).toMatchObject({ total: 1, data: [{ id: storeA.id }] });
+    expect(await listStores({ ...query, metrics: rated, page: 2 })).toEqual({ total: 1, data: [] });
+    expect(await listStores({ ...query, metrics: { ...rated, rating: "unrated" } })).toMatchObject({ total: 1, data: [{ id: storeB.id }] });
+    for (const metrics of [{ ...rated, rating: "3" as const }, { minProducts: 1 }, { maxOrders: 0, rating: "2" as const }]) {
+      expect(await listStores({ ...query, metrics })).toEqual({ total: 0, data: [] });
+    }
     const directory = await listStores({ search: storeA.slug, page: 1, pageSize: 25 });
     expect(directory.data).toContainEqual(expect.objectContaining({ id: storeA.id, sellerRatingAverage: 2, sellerRatingCount: 1, marketplaceOrderCount: expect.any(Number) }));
 

@@ -84,7 +84,7 @@ export async function saveStoreApplicationFollowUp(storeId: string, actor: { id:
 
 /** Only one current follow-up row per store in the protected paginated queue. */
 export async function readStoreApplicationFollowUpSummaries(storeIds: readonly string[], db: Prisma.TransactionClient = prisma) {
-  if (!storeIds.length) return new Map<string, { assigned: boolean; contactStatus: State["contactStatus"]; nextContactDate?: string }>();
+  if (!storeIds.length) return new Map<string, { assigned: boolean; contactStatus: State["contactStatus"]; nextContactDate?: string; submittedAt?: string; requestedItem?: State["requestedItem"] }>();
   const rows = await db.$queryRaw<{ entityId: string; metadata: unknown }[]>(Prisma.sql`
     SELECT DISTINCT ON ("entityId") "entityId", "metadata" FROM "AdminActivityLog"
     WHERE "entityType" = ${ENTITY} AND "entityId" IN (${Prisma.join(storeIds)})
@@ -92,7 +92,7 @@ export async function readStoreApplicationFollowUpSummaries(storeIds: readonly s
   `);
   return new Map(rows.map(row => {
     const state = readState(row.metadata);
-    return [row.entityId, { assigned: Boolean(state.assignedToUserId), contactStatus: state.contactStatus, nextContactDate: state.nextContactDate }] as const;
+    return [row.entityId, { assigned: Boolean(state.assignedToUserId), contactStatus: state.contactStatus, nextContactDate: state.nextContactDate, submittedAt: state.submittedAt, requestedItem: state.requestedItem }] as const;
   }));
 }
 
