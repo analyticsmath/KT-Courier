@@ -59,9 +59,8 @@ export async function postCatalogInventoryMovement(storeId: string, actorUserId:
         where: { inventoryItemId: item.id, location: { status: "ACTIVE" } },
         select: { available: true },
       });
-      const totalAvailable = activeLevels.reduce((sum, entry) => sum + entry.available, 0);
       const requiredMin = Math.max(1, Math.ceil(Number(item.offer.minimumQuantity)));
-      if (totalAvailable < requiredMin) {
+      if (!activeLevels.some(level => level.available >= requiredMin)) {
         await syncStoreReadinessAfterCatalogOfferChange(tx, storeId, [item.offer.publicReference]);
       } else {
         const client = tx as unknown as {

@@ -35,7 +35,10 @@ export type AcceptedStoreInventoryHold = Readonly<{
 
 export function sellableStoreOfferWhere(storeId: string, at: Date, hold?: AcceptedStoreInventoryHold): Prisma.StoreCatalogOfferWhereInput {
   const inventory: Prisma.StoreCatalogOfferWhereInput[] = [
-    { inventoryTrackingMode: "UNTRACKED" },
+    { OR: [
+      { inventoryTrackingMode: "UNTRACKED", inventoryItem: { trackingMode: "UNTRACKED" } },
+      { inventoryTrackingMode: "MADE_TO_ORDER", inventoryItem: { trackingMode: "MADE_TO_ORDER" } },
+    ] },
     { inventoryItem: { levels: { some: { available: { gte: 1 }, location: { status: "ACTIVE" } } } } },
   ];
   if (hold?.checkoutId && hold.commercialFingerprint && hold.offerReferences.length) {

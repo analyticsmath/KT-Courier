@@ -1,3 +1,4 @@
+import { usesPhysicalStock } from "@/lib/marketplace-checkout/review-inventory";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { frozenRefundAllocation, cents, money } from "./allocation";
@@ -113,6 +114,11 @@ async function reverseUnstartedGoodsCommitments(tx: Prisma.TransactionClient, or
         (!source.inventoryItemId || level.inventoryItemId === source.inventoryItemId) &&
         (!source.inventoryLocationId || level.locationId === source.inventoryLocationId);
     });
+    if (!usesPhysicalStock(source.inventoryTrackingMode)) {
+      assertStoreOrder(source.inventoryItemId && !source.inventoryLocationId && candidates.length === 0,
+        "STORE_ORDER_INVENTORY_INCOHERENT", "A non-stock sale cannot restore physical units.");
+      continue;
+    }
     assertStoreOrder(candidates.length === 1, "STORE_ORDER_INVENTORY_INCOHERENT", "One exact consumed source inventory binding is required.");
     const reservedItem = candidates[0];
     const level = reservedItem.inventoryLevel;

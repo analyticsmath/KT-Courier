@@ -60,7 +60,7 @@ const currentPublishedOffer = Prisma.sql`(
       AND (price."effectiveUntil" IS NULL OR price."effectiveUntil" > CURRENT_TIMESTAMP)
 )`;
 const minimumAvailableStock = Prisma.sql`(
-        inv."trackingMode" = 'UNTRACKED'
+        (inv."trackingMode" = offer."inventoryTrackingMode" AND inv."trackingMode" IN ('UNTRACKED', 'MADE_TO_ORDER'))
         OR EXISTS (
           SELECT 1
           FROM "CatalogInventoryLevel" lvl

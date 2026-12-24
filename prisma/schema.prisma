@@ -9787,6 +9787,7 @@ model MarketplaceCheckoutLineSnapshot {
   lineTotal           Decimal            @db.Decimal(18, 2)
   currency            LedgerCurrency     @default(ZAR)
   inventoryItemId     String?
+  inventoryTrackingMode CatalogInventoryTrackingMode?
   inventoryLocationId String?
   taxTreatment        String
   includedTaxAmount   Decimal?           @db.Decimal(18, 2)

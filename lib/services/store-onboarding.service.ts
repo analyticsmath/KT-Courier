@@ -173,7 +173,6 @@ export function isStoreOnboardingOwnerOfferPrepared(
     offer.hasInventoryItem &&
     (offer.inventoryTrackingMode === "UNTRACKED" ||
       offer.inventoryTrackingMode === "MADE_TO_ORDER" ||
-      offer.allowBackorder ||
       offer.activeLocationAvailableStock >= requiredQuantity);
   const deliveryPackageProvided =
     offer.fulfilmentMode === "STORE_PICKUP" || offer.hasPackageDeclaration;
@@ -866,6 +865,7 @@ export async function getStoreOnboardingByStoreId(
         status: true,
         approvedByUserId: true,
         publicationStatus: true,
+        currentPriceVersionId: true,
         variantId: true,
         fulfilmentMode: true,
         minimumQuantity: true,
@@ -1030,7 +1030,7 @@ export async function getStoreOnboardingByStoreId(
         minimumQuantity: Number(offer.minimumQuantity),
         hasCurrentZarPrice:
           offer.status === "ACTIVE"
-            ? offer.priceVersions.some((pv) => pv.status === "ACTIVE")
+            ? offer.priceVersions.some((pv) => pv.status === "ACTIVE" && pv.id === offer.currentPriceVersionId)
             : offer.priceVersions.length > 0,
         hasInventoryItem: Boolean(inventory),
         inventoryTrackingMode: inventory?.trackingMode ?? null,

@@ -11,6 +11,7 @@ import type { CartOwner } from "@/lib/marketplace-checkout/cart.service";
 import type { MarketplaceAcknowledgementRepository, MarketplaceCheckoutReviewRepository } from "@/lib/marketplace-checkout/checkout-review-persistence.service";
 import type { MarketplaceCheckoutReviewResult, ReviewGroup } from "@/lib/marketplace-checkout/checkout-review.service";
 import { freezeMarketplaceStoreSettlementEvidence } from "@/lib/marketplace-checkout/frozen-seller-settlement-evidence.service";
+import { readReviewInventoryBindings } from "./review-inventory";
 import { MarketplaceCheckoutError } from "@/lib/marketplace-checkout/errors";
 import { centsToZar, parseZarToCents } from "@/lib/marketplace-checkout/policy";
 import { digitalMarketplacePaymentPlan, resolveMarketplacePaymentPlan } from "./payment-plan";
@@ -333,6 +334,7 @@ export function createPrismaMarketplaceReviewRepository(database: any = prisma):
           serviceabilityReference: quote?.serviceabilityReference ?? null,
           status: quote ? "READY" : "NOT_SERVICEABLE",
         } });
+        const bindings = await readReviewInventoryBindings(db, stored.storeId, group.lines.map(line => line.offerReference));
         const createdLines = new Map<string, any>();
         for (const line of group.lines) {
           const created = await db.marketplaceCheckoutLineSnapshot.create({ data: {
@@ -342,7 +344,7 @@ export function createPrismaMarketplaceReviewRepository(database: any = prisma):
             quantity: line.quantity, sellingUnit: line.sellingUnit ?? "EACH", publicationVersion: line.publicationVersion, priceVersion: line.priceVersion,
             baseUnitPrice: line.baseUnitPrice, modifierUnitTotal: line.modifierUnitTotal,
             effectiveUnitPrice: exact(line.baseUnitPrice, line.modifierUnitTotal), lineTotal: line.lineTotal,
-            currency: "ZAR", inventoryItemId: line.inventoryItemId ?? null, inventoryLocationId: line.inventoryLocationId ?? null,
+            currency: "ZAR", ...bindings.get(line.offerReference)!, inventoryLocationId: line.inventoryLocationId ?? null,
             taxTreatment: line.taxTreatment ?? "SOURCE_PRICE_INCLUDES_TAX", includedTaxAmount: line.includedTaxAmount ?? null,
             modifiers: { create: (line.modifiers ?? []).map((modifier) => ({ ...modifier })) },
           } });

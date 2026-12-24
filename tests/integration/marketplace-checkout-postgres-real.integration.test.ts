@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { prisma } from "../../lib/db/prisma";
-import { resolveReviewInventory } from "@/lib/marketplace-checkout/review-inventory";
+import { resolveReviewInventory, readReviewInventoryBindings } from "@/lib/marketplace-checkout/review-inventory";
 import { clearCart } from "@/lib/marketplace-checkout/cart-mutation.service";
 import { createPrismaMarketplaceCartRepository } from "@/lib/marketplace-checkout/prisma-cart-repository";
 import { createPrismaMarketplaceReservationRepository } from "@/lib/marketplace-checkout/prisma-marketplace-reservation.repository";
@@ -146,7 +146,7 @@ describeReal("Marketplace Checkout Real PostgreSQL & Concurrency Integration", (
     const { store } = await createGate4Store("mc-real", "option-stock");
     const source = await createGate4ActiveProductScenario("mc-real", "option-stock", store.id, { available: 3 });
     const line = { id: "first", reviewVersion: 2, offerReference: source.offer.publicReference,
-      quantity: 1, inventoryItemId: null, inventoryLocationId: null };
+      quantity: 1, inventoryItemId: null, inventoryLocationId: null, inventoryTrackingMode: null };
     const group = { storeId: store.id, lines: [
       { ...line, id: "old", reviewVersion: 1, quantity: 8 }, line, { ...line, id: "second", quantity: 2 },
     ] };
@@ -164,6 +164,27 @@ describeReal("Marketplace Checkout Real PostgreSQL & Concurrency Integration", (
     await prisma.inventoryLocation.update({ where: { id: source.location.id }, data: { status: "INACTIVE" } });
     await expect(resolveReviewInventory(prisma, [group], 2)).rejects.toMatchObject(error);
     expect(await lock()).toHaveLength(0);
+  });
+
+  it.each(["MADE_TO_ORDER", "UNTRACKED"] as const)("respects a frozen %s line in a mixed order without assigning physical units", async mode => {
+    const { store } = await createGate4Store("mc-real", mode);
+    const flexible = await createGate4ActiveProductScenario("mc-real", mode, store.id, { mode, available: 0 });
+    const physical = await createGate4ActiveProductScenario("mc-real", mode + "-stock", store.id, { available: 2 });
+    const references = [flexible.offer.publicReference, physical.offer.publicReference];
+    const bindings = await readReviewInventoryBindings(prisma, store.id, references);
+    const lines = references.map(offerReference => ({ id: offerReference, offerReference, quantity: 2, reviewVersion: 3,
+      inventoryLocationId: null, ...bindings.get(offerReference)! }));
+    expect(lines[0].inventoryTrackingMode).toBe(mode);
+    const group = { storeId: store.id, lines };
+    expect(await resolveReviewInventory(prisma, [group], 3)).toEqual([
+      expect.objectContaining({ quantity: 2, inventoryLevelId: physical.level!.id }),
+    ]);
+    expect(await resolveReviewInventory(prisma, [{ ...group, lines: lines.slice(0, 1) }], 3)).toEqual([]);
+    expect(await prisma.storeCatalogOffer.count({ where: { ...sellableStoreOfferWhere(store.id, new Date()), id: flexible.offer.id } })).toBe(1);
+    await expect(resolveReviewInventory(prisma, [{ ...group, lines: [{ ...lines[1], inventoryTrackingMode: mode }] }], 3))
+      .rejects.toMatchObject({ code: "CHECKOUT_REVIEW_REQUIRED" });
+    await expect(resolveReviewInventory(prisma, [{ ...group, lines: [{ ...lines[0], inventoryTrackingMode: null }] }], 3))
+      .rejects.toMatchObject({ code: "CHECKOUT_REVIEW_REQUIRED" });
   });
 
   it("canonical reservation races for the final database unit, then releases durable stock", async () => {

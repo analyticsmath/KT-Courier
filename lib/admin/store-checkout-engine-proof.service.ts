@@ -802,7 +802,6 @@ export async function runDisposableStoreCheckoutEngineProof(
                   dbInv &&
                     (dbInv.trackingMode === "UNTRACKED" ||
                       dbInv.trackingMode === "MADE_TO_ORDER" ||
-                      dbInv.allowBackorder ||
                       dbInv.levels.some(
                         (lvl) => lvl.location.status === "ACTIVE" && lvl.available >= line.quantity,
                       )),
@@ -909,7 +908,6 @@ export async function runDisposableStoreCheckoutEngineProof(
             let holdDetail = `trackingMode=${selectedOffer.trackingMode}`;
             if (
               selectedOffer.trackingMode === "TRACKED" &&
-              !selectedOffer.allowBackorder &&
               selectedOffer.availableLevelId
             ) {
               const held = await tx.catalogInventoryLevel.updateMany({

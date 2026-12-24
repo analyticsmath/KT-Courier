@@ -264,7 +264,7 @@ async function selectEligibleOfferPage(
     const activePrice =
       (offer.currentPriceVersionId
         ? offerPrices.find((p) => p.id === offer.currentPriceVersionId)
-        : undefined) ?? offerPrices[0];
+        : undefined);
     if (!activePrice || activePrice.currency !== "ZAR" || Number(activePrice.amount) <= 0) {
       continue;
     }
@@ -337,8 +337,7 @@ async function selectEligibleOfferPage(
     const activeLevels = inventoryItem.levels.filter((level) => level.location.status === "ACTIVE");
     const stockFlexible =
       inventoryItem.trackingMode === "UNTRACKED" ||
-      inventoryItem.trackingMode === "MADE_TO_ORDER" ||
-      inventoryItem.allowBackorder;
+      inventoryItem.trackingMode === "MADE_TO_ORDER";
     const fulfillingLevel = activeLevels.find((level) => level.available >= quantity) ?? null;
     if (!stockFlexible && !fulfillingLevel) {
       continue;

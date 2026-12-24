@@ -6,6 +6,7 @@ import { assertMarketplaceDigitalFunding, marketplaceDigitalReceiptInclude } fro
 import { assertMarketplacePaymentPlanTotals } from "./payment-plan";
 import { prisma } from "@/lib/db/prisma";
 import { createTransactionContext } from "@/lib/db/transaction-context";
+import { assertFrozenReservationCoverage } from "./review-inventory";
 import { MarketplaceCheckoutError } from "@/lib/marketplace-checkout/errors";
 import { postPlatformSubsidyJournalInTx } from "@/lib/promotions/platform-subsidy-ledger.service";
 import { commitMarketplacePromotionRedemptions } from "@/lib/promotions/promotion-redemption.service";
@@ -108,7 +109,15 @@ export function createPrismaMarketplaceFinalizationRepository(database: any = pr
       const reservation = await db.marketplaceInventoryReservation.findUnique({ where: { id: reservationId }, include: { items: { include: { inventoryLevel: true } } } });
       if (!reservation) throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "Reservation disappeared before finalization.");
       const ordered = [...reservation.items].sort((a: any, b: any) => a.inventoryLevelId.localeCompare(b.inventoryLevelId));
-      await db.$queryRaw(Prisma.sql`SELECT "id" FROM "CatalogInventoryLevel" WHERE "id" IN (${Prisma.join(ordered.map((item: any) => item.inventoryLevelId))}) ORDER BY "id" ASC FOR UPDATE`);
+      const checkout = await db.marketplaceCheckout.findUniqueOrThrow({
+        where: { id: reservation.checkoutId }, select: { reviewVersion: true },
+      });
+      const sources = await db.marketplaceCheckoutLineSnapshot.findMany({
+        where: { checkoutId: reservation.checkoutId, reviewVersion: checkout.reviewVersion },
+        select: { inventoryTrackingMode: true, inventoryItemId: true, inventoryLocationId: true, quantity: true },
+      });
+      assertFrozenReservationCoverage(sources, ordered);
+      if (ordered.length) await db.$queryRaw(Prisma.sql`SELECT "id" FROM "CatalogInventoryLevel" WHERE "id" IN (${Prisma.join(ordered.map((item: any) => item.inventoryLevelId))}) ORDER BY "id" ASC FOR UPDATE`);
       for (const item of ordered) {
         const level = await db.catalogInventoryLevel.findUnique({ where: { id: item.inventoryLevelId }, include: { inventoryItem: { include: { offer: { include: { store: true } } } }, location: true } });
         if (!level || level.reserved < item.quantity || level.onHand < item.quantity || level.available < 0) throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "Reserved inventory no longer has a valid locked projection.");

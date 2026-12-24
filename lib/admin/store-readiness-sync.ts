@@ -89,8 +89,8 @@ export async function syncStoreReadinessAfterCatalogOfferChange(
         productTypeDefinition: { status: "ACTIVE" },
       },
       variant: { status: "ACTIVE" },
-      priceVersions: {
-        some: {
+      currentPriceVersion: {
+        is: {
           status: "ACTIVE",
           currency: "ZAR",
           effectiveFrom: { lte: now },
@@ -114,14 +114,10 @@ export async function syncStoreReadinessAfterCatalogOfferChange(
     },
   });
   const remainingSellableCount = candidateOffers.filter((offer) => {
-    if (offer.inventoryTrackingMode === "UNTRACKED" || offer.inventoryItem?.allowBackorder) {
-      return true;
-    }
-    const totalAvailable = (offer.inventoryItem?.levels ?? []).reduce(
-      (sum, level) => sum + level.available,
-      0,
-    );
-    return totalAvailable >= Math.max(1, Number(offer.minimumQuantity));
+    if (!offer.inventoryItem) return false;
+    if (offer.inventoryTrackingMode === "UNTRACKED" || offer.inventoryTrackingMode === "MADE_TO_ORDER") return true;
+    const minimum = Math.max(1, Math.ceil(Number(offer.minimumQuantity)));
+    return offer.inventoryItem.levels.some(level => level.available >= minimum);
   }).length;
   if (remainingSellableCount === 0) {
     await invalidateStoreCheckoutReadinessInTx(tx, storeId);

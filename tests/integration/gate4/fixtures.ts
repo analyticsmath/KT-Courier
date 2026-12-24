@@ -277,7 +277,7 @@ export async function createGate4ActiveProductScenario(
   suite: string,
   test: string,
   storeId: string,
-  inventoryOptions?: { available?: number; reserved?: number; onHand?: number }
+  inventoryOptions?: { available?: number; reserved?: number; onHand?: number; mode?: "TRACKED" | "UNTRACKED" | "MADE_TO_ORDER" }
 ): Promise<Gate4ActiveCatalogContext> {
   return withGate4FixtureOperation(
     { scenario: "Catalog Active Product Staged Activation Fixture", builder: "createGate4ActiveProductScenario" },
@@ -327,7 +327,7 @@ export async function createGate4ActiveProductScenario(
               merchantTitle: `Offer ${tag}`,
               status: "DRAFT",
               publicationStatus: "DRAFT",
-              inventoryTrackingMode: "TRACKED",
+              inventoryTrackingMode: inventoryOptions?.mode ?? "TRACKED",
               primaryInventoryLocationId: location.id,
               createdByUserId: adminUser.id,
             },
@@ -368,7 +368,7 @@ export async function createGate4ActiveProductScenario(
               publicReference: `item_${tag}`,
               offerId: offerWithPrice.id,
               variantId: variant.id,
-              trackingMode: "TRACKED",
+              trackingMode: inventoryOptions?.mode ?? "TRACKED",
             },
           })
       );
@@ -377,7 +377,8 @@ export async function createGate4ActiveProductScenario(
       const res = inventoryOptions?.reserved ?? 0;
       const hand = inventoryOptions?.onHand ?? (avail + res);
 
-      await withGate4FixtureOperation(
+      const physical = inventoryItem.trackingMode === "TRACKED";
+      if (physical) await withGate4FixtureOperation(
         { model: "CatalogInventoryMovement", operation: "create" },
         async () =>
           gate4Prisma.catalogInventoryMovement.create({
@@ -396,7 +397,7 @@ export async function createGate4ActiveProductScenario(
           })
       );
 
-      const level = await withGate4FixtureOperation(
+      const level = !physical ? undefined : await withGate4FixtureOperation(
         { model: "CatalogInventoryLevel", operation: "create" },
         async () =>
           gate4Prisma.catalogInventoryLevel.create({
