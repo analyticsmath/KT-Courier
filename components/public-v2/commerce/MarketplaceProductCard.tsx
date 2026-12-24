@@ -4,7 +4,7 @@ import { useCallback, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import type { StorefrontProductCard } from "@/lib/storefront/storefront-types";
-import { availabilityLabel } from "@/lib/storefront/storefront-availability-policy";
+import { availabilityLabel, hasConfirmedNonStockOffer } from "@/lib/storefront/storefront-availability-policy";
 import { marketplaceProductHref } from "@/lib/public-marketplace/routes";
 import { useTransitionContext } from "@/components/public-v2/motion/PublicTransitionRouter";
 import { QuickBuySheet } from "./QuickBuySheet";
@@ -24,10 +24,10 @@ export function MarketplaceProductCard({ product, variant, priority = false, cla
   const closeQuickBuy = useCallback(() => setQuickBuyOpen(false), []);
   const publicHref = marketplaceProductHref(product.productSlug, product.productReference);
   const href = qaMode && publicHref ? publicHref.replace(/^\/shop\/products\//, "/shop/qa/products/") : publicHref;
-  const canQuickBuy = Boolean(href) && (product.availability === "IN_STOCK" || product.availability === "LOW_STOCK");
+  const canQuickBuy = Boolean(href) && (product.availability === "IN_STOCK" || product.availability === "LOW_STOCK" || hasConfirmedNonStockOffer(product));
   const src = product.primaryMedia ? `/api/catalog/media/${product.primaryMedia.publicReference}` : undefined;
-  const meta = product.brandName || (product.storeCount > 1 ? `Available from ${product.storeCount} stores` : availabilityLabel(product.availability));
-  const availability = `${availabilityLabel(product.availability)}${product.variantCount > 1 ? ` · ${product.variantCount} options` : ""}${typeof product.price.includesTax === "boolean" ? ` · ${product.price.includesTax ? "Incl. VAT" : "No VAT added"}` : ""}`;
+  const meta = product.brandName || (product.storeCount > 1 ? `Available from ${product.storeCount} stores` : availabilityLabel(product.availability, product.acceptsOrdersWithoutStockCount));
+  const availability = `${availabilityLabel(product.availability, product.acceptsOrdersWithoutStockCount)}${product.variantCount > 1 ? ` · ${product.variantCount} options` : ""}${typeof product.price.includesTax === "boolean" ? ` · ${product.price.includesTax ? "Incl. VAT" : "No VAT added"}` : ""}`;
   const capture = (event: React.MouseEvent<HTMLAnchorElement>) => {
     if (src) captureSourceMedia(`product-${product.productReference}`, event.currentTarget, src, product.primaryMedia?.alt || product.title);
   };

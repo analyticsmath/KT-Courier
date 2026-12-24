@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- Phase 20 delegates remain dynamic until Prisma generation is permitted in Phase 26.5. */
+import { quantityControls, orderQuantities } from "@/lib/catalog/order-quantity";
 import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
@@ -91,6 +92,10 @@ export async function resolveMarketplaceCartLine(
     assertStorefrontPublicExposureAllowed();
   }
   if (!offer) throw new MarketplaceCheckoutError("CART_LINE_INVALID", "The selected item is unavailable.");
+  if (!quantityControls(offer, input.quantity).valid) {
+    const { minimumQuantity, quantityStep } = orderQuantities(offer);
+    throw new MarketplaceCheckoutError("CART_LINE_INVALID", `Order at least ${minimumQuantity} units in increments of ${quantityStep}.`);
+  }
   const category = offer.product.primaryCategory;
   if (category?.businessModuleId && (!category.businessModule?.enabled || !category.businessModule.publicEnabled || category.businessModule.archivedAt || category.businessModule.kind === "COURIER")) throw new MarketplaceCheckoutError("CART_LINE_INVALID", "This product's business module is unavailable.");
   if (offer.sellingUnit === "VARIABLE_WEIGHT" && !offer.packagedQuantity) throw new MarketplaceCheckoutError("CART_LINE_INVALID", "Variable-weight items cannot be checked out yet.");

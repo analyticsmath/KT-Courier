@@ -158,6 +158,16 @@ describe("Phase 1 Acceptance: PDP Interactive Modifiers & Server-Authoritative C
       currency: "ZAR",
     };
 
+    it.each([1, 13])("rejects a quantity of %i outside the seller's minimum and step", async quantity => {
+      mockPrisma.storeCatalogOffer.findFirst.mockResolvedValueOnce({
+        ...offerWithModifiers, minimumQuantity: new Prisma.Decimal(12), quantityStep: new Prisma.Decimal(6),
+      });
+      await expect(resolveMarketplaceCartLine({
+        offerReference: "offer-pizza-1", variantReference: "var-large", quantity,
+        modifiers: [{ groupReference: "grp-crust", optionReference: "opt-thin", quantity: 1 }],
+      })).rejects.toThrow("Order at least 12 units in increments of 6");
+    });
+
     it("charges the server-approved bulk tier and retains the actual package unit", async () => {
       mockPrisma.storeCatalogOffer.findFirst.mockResolvedValueOnce({ ...offerWithModifiers, sellingUnit: "PACK", packagedQuantity: new Prisma.Decimal("6") });
       mockPrisma.storeOfferPriceVersion.findFirst.mockResolvedValueOnce({ ...priceVersion, volumeTiers: [

@@ -818,6 +818,24 @@ describe("P1: Merchant pickup country-code parity & negative controls on real Po
   });
 
   describe("Negative controls, boundary inputs, history fallback, and drift invalidation", () => {
+    it("binds non-counted order eligibility and quantities to the actual published inventory", async () => {
+      const s = await createEligibleStoreBase({ country: "ZA" });
+      await persistEngineProofCertificationSnapshot(s);
+      const offer = await prisma.storeCatalogOffer.findFirstOrThrow({ where: { storeId: s.storeId } });
+      const read = async () => (await getStorefrontProduct(s.productRef))?.offers[0];
+      await prisma.storefrontProductDocument.updateMany({
+        where: { offerId: offer.id }, data: { availabilityState: "MADE_TO_ORDER" },
+      });
+      expect((await read())?.acceptsOrdersWithoutStockCount).toBeUndefined();
+      await prisma.storeCatalogOffer.update({
+        where: { id: offer.id }, data: { inventoryTrackingMode: "MADE_TO_ORDER", minimumQuantity: 12, quantityStep: 6 },
+      });
+      await prisma.catalogInventoryItem.update({ where: { offerId: offer.id }, data: { trackingMode: "MADE_TO_ORDER" } });
+      expect(await read()).toMatchObject({ acceptsOrdersWithoutStockCount: true, minimumQuantity: 12, quantityStep: 6 });
+      const results = await new StorefrontSearchService(new PostgresStorefrontSearchAdapter()).search({ store: s.storeSlug });
+      expect(results.results[0]?.acceptsOrdersWithoutStockCount).toBe(true);
+    }, 90_000);
+
     it("distinguishes a searchable publication from stock sufficient for the minimum order", async () => {
       const s = await createEligibleStoreBase({ country: "ZA" });
       await persistEngineProofCertificationSnapshot(s);

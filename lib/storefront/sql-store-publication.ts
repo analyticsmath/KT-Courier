@@ -59,6 +59,28 @@ const currentPublishedOffer = Prisma.sql`(
       AND price."effectiveFrom" <= CURRENT_TIMESTAMP
       AND (price."effectiveUntil" IS NULL OR price."effectiveUntil" > CURRENT_TIMESTAMP)
 )`;
+// Read sales rules with each public document. A mode label in an old projection
+// alone cannot make an offer purchasable. Bind the item, store and approved price.
+export const storefrontOrderTermsSql = Prisma.sql`(
+  SELECT jsonb_build_object(
+    'minimumQuantity', offer."minimumQuantity",
+    'quantityStep', offer."quantityStep",
+    'acceptsOrdersWithoutStockCount', (
+      inv."trackingMode" IN ('UNTRACKED', 'MADE_TO_ORDER')
+      AND inv."trackingMode" = offer."inventoryTrackingMode"
+      AND inv."trackingMode"::text = "StorefrontProductDocument"."availabilityState"::text
+      AND price."currency" = 'ZAR' AND price."amount" > 0
+      AND price."amount" = "StorefrontProductDocument"."priceAmount"
+    )
+  )
+  FROM "StoreCatalogOffer" offer
+  ${offerEvidenceJoins}
+  WHERE offer."id" = "StorefrontProductDocument"."offerId"
+    AND offer."storeId" = "StorefrontProductDocument"."storeId"
+    AND offer."currentPriceVersionId" = "StorefrontProductDocument"."priceVersionId"
+    AND ${currentPublishedOffer}
+)`;
+
 const minimumAvailableStock = Prisma.sql`(
         (inv."trackingMode" = offer."inventoryTrackingMode" AND inv."trackingMode" IN ('UNTRACKED', 'MADE_TO_ORDER'))
         OR EXISTS (

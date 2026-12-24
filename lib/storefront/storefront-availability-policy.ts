@@ -31,13 +31,21 @@ export function deriveStorefrontAvailability(input: {
   return "IN_STOCK";
 }
 
-export function availabilityLabel(value: StorefrontAvailabilityState): string {
+export function hasConfirmedNonStockOffer(offer: {
+  availability: StorefrontAvailabilityState;
+  acceptsOrdersWithoutStockCount?: boolean;
+}): boolean {
+  return offer.acceptsOrdersWithoutStockCount === true &&
+    (offer.availability === "UNTRACKED" || offer.availability === "MADE_TO_ORDER");
+}
+
+export function availabilityLabel(value: StorefrontAvailabilityState, confirmed = false): string {
   return {
     IN_STOCK: "In stock",
     LOW_STOCK: "Limited availability",
     OUT_OF_STOCK: "Currently unavailable",
     MADE_TO_ORDER: "Made to order",
-    UNTRACKED: "Availability to be confirmed",
+    UNTRACKED: confirmed ? "Available to order" : "Availability to be confirmed",
     CONFIRM_AT_CHECKOUT: "Confirm availability before checkout",
     NOT_AVAILABLE_IN_AREA: "Not available in this area",
   }[value];

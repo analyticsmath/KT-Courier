@@ -1,5 +1,6 @@
 "use client";
 
+import { quantityControls } from "@/lib/catalog/order-quantity";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import Link from "next/link";
@@ -17,7 +18,7 @@ import {
   marketplaceVariantHref,
 } from "@/lib/public-marketplace/routes";
 import { formatCommercePrice } from "@/lib/public-marketplace/commerce-presentation";
-import { availabilityLabel } from "@/lib/storefront/storefront-availability-policy";
+import { availabilityLabel, hasConfirmedNonStockOffer } from "@/lib/storefront/storefront-availability-policy";
 import { ProductMediaGallery } from "./ProductMediaGallery";
 import { SellerSelector } from "./SellerSelector";
 import { ProductInformation } from "./ProductInformation";
@@ -75,7 +76,7 @@ export function ProductDetailExperience({
     ? (qaMode ? `/shop/qa/stores/${encodeURIComponent(store.slug)}` : marketplaceStoreHref(store.slug))
     : null;
 
-  const [quantity, setQuantity] = useState(1);
+  const [quantity, setQuantity] = useState(product.minimumQuantity ?? 1);
   const [addingToCart, setAddingToCart] = useState(false);
   const [buyingNow, setBuyingNow] = useState(false);
   const [cartFeedback, setCartFeedback] = useState<{
@@ -162,11 +163,14 @@ export function ProductDetailExperience({
 
   const handleSelectOffer = (offerRef: string) => {
     setSelectedOfferOverride(offerRef);
+    setQuantity(offers.find(offer => offer.offerReference === offerRef)?.minimumQuantity ?? 1);
     setSelectedModifiers({});
     setCartFeedback(null);
   };
 
   const activeOffer = offers.find((o) => o.offerReference === selectedOfferReference) ?? product;
+
+  const controls = quantityControls(activeOffer, quantity);
 
   // Modifiers state
   const modifierGroups = modifierGroupsByOffer?.[activeOffer.offerReference] ?? [];
@@ -194,7 +198,7 @@ export function ProductDetailExperience({
     return false;
   });
 
-  const isPurchasable = activeOffer.availability === "IN_STOCK" || activeOffer.availability === "LOW_STOCK";
+  const isPurchasable = activeOffer.availability === "IN_STOCK" || activeOffer.availability === "LOW_STOCK" || hasConfirmedNonStockOffer(activeOffer);
 
   const computeHash = async (val: string) => {
     const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(val));
@@ -654,8 +658,8 @@ export function ProductDetailExperience({
                   <button
                     type="button"
                     aria-label="Decrease quantity"
-                    onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                    disabled={quantity <= 1 || addingToCart || buyingNow}
+                    onClick={() => setQuantity(controls.previous ?? quantity)}
+                    disabled={controls.previous === null || addingToCart || buyingNow}
                     className={styles.pdpQuantityBtn}
                   >
                     −
@@ -664,8 +668,8 @@ export function ProductDetailExperience({
                   <button
                     type="button"
                     aria-label="Increase quantity"
-                    onClick={() => setQuantity((q) => Math.min(10, q + 1))}
-                    disabled={quantity >= 10 || addingToCart || buyingNow}
+                    onClick={() => setQuantity(controls.next ?? quantity)}
+                    disabled={controls.next === null || addingToCart || buyingNow}
                     className={styles.pdpQuantityBtn}
                   >
                     +
@@ -696,6 +700,9 @@ export function ProductDetailExperience({
                 </button>
               </div>
 
+              {hasConfirmedNonStockOffer(activeOffer) && (
+                <p className="mt-2 text-sm">{availabilityLabel(activeOffer.availability, true)}</p>
+              )}
               {!isPurchasable && (
                 <p role="status" data-kt-availability-blocker className="mt-2 text-sm text-[var(--kt-public-text-muted)]">
                   {availabilityLabel(activeOffer.availability)}. Purchasing is unavailable until the merchant confirms stock and fulfilment readiness.

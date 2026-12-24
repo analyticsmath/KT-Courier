@@ -1,5 +1,6 @@
 "use client";
 
+import { quantityControls } from "@/lib/catalog/order-quantity";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -338,6 +339,7 @@ export function CartExperience() {
               <ul className={styles.cartLineList}>
                 <AnimatePresence initial={false}>
                   {group.lines.map((line: HydratedCartLine) => {
+                    const controls = quantityControls(line, line.quantity);
                     const isMutating = mutatingLineRef === line.reference;
                     return (
                       <motion.li
@@ -375,8 +377,8 @@ export function CartExperience() {
                         <div className={styles.cartQuantityStepper}>
                           <button
                             aria-label="Decrease quantity"
-                            disabled={line.quantity <= 1 || isMutating}
-                            onClick={() => handleUpdateQuantity(line, line.quantity - 1)}
+                            disabled={controls.previous === null || isMutating}
+                            onClick={() => controls.previous !== null && handleUpdateQuantity(line, controls.previous)}
                             className={styles.cartQuantityButton}
                             type="button"
                           >
@@ -387,8 +389,8 @@ export function CartExperience() {
                           </span>
                           <button
                             aria-label="Increase quantity"
-                            disabled={line.quantity >= 99 || isMutating}
-                            onClick={() => handleUpdateQuantity(line, line.quantity + 1)}
+                            disabled={controls.next === null || isMutating}
+                            onClick={() => controls.next !== null && handleUpdateQuantity(line, controls.next)}
                             className={styles.cartQuantityButton}
                             type="button"
                           >

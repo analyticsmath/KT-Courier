@@ -1,9 +1,10 @@
+import { MAX_ORDER_LINE_QUANTITY } from "@/lib/catalog/order-quantity";
 import { createHash } from "node:crypto";
 
 export const MARKETPLACE_CURRENCY = "ZAR" as const;
 export const MAX_CART_LINES = 60;
 export const MAX_CART_STORES = 12;
-export const MAX_LINE_QUANTITY = 99;
+export const MAX_LINE_QUANTITY = MAX_ORDER_LINE_QUANTITY;
 export const MAX_ACTIVE_RESERVATIONS_PER_OWNER = 2;
 export const MARKETPLACE_RESERVATION_POLICY_VERSION = "phase20-v1" as const;
 

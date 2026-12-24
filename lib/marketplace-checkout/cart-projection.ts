@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- dynamic projection over database catalog and cart models */
+import { orderQuantities } from "@/lib/catalog/order-quantity";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import type { MarketplaceCartState } from "@/lib/marketplace-checkout/cart-mutation.service";
@@ -23,6 +24,8 @@ export interface HydratedCartLine {
   title: string;
   variantTitle: string | null;
   quantity: number;
+  minimumQuantity?: number;
+  quantityStep?: number;
   baseUnitPrice: string;
   modifierUnitTotal: string;
   effectiveUnitPrice: string;
@@ -186,6 +189,7 @@ export async function projectHydratedCart(cart: MarketplaceCartState | any): Pro
         title: offer?.product?.title ?? "Product",
         variantTitle: offer?.variant?.title ?? null,
         quantity: qty,
+        ...orderQuantities(offer),
         baseUnitPrice: basePrice.toFixed(2),
         modifierUnitTotal: lineModifierDeltaPerUnit.toFixed(2),
         effectiveUnitPrice: effectiveUnitPrice.toFixed(2),

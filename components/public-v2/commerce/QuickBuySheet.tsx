@@ -1,11 +1,12 @@
 "use client";
 
+import { quantityControls } from "@/lib/catalog/order-quantity";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { StorefrontDocument, StorefrontProductCard } from "@/lib/storefront/storefront-types";
 import type { StorefrontModifierGroupDTO } from "@/lib/services/storefront-catalog.service";
-import { availabilityLabel } from "@/lib/storefront/storefront-availability-policy";
+import { availabilityLabel, hasConfirmedNonStockOffer } from "@/lib/storefront/storefront-availability-policy";
 import { triggerCartFlight } from "./AddToCartFlightPortal";
 import { getMarketplaceCart } from "@/components/public-v3/navigation/marketplace-cart-client";
 import styles from "./commerce.module.css";
@@ -98,7 +99,10 @@ export function QuickBuySheet({
         })
         .then((data) => {
           setPayload(data);
-          if (data.offers.length === 1) setSelectedOffer(data.offers[0]!);
+          if (data.offers.length === 1) {
+            setSelectedOffer(data.offers[0]!);
+            setQuantity(data.offers[0]!.minimumQuantity ?? 1);
+          }
         })
         .catch((reason: unknown) => {
           if (reason instanceof DOMException && reason.name === "AbortError") return;
@@ -109,12 +113,13 @@ export function QuickBuySheet({
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [open, product.productReference]);
 
+  const controls = quantityControls(selectedOffer, quantity);
   const groups = selectedOffer ? payload?.modifierGroupsByOffer[selectedOffer.offerReference] ?? [] : [];
   const missingGroup = groups.find((group) => {
     const selected = modifiers[group.groupReference] ?? [];
     return selected.length < Math.max(group.minimumSelections, group.isRequired ? 1 : 0);
   });
-  const purchasable = selectedOffer && (selectedOffer.availability === "IN_STOCK" || selectedOffer.availability === "LOW_STOCK");
+  const purchasable = selectedOffer && (selectedOffer.availability === "IN_STOCK" || selectedOffer.availability === "LOW_STOCK" || hasConfirmedNonStockOffer(selectedOffer));
   const offerCountLabel = useMemo(() => `${payload?.offers.length ?? 0} ${payload?.offers.length === 1 ? "option" : "options"}`, [payload?.offers.length]);
 
   const toggleOption = (group: StorefrontModifierGroupDTO, optionReference: string) => {
@@ -192,7 +197,7 @@ export function QuickBuySheet({
             <div className={styles.quickBuyImage} data-kt-cart-flight-source="quick-buy">
               {media && <Image alt={media.alt || product.title} fill sizes="88px" src={`/api/catalog/media/${media.publicReference}`} style={{ objectFit: "cover" }} />}
             </div>
-            <div><strong>{selectedOffer ? money(selectedOffer.price.amount) : `From ${money(product.price.amount)}`}</strong><div className={styles.productTileAvailability}>{loading ? "Loading options…" : `${offerCountLabel}${selectedOffer ? ` · ${selectedOffer.price.includesTax ? "Incl. VAT" : "No VAT added"} · ${availabilityLabel(selectedOffer.availability)}` : typeof product.price.includesTax === "boolean" ? ` · ${product.price.includesTax ? "Incl. VAT" : "No VAT added"}` : ""}`}</div></div>
+            <div><strong>{selectedOffer ? money(selectedOffer.price.amount) : `From ${money(product.price.amount)}`}</strong><div className={styles.productTileAvailability}>{loading ? "Loading options…" : `${offerCountLabel}${selectedOffer ? ` · ${selectedOffer.price.includesTax ? "Incl. VAT" : "No VAT added"} · ${availabilityLabel(selectedOffer.availability, selectedOffer.acceptsOrdersWithoutStockCount)}` : typeof product.price.includesTax === "boolean" ? ` · ${product.price.includesTax ? "Incl. VAT" : "No VAT added"}` : ""}`}</div></div>
           </div>
 
           {loading && <p role="status" className={styles.productActionFeedback}>Loading available options…</p>}
@@ -210,6 +215,7 @@ export function QuickBuySheet({
                       key={offer.offerReference}
                       onClick={() => {
                         setSelectedOffer(offer);
+                        setQuantity(offer.minimumQuantity ?? 1);
                         setModifiers({});
                         setError(null);
                         setSuccess(null);
@@ -222,7 +228,7 @@ export function QuickBuySheet({
                       </span>
                       <br />
                       <small style={{ color: "var(--kt-public-text-secondary)" }}>
-                        {money(offer.price.amount)} · {offer.price.includesTax ? "Incl. VAT" : "No VAT added"} · {availabilityLabel(offer.availability)}
+                        {money(offer.price.amount)} · {offer.price.includesTax ? "Incl. VAT" : "No VAT added"} · {availabilityLabel(offer.availability, offer.acceptsOrdersWithoutStockCount)}
                       </small>
                     </button>
                   );
@@ -242,7 +248,7 @@ export function QuickBuySheet({
             </div>
           </section>)}
 
-          {selectedOffer && <section className={styles.quickBuyGroup}><h3>Quantity</h3><div className={styles.quickBuyQuantity}><button aria-label="Decrease quantity" disabled={quantity <= 1} onClick={() => setQuantity((value) => Math.max(1, value - 1))} type="button">−</button><output aria-label="Quantity">{quantity}</output><button aria-label="Increase quantity" disabled={quantity >= 99} onClick={() => setQuantity((value) => Math.min(99, value + 1))} type="button">+</button></div></section>}
+          {selectedOffer && <section className={styles.quickBuyGroup}><h3>Quantity</h3><div className={styles.quickBuyQuantity}><button aria-label="Decrease quantity" disabled={controls.previous === null} onClick={() => setQuantity(controls.previous ?? quantity)} type="button">−</button><output aria-label="Quantity">{quantity}</output><button aria-label="Increase quantity" disabled={controls.next === null} onClick={() => setQuantity(controls.next ?? quantity)} type="button">+</button></div></section>}
           {error && <p className={styles.quickBuyError} role="alert">{error}</p>}
           {success && <p className={styles.productActionFeedback} role="status">{success}</p>}
         </div>

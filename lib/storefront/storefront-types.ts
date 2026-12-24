@@ -27,8 +27,11 @@ export type StorefrontDocument = {
   variantOptions: Record<string, string>;
   condition: "NEW" | "REFURBISHED" | "RECONDITIONED" | "USED";
   fulfilmentMode: "COURIER_DELIVERY" | "STORE_PICKUP" | "PICKUP_AND_DELIVERY";
+  minimumQuantity?: number;
+  quantityStep?: number;
   sellingUnit: "EACH" | "PAIR" | "PACK" | "BULK" | "FIXED_WEIGHT" | "VARIABLE_WEIGHT" | "VOLUME" | "LENGTH";
   price: { publicReference: string; amount: string; currency: "ZAR"; includesTax: boolean; unitAmount?: string; unit?: string; quantity?: string };
+  acceptsOrdersWithoutStockCount?: boolean;
   availability: StorefrontAvailabilityState;
   primaryMedia?: { publicReference: string; width: number; height: number; alt: string };
   mediaGallery?: Array<{ publicReference: string; width: number; height: number; alt: string; role?: string }>;
@@ -48,6 +51,7 @@ export type StorefrontProductCard = {
   price: { amount: string; currency: "ZAR"; from: boolean; includesTax?: boolean };
   variantCount: number;
   storeCount: number;
+  acceptsOrdersWithoutStockCount?: boolean;
   availability: StorefrontAvailabilityState;
 };
 
