@@ -36,6 +36,7 @@ export async function GET(
   if (!u || u.status !== "ACTIVE")
     return json({ error: "Sign in to view payment methods." }, 401);
   try {
+    const qaCtx = await resolveQaAcceptanceSessionContext(u.id).catch(() => null);
     const q = await readPublicQuote((await c.params).id, u.id);
     if (q.storeId && !["CUSTOMER", "STORE"].includes(u.role)) {
       throw new PlatformError("STORE_ACCESS_DENIED", "An authorized business account is required.", 403);
@@ -78,6 +79,7 @@ export async function GET(
         )?.bookingInput;
       try {
         const b = await resolvePaymentBreakdown({
+          newCustomerCheckout: !qaCtx,
           storeId: store?.id ?? null,
           businessModuleId: rule.businessModuleId,
           orderType: q.deliveryType,
@@ -132,7 +134,6 @@ export async function GET(
     }
     // A payable quote does not prove an initialized payment gateway.
     // All checkout surfaces share the single canonical evaluateCommerceActivation() authority.
-    const qaCtx = await resolveQaAcceptanceSessionContext(u.id).catch(() => null);
     let activation = await evaluateLiveCommerceActivation(process.env, {
       parcelPolicyEligible: true,
       codPolicyEligible: cod.eligible,

@@ -1,5 +1,7 @@
 import { beforeEach, describe, it, expect, vi } from "vitest";
 import { Prisma } from "@prisma/client";
+import { GOVERNED_COMMERCE_CONTROL_KEY, GOVERNED_COMMERCIAL_LAUNCH_SCOPE_KEY } from "@/lib/governance/commercial-scope";
+import { resolveMarketplacePaymentPlan } from "@/lib/marketplace-checkout/payment-plan";
 import { INITIAL_HIGH_RISK_AREAS } from "@/lib/settings/high-risk-area-policy";
 import type { AuthenticatedUser } from "@/types/domain";
 const db = vi.hoisted(() => ({
@@ -511,6 +513,37 @@ describe("scoped cash payment policies", () => {
         orderType: "PARCEL_DOCUMENT", deliveryServiceKey: "CLIENT_STANDARD",
         provinces: ["Gauteng"], authoritativeTotal: "179.00", ...safeLocalities,
       })).rejects.toMatchObject({ code: "COD_PRODUCTION_APPROVAL_REQUIRED" });
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("keeps full digital checkout available when a cash-only split policy cannot be offered", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("KT_RUNTIME_ENV", "production");
+    try {
+      const date = new Date("2026-10-15T10:00:00.000Z");
+      db.paymentMethodPolicy.findMany.mockResolvedValue([{
+        ...base, deliveryServiceId: "CLIENT_STANDARD", provinceScope: ["Gauteng"], createdByUserId: "maker", policyEvidence: {
+          payInFullWhenCashEligible: false, approvedByUserId: "reviewer", approvedAt: date.toISOString(),
+          remittanceApproved: true, remittanceUpdatedAt: date.toISOString(), settlementTiming: "Before midnight SAST on the day of collection",
+        },
+      }]);
+      db.systemSetting.findUnique.mockImplementation(async ({ where: { key } }) => {
+        if (key === GOVERNED_COMMERCE_CONTROL_KEY) return { value: {
+          version: 1, state: "ACTIVE", reason: "Live checkout", updatedByUserId: "owner", updatedAt: date.toISOString(),
+          digitalCheckout: { scopeVersion: 0, config: "a".repeat(64), enabledAt: date.toISOString(), enabledBy: "owner" },
+        } };
+        if (key === GOVERNED_COMMERCIAL_LAUNCH_SCOPE_KEY) return null;
+        if (key === "client_cash_deposit_bank") return { value: {
+          bankName: "Test bank", accountName: "KT Couriers", accountNumber: "1234567890", branchCode: "123456",
+          referenceHint: "Use order reference", expectedVersion: 1,
+        }, updatedAt: date };
+        return areaSettings(key);
+      });
+      const args = { storeId: base.storeId, deliveryServiceKey: "CLIENT_STANDARD", provinces: ["Gauteng"], ...safeLocalities, authoritativeTotal: "100.00" };
+      await expect(resolvePaymentBreakdown({ ...args, newCustomerCheckout: true })).rejects.toMatchObject({ code: "COD_PRODUCTION_APPROVAL_REQUIRED" });
+      expect(await resolveMarketplacePaymentPlan({ ...args, total: "100.00", fulfilmentMode: "COURIER_DELIVERY", groupCount: 1 }, db as never))
+        .toMatchObject({ mode: "DIGITAL_ONLY", cashRequired: "0.00", digitalRequired: "100.00" });
+      expect(await resolvePaymentBreakdown(args)).toMatchObject({ mode: "DEPOSIT_PLUS_COD", cashRequired: "50.00" });
     } finally { vi.unstubAllEnvs(); }
   });
 

@@ -1,5 +1,5 @@
 import { isCommercialOperationIncluded } from "@/lib/runtime/commercial-launch-profile";
-import { readGovernedCommercialLaunchScope } from "@/lib/governance/commercial-scope";
+import { readGovernedCommercialLaunchScope, readGovernedCommerceControlState } from "@/lib/governance/commercial-scope";
 import { ModuleCommercialPolicySchema } from "@/lib/commercial/module-price-policy";
 import { reviewedCodDepositShare } from "@/lib/payments/cod-deposit-share";
 import { DRIVER_CASH_SETTLEMENT_TIMING } from "@/lib/services/driver-cash-overdue-policy";
@@ -144,6 +144,7 @@ export async function resolvePaymentBreakdown(
   input: PaymentPolicyContext & {
     authoritativeTotal: string;
     digitalAlreadyPaid?: string;
+    newCustomerCheckout?: boolean;
     now?: Date;
   },
   db: PolicyDb = prisma,
@@ -238,6 +239,17 @@ export async function resolvePaymentBreakdown(
       (mode === "FULL_COD" ||
         (mode === "DEPOSIT_PLUS_COD" && reviewedCodDepositShare(p.depositPercent, p.policyEvidence)));
     const production = process.env.NODE_ENV === "production" && process.env.KT_RUNTIME_ENV !== "e2e";
+    if (production && input.newCustomerCheckout) {
+      // Match fresh admission. A saved cash policy must not force a deposit
+      // when the current owner control permits only digital orders.
+      const settings = db as Pick<Prisma.TransactionClient, "systemSetting">;
+      const control = await readGovernedCommerceControlState({ db: settings });
+      if (control.digitalCheckout) {
+        const scope = await readGovernedCommercialLaunchScope({ db: settings });
+        if (scope.readAvailable === false || control.digitalCheckout.scopeVersion === scope.version)
+          throw new PaymentPolicyError("COD_PRODUCTION_APPROVAL_REQUIRED", "This checkout accepts online payment in full.");
+      }
+    }
     if (production) {
       const evidence = p.policyEvidence as { approvedByUserId?: string; approvedAt?: string; remittanceApproved?: boolean; remittanceUpdatedAt?: string; settlementTiming?: string } | null;
       const approvedCashMode = mode === "DEPOSIT_PLUS_COD"

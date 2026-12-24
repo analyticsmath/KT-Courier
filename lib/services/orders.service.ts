@@ -168,6 +168,7 @@ export async function createOrder(
     };
     assertParcelPaymentChoice(input.deliveryType, input.paymentMethod);
     const paymentContext = {
+      newCustomerCheckout: !qaAcceptance?.isQaAcceptance,
       storeId,
       businessModuleId: ruleSnapshot.businessModuleId,
       orderType: input.deliveryType,

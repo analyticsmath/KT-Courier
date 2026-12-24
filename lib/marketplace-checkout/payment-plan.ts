@@ -46,7 +46,7 @@ export async function resolveMarketplacePaymentPlan(input: PaymentPolicyContext 
       input.groupCount !== 1 || input.fulfilmentMode !== "COURIER_DELIVERY" ||
       new Prisma.Decimal(input.promotionDiscount ?? 0).gt(0) || new Prisma.Decimal(input.total).isZero()) return digital;
   let split;
-  try { split = await resolvePaymentBreakdown({ ...input, authoritativeTotal: input.total }, db); }
+  try { split = await resolvePaymentBreakdown({ ...input, newCustomerCheckout: !input.isQaAcceptance, authoritativeTotal: input.total }, db); }
   catch (error) {
     if (error instanceof PaymentPolicyError && (
       error.code === "PAYMENT_POLICY_NOT_CONFIGURED" ||
