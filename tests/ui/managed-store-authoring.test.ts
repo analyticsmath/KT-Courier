@@ -22,9 +22,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 it("allows the first vendor invitation before any store exists", async () => {
-  await act(async () => root.render(createElement(SuperAdminCommerceDesk, {
-    stores: [], types: [], categories: [], products: [], offers: [],
-  })));
+  await act(async () => root.render(createElement(SuperAdminCommerceDesk)));
   const select = (name: string) => [...host.querySelectorAll("button")].find(b => b.textContent === name)!.click();
   await act(async () => select("Invite vendor"));
   const submit = () => host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
@@ -58,4 +56,31 @@ it("saves a managed draft under the administrator's session without offering sel
     action: "UPDATE_PRODUCT_TEXT", data: { ...product, title: "Fresh apples", storeId: "managed-store", operationId: expect.any(String) },
   });
   expect(host.textContent).toContain("Product confirmed as draft");
+});
+
+it("pages through stores and discards a delayed product response when the administrator switches sellers", async () => {
+  const reply = (value: string, hasNext = false) => ({ ok: true, json: async () => ({ items: [{ value, label: value }], hasNext }) });
+  let finish!: (result: ReturnType<typeof reply>) => void;
+  const delayed = new Promise<ReturnType<typeof reply>>(resolve => { finish = resolve; });
+  send.mockImplementation(async (url: string, request: RequestInit) => {
+    expect(url).toBe("/api/admin/super-admin/commerce?lookup=options");
+    const search = new URLSearchParams(JSON.parse(String(request.body)));
+    if (search.get("kind") === "stores") return search.get("page") === "1" ? reply("store-A", true) : reply("store-B");
+    return search.get("storeId") === "store-A" ? delayed : reply("product-B");
+  });
+  await act(async () => root.render(createElement(SuperAdminCommerceDesk)));
+  const click = (name: string) => act(async () => [...host.querySelectorAll("button")].find(b => b.textContent === name)!.click());
+  await click("Product images");
+  const selectStore = (name: string) => act(async () => {
+    const select = host.querySelector<HTMLSelectElement>('select[name="storeId"]')!;
+    select.value = name;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await selectStore("store-A");
+  await click("Next");
+  await selectStore("store-B");
+  await act(async () => finish(reply("product-A")));
+  expect(host.textContent).not.toContain("product-A");
+  expect(host.textContent).toContain("product-B");
+  expect(host.querySelector<HTMLSelectElement>('select[name="productReference"]')?.value).toBe("");
 });

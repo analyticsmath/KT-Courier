@@ -6,7 +6,7 @@ import { SuperAdminCommerceDesk } from "@/components/admin/SuperAdminCommerceDes
 
 describe("Super Admin commerce navigation and authoring",()=>{
  it("provides accessible store onboarding, approval, coupons, adverts, referral, reset and variant pricing without bypassing publication",()=>{
-  const html=renderToStaticMarkup(createElement(SuperAdminCommerceDesk,{stores:[],types:[],categories:[],products:[],offers:[]}));
+  const html=renderToStaticMarkup(createElement(SuperAdminCommerceDesk));
   for(const label of ["Add store","New product","Store listing","Price version","Password reset","Refer and earn","Coupons","Advertising","Product"])expect(html).toContain(label);
   expect(html).toContain("verified STORE account");
   expect(html).toContain("pending approval");

@@ -1,6 +1,7 @@
 import { type NextRequest } from "next/server";
 import { requireSuperAdminApi } from "@/lib/auth/admin-api";
 import { prepareCatalogMutation, catalogApiError, catalogJson } from "@/lib/catalog/catalog-api-policy";
+import { commerceOptionsQuery, listCommerceOptions } from "@/lib/super-admin/commerce-options";
 import { createManagedModifierGroup } from "@/lib/super-admin/modifier.service";
 import { importManagedCatalogDrafts } from "@/lib/super-admin/bulk-catalog";
 import { createManagedStoreInvitation } from "@/lib/super-admin/store-invitation";
@@ -10,8 +11,19 @@ import { ManagedCommerceError, createManagedStore, createManagedProduct, updateM
 export async function POST(request: NextRequest) {
   const auth = await requireSuperAdminApi({ request });
   if (auth.response) return auth.response;
-  const prepared = await prepareCatalogMutation(request, auth.user.id, "/api/admin/super-admin/commerce");
+  // A separate read budget prevents catalog searches from consuming the
+  // write budget. This branch never dispatches a mutation.
+  const lookup = request.nextUrl.searchParams.get("lookup") === "options";
+  const prepared = await prepareCatalogMutation(request, auth.user.id,
+    lookup ? "/api/admin/super-admin/commerce?lookup=options" : "/api/admin/super-admin/commerce");
   if ("response" in prepared) return prepared.response;
+  if (lookup) {
+    const parsed = commerceOptionsQuery.safeParse(prepared.body);
+    if (!parsed.success) return catalogJson({ error: "Check the selected store and search terms." }, 422);
+    try {
+      return catalogJson(await listCommerceOptions(parsed.data));
+    } catch (error) { return catalogApiError(error); }
+  }
   const body = prepared.body;
   if (!body || typeof body !== "object" || Array.isArray(body) || !("action" in body) || !("data" in body))
     return catalogJson({ error: "Select an authorized Super Admin operation." }, 422);

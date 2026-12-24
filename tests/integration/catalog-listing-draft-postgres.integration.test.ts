@@ -1,3 +1,4 @@
+import { listCommerceOptions } from "@/lib/super-admin/commerce-options";
 import { updateManagedProductText } from "@/lib/super-admin/commerce.service";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createHash, randomUUID } from "node:crypto";
@@ -43,6 +44,24 @@ async function submittedListing() {
 
 describe("canonical store product commands on isolated PostgreSQL", { timeout: 20_000 }, () => {
   beforeAll(() => requireDisposableStoreSettlementDatabase());
+  it("looks up managed authoring options in the selected store, excluding other sellers and submitted drafts", async () => {
+    const source = await foundation();
+    const other = await foundation();
+    const draft = await createStoreCatalogListingDraft(source.store.id, source.user.id, source.input);
+    const query = { storeId: source.store.id, page: 1, search: "" };
+    for (const kind of ["products", "variants", "offers", "draftOffers"] as const) {
+      const result = await listCommerceOptions({ ...query, kind });
+      expect(result.items).toHaveLength(1);
+      expect((await listCommerceOptions({ ...query, kind, storeId: other.store.id })).items).toHaveLength(0);
+    }
+    expect((await listCommerceOptions({ ...query, kind: "types", search: source.definition.code })).items[0].value).toBe(source.definition.id);
+    expect((await listCommerceOptions({ ...query, kind: "categories", search: source.category.path })).items[0].value).toBe(source.category.id);
+    if (!source.input.storeSku) throw new Error("Fixture must include an offer SKU.");
+    const offers = await listCommerceOptions({ ...query, kind: "offers", search: source.input.storeSku.toLowerCase() });
+    expect(offers.items[0].label).toContain(source.input.storeSku.toUpperCase());
+    await submitStoreCatalogProduct(source.store.id, draft.publicReference, source.user.id, { version: draft.version, operationId: randomUUID() });
+    expect((await listCommerceOptions({ ...query, kind: "products" })).items).toHaveLength(0);
+  });
   it("attributes managed draft edits, rejects other sellers and preserves submission authority", async () => {
     const source = await foundation();
     const other = await foundation();
