@@ -127,3 +127,43 @@ describe("Phase 28 Developer API governed activation", () => {
     expect(digest).toMatch(/^[a-f0-9]{64}$/);
   });
 });
+
+describe("Live application registration and credential issuance", () => {
+  const application = {
+    id: "owned", ownerUserId: "owner", storeId: "shop", environment: "LIVE" as const,
+    name: "Parcel status", businessPurpose: "Allow a store to check its own parcel statuses.",
+    status: "APPROVED", approvedByUserId: "reviewer", approvedEnvironment: "LIVE",
+    approvedOwnerSnapshot: { ownerUserId: "owner", storeId: "shop" },
+  };
+  const grant = { id: "grant", status: "ACTIVE", environment: "LIVE", applicationId: "owned" };
+  const args = { application, scopeGrant: grant, actorUserId: "owner" };
+
+  it("checks the live setting again on issuance and respects revocation and owner binding", async () => {
+    const { DeveloperApplicationService, CredentialService, DeveloperTermsService } = await import("@/lib/developer-api/services");
+    const db = {
+      systemSetting: { findUnique: vi.fn().mockResolvedValue(null) },
+      developerApplication: { create: vi.fn().mockResolvedValue(application) },
+      developerApiCredential: { create: vi.fn().mockResolvedValue({ id: "key" }) },
+    };
+    const terms = new DeveloperTermsService(db);
+    const accepted = vi.spyOn(terms, "assertAccepted").mockResolvedValue(undefined);
+    const apps = new DeveloperApplicationService(db);
+    const credentials = new CredentialService(db, terms);
+    try {
+      for (const [key, value] of Object.entries(validEnv)) vi.stubEnv(key, value);
+      await expect(apps.create(application)).rejects.toMatchObject({ code: DEVELOPER_API_PRODUCTION_LOCK_REASON });
+      expect(db.developerApplication.create).not.toHaveBeenCalled();
+      db.systemSetting.findUnique.mockResolvedValue({ value: validApprovedSetting });
+      await expect(apps.create(application)).resolves.toBe(application);
+      await expect(credentials.create({ ...args, application: { ...application, storeId: "other" } })).rejects.toMatchObject({ code: "DEVELOPER_CREDENTIAL_ISSUANCE_DENIED" });
+      await expect(credentials.create({ ...args, scopeGrant: { ...grant, environment: "TEST" } })).rejects.toMatchObject({ code: "API_SCOPE_GRANT_MISMATCH" });
+      await expect(credentials.create(args)).resolves.toMatchObject({ record: { id: "key" } });
+      expect(accepted).toHaveBeenCalledWith("owned");
+      db.systemSetting.findUnique.mockResolvedValue({ value: { ...validApprovedSetting, status: "REVOKED" } });
+      await expect(credentials.create(args)).rejects.toMatchObject({ code: DEVELOPER_API_PRODUCTION_LOCK_REASON });
+      expect(db.developerApiCredential.create).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});

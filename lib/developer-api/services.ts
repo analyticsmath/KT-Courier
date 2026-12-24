@@ -64,7 +64,7 @@ export class CursorService {
 export class DeveloperApplicationService {
   constructor(private readonly db: any) {}
   async create(input: { ownerUserId: string; storeId?: string | null; environment: "TEST" | "LIVE"; name: string; businessPurpose: string }) {
-    if (input.environment === "LIVE") throw new DeveloperApiError("DEVELOPER_API_CONSOLIDATED_VALIDATION_NOT_APPROVED", 423, "Live applications are not activated.");
+    if (input.environment === "LIVE") await assertDeveloperApiProductionReady({ db: this.db });
     if (input.name.trim().length < 3 || input.name.length > 120 || input.businessPurpose.trim().length < 20 || input.businessPurpose.length > 2000) throw new DeveloperApiError("DEVELOPER_APPLICATION_INVALID", 400);
     return this.db.developerApplication.create({ data: { publicReference: opaqueReference("dapp"), ownerUserId: input.ownerUserId, storeId: input.storeId ?? null, environment: input.environment, name: input.name.trim(), businessPurpose: input.businessPurpose.trim() } });
   }
@@ -107,7 +107,14 @@ export class CredentialService {
   async create(input: { application: any; scopeGrant: any; actorUserId: string; expiresAt?: Date | null }) {
     const { application, scopeGrant } = input;
     if (application.ownerUserId !== input.actorUserId || !["APPROVED", "ACTIVE"].includes(application.status)) throw new DeveloperApiError("DEVELOPER_CREDENTIAL_ISSUANCE_DENIED", 403);
-    if (application.environment === "LIVE") throw new DeveloperApiError("DEVELOPER_API_CONSOLIDATED_VALIDATION_NOT_APPROVED", 423);
+    if (application.environment === "LIVE") {
+      await assertDeveloperApiProductionReady({ db: this.db });
+      if (application.approvedEnvironment !== "LIVE" || !application.approvedByUserId ||
+          application.approvedOwnerSnapshot?.ownerUserId !== application.ownerUserId ||
+          (application.approvedOwnerSnapshot.storeId ?? null) !== (application.storeId ?? null)) {
+        throw new DeveloperApiError("DEVELOPER_CREDENTIAL_ISSUANCE_DENIED", 403);
+      }
+    }
     if (scopeGrant.applicationId !== application.id || scopeGrant.status !== "ACTIVE" || scopeGrant.environment !== application.environment) throw new DeveloperApiError("API_SCOPE_GRANT_MISMATCH", 409);
     await this.terms.assertAccepted(application.id);
     const credential = generateCredential(application.environment); const prefix = credential.slice(0, 15);

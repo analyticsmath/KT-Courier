@@ -1,3 +1,4 @@
+import { ModuleActivationControl } from "@/components/admin/ModuleActivationControl";
 import { Suspense } from "react";
 import { MarketplaceAvailability } from "@/components/admin/MarketplaceAvailability";
 import { CustomerCheckoutControls } from "@/components/admin/CustomerCheckoutControls";
@@ -74,6 +75,14 @@ async function ServiceDetails({ userId, canManage }: { userId: string; canManage
       <details>
         <summary className="cursor-pointer py-3 font-semibold">Service settings · {commercialLaunchScopeLabel(matrix.commercialLaunchScope.mode)}</summary>
       <CommercialLaunchScopeControls scope={matrix.commercialLaunchScope} canManage={canManage} actorUserId={userId} />
+      {canManage && matrix.moduleActivations.developerApi && (
+        <ModuleActivationControl
+          key={matrix.moduleActivations.developerApi.version}
+          moduleKey="DEVELOPER_API"
+          title="Developer API and outbound webhooks"
+          initialState={matrix.moduleActivations.developerApi}
+        />
+      )}
       <section aria-labelledby="growth-module-activation-heading" className="mb-7 space-y-3 rounded-xl border border-[var(--kt-border)] bg-white p-5">
         <h2 id="growth-module-activation-heading" className="font-semibold text-[var(--kt-brand-navy)]">Growth programme activation</h2>
         <p className="text-sm text-[var(--kt-text-soft)]">Request and independently review each programme. Approval does not override the commercial launch scope, signed operating grant or programme-specific business policies.</p>

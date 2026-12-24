@@ -315,6 +315,11 @@ export function PaymentPolicyConfiguration({ data }: { data: Data }) {
                   {p.active ? "Active" : p.scheduled ? "Scheduled" : "Inactive"} ·{" "}
                   {p.provinces?.join(", ") ?? "All provinces"} · {p.orderType === "STORE_MARKETPLACE" ? "Marketplace purchases" : p.orderType === "PARCEL_DOCUMENT" ? "Parcel bookings" : p.orderType ?? "All eligible order types"}
                 </p>
+                {p.mode === "DEPOSIT_PLUS_COD" && <p className="text-sm">
+                  Service {p.deliveryServiceId === "MARKETPLACE_MATRIX" ? "Marketplace fee matrix" : data.services.find(service => service.stableKey === p.deliveryServiceId)?.displayName ?? p.deliveryServiceId ?? "unspecified"}
+                  {" · "}Cash limit {p.maximumCodAmount ? "R" + p.maximumCodAmount : "unspecified"}
+                  {p.regionId && <> · Region {data.regions.find(region => region.id === p.regionId)?.name ?? p.regionId}</>}
+                </p>}
                 {p.orderId && <p className="text-sm">Delivery: {p.orderId}</p>}
                 {p.mode === "DEPOSIT_PLUS_COD" && <p className="text-sm">Full online payment alongside the eligible split is {p.payInFullWhenCashEligible ? "enabled" : "disabled"}.</p>}
                 <p className="text-sm">Effective {p.effectiveFrom}{p.effectiveTo ? ` until ${p.effectiveTo}` : " with no end date"}. Independent approval retains this window.</p>
