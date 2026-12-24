@@ -28,7 +28,7 @@ export async function GET(
 
   try {
     const { id } = await params;
-    const report = await diagnoseStoreOffersSellability(id);
+    const report = await diagnoseStoreOffersSellability(id, { page: req.nextUrl.searchParams.get("offerPage") });
     if (!report) return notFound("Store not found.");
     return NextResponse.json(report, {
       headers: {

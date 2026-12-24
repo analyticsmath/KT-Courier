@@ -3,10 +3,21 @@ import { CatalogPackagingSchema } from "@/lib/validation/catalog-packaging";
 const mocks = vi.hoisted(() => ({ findFirst: vi.fn(), findUnique: vi.fn(), findMany: vi.fn(), upsert: vi.fn(), create: vi.fn() }));
 vi.mock("@/lib/commercial/parcel-profiles", () => ({ publicParcelProfiles: async () => [{ lengthCm: 70, widthCm: 50, heightCm: 50, maximumWeightKg: 30 }] }));
 vi.mock("@/lib/db/prisma", () => ({ prisma: { systemSetting: { findUnique: mocks.findUnique, findMany: mocks.findMany } } }));
-import { saveCatalogPackaging, findCatalogPackagingDeclaration, listCatalogPackagingForOffers, listCatalogPackagingPage } from "@/lib/services/catalog-packaging.service";
+import { listStorePackagingPage, saveCatalogPackaging, findCatalogPackagingDeclaration, listCatalogPackagingForOffers, listCatalogPackagingPage } from "@/lib/services/catalog-packaging.service";
 const input = { lengthCm: 20, widthCm: 15, heightCm: 5, weightKg: 1.2, description: "One sealed package including protective padding." };
 beforeEach(() => vi.clearAllMocks());
 describe("vendor package evidence", () => {
+  it("paginates only the selected vendor’s declarations and validates each returned key", async () => {
+    const keys = Array.from({ length: 101 }, (_, index) => ({ key: "vendor_catalog_packaging:CO-" + (100 + index) }));
+    mocks.findMany.mockResolvedValueOnce(keys).mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+    const first = await listStorePackagingPage("seller");
+    expect(first.nextCursor).toBe("CO-199");
+    await listStorePackagingPage("seller", first.nextCursor!);
+    expect(mocks.findMany.mock.calls[2][0]).toMatchObject({
+      where: { value: { path: ["storeId"], equals: "seller" }, key: { gt: "vendor_catalog_packaging:CO-199" } },
+      take: 101,
+    });
+  });
   it("retrieves the exact vendor revision outside the newest 500 global records", async () => {
     const declaration = { ...input, offerReference: "CO-older", storeId: "store-a", actorUserId: "vendor-a", revision: "b8a51352-1fc0-4d80-9e84-6ef7618d6e31", submittedAt: "2026-10-25T08:00:00.000Z" };
     mocks.findUnique.mockResolvedValue({ value: declaration });

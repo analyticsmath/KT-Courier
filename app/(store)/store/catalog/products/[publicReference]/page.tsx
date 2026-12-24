@@ -14,7 +14,7 @@ import {
 } from "@/components/protected-v2/store/StoreCatalogNavigation";
 import { getCurrentStoreForCatalogPage } from "@/lib/services/catalog-page.service";
 import { getStoreCatalogProduct } from "@/lib/services/catalog-product.service";
-import { listCatalogPackaging } from "@/lib/services/catalog-packaging.service";
+import { listCatalogPackagingForOffers } from "@/lib/services/catalog-packaging.service";
 import { publicParcelProfiles } from "@/lib/commercial/parcel-profiles";
 import { StorePackagingManager } from "@/components/catalog/StorePackagingManager";
 import { StoreCatalogProductActions } from "@/components/catalog/StoreCatalogProductActions";
@@ -30,7 +30,7 @@ export default async function StoreCatalogProductDetailPage({
   const { store } = await getCurrentStoreForCatalogPage();
   const { publicReference } = await params;
   const product = await getStoreCatalogProduct(store.id, publicReference);
-  const [packaging, packageLimits] = await Promise.all([listCatalogPackaging(store.id), publicParcelProfiles()]);
+  const [packaging, packageLimits] = await Promise.all([listCatalogPackagingForOffers(store.id, product.offers.map(offer => offer.publicReference)), publicParcelProfiles()]);
   const editable = product.scope === "STORE_PRIVATE" && product.sourceStoreId === store.id && ["DRAFT", "NEEDS_CHANGES"].includes(product.status);
   const [manageAccess, submitAccess] = await Promise.all([
     requireStoreCatalogPermission(PERMISSIONS.CATALOG_MANAGE),

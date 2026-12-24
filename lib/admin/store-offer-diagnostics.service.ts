@@ -3,7 +3,7 @@ import { prisma } from "@/lib/db/prisma";
 import { classifyTrustedMarketplaceParcel, type ParcelSourceLine, type TrustedPackageVersion } from "@/lib/marketplace-checkout/parcel-classification";
 import { listTrustedPackageVersionsSafely } from "@/lib/marketplace-checkout/parcel-configuration.service";
 import { loadActiveParcelProfilesForProof } from "@/lib/admin/store-sellable-offer-proof";
-import { listCatalogPackaging } from "@/lib/services/catalog-packaging.service";
+import { listCatalogPackagingForOffers, PACKAGING_PREFIX } from "@/lib/services/catalog-packaging.service";
 
 export type OfferPredicateCheck = Readonly<{
   code: string;
@@ -57,6 +57,8 @@ export type StoreOfferDiagnosticsReport = Readonly<{
   storeName: string;
   isQaAcceptance: boolean;
   totalOffers: number;
+  page: number;
+  pageCount: number;
   sellableCount: number;
   trustedPackageLoadIssuesCount: number;
   offers: readonly StoreOfferSellabilityDiagnostic[];
@@ -69,6 +71,7 @@ export async function diagnoseStoreOffersSellability(
   options?: Readonly<{
     db?: DiagnosticDb;
     now?: Date;
+    page?: string | null;
     trustedPackageVersions?: TrustedPackageVersion[];
   }>,
 ): Promise<StoreOfferDiagnosticsReport | null> {
@@ -80,11 +83,17 @@ export async function diagnoseStoreOffersSellability(
   });
   if (!store) return null;
 
-  const [offers, profiles, declarations, loadedPackages] = await Promise.all([
+  const size = 100;
+  const where = { storeId: store.id, status: { not: "ARCHIVED" as const } };
+  const totalOffers = await db.storeCatalogOffer.count({ where });
+  const pageCount = Math.max(1, Math.ceil(totalOffers / size));
+  const requested = Number(options?.page);
+  const page = Number.isSafeInteger(requested) && requested > 0 ? Math.min(pageCount, requested) : 1;
+  const [offers, profiles, loadedPackages] = await Promise.all([
     db.storeCatalogOffer.findMany({
-      where: { storeId: store.id, status: { not: "ARCHIVED" } },
+      where,
       orderBy: [{ updatedAt: "desc" }, { publicReference: "asc" }],
-      take: 100,
+      skip: (page - 1) * size, take: size,
       include: {
         product: {
           include: {
@@ -106,10 +115,7 @@ export async function diagnoseStoreOffersSellability(
           },
         },
         variant: { select: { publicReference: true, title: true, status: true } },
-        priceVersions: {
-          orderBy: [{ versionNumber: "desc" }, { id: "desc" }],
-          take: 10,
-        },
+        currentPriceVersion: true,
         inventoryItem: {
           include: {
             levels: {
@@ -132,15 +138,25 @@ export async function diagnoseStoreOffersSellability(
       },
     }),
     loadActiveParcelProfilesForProof(db as Prisma.TransactionClient, now),
-    listCatalogPackaging(store.id),
     options?.trustedPackageVersions
       ? Promise.resolve({ versions: options.trustedPackageVersions, malformedKeys: [] as string[] })
       : listTrustedPackageVersionsSafely(),
   ]);
 
+  const declarations = await listCatalogPackagingForOffers(store.id, offers.map(offer => offer.publicReference));
   const versions = loadedPackages.versions;
   const declByOfferRef = new Map(declarations.map((d) => [d.offerReference, d]));
 
+  // A vendor edit invalidates the old approval even if the physical offer
+  // revision has not changed. Retain stale candidates only for explanation.
+  const currentVersions = versions.map(version => ({
+    ...version,
+    packages: version.packages.filter(entry => {
+      if (entry.storeId !== store.id || !entry.authorityReference.startsWith(PACKAGING_PREFIX)) return true;
+      const declaration = declByOfferRef.get(entry.offerReference);
+      return Boolean(declaration && entry.authorityReference === PACKAGING_PREFIX + entry.offerReference + ":" + declaration.revision);
+    }),
+  }));
   const diagnostics: StoreOfferSellabilityDiagnostic[] = [];
 
   for (const offer of offers) {
@@ -160,8 +176,7 @@ export async function diagnoseStoreOffersSellability(
       }
     };
 
-    const offerAdminHref = `/admin/catalog/offers/${encodeURIComponent(offer.publicReference)}`;
-    const productStoreHref = `/store/catalog/products/${encodeURIComponent(offer.product.publicReference)}`;
+    const offerAdminHref = `/admin/catalog/products/${encodeURIComponent(offer.productId)}`;
     const policyAdminHref = "/admin/marketplace-delivery-policy";
 
     const offerPublished = offer.status === "ACTIVE" && offer.publicationStatus === "PUBLISHED";
@@ -184,7 +199,7 @@ export async function diagnoseStoreOffersSellability(
       detail: productActive
         ? `Product ${offer.product.publicReference} is ACTIVE & APPROVED.`
         : `Product status=${offer.product.status}, moderationStatus=${offer.product.moderationStatus}.`,
-      repairHref: `/admin/catalog/products/${encodeURIComponent(offer.product.publicReference)}`,
+      repairHref: offerAdminHref,
     });
 
     const categoryAndTypeActive =
@@ -210,16 +225,13 @@ export async function diagnoseStoreOffersSellability(
       repairHref: offerAdminHref,
     });
 
-    const currentActivePrice =
-      offer.priceVersions.find(
-        (pv) =>
-          (offer.currentPriceVersionId ? pv.id === offer.currentPriceVersionId : true) &&
+    const pv = offer.currentPriceVersion;
+    const currentActivePrice = pv && pv.offerId === offer.id && pv.id === offer.currentPriceVersionId &&
           pv.status === "ACTIVE" &&
           pv.currency === "ZAR" &&
           pv.amount.gt(0) &&
           pv.effectiveFrom <= now &&
-          (pv.effectiveUntil === null || pv.effectiveUntil > now),
-      ) ?? null;
+          (pv.effectiveUntil === null || pv.effectiveUntil > now) ? pv : null;
     recordCheck({
       code: "ACTIVE_ZAR_PRICE_MISSING",
       label: "Current active ZAR price",
@@ -257,20 +269,19 @@ export async function diagnoseStoreOffersSellability(
         primaryReady && allMediaReady
           ? `${mediaItems.length} validated READY media asset(s) present.`
           : `Primary ready=${primaryReady}, all ready=${allMediaReady} (${mediaItems.length} item(s)).`,
-      repairHref: productStoreHref,
+      repairHref: offerAdminHref,
     });
 
     const modifierViolation = offer.modifierGroups.some((link) => {
-      if (link.group.status !== "ACTIVE") return false;
       const min = Math.max(link.group.isRequired ? 1 : 0, link.group.minimumSelections);
-      return min > 0 && link.group.options.length < min;
+      return min > 0 && (link.group.status !== "ACTIVE" || link.group.options.length === 0 || min > link.group.maximumSelections);
     });
     recordCheck({
       code: "MODIFIER_OPTIONS_MISSING",
       label: "Required modifier options",
       passed: !modifierViolation,
       detail: modifierViolation
-        ? "A required active modifier group has fewer active options than minimumSelections."
+        ? "A required modifier group is inactive, has no active options, or its minimum exceeds its maximum."
         : "All modifier constraints satisfied.",
     });
 
@@ -284,26 +295,21 @@ export async function diagnoseStoreOffersSellability(
       });
 
     const quantity = Math.max(1, Math.ceil(Number(offer.minimumQuantity)));
-    const allowBackorder = offer.inventoryItem?.allowBackorder === true;
-    const activeLevels = (offer.inventoryItem?.levels ?? []).filter(
-      (level) => level.location.status === "ACTIVE",
-    );
-    const activeAvailable = activeLevels.reduce((sum, lvl) => sum + lvl.available, 0);
-    const stockOk =
-      offer.inventoryTrackingMode === "UNTRACKED" ||
-      offer.inventoryTrackingMode === "MADE_TO_ORDER" ||
-      allowBackorder ||
-      activeAvailable >= quantity;
+    const inventory = offer.inventoryItem;
+    const bestLevel = (inventory?.levels ?? []).reduce((best, level) =>
+      level.location.status === "ACTIVE" ? Math.max(best, level.available) : best, 0);
+    const stockOk = inventory?.trackingMode === offer.inventoryTrackingMode &&
+      (inventory.trackingMode !== "TRACKED" || bestLevel >= quantity);
     recordCheck({
       code: "INVENTORY_UNAVAILABLE",
       label: "Active inventory available",
       passed: stockOk,
-      detail: stockOk
-        ? offer.inventoryTrackingMode === "TRACKED"
-          ? `${activeAvailable} unit(s) available across active location(s) (minimum required: ${quantity}).`
-          : `Tracking mode ${offer.inventoryTrackingMode} allows fulfilment.`
-        : `Tracked inventory has ${activeAvailable} available across ACTIVE locations, needs >= ${quantity}.`,
-      repairHref: "/store/catalog/inventory",
+      detail: !inventory || inventory.trackingMode !== offer.inventoryTrackingMode
+        ? "Check the inventory record and tracking method for this offer."
+        : inventory.trackingMode !== "TRACKED"
+          ? `Tracking mode ${inventory.trackingMode} allows fulfilment.`
+          : `Largest available balance at one active location is ${bestLevel}. Minimum required is ${quantity}.${stockOk ? "" : " Ask the seller to record stock under Catalog → Inventory."}`,
+      repairHref: offerAdminHref,
     });
 
     const decl = declByOfferRef.get(offer.publicReference) ?? null;
@@ -343,7 +349,7 @@ export async function diagnoseStoreOffersSellability(
         storeId: store.id,
         storeIsQaAcceptance: store.isQaAcceptance,
         lines: [parcelLine],
-        versions,
+        versions: currentVersions,
         profiles,
         now,
       });
@@ -352,7 +358,7 @@ export async function diagnoseStoreOffersSellability(
       trustedPackageReason = classification.reason;
       trustedPackageVersion = classification.packageVersion;
       if (trustedPackageVersion !== null) {
-        const matchedVer = versions.find((v) => v.version === trustedPackageVersion);
+        const matchedVer = currentVersions.find((v) => v.version === trustedPackageVersion);
         const matchedPkg = matchedVer?.packages.find(
           (p) =>
             p.storeId === store.id &&
@@ -376,8 +382,12 @@ export async function diagnoseStoreOffersSellability(
         !trustedPackageMatched &&
         candidateTrustedVersions.some((c) => c.status !== "ACTIVE" && c.matchesOfferVersion);
 
+      const changedMeasurements = candidateTrustedVersions.some(candidate => candidate.status === "ACTIVE" &&
+        candidate.matchesOfferVersion && candidate.authorityReference.startsWith(PACKAGING_PREFIX) &&
+        (!decl || candidate.authorityReference !== PACKAGING_PREFIX + offer.publicReference + ":" + decl.revision));
       const packagingCode = trustedPackageMatched
         ? "TRUSTED_PACKAGING_MATCHED"
+        : changedMeasurements ? "VENDOR_MEASUREMENTS_CHANGED"
         : staleVersionExists
           ? "TRUSTED_PACKAGE_PUBLICATION_VERSION_MISMATCH"
           : pendingDraftExists
@@ -392,6 +402,7 @@ export async function diagnoseStoreOffersSellability(
         passed: trustedPackageMatched,
         detail: trustedPackageMatched
           ? `Classified via trusted packaging v${trustedPackageVersion} (${classification.reason}).`
+          : changedMeasurements ? "The package measurements have changed. Review the latest vendor submission."
           : staleVersionExists
             ? `Approved trusted packaging exists but binds to offer revision ${candidateTrustedVersions.find((c) => c.status === "ACTIVE")?.publicationVersion} while offer is now version ${offer.version}. (${classification.reason})`
             : pendingDraftExists
@@ -399,7 +410,7 @@ export async function diagnoseStoreOffersSellability(
               : decl
                 ? `Vendor declaration exists (${decl.lengthCm}x${decl.widthCm}x${decl.heightCm} cm, ${decl.weightKg} kg), awaiting admin TrustedPackageVersion promotion/approval (${classification.reason}).`
                 : `No vendor packaging declaration or approved TrustedPackageVersion found (${classification.reason}).`,
-        repairHref: decl ? policyAdminHref : productStoreHref,
+        repairHref: decl ? policyAdminHref : offerAdminHref,
       });
     } else {
       recordCheck({
@@ -450,7 +461,7 @@ export async function diagnoseStoreOffersSellability(
     storeId: store.id,
     storeName: store.name,
     isQaAcceptance: store.isQaAcceptance,
-    totalOffers: diagnostics.length,
+    totalOffers, page, pageCount,
     sellableCount: diagnostics.filter((d) => d.sellableForCheckout).length,
     trustedPackageLoadIssuesCount: loadedPackages.malformedKeys.length,
     offers: Object.freeze(diagnostics),

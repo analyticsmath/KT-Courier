@@ -36,13 +36,14 @@ const REMAINING_LABELS: Record<string, string> = {
   CHECKOUT_NOT_TESTED: "Marketplace checkout and payment have not been certified.",
 };
 
-export default async function StorePickupPreflightPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function StorePickupPreflightPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams?: Promise<{ offerPage?: string }> }) {
   await requireAdminPagePermission(PERMISSIONS.STORES_READ);
   const { id } = await params;
+  const offerPage = (await searchParams)?.offerPage;
   const [report, capabilityPreflight, offerDiagnostics] = await Promise.all([
     getStorePickupOperationalPreflight(id),
     evaluateStoreCheckoutCapabilityPreflight(id),
-    diagnoseStoreOffersSellability(id),
+    diagnoseStoreOffersSellability(id, { page: offerPage }),
   ]);
   if (!report) notFound();
 
@@ -134,7 +135,7 @@ export default async function StorePickupPreflightPage({ params }: { params: Pro
         ) : null}
       </OperationalPanel>
     ) : null}
-    {offerDiagnostics ? <StoreOfferDiagnosticsPanel report={offerDiagnostics} /> : null}
+    {offerDiagnostics ? <div id="offer-diagnostics"><StoreOfferDiagnosticsPanel report={offerDiagnostics} /></div> : null}
     <p className="text-sm">No store status or payment data is changed by this check.</p>
   </ProtectedPageFrame>;
 }

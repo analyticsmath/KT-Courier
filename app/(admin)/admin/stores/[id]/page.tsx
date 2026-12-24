@@ -45,9 +45,10 @@ function date(value: Date | null | undefined) {
   return value ? new Intl.DateTimeFormat("en-ZA", { dateStyle: "medium" }).format(value) : "Not recorded";
 }
 
-export default async function AdminStoreDossier({ params }: { params: Promise<{ id: string }> }) {
+export default async function AdminStoreDossier({ params, searchParams }: { params: Promise<{ id: string }>; searchParams?: Promise<{ offerPage?: string }> }) {
   const admin = await requireAdminPagePermission(PERMISSIONS.STORES_READ);
   const { id } = await params;
+  const offerPage = (await searchParams)?.offerPage;
   const [store, canApprove, canReadOrders, canUpdate, canReviewSeller, canManagePricing, canReadCommission, canRecommend] = await Promise.all([
     getStoreDetail(id),
     hasPermission({ userId: admin.id, role: admin.role, permissionKey: PERMISSIONS.STORES_APPROVE }),
@@ -94,7 +95,7 @@ export default async function AdminStoreDossier({ params }: { params: Promise<{ 
       select: { id: true },
     }),
     prisma.store.findUnique({ where: { id }, select: { isQaAcceptance: true } }),
-    diagnoseStoreOffersSellability(id),
+    diagnoseStoreOffersSellability(id, { page: offerPage }),
     prisma.$queryRaw<Array<{ present: boolean }>>(Prisma.sql`SELECT EXISTS (SELECT 1 FROM "StorefrontStoreDocument" WHERE "storeId" = ${id} AND "publicStatus" = 'ACTIVE' AND ${activePublicStoreDocumentSql}) AS present`).catch(() => null),
     evaluateLiveCommerceActivation(process.env).catch(() => null),
     prisma.storeSellerLegalIdentity.findFirst({ where: { storeId: id, status: "APPROVED", effectiveFrom: { lte: now }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: now } }] }, select: { id: true } }),

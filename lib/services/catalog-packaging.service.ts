@@ -116,7 +116,20 @@ export async function listCatalogPackagingPage(cursor?: string) {
     nextCursor: rows.length > pageSize ? rows[pageSize - 1]!.id : null,
   };
 }
-export async function listCatalogPackaging(storeId?: string) {
-  const rows = await prisma.systemSetting.findMany({ where: { key: { startsWith: PACKAGING_PREFIX } }, orderBy: { updatedAt: "desc" }, take: 500 });
-  return rows.map(row => row.value as unknown as PackagingDeclaration).filter(value => !storeId || value.storeId === storeId);
+export async function listStorePackagingPage(storeId: string, after?: string) {
+  const size = 100;
+  // Use the seller's own offer keys for pagination. The cursor is a range,
+  // never a lookup of a setting outside this workspace.
+  const rows = await prisma.systemSetting.findMany({
+    where: {
+      key: { startsWith: PACKAGING_PREFIX, ...(after ? { gt: PACKAGING_PREFIX + after } : {}) },
+      value: { path: ["storeId"], equals: storeId },
+    },
+    select: { key: true }, orderBy: { key: "asc" }, take: size + 1,
+  });
+  const refs = rows.slice(0, size).map(row => row.key.slice(PACKAGING_PREFIX.length));
+  return {
+    declarations: await listCatalogPackagingForOffers(storeId, refs),
+    nextCursor: rows.length > size ? refs[size - 1] : null,
+  };
 }

@@ -1,0 +1,51 @@
+import { Prisma } from "@prisma/client";
+import { describe, expect, it, vi } from "vitest";
+import { diagnoseStoreOffersSellability } from "@/lib/admin/store-offer-diagnostics.service";
+
+const packaging = vi.hoisted(() => vi.fn().mockResolvedValue([]));
+vi.mock("@/lib/services/catalog-packaging.service", () => ({
+  listCatalogPackagingForOffers: packaging, PACKAGING_PREFIX: "vendor_catalog_packaging:",
+}));
+vi.mock("@/lib/admin/store-sellable-offer-proof", () => ({ loadActiveParcelProfilesForProof: async () => [] }));
+
+const source = {
+  id: "offer", publicReference: "CO-older", productId: "internal-id", version: 4, status: "ACTIVE",
+  publicationStatus: "PUBLISHED", fulfilmentMode: "STORE_PICKUP", inventoryTrackingMode: "TRACKED", minimumQuantity: 3,
+  storeSku: "TEST", product: {
+    title: "Coffee", publicReference: "CP-visible", status: "ACTIVE", moderationStatus: "APPROVED",
+    productTypeDefinition: { status: "ACTIVE" }, primaryCategory: { status: "ACTIVE" },
+    media: [{ role: "PRIMARY", variantId: null, asset: { status: "READY", privacyInspectionPassed: true, storageConfirmedAt: new Date(), validatedAt: new Date() } }],
+  },
+  variant: { status: "ACTIVE", publicReference: "var", title: "Large" },
+  currentPriceVersionId: "published", currentPriceVersion: {
+    id: "published", publicReference: "approved", offerId: "offer", status: "ACTIVE",
+    currency: "ZAR", amount: new Prisma.Decimal(85), effectiveFrom: new Date(0), effectiveUntil: null,
+  },
+  modifierGroups: [],
+  inventoryItem: { trackingMode: "TRACKED", levels: [1, 2].map(available => ({ available, location: { status: "ACTIVE" } })) },
+};
+function database(row: unknown) {
+  return { store: { findUnique: vi.fn().mockResolvedValue({ id: "seller", name: "Vendor" }) },
+    storeCatalogOffer: { count: vi.fn().mockResolvedValue(101), findMany: vi.fn().mockResolvedValue([row]) } };
+}
+describe("store offer review", () => {
+  it("retrieves the last page and examines the linked price and stock at one location", async () => {
+    const db = database(source);
+    const report = await diagnoseStoreOffersSellability("seller", { db: db as never, page: "2", trustedPackageVersions: [] });
+    expect(report).toMatchObject({ page: 2, pageCount: 2, totalOffers: 101, sellableCount: 0 });
+    expect(db.storeCatalogOffer.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      skip: 100, take: 100, include: expect.objectContaining({ currentPriceVersion: true }),
+    }));
+    expect(packaging).toHaveBeenCalledWith("seller", ["CO-older"]);
+    expect(report?.offers[0].failedReasonCodes).toEqual(["INVENTORY_UNAVAILABLE"]);
+    expect(report?.offers[0].repairLinks[0].href).toBe("/admin/catalog/products/internal-id");
+  });
+  it("uses the admin detail route for the actual product and never a seller-only URL", async () => {
+    const db = database({ ...source, status: "SUBMITTED", product: { ...source.product, status: "DRAFT", media: [] },
+      currentPriceVersion: null, currentPriceVersionId: null });
+    const report = await diagnoseStoreOffersSellability("seller", { db: db as never, page: "x", trustedPackageVersions: [] });
+    expect(report?.page).toBe(1);
+    expect(report?.offers[0].failedReasonCodes).toContain("ACTIVE_ZAR_PRICE_MISSING");
+    expect(report?.offers[0].repairLinks.map(link => link.href)).toEqual(["/admin/catalog/products/internal-id"]);
+  });
+});

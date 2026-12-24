@@ -10,15 +10,20 @@ export function StoreOfferDiagnosticsPanel({
 }) {
   return (
     <OperationalPanel
-      title="Offer sellability & packaging predicate diagnostics"
-      description="Read-only per-offer inspection against publication, pricing, media, stock, parcel profile, and trusted packaging rules. Never substitutes for checkout certification."
+      title="Product availability and packaging"
+      description="Check publishing, price, photos, stock and packaging for each offer. Store checkout approval is recorded separately."
       action={
         <ProtectedStatus
-          label={`${report.sellableCount} / ${report.totalOffers} SELLABLE`}
+          label={`${report.sellableCount} / ${report.offers.length} SELLABLE ON THIS PAGE`}
           tone={report.sellableCount > 0 ? "success" : "warning"}
         />
       }
     >
+      {report.pageCount > 1 && <nav aria-label="Offer pages" className="mb-4 flex flex-wrap items-center gap-4 text-sm">
+        {report.page > 1 && <Link className="underline" href={`?offerPage=${report.page - 1}#offer-diagnostics`}>Previous offers</Link>}
+        <span>Page {report.page} of {report.pageCount} · {report.totalOffers} offers</span>
+        {report.page < report.pageCount && <Link className="underline" href={`?offerPage=${report.page + 1}#offer-diagnostics`}>Next offers</Link>}
+      </nav>}
       {report.trustedPackageLoadIssuesCount > 0 ? (
         <p className="mb-3 rounded border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
           Warning: {report.trustedPackageLoadIssuesCount} legacy or malformed{" "}
