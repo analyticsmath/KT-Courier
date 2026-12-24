@@ -19,11 +19,12 @@ export async function ensureCustomerRefundWallet(customerUserId: string) {
   if (!customer) throw new Error("Active customer is required for customer wallet provisioning.");
   const wallet = await ensureWalletForOwner({ ownerType: "CUSTOMER", ownerId: customerUserId, currency: "ZAR" });
   const prefix = customerAccountPrefix(customerUserId);
-  const [available, reserved, refundHeld] = await Promise.all([
-    ensureLedgerAccount({ walletId: wallet.id, code: `${prefix}-WALLET-ZAR`, purpose: "CUSTOMER_WALLET_AVAILABLE", category: "LIABILITY", currency: "ZAR" }),
-    ensureLedgerAccount({ walletId: wallet.id, code: `${prefix}-WALLET-RESERVED-ZAR`, purpose: "HELD", category: "LIABILITY", currency: "ZAR" }),
-    ensureLedgerAccount({ walletId: wallet.id, code: `${prefix}-REFUND-HELD-ZAR`, purpose: "CUSTOMER_REFUND_HELD", category: "LIABILITY", currency: "ZAR" }),
-  ]);
+  // Each helper owns a serializable transaction. Keep a consistent order so
+  // first-time provisioning never races its own ledger inserts. A concurrent
+  // request can still reuse the canonical account through the helper's retry path.
+  const available = await ensureLedgerAccount({ walletId: wallet.id, code: `${prefix}-WALLET-ZAR`, purpose: "CUSTOMER_WALLET_AVAILABLE", category: "LIABILITY", currency: "ZAR" });
+  const reserved = await ensureLedgerAccount({ walletId: wallet.id, code: `${prefix}-WALLET-RESERVED-ZAR`, purpose: "HELD", category: "LIABILITY", currency: "ZAR" });
+  const refundHeld = await ensureLedgerAccount({ walletId: wallet.id, code: `${prefix}-REFUND-HELD-ZAR`, purpose: "CUSTOMER_REFUND_HELD", category: "LIABILITY", currency: "ZAR" });
   return Object.freeze({ wallet, available, reserved, refundHeld });
 }
 
