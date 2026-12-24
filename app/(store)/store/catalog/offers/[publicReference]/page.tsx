@@ -17,6 +17,7 @@ import { StoreOfferSubmit } from "@/components/catalog/StoreOfferSubmit";
 import { StoreOfferAvailability } from "@/components/catalog/StoreOfferAvailability";
 import { storeCatalogPermission } from "@/lib/catalog/catalog-auth";
 import { PERMISSIONS } from "@/lib/auth/permission-keys";
+import { parseVolumePriceTiers } from "@/lib/catalog/volume-pricing";
 import { StoreOfferEditor } from "@/components/catalog/StoreOfferEditor";
 import { getStoreVatPricingContext } from "@/lib/catalog/store-vat-context";
 import {
@@ -41,6 +42,9 @@ export default async function StoreOfferDetailPage({
     prisma.inventoryLocation.findMany({ where: { storeId: store.id, status: "ACTIVE" }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
     getStoreVatPricingContext(store.id),
   ]);
+  const currentPrice = offer.priceVersions.find(price => price.id === offer.currentPriceVersionId);
+  const replacing = offer.status === "ACTIVE" && offer.publicationStatus === "PUBLISHED" && currentPrice?.status === "ACTIVE";
+  const initialPrice = replacing && offer.priceVersions[0]?.status !== "DRAFT" ? currentPrice : offer.priceVersions[0];
   return (
     <ProtectedPageFrame>
       <ProtectedPageHeader
@@ -65,9 +69,19 @@ export default async function StoreOfferDetailPage({
         <Link className="underline underline-offset-4" href={scopeStoreHref(`/store/catalog/products/${offer.product.publicReference}`, store.id)}>Manage product photos and packaging</Link>
         <Link className="underline underline-offset-4" href={scopeStoreHref("/store/catalog/inventory", store.id)}>Record received stock</Link>
       </div>
-      {["DRAFT", "NEEDS_CHANGES", "PAUSED"].includes(offer.status) && (manage.allowed || pricing.allowed) ? <OperationalPanel title="Correct offer and draft price">
-        <StoreOfferEditor key={`${offer.publicReference}:${offer.version}`} offer={{ publicReference: offer.publicReference, version: offer.version, status: offer.status, merchantTitle: offer.merchantTitle, merchantDescription: offer.merchantDescription, fulfilmentMode: offer.fulfilmentMode, primaryInventoryLocationId: offer.primaryInventoryLocationId }} locations={locations} canManage={manage.allowed} canPrice={pricing.allowed} initialPrice={offer.priceVersions[0]?.amount.toFixed(2) ?? ""} initialEffectiveFrom={new Date().toISOString()} vatContext={vatContext} />
-      </OperationalPanel> : null}
+      {((["DRAFT", "NEEDS_CHANGES", "PAUSED"].includes(offer.status) && manage.allowed) ||
+        (pricing.allowed && (replacing || ["DRAFT", "NEEDS_CHANGES"].includes(offer.status)))) ?
+        <OperationalPanel title={replacing ? "Propose a price change" : "Correct offer and draft price"}>
+          {replacing && <p>Published price R {currentPrice.amount.toFixed(2)}{initialPrice?.status === "DRAFT" && " · A proposal is awaiting review. Saving again replaces that proposal."}</p>}
+          <StoreOfferEditor key={`${offer.publicReference}:${offer.version}:${initialPrice?.publicReference}:${initialPrice?.status}`}
+            offer={{ publicReference: offer.publicReference, version: offer.version, status: offer.status, publicationStatus: offer.publicationStatus,
+              merchantTitle: offer.merchantTitle, merchantDescription: offer.merchantDescription, fulfilmentMode: offer.fulfilmentMode,
+              primaryInventoryLocationId: offer.primaryInventoryLocationId }}
+            locations={locations} canManage={manage.allowed} canPrice={pricing.allowed}
+            initialPrice={initialPrice?.amount.toFixed(2) ?? ""}
+            initialVolumeTiers={initialPrice?.volumeTiers ? parseVolumePriceTiers(initialPrice.amount.toFixed(2), initialPrice.volumeTiers) : []}
+            initialEffectiveFrom={new Date().toISOString()} vatContext={vatContext} />
+        </OperationalPanel> : null}
       {submit.allowed && ["DRAFT", "NEEDS_CHANGES"].includes(offer.status) && <OperationalPanel title="Offer review"><StoreOfferSubmit key={`${offer.publicReference}:${offer.version}`} reference={offer.publicReference} version={offer.version} /></OperationalPanel>}
       {manage.allowed && ["ACTIVE", "OUT_OF_STOCK", "PAUSED"].includes(offer.status) ? <OperationalPanel title="Listing availability"><StoreOfferAvailability key={`${offer.publicReference}:${offer.version}`} reference={offer.publicReference} version={offer.version} status={offer.status} /></OperationalPanel> : null}
       <div className="grid gap-5 lg:grid-cols-2">

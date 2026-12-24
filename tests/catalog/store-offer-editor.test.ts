@@ -2,6 +2,8 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CatalogOfferPublicationActions } from "@/components/catalog/CatalogOfferPublicationActions";
+import { CatalogListingPublishSchema } from "@/lib/validation/catalog-publication";
 import { StoreOfferEditor } from "@/components/catalog/StoreOfferEditor";
 
 const f = vi.hoisted(() => ({ refresh: vi.fn() }));
@@ -83,5 +85,45 @@ describe("vendor offer correction commands", () => {
     fetcher.mockResolvedValueOnce({ ok: true, json: async () => ({ price: { publicReference: `CPR-${"C".repeat(32)}` } }) });
     await submit("Correct draft price");
     expect(JSON.parse(fetcher.mock.calls[1][1].body)).toMatchObject({ offerVersion: 5 });
+  });
+
+  it("lets a seller propose a new published price without editing the approved listing or silently losing discounts", async () => {
+    fetcher.mockResolvedValue({ ok: true, json: async () => ({ price: { publicReference: "CPR-new-price" } }) });
+    const published = { ...props, offer: { ...props.offer, status: "ACTIVE", publicationStatus: "PUBLISHED" } };
+    await render({ ...published, canPrice: false });
+    expect(container.querySelector("form")).toBeNull();
+    await render({ ...published, initialVolumeTiers: [{ minQuantity: 3, unitPrice: "22.00" }] });
+    expect(container.querySelector('[aria-label="Correct offer details"]')).toBeNull();
+    field("amount", "20.00");
+    await submit("Propose replacement price");
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("prices must decrease");
+    field("amount", "30.00");
+    await submit("Propose replacement price");
+    expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({
+      offerPublicReference: reference, offerVersion: 4, amount: "30.00",
+      volumeTiers: [{ minQuantity: 3, unitPrice: "22.00" }],
+    });
+  });
+
+  it("binds review to the exact published and proposed prices in the admin publication command", async () => {
+    fetcher.mockResolvedValue({ ok: true, json: async () => ({ offer: { status: "ACTIVE", publicationStatus: "PUBLISHED" } }) });
+    await act(async () => root.render(createElement(CatalogOfferPublicationActions, {
+      offerId: "offer-1", version: 8, productVersion: 4, reviewed: true, canApprove: true, canPublish: true,
+      replacesPriceReference: "CPR-old-price", price: { publicReference: "CPR-new-price", amount: "30.00" },
+    })));
+    const input = container.querySelector("input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "price_reviewed");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(container.textContent).toContain("Approve and publish replacement price");
+    await act(async () => container.querySelector("button")!.click());
+    const [path, request] = fetcher.mock.calls[0];
+    expect(path).toBe("/api/admin/catalog/offers/offer-1/publish");
+    expect(CatalogListingPublishSchema.parse(JSON.parse(request.body))).toMatchObject({
+      version: 8, productVersion: 4, priceVersionReference: "CPR-new-price",
+      replacesPriceReference: "CPR-old-price", reasonCode: "PRICE_REVIEWED",
+    });
   });
 });

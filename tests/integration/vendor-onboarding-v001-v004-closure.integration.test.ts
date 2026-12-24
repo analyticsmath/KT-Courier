@@ -22,6 +22,7 @@ import {
   moderateCatalogOffer,
   moderateCatalogProduct,
 } from "@/lib/services/catalog-moderation.service";
+import { createStoreOfferPriceVersion } from "@/lib/services/store-price.service";
 import { publishApprovedCatalogListing } from "@/lib/services/catalog-listing-publication.service";
 import { postCatalogInventoryMovement } from "@/lib/services/catalog-inventory.service";
 import {
@@ -74,7 +75,7 @@ describe("V-001 through V-004 vendor onboarding, real proof and public parity", 
     }
     if (createdStoreIds.length) {
       await prisma.storefrontProductDocument.updateMany({
-        where: { storeId: { in: createdStoreIds } },
+        where: { storeId: { in: createdStoreIds }, status: "ACTIVE" },
         data: { status: "WITHDRAWN", searchable: false, indexable: false },
       });
       await prisma.storefrontStoreDocument.updateMany({
@@ -1267,6 +1268,49 @@ describe("V-001 through V-004 vendor onboarding, real proof and public parity", 
       expect.arrayContaining([second.offerRef]),
     );
     expect(visibleProducts).toHaveLength(2);
+
+    // Repricing a live secondary listing must retain its package revision.
+    // The prior price is used until a different administrator authorizes the exact draft.
+    const live = await prisma.storeCatalogOffer.findUniqueOrThrow({
+      where: { publicReference: second.offerRef }, include: { product: true, currentPriceVersion: true },
+    });
+    const previous = live.currentPriceVersion!;
+    const propose = (amount: string) => createStoreOfferPriceVersion(store.id, admin1.id, {
+      offerPublicReference: live.publicReference, offerVersion: live.version, amount,
+      currency: "ZAR", priceIncludesTax: previous.priceIncludesTax, effectiveFrom: new Date().toISOString(),
+      operationId: randomUUID(), reasonCode: "ADMIN_PRICE_DRAFT",
+    });
+    const superseded = await propose("147.00");
+    const proposal = await propose("149.00");
+    const readPrice = () => prisma.storeCatalogOffer.findUniqueOrThrow({
+      where: { id: live.id }, select: { version: true, currentPriceVersionId: true },
+    });
+    expect(proposal.status).toBe("DRAFT");
+    expect(await readPrice()).toEqual({ version: live.version, currentPriceVersionId: previous.id });
+    const replacement = {
+      version: live.version, productVersion: live.product.version, priceVersionReference: proposal.publicReference,
+      replacesPriceReference: previous.publicReference, operationId: randomUUID(), reasonCode: "PRICE_REVIEWED",
+    };
+    await expect(publishApprovedCatalogListing(live.id, admin2.id, { ...replacement, priceVersionReference: superseded.publicReference }))
+      .rejects.toMatchObject({ code: "CATALOG_VERSION_CONFLICT" });
+    await expect(publishApprovedCatalogListing(live.id, admin1.id, replacement)).rejects.toMatchObject({ code: "CATALOG_PUBLICATION_SELF_REVIEW" });
+    await expect(publishApprovedCatalogListing(live.id, admin2.id, { ...replacement, replacesPriceReference: "wrong-price" }))
+      .rejects.toMatchObject({ code: "CATALOG_VERSION_CONFLICT" });
+    expect(await readPrice()).toEqual({ version: live.version, currentPriceVersionId: previous.id });
+    const replacementResult = await publishApprovedCatalogListing(live.id, admin2.id, replacement);
+    expect(replacementResult.replayed).toBe(false);
+    expect(await readPrice()).toEqual({ version: live.version, currentPriceVersionId: proposal.id });
+    expect((await publishApprovedCatalogListing(live.id, admin2.id, replacement)).replayed).toBe(true);
+    const retired = await prisma.storeOfferPriceVersion.findUniqueOrThrow({ where: { id: previous.id } });
+    expect(retired.status).toBe("RETIRED");
+    expect(retired.amount.toFixed(2)).toBe("145.00");
+    expect(await prisma.storefrontProductDocument.count({
+      where: { offerId: live.id, status: "ACTIVE", priceVersionId: proposal.id },
+    })).toBe(1);
+    const afterPrice = await prisma.$queryRaw<{ offerPublicReference: string }[]>(
+      Prisma.sql`SELECT "offerPublicReference" FROM "StorefrontProductDocument" WHERE "storeId" = ${store.id} AND "status" = 'ACTIVE' AND ${activePublicProductDocumentSql}`,
+    );
+    expect(afterPrice.map(row => row.offerPublicReference)).toContain(second.offerRef);
 
     // Record a paid confirmed marketplace order BEFORE drift revocation
     const marker = `paid-${tag}`;

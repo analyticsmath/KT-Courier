@@ -1,3 +1,4 @@
+import { parseVolumePriceTiers } from "@/lib/catalog/volume-pricing";
 import { notFound } from "next/navigation";
 import { ActivityTimeline } from "@/components/protected-v2/feedback/ActivityTimeline";
 import { ProtectedState } from "@/components/protected-v2/feedback/ProtectedState";
@@ -30,7 +31,7 @@ export default async function AdminCatalogProductDetailPage({ params }: { params
       productTypeDefinition: { select: { code: true, name: true } },
       variants: { select: { id: true, publicReference: true, title: true } },
       media: { include: { asset: { select: { id: true, publicReference: true, status: true, mimeType: true, privacyInspectionPassed: true } } } },
-      offers: { include: { store: { select: { name: true, slug: true } }, priceVersions: { orderBy: { versionNumber: "desc" }, take: 1 }, inventoryItem: { include: { levels: true } } } },
+      offers: { include: { store: { select: { name: true, slug: true } }, currentPriceVersion: true, priceVersions: { orderBy: { versionNumber: "desc" }, take: 1 }, inventoryItem: { include: { levels: true } } } },
       moderationCases: { include: { history: { orderBy: { createdAt: "asc" } } } },
     },
   });
@@ -69,13 +70,41 @@ export default async function AdminCatalogProductDetailPage({ params }: { params
           </OperationalPanel>
         )}
       <OperationalPanel title="Store offers and inventory projection" description="Price and inventory evidence are read from canonical offer records; no amount or availability is calculated in the browser.">
-        {product.offers.length ? <ul className={commerceAdminStyles.safeList}>{product.offers.map((offer) => <li key={offer.id}><strong>{offer.store.name} · {offer.storeSku}</strong><span>{offer.priceVersions[0] ? `${offer.priceVersions[0].amount.toString()} ${offer.priceVersions[0].currency}` : "No current price record"} · {offer.inventoryItem?.levels.length ?? 0} inventory record(s)</span><span><ProtectedStatus label={presentCommerceStatus(offer.status).label} tone={presentCommerceStatus(offer.status).tone} /> <ProtectedStatus label={presentCommerceStatus(offer.publicationStatus).label} tone={presentCommerceStatus(offer.publicationStatus).tone} /></span></li>)}</ul> : <ProtectedState kind="empty" title="No store offer records" description="This product has no canonical store offer projection." />}
+        {product.offers.length ? <ul className={commerceAdminStyles.safeList}>{product.offers.map((offer) => <li key={offer.id}><strong>{offer.store.name} · {offer.storeSku}</strong><span>{offer.currentPriceVersion ? `Published R ${offer.currentPriceVersion.amount.toFixed(2)}` : "No published price"}{offer.priceVersions[0]?.status === "DRAFT" && ` · Draft R ${offer.priceVersions[0].amount.toFixed(2)}`} · {offer.inventoryItem?.levels.length ?? 0} inventory record(s)</span><span><ProtectedStatus label={presentCommerceStatus(offer.status).label} tone={presentCommerceStatus(offer.status).tone} /> <ProtectedStatus label={presentCommerceStatus(offer.publicationStatus).label} tone={presentCommerceStatus(offer.publicationStatus).tone} /></span></li>)}</ul> : <ProtectedState kind="empty" title="No store offer records" description="This product has no canonical store offer projection." />}
       </OperationalPanel>
       <OperationalPanel title="Media records" description="Safe media references and canonical lifecycle state only; no storage key or provider detail is exposed.">
         {product.media.length ? <ul className={commerceAdminStyles.safeList}>{product.media.map((item) => { const state = presentCommerceStatus(item.asset.status); return <li key={item.id}><strong>{item.asset.publicReference}</strong><span>{item.role}{item.variantId ? " · Variant association" : " · Product association"}</span><span><ProtectedStatus label={state.label} tone={state.tone} /></span><CatalogModerationImage asset={item.asset} alt={item.altText || product.title} /></li>; })}</ul> : <ProtectedState kind="empty" title="No media records" description="No catalog media association is recorded for this product." />}
       </OperationalPanel>
       <OperationalPanel title="Moderation actions" description="Actions are server-permissioned and source-state eligible. The canonical endpoint handles concurrency and confirmation."><CatalogModerationActions actions={actions} productId={product.id} version={product.version} /></OperationalPanel>
-      {product.offers.filter(offer => offer.status === "SUBMITTED" || (offer.status === "ACTIVE" && offer.publicationStatus === "PUBLISHED" && product.status === "APPROVED")).map(offer => <OperationalPanel key={offer.id} title={`${offer.status === "ACTIVE" ? "Republish" : "Publish"} ${offer.storeSku}`}><p className="mb-3 text-sm">{offer.store.name} · {offer.status.replaceAll("_", " ")}. Product approval and offer review are required before publication. Republication uses the existing reviewed active price and creates a fresh storefront snapshot.</p><CatalogOfferPublicationActions key={`${offer.id}:${offer.version}`} offerId={offer.id} version={offer.version} productVersion={product.version} reviewed={Boolean(offer.approvedByUserId)} canApprove={canApprove} canPublish={canApprove && canPrice && ["APPROVED", "ACTIVE"].includes(product.status)} price={offer.priceVersions[0] ? { publicReference: offer.priceVersions[0].publicReference, amount: offer.priceVersions[0].amount.toFixed(2) } : null} /></OperationalPanel>)}
+      {product.offers.map(offer => {
+        const active = offer.status === "ACTIVE" && offer.publicationStatus === "PUBLISHED";
+        const current = offer.currentPriceVersion;
+        const latest = offer.priceVersions[0];
+        const replacement = active && product.status === "ACTIVE" && product.publicationStatus === "PUBLISHED"
+          && current?.status === "ACTIVE" && latest?.status === "DRAFT" && latest.versionNumber > current.versionNumber;
+        const republish = active && product.status === "APPROVED";
+        if (!replacement && !republish && offer.status !== "SUBMITTED") return null;
+        const price = republish ? current : latest;
+        return <OperationalPanel key={offer.id} title={`${replacement ? "Review new price for" : republish ? "Republish" : "Publish"} ${offer.storeSku}`}>
+          <p className="mb-3 text-sm">{offer.store.name} · {offer.status.replaceAll("_", " ")}. {replacement
+            ? "Publishing replaces the current price and its discounts immediately. A price used for store checkout certification may require renewed certification."
+            : "Product approval and offer review are required before publication. Republication uses the existing reviewed active price and creates a fresh storefront snapshot."}</p>
+          {replacement && [current, latest].map(record => {
+            const tiers = parseVolumePriceTiers(record.amount.toFixed(2), record.volumeTiers ?? []);
+            return <div key={record.id} className="mb-3 text-sm">
+              <strong>{record.id === current.id ? "Published" : "Proposed"} R {record.amount.toFixed(2)}</strong>
+              <p>{record.priceIncludesTax ? "Tax included" : "Tax not included"} · {formatDateTime(record.effectiveFrom)} to {record.effectiveUntil ? formatDateTime(record.effectiveUntil) : "no expiry"}</p>
+              <p>{tiers.length ? tiers.map(tier => `${tier.minQuantity}+ units at R ${tier.unitPrice} each`).join(" · ") : "No volume discounts"}</p>
+            </div>;
+          })}
+          {replacement && price?.createdByUserId === user.id ? <p>A different administrator must publish your price proposal.</p> :
+            <CatalogOfferPublicationActions key={`${offer.id}:${offer.version}:${price?.publicReference}`} offerId={offer.id} version={offer.version}
+              productVersion={product.version} reviewed={Boolean(offer.approvedByUserId)} canApprove={canApprove}
+              canPublish={canApprove && canPrice && ["APPROVED", "ACTIVE"].includes(product.status)}
+              replacesPriceReference={replacement ? current.publicReference : undefined}
+              price={price ? { publicReference: price.publicReference, amount: price.amount.toFixed(2) } : null} />}
+        </OperationalPanel>;
+      })}
       <OperationalPanel title="Immutable moderation history" description="Timeline events contain canonical action, reason, timestamp, and source version only.">
         {history.length ? <ActivityTimeline ariaLabel="Product moderation history" items={history.map((item) => ({ id: item.id, title: item.action, description: `${item.reasonCode} · version ${item.aggregateVersion}`, timestamp: formatDateTime(item.createdAt), tone: presentCommerceStatus(item.toStatus).tone }))} /> : <ProtectedState kind="empty" title="No moderation history" description="No canonical moderation action has been recorded for this product." />}
       </OperationalPanel>

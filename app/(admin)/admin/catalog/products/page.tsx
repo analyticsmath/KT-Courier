@@ -54,7 +54,11 @@ export default async function AdminCatalogProductsPage({ searchParams }: { searc
         { id: "category", header: "Category", priority: "secondary", cell: (product) => product.primaryCategory.path },
         { id: "state", header: "Product state", priority: "primary", cell: (product) => { const state = presentCommerceStatus(product.status); return <ProtectedStatus label={state.label} tone={state.tone} />; } },
         { id: "moderation", header: "Moderation", priority: "secondary", cell: (product) => { const state = presentCommerceStatus(product.moderationStatus); return <ProtectedStatus label={state.label} tone={state.tone} />; } },
-        { id: "price", header: "Price evidence", priority: "optional", cell: (product) => product.offers.find((offer) => offer.priceVersions[0])?.priceVersions[0] ? `${product.offers.find((offer) => offer.priceVersions[0])?.priceVersions[0]?.amount.toString()} ${product.offers.find((offer) => offer.priceVersions[0])?.priceVersions[0]?.currency}` : "No current record" },
+        { id: "price", header: "Price evidence", priority: "optional", cell: (product) => {
+          const price = product.offers.find(offer => offer.priceVersions[0]?.status === "DRAFT")?.priceVersions[0]
+            ?? product.offers.find(offer => offer.priceVersions[0])?.priceVersions[0];
+          return price ? `${price.status} · R ${price.amount.toFixed(2)}` : "No current record";
+        } },
         { id: "variants", header: "Variants", priority: "optional", align: "end", cell: (product) => product.variants.length },
         { id: "updated", header: "Modified", priority: "secondary", cell: (product) => <time>{formatDateTime(product.updatedAt)}</time> },
         { id: "open", header: "", priority: "optional", cell: (product) => <Link className="eo-table-action" href={`/admin/catalog/products/${product.id}`}>Open<span className="sr-only"> {product.title}</span></Link> },

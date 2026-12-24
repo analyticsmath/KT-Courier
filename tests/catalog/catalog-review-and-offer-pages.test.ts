@@ -42,6 +42,34 @@ describe("catalog review and correction pages", () => {
     expect(html).not.toContain('/api/catalog/media/CMA-public');
   });
 
+  it("connects a published seller offer to independent review with both prices and discounts", async () => {
+    const currentPriceVersion = { ...price, versionNumber: 1, status: "ACTIVE", volumeTiers: [{ minQuantity: 5, unitPrice: "21.00" }] };
+    const next = { ...price, id: "proposal", publicReference: "CPR-replacement", amount: { toFixed: () => "29.00" },
+      createdByUserId: "owner", versionNumber: 2, volumeTiers: [{ minQuantity: 5, unitPrice: "24.00" }] };
+    const listing = { ...offer(), status: "ACTIVE", publicationStatus: "PUBLISHED", approvedByUserId: "reviewer",
+      store: { name: "Store" }, currentPriceVersion, currentPriceVersionId: currentPriceVersion.id, priceVersions: [next, currentPriceVersion] };
+    f.offer.mockResolvedValue(listing);
+    f.locations.mockResolvedValue([]);
+    const seller = renderToStaticMarkup(await OfferPage({ params: Promise.resolve({ publicReference: listing.publicReference }) }));
+    expect(seller).toContain("Send price for review");
+    expect(seller).toContain("5:24.00");
+    expect(seller).not.toContain("Save offer changes");
+    f.product.mockResolvedValue({
+      id: "product", title: "Product", publicReference: "CP-product", sourceStore: listing.store, primaryCategory: { path: "goods" },
+      productTypeDefinition: { code: "GOODS" }, productTypeVersionNumber: 1, status: "ACTIVE", moderationStatus: "APPROVED", publicationStatus: "PUBLISHED",
+      updatedAt: new Date(), condition: "NEW", version: 1, offers: [listing], variants: [], moderationCases: [], media: [],
+    });
+    const review = () => ProductPage({ params: Promise.resolve({ id: "product" }) }).then(page => renderToStaticMarkup(page));
+    const html = await review();
+    expect(html).toContain("Published R 25.00");
+    expect(html).toContain("Proposed R 29.00");
+    expect(html).toContain("5+ units at R 21.00");
+    expect(html).toContain("5+ units at R 24.00");
+    expect(html).toContain("Approve and publish replacement price");
+    next.createdByUserId = "admin";
+    expect(await review()).not.toContain("Approve and publish replacement price");
+  });
+
   it("shows private image inspection on the dedicated moderation page", async () => {
     f.asset.mockResolvedValue({ ...image, purpose: "PRODUCT_IMAGE", ownerType: "STORE", ownerStore: { name: "Store" }, productMedia: [], history: [], declaredMimeType: "image/png", declaredByteSize: 123 });
     const html = renderToStaticMarkup(await MediaPage({ params: Promise.resolve({ id: "asset-1" }) }));

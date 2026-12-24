@@ -35,7 +35,14 @@ export default async function AdminCatalogOffersPage({ searchParams }: { searchP
         { id: "sku", header: "Store SKU", priority: "primary", cell: (offer) => <span className="font-mono text-xs">{offer.storeSku}</span> },
         { id: "product", header: "Product", priority: "secondary", cell: (offer) => <Link className="eo-table-link" href={`/admin/catalog/products/${offer.productId}`}>{offer.product.title}<small>{offer.variant.title}</small></Link> },
         { id: "state", header: "Offer state", priority: "secondary", cell: (offer) => { const state = presentCommerceStatus(offer.status); return <ProtectedStatus label={state.label} tone={state.tone} />; } },
-        { id: "price", header: "Current price", priority: "secondary", cell: (offer) => offer.priceVersions[0] ? `${offer.priceVersions[0].amount.toString()} ${offer.priceVersions[0].currency}` : "No current record" },
+        { id: "price", header: "Current price", priority: "secondary", cell: (offer) => {
+          const current = offer.priceVersions.find(price => price.id === offer.currentPriceVersionId && price.status === "ACTIVE");
+          const latest = offer.priceVersions[0];
+          return <div>{current ? `R ${current.amount.toFixed(2)}` : "No published price"}
+            {latest?.status === "DRAFT" && (!current || latest.versionNumber > current.versionNumber) &&
+              <Link className="eo-table-link block" href={`/admin/catalog/products/${offer.productId}`}>Review draft R {latest.amount.toFixed(2)}</Link>}
+          </div>;
+        } },
         { id: "inventory", header: "Inventory records", priority: "optional", align: "end", cell: (offer) => offer.inventoryItem?.levels.length ?? 0 },
         { id: "publication", header: "Exposure state", priority: "optional", cell: (offer) => { const state = presentCommerceStatus(offer.publicationStatus); return <ProtectedStatus label={state.label} tone={state.tone} />; } },
       ]} />

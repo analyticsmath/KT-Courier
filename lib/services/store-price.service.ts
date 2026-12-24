@@ -31,11 +31,22 @@ export async function createStoreOfferPriceVersion(storeId: string, actorUserId:
   }
   const effectiveFrom = new Date(input.effectiveFrom);
   const effectiveUntil = input.effectiveUntil ? new Date(input.effectiveUntil) : null;
-  assertPricePeriod({ effectiveFrom, effectiveUntil }, offer.priceVersions.filter((price) => ["SCHEDULED", "ACTIVE"].includes(price.status)));
+  // A draft does not change what customers pay. A published offer may
+  // propose a successor to its current price, never to a scheduled price.
+  const replacing = offer.status === "ACTIVE" && offer.publicationStatus === "PUBLISHED"
+    && offer.priceVersions.some(price => price.id === offer.currentPriceVersionId && price.status === "ACTIVE");
+  assertPricePeriod({ effectiveFrom, effectiveUntil }, offer.priceVersions.filter(price =>
+    price.status === "SCHEDULED" || (price.status === "ACTIVE" && (!replacing || price.id !== offer.currentPriceVersionId))));
+
   const nextNumber = Math.max(0, ...offer.priceVersions.map((price) => price.versionNumber)) + 1;
   const publicReference = catalogPublicReference("CPR");
   return withCatalogTransaction(transaction, async (tx) => {
-    const current = await tx.storeCatalogOffer.updateMany({ where: { id: offer.id, storeId, version: input.offerVersion }, data: { version: { increment: 1 } } });
+    // Keep the published packaging revision valid while a price is pending.
+    // Price version allocation still serializes on the selected offer.
+    const current = await tx.storeCatalogOffer.updateMany({
+      where: { id: offer.id, storeId, version: input.offerVersion, currentPriceVersionId: offer.currentPriceVersionId },
+      data: { version: { increment: replacing ? 0 : 1 } },
+    });
     if (current.count !== 1) throw new CatalogConflictError("CATALOG_VERSION_CONFLICT", "Offer changed; reload before adding a price.");
     const price = await tx.storeOfferPriceVersion.create({ data: { publicReference, offerId: offer.id, versionNumber: nextNumber, amount: input.amount, currency: "ZAR", priceIncludesTax: input.priceIncludesTax, effectiveFrom, effectiveUntil, status: "DRAFT", reasonCode: input.reasonCode, volumeTiers, createdByUserId: actorUserId } });
     await recordCatalogEvidence(tx, { aggregateType: "PRICE", aggregateReference: publicReference, aggregateVersion: nextNumber, action: "DRAFT_CREATED", eventType: "OFFER_UPDATED", actorUserId, safeMetadata: { offerReference: offer.publicReference, currency: "ZAR", includesTax: input.priceIncludesTax }, operation: { operationId: input.operationId, storeId, request: input } });
