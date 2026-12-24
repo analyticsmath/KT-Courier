@@ -61,6 +61,14 @@ export function RetentionPoliciesManager({ initialPolicies, canManage, canReview
 
   const selected = supportedOptions.find((option) => option.dataClass === dataClass)!;
 
+  function selectReview(reference: string | null) {
+    setReviewTarget(reference);
+    setReviewReason("");
+    setSourceReference("");
+    setDecision("APPROVE");
+    setAttested(false);
+  }
+
   async function refresh() {
     try {
       const response = await fetch("/api/admin/retention-policies", { cache: "no-store" });
@@ -86,6 +94,7 @@ export function RetentionPoliciesManager({ initialPolicies, canManage, canReview
       const json = await response.json();
       if (!response.ok || json.error) throw new Error(json.error ?? "Could not create the retention-policy draft.");
       setNotice("Draft recorded. An authorized independent reviewer must cite the approved policy source before it can be activated.");
+      setRetentionDays("");
       setEffectiveAt("");
       setDraftRationale("");
       await refresh();
@@ -103,7 +112,7 @@ export function RetentionPoliciesManager({ initialPolicies, canManage, canReview
       });
       const json = await response.json();
       if (!response.ok || json.error) throw new Error(json.error ?? "Could not record the independent review.");
-      setReviewTarget(null); setReviewReason(""); setSourceReference(""); setAttested(false);
+      selectReview(null);
       setNotice(`Independent review recorded: ${decision}.`);
       await refresh();
     } catch (reason) {
@@ -129,7 +138,7 @@ export function RetentionPoliciesManager({ initialPolicies, canManage, canReview
       <section className="rounded-xl border border-[--kt-border] bg-[--kt-surface] p-5">
         <h2 className="text-base font-semibold text-[--kt-text]">Controlled policy versions</h2>
         <p className="mt-2 text-sm text-[--kt-text-muted]">
-          Every data class has a distinct reviewed policy. Only implemented deletion or anonymization paths may dispose of data. Reviewed preservation requires a manual lawful-disposal decision at the end of its period; existing access expiries are unchanged. No retention period is pre-approved.
+          Each data class needs a separate policy. No retention period is pre-approved. Enter the approved duration and its basis, then have an independent reviewer verify the source. At the end of a preservation period, review disposal manually. Existing access expiries stay in effect.
         </p>
       </section>
 
@@ -142,7 +151,12 @@ export function RetentionPoliciesManager({ initialPolicies, canManage, canReview
       {canManage && <form onSubmit={createDraft} className="grid gap-4 rounded-xl border border-[--kt-border] bg-[--kt-surface] p-5 md:grid-cols-4">
         <label className="space-y-1 text-sm text-[--kt-text-muted]">
           <span>Policy action</span>
-          <select className={inputClass} value={dataClass} onChange={(event) => setDataClass(event.target.value as typeof dataClass)}>
+          <select className={inputClass} value={dataClass} disabled={busy} onChange={(event) => {
+            setDataClass(event.target.value as typeof dataClass);
+            setRetentionDays("");
+            setDraftRationale("");
+            setEffectiveAt("");
+          }}>
             {supportedOptions.map((option) => <option key={option.dataClass} value={option.dataClass}>{option.label}</option>)}
           </select>
         </label>
@@ -213,16 +227,16 @@ export function RetentionPoliciesManager({ initialPolicies, canManage, canReview
             {policy.legalReviewReason && <p className="rounded-lg bg-[--kt-surface-muted] p-3 text-sm text-[--kt-text-muted]">Review note: {policy.legalReviewReason}</p>}
 
             {canStartReview && <div className="border-t border-[--kt-border] pt-4">
-              {reviewTarget !== policy.publicReference ? <button type="button" className="rounded-lg border border-[--kt-border] px-3 py-2 text-sm text-[--kt-text]" onClick={() => setReviewTarget(policy.publicReference)}>Record independent review</button> : <div className="grid gap-3">
+              {reviewTarget !== policy.publicReference ? <button type="button" className="rounded-lg border border-[--kt-border] px-3 py-2 text-sm text-[--kt-text]" disabled={busy} onClick={() => selectReview(policy.publicReference)}>Record independent review</button> : <div className="grid gap-3">
                 <div className="grid gap-3 md:grid-cols-2">
-                  <label className="space-y-1 text-sm text-[--kt-text-muted]"><span>Decision</span><select className={inputClass} value={decision} onChange={(event) => setDecision(event.target.value as Decision)}><option value="APPROVE">Approve against source</option><option value="REJECT">Reject this version</option></select></label>
-                  <label className="space-y-1 text-sm text-[--kt-text-muted]"><span>Approved legal or owner source reference {decision === "APPROVE" ? "(required)" : "(optional)"}</span><input className={inputClass} value={sourceReference} onChange={(event) => setSourceReference(event.target.value)} maxLength={160} placeholder="Document or decision reference" required={decision === "APPROVE"} /></label>
+                  <label className="space-y-1 text-sm text-[--kt-text-muted]"><span>Decision</span><select className={inputClass} value={decision} onChange={(event) => { setDecision(event.target.value as Decision); setAttested(false); }}><option value="APPROVE">Approve against source</option><option value="REJECT">Reject this version</option></select></label>
+                  <label className="space-y-1 text-sm text-[--kt-text-muted]"><span>Approved legal or owner source reference {decision === "APPROVE" ? "(required)" : "(optional)"}</span><input className={inputClass} value={sourceReference} onChange={(event) => { setSourceReference(event.target.value); setAttested(false); }} maxLength={160} placeholder="Document or decision reference" required={decision === "APPROVE"} /></label>
                 </div>
-                <label className="space-y-1 text-sm text-[--kt-text-muted]"><span>Review reason</span><textarea className={inputClass} value={reviewReason} onChange={(event) => setReviewReason(event.target.value)} minLength={20} maxLength={512} rows={3} required placeholder="Explain the independent decision without including personal data." /></label>
+                <label className="space-y-1 text-sm text-[--kt-text-muted]"><span>Review reason</span><textarea className={inputClass} value={reviewReason} onChange={(event) => { setReviewReason(event.target.value); setAttested(false); }} minLength={20} maxLength={512} rows={3} required placeholder="Explain the independent decision without including personal data." /></label>
                 <label className="flex items-start gap-2 text-sm text-[--kt-text-muted]"><input className="mt-1" type="checkbox" checked={attested} onChange={(event) => setAttested(event.target.checked)} /><span>I am authorized to review this policy, have checked this exact version against the referenced source, and am not its creator.</span></label>
                 <div className="flex flex-wrap gap-2">
                   <button type="button" onClick={() => reviewPolicy(policy.publicReference)} disabled={busy || !attested || reviewReason.trim().length < 20 || (decision === "APPROVE" && !sourceReference.trim())} className="rounded-lg bg-[--kt-brand-navy] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{busy ? "Recording…" : `Record ${decision.toLowerCase()}`}</button>
-                  <button type="button" onClick={() => setReviewTarget(null)} disabled={busy} className="rounded-lg border border-[--kt-border] px-4 py-2 text-sm text-[--kt-text]">Cancel</button>
+                  <button type="button" onClick={() => selectReview(null)} disabled={busy} className="rounded-lg border border-[--kt-border] px-4 py-2 text-sm text-[--kt-text]">Cancel</button>
                 </div>
               </div>}
             </div>}

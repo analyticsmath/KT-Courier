@@ -155,7 +155,7 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
         blockReason: activation.primaryBlockReason ?? "CHECKOUT_PUBLIC_DISABLED",
       };
   const storeCheckoutGate = { enabled: activation.storeCardAllowed, blockReason: activation.primaryBlockReason ?? (!isCommercialOperationIncluded("MARKETPLACE_CHECKOUT", env) ? "MARKETPLACE_OUTSIDE_RELEASE_SCOPE" : "CHECKOUT_PUBLIC_DISABLED") };
-  const codCheckoutGate = { enabled: activation.codOffered, blockReason: activation.primaryBlockReason ?? (!isCommercialOperationIncluded("COD", env) ? "COD_OUTSIDE_RELEASE_SCOPE" : "COD_POLICY_INELIGIBLE") };
+  const codCheckoutGate = { enabled: activation.codOffered, blockReason: activation.adminDigitalCheckout ? "COD_OUTSIDE_RELEASE_SCOPE" : activation.primaryBlockReason ?? (!isCommercialOperationIncluded("COD", env) ? "COD_OUTSIDE_RELEASE_SCOPE" : "COD_POLICY_INELIGIBLE") };
   const refundExternalReadiness = evaluateRefundProductionReadiness(env, "EXTERNAL_PROVIDER");
   const payoutTransferReadiness = withdrawalProductionReadiness(env, "AUTOMATED_TRANSFER");
   const promotionsGate = evaluatePromotionsReleaseGate(env);
@@ -244,7 +244,7 @@ export function buildCapabilityMatrix(inputs: CapabilityMatrixInputs): readonly 
         : !eftChannelApproved
           ? "PAYSTACK_EFT_CHANNEL_UNAPPROVED"
           : !activation.eftChannelAllowed
-            ? (activation.primaryBlockReason ?? "CHECKOUT_PUBLIC_DISABLED")
+            ? (activation.adminDigitalCheckout ? "EFT_OUTSIDE_RELEASE_SCOPE" : activation.primaryBlockReason ?? "CHECKOUT_PUBLIC_DISABLED")
             : !(webhookHealthy && eventProcessorHealthy)
               ? "PAYMENT_PROCESSORS_NOT_HEALTHY"
               : !courierServicesReady
