@@ -678,7 +678,7 @@ test("PostgreSQL 18 payment and storefront evidence runs inside the modernized C
 
   const expectations = [
     ["postgres18PaymentFoundation", "paymentFoundation", "test:integration:payment-foundation", 12, 4],
-    ["postgres18Storefront", "storefront", "test:integration:storefront", 39, 11],
+    ["postgres18Storefront", "storefront", "test:integration:storefront", 40, 11],
   ];
   for (const [stageName, compatibilityStage, command, tests, files] of expectations) {
     const stageConfig = POSTGRES18_COMPATIBILITY_STAGES[compatibilityStage];
