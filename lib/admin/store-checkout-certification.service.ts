@@ -333,22 +333,15 @@ export async function approveStoreCheckoutCertification(
       data: { status: "APPROVED", approvedByUserId: approvingAdminId,
         approvedAt: now, revision: { increment: 1 } },
     });
-    if (typeof (tx as unknown as { catalogPublicationSnapshot?: { findMany?: unknown } }).catalogPublicationSnapshot?.findMany === "function") {
-      const missingProjectionSnapshots = await tx.catalogPublicationSnapshot.findMany({
-        where: {
-          status: "PUBLISHED",
-          supersededAt: null,
-          offer: { storeId, status: "ACTIVE", publicationStatus: "PUBLISHED" },
-        },
-        select: { publicReference: true },
-        take: 50,
-      });
-      if (missingProjectionSnapshots.length > 0) {
-        const { StorefrontProjectionService } = await import("@/lib/services/storefront-projection.service");
-        const projector = new StorefrontProjectionService(tx);
-        for (const snap of missingProjectionSnapshots) {
-          await projector.buildPublishedSnapshot(snap.publicReference).catch(() => null);
-        }
+    // The certified offer can be anywhere in the catalogue. Restore that
+    // precise publication rather than replaying an arbitrary page of offers.
+    if (store.status === "ACTIVE") {
+      const { refreshPublishedOfferInTx, ListingRefreshError } = await import("./store-listing-refresh");
+      try {
+        await refreshPublishedOfferInTx(tx, storeId, cert.proofOfferReference);
+      } catch (error) {
+        if (!(error instanceof ListingRefreshError)) throw error;
+        throw new StoreCertificationError("CERTIFICATION_STALE", error.message);
       }
     }
     // A legacy active store may already have an INELIGIBLE projection. Make

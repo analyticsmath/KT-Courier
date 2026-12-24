@@ -364,7 +364,7 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
     </OperationalPanel>
     {offerDiagnostics ? (
       <div id="offer-diagnostics">
-        <StoreOfferDiagnosticsPanel report={offerDiagnostics} />
+        <StoreOfferDiagnosticsPanel report={offerDiagnostics} canRefresh={canOperateCertification && store.status === "ACTIVE"} />
       </div>
     ) : null}
     <OperationalPanel title="Account owner" description="Account identity and access facts. A seller's legal approval remains separately governed.">

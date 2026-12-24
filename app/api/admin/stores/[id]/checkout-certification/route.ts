@@ -13,6 +13,12 @@ import {
   StoreCertificationError,
 } from "@/lib/admin/store-checkout-certification.service";
 
+const refreshListing = z.object({
+  mode: z.literal("REFRESH_LISTING"),
+  offerReference: z.string().trim().min(1).max(160),
+  expectedVersion: z.number().int().positive(),
+}).strict();
+
 const evidence = z.object({
   routeEvidenceReference: z.string().trim().min(12).max(160),
   routeEvidenceDigest: z.string().regex(/^[a-f0-9]{64}$/),
@@ -73,6 +79,17 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
   if (auth.response) return auth.response;
   let raw: unknown;
   try { raw = await request.json(); } catch { return badRequest("Invalid JSON body."); }
+  const repair = refreshListing.safeParse(raw);
+  if (repair.success) {
+    const { refreshStoreListing, ListingRefreshError } = await import("@/lib/admin/store-listing-refresh");
+    try {
+      const { id } = await context.params;
+      return ok(await refreshStoreListing(id, auth.user.id, repair.data.offerReference, repair.data.expectedVersion));
+    } catch (error) {
+      if (error instanceof ListingRefreshError) return conflict(error.message);
+      return serverError("Could not refresh this listing. Reload the store and try again.");
+    }
+  }
   const preflightParsed = preflightPrepare.safeParse(raw);
   if (preflightParsed.success) {
     try {

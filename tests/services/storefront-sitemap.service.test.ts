@@ -25,7 +25,7 @@ vi.mock("@/lib/storefront/search/storefront-search-adapter", () => ({
   },
 }));
 
-import { GET as readIndex } from "@/app/(public)/shop/sitemap.xml/route";
+import { GET as readIndex } from "@/app/(public)/shop/sitemap-index/route";
 import sitemap from "@/app/(public)/shop/sitemap";
 
 test("sitemap service only reads current canonical adapter documents behind the source lock", () => {

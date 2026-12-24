@@ -2,8 +2,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   store: vi.fn(), cert: vi.fn(), upsert: vi.fn(), update: vi.fn(), audit: vi.fn(),
-  lock: vi.fn(), rebuild: vi.fn(), preflight: vi.fn(),
+  lock: vi.fn(), refresh: vi.fn(), rebuild: vi.fn(), preflight: vi.fn(),
   globalRevision: vi.fn(), eligibleOffers: vi.fn(), commissionReadiness: vi.fn(),
+}));
+vi.mock("@/lib/admin/store-listing-refresh", () => ({
+  refreshPublishedOfferInTx: mocks.refresh,
+  ListingRefreshError: class extends Error {},
 }));
 vi.mock("@/lib/db/prisma", () => {
   const tx = {
@@ -94,6 +98,8 @@ describe("certification recovery for existing stores", () => {
     expect(mocks.rebuild).not.toHaveBeenCalled();
     mocks.update.mockResolvedValue({ id: "cert", status: "APPROVED", revision: 1, expiresAt: new Date(Date.now() + 86400000) });
     expect((await approveStoreCheckoutCertification("store", "reviewer", 0)).status).toBe("APPROVED");
+    expect(mocks.refresh).toHaveBeenCalledOnce();
+    expect(mocks.refresh).toHaveBeenCalledWith(expect.anything(), "store", "COF-PROOF-1");
     expect(mocks.rebuild).toHaveBeenCalledOnce();
   });
 });

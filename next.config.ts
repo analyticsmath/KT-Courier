@@ -71,7 +71,13 @@ const buildCpuOverride = parseBuildCpuOverride(process.env.KT_NEXT_BUILD_CPUS);
 
 const nextConfig: NextConfig = {
   async rewrites() {
-    return edgeRewrites(edgeOrigin);
+    if (edgeOrigin) return edgeRewrites(edgeOrigin);
+    // generateSitemaps reserves the metadata path during compilation, but
+    // serves only child files. Keep the public index on the robots.txt URL.
+    return {
+      ...edgeRewrites(null),
+      afterFiles: [{ source: "/shop/sitemap.xml", destination: "/shop/sitemap-index" }],
+    };
   },
   output: "standalone",
   outputFileTracingIncludes: {

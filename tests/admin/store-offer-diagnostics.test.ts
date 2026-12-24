@@ -40,6 +40,18 @@ describe("store offer review", () => {
     expect(report?.offers[0].failedReasonCodes).toEqual(["INVENTORY_UNAVAILABLE"]);
     expect(report?.offers[0].repairLinks[0].href).toBe("/admin/catalog/products/internal-id");
   });
+  it("distinguishes an absent public listing from a missing source publication and a current listing", async () => {
+    const document = { offerId: "offer", storeId: "seller", status: "ACTIVE", searchable: true, priceVersionId: "published" };
+    for (const [publicationSnapshots, state] of [
+      [[], "REVIEW_PUBLICATION"], [[{ storefrontDocument: null }], "NEEDS_REFRESH"],
+      [[{ storefrontDocument: { ...document, priceVersionId: "old" } }], "NEEDS_REFRESH"],
+      [[{ storefrontDocument: document }], "CURRENT"],
+    ] as const) {
+      const db = database({ ...source, publicationSnapshots });
+      const report = await diagnoseStoreOffersSellability("seller", { db: db as never, trustedPackageVersions: [] });
+      expect(report?.offers[0].listingState).toBe(state);
+    }
+  });
   it("uses the admin detail route for the actual product and never a seller-only URL", async () => {
     const db = database({ ...source, status: "SUBMITTED", product: { ...source.product, status: "DRAFT", media: [] },
       currentPriceVersion: null, currentPriceVersionId: null });

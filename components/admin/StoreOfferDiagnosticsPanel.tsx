@@ -1,11 +1,13 @@
 import Link from "next/link";
+import { RefreshStoreListing } from "./RefreshStoreListing";
 import { OperationalPanel } from "@/components/protected-v2/surfaces/OperationalPanel";
 import { ProtectedStatus } from "@/components/protected-v2/feedback/ProtectedStatus";
 import type { StoreOfferDiagnosticsReport } from "@/lib/admin/store-offer-diagnostics.service";
 
 export function StoreOfferDiagnosticsPanel({
-  report,
+  report, canRefresh = false,
 }: {
+  canRefresh?: boolean;
   report: StoreOfferDiagnosticsReport;
 }) {
   return (
@@ -59,6 +61,14 @@ export function StoreOfferDiagnosticsPanel({
                 />
               </div>
 
+              {offer.listingState === "REVIEW_PUBLICATION" && (
+                <p className="text-sm">This product needs one current publication. <Link className="underline" href={offer.productReviewHref}>Review this product</Link>.</p>
+              )}
+              {offer.listingState === "NEEDS_REFRESH" && (
+                <p className="text-sm">The shop listing is missing or out of date. {canRefresh ? "Refresh it below." : "Ask a checkout reviewer to refresh it on the store detail page."}</p>
+              )}
+              {canRefresh && (offer.listingState === "NEEDS_REFRESH" || offer.listingState === "CURRENT") &&
+                <RefreshStoreListing storeId={report.storeId} offerReference={offer.offerReference} version={offer.offerVersion} />}
               {offer.failedReasonCodes.length > 0 ? (
                 <div className="rounded bg-amber-50/70 px-3 py-2 text-xs text-amber-950">
                   <span className="font-semibold">Failed predicates: </span>

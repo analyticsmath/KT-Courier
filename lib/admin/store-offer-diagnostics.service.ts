@@ -25,6 +25,8 @@ export type StoreOfferSellabilityDiagnostic = Readonly<{
   publicationStatus: string;
   fulfilmentMode: string;
   inventoryTrackingMode: string;
+  productReviewHref: string;
+  listingState: "UNPUBLISHED" | "REVIEW_PUBLICATION" | "NEEDS_REFRESH" | "CURRENT";
   sellableForCheckout: boolean;
   failedReasonCodes: readonly string[];
   checks: readonly OfferPredicateCheck[];
@@ -116,6 +118,13 @@ export async function diagnoseStoreOffersSellability(
         },
         variant: { select: { publicReference: true, title: true, status: true } },
         currentPriceVersion: true,
+        publicationSnapshots: {
+          where: { status: "PUBLISHED", supersededAt: null },
+          take: 2,
+          select: {
+            storefrontDocument: { select: { status: true, searchable: true, priceVersionId: true, storeId: true, offerId: true } },
+          },
+        },
         inventoryItem: {
           include: {
             levels: {
@@ -421,6 +430,11 @@ export async function diagnoseStoreOffersSellability(
       });
     }
 
+    const publications = offer.publicationSnapshots ?? [];
+    const document = publications[0]?.storefrontDocument;
+    const currentListing = document?.status === "ACTIVE" && document.searchable &&
+      document.offerId === offer.id && document.storeId === store.id &&
+      document.priceVersionId === offer.currentPriceVersionId;
     diagnostics.push(
       Object.freeze({
         offerId: offer.id,
@@ -434,6 +448,9 @@ export async function diagnoseStoreOffersSellability(
         publicationStatus: offer.publicationStatus,
         fulfilmentMode: offer.fulfilmentMode,
         inventoryTrackingMode: offer.inventoryTrackingMode,
+        productReviewHref: offerAdminHref,
+        listingState: !offerPublished ? "UNPUBLISHED" : publications.length !== 1 ? "REVIEW_PUBLICATION"
+          : currentListing ? "CURRENT" : "NEEDS_REFRESH",
         sellableForCheckout: failedReasonCodes.length === 0,
         failedReasonCodes: Object.freeze(failedReasonCodes),
         checks: Object.freeze(checks),
