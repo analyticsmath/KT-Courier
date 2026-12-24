@@ -39,7 +39,7 @@ export function createPrismaMarketplaceReservationRepository(database: any = pri
       const ordered = [...new Set(levelIds)].sort();
       if (!ordered.length) return Object.freeze([]);
       await current().$queryRaw(Prisma.sql`SELECT "id" FROM "CatalogInventoryLevel" WHERE "id" IN (${Prisma.join(ordered)}) ORDER BY "id" ASC FOR UPDATE`);
-      const rows = await current().catalogInventoryLevel.findMany({ where: { id: { in: ordered } }, orderBy: { id: "asc" } });
+      const rows = await current().catalogInventoryLevel.findMany({ where: { id: { in: ordered }, location: { status: "ACTIVE" } }, orderBy: { id: "asc" } });
       return Object.freeze(rows.map((row: any) => Object.freeze({ id: row.id, onHand: row.onHand, reserved: row.reserved, available: row.available })));
     },
     findActiveReservation: async (checkoutId) => {

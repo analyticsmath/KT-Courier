@@ -1,3 +1,4 @@
+import { resolveReviewInventory } from "./review-inventory";
 import { currentPaymentReservationQuery } from "./payment-reservation";
 import { buyerPaymentWindow, currentMarketplacePaymentResult, latestPaymentAttemptQuery } from "./marketplace-payment-resume";
 /* eslint-disable @typescript-eslint/no-explicit-any -- Phase 20 delegates remain dynamic until Prisma generation is permitted in Phase 26.5. */
@@ -751,39 +752,7 @@ export async function beginMarketplaceReservation(input: {
     );
   return runCheckoutCommand({ checkoutId: checkout.id, operationId: input.operationId, requestHash: input.requestHash, expectedVersion: input.expectedVersion, type: "RESERVE" }, async (boundHash) => {
   await assertAcceptedCheckoutEvidence(checkout.id);
-  const snapshots = checkout.storeGroups.flatMap((group: any) =>
-    group.lines.filter(
-      (line: any) => line.reviewVersion === checkout.reviewVersion,
-    ),
-  );
-  const lines = await Promise.all(
-    snapshots.map(async (line: any) => {
-      const item = await (prisma as any).catalogInventoryItem.findFirst({
-        where: { offer: { publicReference: line.offerReference } },
-        include: {
-          levels: {
-            where: { available: { gte: line.quantity } },
-            orderBy: { id: "asc" },
-            take: 1,
-          },
-          offer: true,
-        },
-      });
-      const level = item?.levels[0];
-      if (!item || !level)
-        throw new MarketplaceCheckoutError(
-          "CHECKOUT_REVIEW_REQUIRED",
-          "Canonical inventory evidence is unavailable for this checkout line.",
-        );
-      return {
-        lineReference: line.id,
-        inventoryLevelId: level.id,
-        inventoryItemReference: item.publicReference,
-        locationReference: level.locationId,
-        quantity: line.quantity,
-      };
-    }),
-  );
+  const lines = await resolveReviewInventory(prisma, checkout.storeGroups, checkout.reviewVersion);
   const effectiveApproval = await resolveMarketplaceOperationApproval({
     reference: input.reference,
     owner: input.owner,

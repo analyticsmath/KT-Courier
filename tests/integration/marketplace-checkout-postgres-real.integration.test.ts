@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { prisma } from "../../lib/db/prisma";
+import { resolveReviewInventory } from "@/lib/marketplace-checkout/review-inventory";
 import { clearCart } from "@/lib/marketplace-checkout/cart-mutation.service";
 import { createPrismaMarketplaceCartRepository } from "@/lib/marketplace-checkout/prisma-cart-repository";
 import { createPrismaMarketplaceReservationRepository } from "@/lib/marketplace-checkout/prisma-marketplace-reservation.repository";
@@ -139,6 +140,30 @@ describeReal("Marketplace Checkout Real PostgreSQL & Concurrency Integration", (
       await prisma.marketplaceCartOperation.deleteMany({ where: { cartId: raceCart.id } });
       await prisma.marketplaceCart.delete({ where: { id: raceCart.id } });
     }
+  });
+
+  it("reserves two separately configured lines against the same stock and rejects stale or inactive sources", async () => {
+    const { store } = await createGate4Store("mc-real", "option-stock");
+    const source = await createGate4ActiveProductScenario("mc-real", "option-stock", store.id, { available: 3 });
+    const line = { id: "first", reviewVersion: 2, offerReference: source.offer.publicReference,
+      quantity: 1, inventoryItemId: null, inventoryLocationId: null };
+    const group = { storeId: store.id, lines: [
+      { ...line, id: "old", reviewVersion: 1, quantity: 8 }, line, { ...line, id: "second", quantity: 2 },
+    ] };
+    const rows = await resolveReviewInventory(prisma, [group], 2);
+    expect(rows).toEqual([{ lineReference: "first", inventoryLevelId: source.level!.id,
+      inventoryItemReference: source.inventoryItem!.publicReference, locationReference: source.location.id, quantity: 3 }]);
+    const error = { code: "CHECKOUT_REVIEW_REQUIRED" };
+    await expect(resolveReviewInventory(prisma, [group], 3)).rejects.toMatchObject(error);
+    await expect(resolveReviewInventory(prisma, [{ ...group, storeId: "unrelated" }], 2)).rejects.toMatchObject(error);
+    await expect(resolveReviewInventory(prisma, [{ ...group, lines: [...group.lines, { ...line, id: "extra" }] }], 2)).rejects.toMatchObject(error);
+    await expect(resolveReviewInventory(prisma, [{ ...group, lines: [{ ...line, inventoryLocationId: "other" }] }], 2)).rejects.toMatchObject(error);
+    const repository = createPrismaMarketplaceReservationRepository(prisma);
+    const lock = () => repository.transaction(() => repository.lockLevelsInStableOrder([source.level!.id]));
+    expect(await lock()).toHaveLength(1);
+    await prisma.inventoryLocation.update({ where: { id: source.location.id }, data: { status: "INACTIVE" } });
+    await expect(resolveReviewInventory(prisma, [group], 2)).rejects.toMatchObject(error);
+    expect(await lock()).toHaveLength(0);
   });
 
   it("canonical reservation races for the final database unit, then releases durable stock", async () => {
