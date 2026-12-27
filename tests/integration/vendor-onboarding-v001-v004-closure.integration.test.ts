@@ -700,12 +700,20 @@ describe("V-001 through V-004 vendor onboarding, real proof and public parity", 
     // An approved offer can disappear from search after a projection failure.
     // A reviewer can recover it without editing the merchant or re-certifying.
     const { refreshStoreListing } = await import("@/lib/admin/store-listing-refresh");
+    const { getStoreOnboardingByStoreId } = await import("@/lib/services/store-onboarding.service");
     const priorCert = await prisma.storeCheckoutCertification.findUniqueOrThrow({ where: { storeId: store.id } });
     await prisma.storefrontProductDocument.updateMany({ where: { storeId: store.id }, data: { searchable: false } });
+    const hiddenShop = await getStoreOnboardingByStoreId(store.id);
+    expect(hiddenShop?.readyForCheckout).toBe(false);
+    expect(hiddenShop?.metrics.liveStorefrontProducts).toBe(0);
+    expect(hiddenShop?.adminReviewBlockers).toContain("Public storefront publication verification by KT Couriers.");
     await expect(refreshStoreListing(store.id, admin2.id, offerRef, published.offer.version + 1)).rejects.toThrow("Reload the store");
     await expect(refreshStoreListing(store.id, admin2.id, "CO-OTHER-STORE", published.offer.version)).rejects.toThrow("Reload the store");
     expect(await refreshStoreListing(store.id, admin2.id, offerRef, published.offer.version)).toEqual({ visible: true, listed: true });
     expect(await prisma.storeCheckoutCertification.findUniqueOrThrow({ where: { storeId: store.id } })).toEqual(priorCert);
+    const restoredShop = await getStoreOnboardingByStoreId(store.id);
+    expect(restoredShop?.metrics.liveStorefrontProducts).toBe(1);
+    expect(restoredShop?.adminReviewBlockers).not.toContain("Public storefront publication verification by KT Couriers.");
     expect(await prisma.adminActivityLog.count({ where: { entityId: store.id, actorUserId: admin2.id, message: { startsWith: "Refreshed a published offer" } } })).toBe(1);
     expect(await prisma.marketplaceOrder.count()).toBe(orderCountBefore);
     expect(await prisma.payment.count()).toBe(paymentCountBefore);

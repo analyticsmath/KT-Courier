@@ -1,3 +1,6 @@
+import { Prisma } from "@prisma/client";
+import { getStoreCommissionReadiness } from "@/lib/admin/store-commission-readiness";
+import { activeQaStoreDocumentSql, projectionOfferRows, readPublicStoreIds } from "@/lib/storefront/sql-store-publication";
 import { hasCompleteStoreBusinessContact } from "@/lib/storefront/store-business-contact";
 import { evaluateLiveCommerceActivation } from "@/lib/runtime/commercial-release-authority.server";
 import { prisma } from "@/lib/db/prisma";
@@ -115,7 +118,7 @@ export interface StoreOnboardingFacts {
   hasActiveOperationalPolicy: boolean;
   hasActiveCommissionPlan: boolean;
   certification: PublicStoreCheckoutCertificate | null;
-  storefrontPublicStatus: string | null;
+  storefrontDiscoverable: boolean;
   marketplaceCheckoutAvailable: boolean;
   isQaAcceptanceStore?: boolean;
   now?: Date;
@@ -158,9 +161,7 @@ export function isStoreOnboardingOwnerOfferPrepared(
     offer.isStoreOwnedProduct &&
     offer.productTypeActive &&
     offer.categoryActive &&
-    (offer.variantStatus === "DRAFT" ||
-      (offer.variantStatus === "ACTIVE" &&
-        ["APPROVED", "ACTIVE"].includes(offer.offerStatus))) &&
+    ["DRAFT", "ACTIVE"].includes(offer.variantStatus) &&
     ((offer.productStatus === "SUBMITTED" &&
       ["PENDING", "UNDER_REVIEW"].includes(offer.productModerationStatus)) ||
       (["APPROVED", "ACTIVE"].includes(offer.productStatus) &&
@@ -257,21 +258,22 @@ export function deriveStoreOnboardingProjection(
     isStorePubliclyCheckoutReady({
       status: facts.storeStatus,
       name: facts.storeName,
-      documentsCount: Math.min(facts.liveStorefrontProducts, facts.sellableOffers),
+      documentsCount: facts.sellableOffers,
       pickup: facts.pickup,
       certification: facts.certification,
       operatingHoursConfigured: facts.operatingHoursConfigured,
-    businessContactReady: facts.businessContactReady,
-    hasApprovedSellerIdentity: facts.hasApprovedSellerIdentity,
+      businessContactReady: facts.businessContactReady,
+      hasApprovedSellerIdentity: facts.hasApprovedSellerIdentity,
       hasActiveOperationalPolicy: facts.hasActiveOperationalPolicy,
       hasActiveCommissionPlan: facts.hasActiveCommissionPlan,
       storeCommerceReadinessRevision: facts.storeCommerceReadinessRevision,
       currentGlobalPolicyRevision: facts.currentGlobalPolicyRevision,
       isQaAcceptanceStore: facts.isQaAcceptanceStore,
       now,
-    }) &&
-    facts.liveStorefrontProducts > 0;
-  const storefrontPublished = facts.storefrontPublicStatus === "ACTIVE";
+    });
+  // A current certificate and a currently discoverable offer are separate facts.
+  // Loss of an index row should trigger a listing repair, not a new application.
+  const storefrontPublished = facts.storefrontDiscoverable && facts.liveStorefrontProducts > 0;
   const readyForCheckout = storeCertifiedForCheckout && facts.marketplaceCheckoutAvailable && storefrontPublished;
 
   const ownerSetupStarted =
@@ -393,6 +395,9 @@ export function deriveStoreOnboardingProjection(
         " after seller readiness checks pass.",
     );
   }
+  if (facts.publishedOffers > 0 && facts.ownerPreparedOffers > 0 && facts.sellableOffers === 0) {
+    adminReviewBlockers.push("KT Couriers must check the published offer, its current price and the approved package measurements for delivery.");
+  }
   if (!facts.hasActiveOperationalPolicy) {
     adminReviewBlockers.push("Active KT Couriers marketplace operational policy assignment.");
   }
@@ -403,6 +408,7 @@ export function deriveStoreOnboardingProjection(
     adminReviewBlockers.push("Platform-wide marketplace checkout activation by KT Couriers.");
   }
   if (storeCertifiedForCheckout && !storefrontPublished) {
+    uniqueBlockers.push("Public storefront listing requires verification");
     adminReviewBlockers.push("Public storefront publication verification by KT Couriers.");
   }
   if (!storeCertifiedForCheckout && ownerActionBlockers.length === 0) {
@@ -437,7 +443,7 @@ export function deriveStoreOnboardingProjection(
   const stage3Done = facts.sellableOffers > 0 && facts.liveStorefrontProducts > 0;
   const stage3Status: StoreOnboardingStageStatus = stage3Done
     ? "COMPLETE"
-    : facts.ownerPreparedOffers > 0
+    : facts.ownerPreparedOffers > 0 || facts.sellableOffers > 0
       ? "WAITING_ADMIN"
       : facts.draftOrActiveProducts === 0
         ? "ACTION_REQUIRED"
@@ -548,6 +554,8 @@ export function deriveStoreOnboardingProjection(
       status: stage3Status,
       summary: stage3Done
         ? facts.sellableOffers + " sellable offer(s) are active with stock and packaging verified."
+        : facts.sellableOffers > 0
+          ? "KT Couriers needs to restore the current product listing. Your offer is already approved."
         : facts.ownerPreparedOffers > 0
           ? "Your product and offer details are submitted. KT Couriers handles independent review, publication, and final checkout certification."
           : "Complete product media, a current ZAR price, available stock, and required package details before the independent review and publication handoff.",
@@ -586,7 +594,9 @@ export function deriveStoreOnboardingProjection(
             facts.ownerPreparedOffers > 0
               ? facts.ownerPreparedOffers +
                 " offer(s) have submitted price, stock, and required package details"
-              : "Required price, available stock, and package details are still being completed.",
+              : facts.sellableOffers > 0
+                ? "A current offer meets the selling requirements."
+                : "Required price, available stock, and package details are still being completed.",
         },
         {
           label: "Live offer (ZAR price + available stock + packaging)",
@@ -824,12 +834,12 @@ export async function getStoreOnboardingByStoreId(
     publishedOffers,
     pausedOrOutOfStockOffers,
     sellableOffersList,
-    liveStorefrontProducts,
+    indexedOffers,
     certification,
     approvedSellerIdentityRow,
     operationalPolicy,
     commissionPlan,
-    storefrontStoreDoc,
+    storefrontDiscoverable,
     currentGlobalPolicyRevision,
   ] = await Promise.all([
     getStoreSellerIdentityState(store.id),
@@ -924,9 +934,7 @@ export async function getStoreOnboardingByStoreId(
       where: { storeId: store.id, status: { in: ["PAUSED", "OUT_OF_STOCK"] } },
     }),
     selectEligibleSellableOffersForStore(prisma, store.id, now),
-    prisma.storefrontProductDocument.count({
-      where: { storeId: store.id, status: "ACTIVE", searchable: true },
-    }),
+    prisma.$queryRaw<Array<{ offerId: string; priceVersionId: string; stocked: boolean | null }>>(projectionOfferRows(store.id)),
     prisma.storeCheckoutCertification.findUnique({
       where: { storeId: store.id },
       select: {
@@ -967,24 +975,22 @@ export async function getStoreOnboardingByStoreId(
       orderBy: [{ effectiveFrom: "desc" }, { versionNumber: "desc" }],
       select: { status: true, effectiveFrom: true, effectiveUntil: true },
     }),
-    prisma.commissionPlan.findFirst({
-      where: {
-        subjectType: "MARKETPLACE_STORE_ORDER",
-        scopeKey: `STORE:${store.id}`,
-        currency: "ZAR",
-        status: "ACTIVE",
-        approvedAt: { not: null },
-        effectiveFrom: { lte: now },
-        OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: now } }],
-      },
-      select: { id: true },
-    }),
-    prisma.storefrontStoreDocument.findUnique({
-      where: { storeId: store.id },
-      select: { publicStatus: true },
-    }),
+    getStoreCommissionReadiness(store.id, prisma, now),
+    store.isQaAcceptance
+      ? prisma.$queryRaw<Array<{ storeId: string }>>(Prisma.sql`
+          SELECT "storeId" FROM "StorefrontStoreDocument"
+          WHERE "storeId" = ${store.id} AND "publicStatus" = 'ACTIVE' AND ${activeQaStoreDocumentSql}
+        `).then(rows => rows.length > 0)
+      : readPublicStoreIds(prisma, [store.id]).then(ids => ids.has(store.id)),
     getGlobalCommercePolicyRevision(prisma),
   ]);
+
+  // Count only the same offer at the same price in both the checkout proof
+  // and searchable stock. A different indexed product cannot make this one live.
+  const indexedPrices = new Map(indexedOffers.filter(row => row.stocked).map(row => [row.offerId, row.priceVersionId]));
+  const liveStorefrontProducts = sellableOffersList.filter(
+    offer => indexedPrices.get(offer.offerId) === offer.priceVersionId,
+  ).length;
 
   const packageDeclarations = await listCatalogPackagingForOffers(
     store.id,
@@ -1095,9 +1101,9 @@ export async function getStoreOnboardingByStoreId(
       operationalPolicy,
       now,
     ),
-    hasActiveCommissionPlan: Boolean(commissionPlan),
+    hasActiveCommissionPlan: commissionPlan.ready,
     certification,
-    storefrontPublicStatus: storefrontStoreDoc?.publicStatus ?? null,
+    storefrontDiscoverable,
     marketplaceCheckoutAvailable: Boolean(activation?.publicCheckoutExposed && activation?.storeCardAllowed),
     isQaAcceptanceStore: Boolean((store as { isQaAcceptance?: boolean }).isQaAcceptance),
     now,

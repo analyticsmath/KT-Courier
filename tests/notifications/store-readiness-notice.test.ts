@@ -1,3 +1,4 @@
+import { resolveRequiredDomainPayload } from "@/lib/notifications/required-domain-payload";
 import type { Prisma } from "@prisma/client";
 import { describe, expect, it, vi } from "vitest";
 import { currentRequiredSourceRecipient } from "@/lib/notifications/current-source-recipient";
@@ -60,6 +61,15 @@ describe("store readiness notification", () => {
     expect(await currentRequiredSourceRecipient(db, "receipt", "wrong-owner")).toBe(false);
     projection.mockResolvedValue({ projectionVersion: 8, store: { ownerUserId: "new-owner", isQaAcceptance: false, name: "Tea Store" } });
     expect(await currentRequiredSourceRecipient(db, "receipt", "owner")).toBe(false);
+  });
+  it("sends the verified owner directly to setup for the store that raised the alert", async () => {
+    const db = toDb({ storefrontStoreDocument: { findUnique: vi.fn().mockResolvedValue({
+      projectionVersion: 7, store: { ownerUserId: "owner", isQaAcceptance: false, name: "Tea Store" },
+    }) } });
+    expect(await resolveRequiredDomainPayload(db, {
+      ...intent, sourceAuthority: "STORE_READINESS", eventType: "STORE_CHECKOUT_READINESS_LOST",
+      safePayload: { ...intent.safePayload, storeActionRoute: "/store/get-started?storeId=other" },
+    })).toMatchObject({ storeOwnerUserId: "owner", storeActionRoute: "/store/get-started?storeId=store-1" });
   });
   it("rejects an inconsistent operation reference before any tenant read", async () => {
     const findUnique = vi.fn();

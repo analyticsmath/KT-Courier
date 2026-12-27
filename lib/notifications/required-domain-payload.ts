@@ -41,7 +41,8 @@ export async function resolveRequiredDomainPayload(db: Prisma.TransactionClient,
   if (["DISPATCH", "WITHDRAWAL", "STORE_EARNINGS", "DRIVER_EARNINGS"].includes(intent.sourceAuthority)) return resolveOperationalDomainPayload(db, intent);
   if (intent.sourceAuthority === "STORE_READINESS") {
     if (intent.eventType !== "STORE_CHECKOUT_READINESS_LOST") return unsupported();
-    return resolveStoreReadinessNoticePayload(db, intent);
+    const notice = await resolveStoreReadinessNoticePayload(db, intent);
+    return { ...notice, storeActionRoute: `/store/get-started?storeId=${encodeURIComponent(intent.aggregateReference)}` };
   }
   if (intent.sourceAuthority === "CONVERSATION") {
     if (intent.eventType !== "CONVERSATION_MESSAGE_RECEIVED" || typeof raw.sourceEventId !== "string" || typeof raw.recipientUserId !== "string") return invalid();
@@ -225,7 +226,11 @@ export async function resolveRequiredDomainPayload(db: Prisma.TransactionClient,
     if (!order || order.marketplaceOrder.customerUserId !== order.marketplaceOrder.checkout.customerUserId) return invalid();
     if (intent.eventType === "STORE_ORDER_RECEIVED") {
       requireOperation(intent, `vendor-order-notification:${intent.aggregateReference}`);
-      return { storeOwnerUserId: order.store.status === "ACTIVE" ? order.store.ownerUserId : null, orderNumber: order.publicReference };
+      return {
+        storeOwnerUserId: order.store.status === "ACTIVE" ? order.store.ownerUserId : null,
+        orderNumber: order.publicReference,
+        storeActionRoute: `/store/marketplace-orders/${encodeURIComponent(order.publicReference)}?storeId=${encodeURIComponent(order.storeId)}`,
+      };
     }
     const source = typeof raw.sourceEventId === "string" ? await db.marketplaceStoreOrderEventIntent.findUnique({ where: { id: raw.sourceEventId } }) : null;
     if (!source || source.marketplaceStoreOrderId !== order.id || source.eventType !== intent.eventType) return invalid();

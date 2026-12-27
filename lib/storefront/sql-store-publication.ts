@@ -122,7 +122,7 @@ export async function readStoreOfferCounts(db: Pick<Prisma.TransactionClient, "$
 
 export function projectionOfferRows(storeId: string) {
   return Prisma.sql`
-    SELECT doc."categoryPublicReference", doc."fulfilmentMode", ${minimumAvailableStock} AS stocked
+    SELECT doc."offerId", doc."priceVersionId", doc."categoryPublicReference", doc."fulfilmentMode", ${minimumAvailableStock} AS stocked
     FROM "StorefrontProductDocument" doc
     JOIN "StoreCatalogOffer" offer ON offer."id" = doc."offerId" AND offer."storeId" = doc."storeId"
     ${offerEvidenceJoins}

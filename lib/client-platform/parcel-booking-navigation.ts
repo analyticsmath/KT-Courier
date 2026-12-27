@@ -1,3 +1,5 @@
+import { scopeStoreHref } from "./store-context-links";
+
 /** After a parcel is booked, guide customers owing a digital payment straight to
  * the secure, owner-authorized payment review page. This performs no charge.
  * Fully cash-funded COD stays on order details; approved deposit-plus-COD needs payment before dispatch.
@@ -22,4 +24,9 @@ export function parcelBookingDestination(input: Readonly<{
  */
 export function parcelBookingStepHref(quoteId: string, business = false, storeId?: string | null): string {
   return `/quote/book?reference=${encodeURIComponent(quoteId)}${business ? "&workspace=store" : ""}${business && storeId ? `&storeId=${encodeURIComponent(storeId)}` : ""}`;
+}
+
+/** Keep delivery retries within the selected business, including staff with customer accounts. */
+export function parcelQuoteStartHref(business: boolean, storeId?: string | null): string {
+  return business ? scopeStoreHref("/store/new-delivery", storeId) : "/quote";
 }

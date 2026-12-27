@@ -4,7 +4,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth/current-user";
 import { PublicDeliveryQuoteForm } from "@/components/forms/PublicDeliveryQuoteForm";
-import { parcelBookingStepHref } from "@/lib/client-platform/parcel-booking-navigation";
+import { parcelBookingStepHref, parcelQuoteStartHref } from "@/lib/client-platform/parcel-booking-navigation";
 import { getStorePickupAddress } from "@/lib/services/store-addresses.service";
 import { readPublicQuote } from "@/lib/client-platform/delivery.service";
 import { resolveBookingStoreId } from "@/lib/client-platform/parcel-quote-store-scope";
@@ -27,7 +27,7 @@ export default async function CompleteParcelBookingPage({
   searchParams: Promise<{ reference?: string; workspace?: string; storeId?: string }>;
 }) {
   const { reference, workspace, storeId } = await searchParams;
-  if (!reference || !/^[A-Za-z0-9_-]{8,128}$/.test(reference)) redirect("/quote");
+  if (!reference || !/^[A-Za-z0-9_-]{8,128}$/.test(reference)) redirect(parcelQuoteStartHref(workspace === "store", storeId));
   const bookingHref = parcelBookingStepHref(reference, workspace === "store", storeId);
   const user = await getCurrentUser();
   if (!user) redirect(`/login?returnUrl=${encodeURIComponent(bookingHref)}`);
@@ -38,13 +38,13 @@ export default async function CompleteParcelBookingPage({
     throw error;
   });
   const business = user.role === "STORE" || workspace === "store" || Boolean(quote?.storeId);
-  if (business && !quote) return <main className="mx-auto max-w-3xl p-6"><h1 className="text-2xl font-bold">Quote unavailable</h1><p>This quote may have expired or may belong to another session. Start a new delivery quote.</p><Link href="/store/new-delivery" className="underline">Start a new quote</Link></main>;
-  if (business && quote && !quote.storeId && quote.ownerId === user.id) return <main className="mx-auto max-w-3xl space-y-4 p-6"><h1 className="text-2xl font-bold">A new business quote is needed</h1><p>This quote belongs to a personal account and cannot be moved to a business. Request a new quote from the business workspace.</p><Link href="/store/new-delivery" className="underline">Start a new quote</Link></main>;
+  if (!quote) return <main className="mx-auto max-w-3xl p-6"><h1 className="text-2xl font-bold">Quote unavailable</h1><p>This quote may have expired or may belong to another session. Start a new delivery quote.</p><Link href={parcelQuoteStartHref(business, storeId)} className="underline">Start a new quote</Link></main>;
+  if (business && !quote.storeId && quote.ownerId === user.id) return <main className="mx-auto max-w-3xl space-y-4 p-6"><h1 className="text-2xl font-bold">A new business quote is needed</h1><p>This quote belongs to a personal account and cannot be moved to a business. Request a new quote from the business workspace.</p><Link href={parcelQuoteStartHref(business, storeId)} className="underline">Start a new quote</Link></main>;
   let selectedStoreId: string | null = null;
   try {
     selectedStoreId = business ? resolveBookingStoreId(quote?.storeId ?? null, storeId ?? null) : null;
   } catch {
-    return <main className="mx-auto max-w-3xl p-6"><h1 className="text-2xl font-bold">Business does not match this quote</h1><p>Return to the business that created the quote, or request a new quote.</p><Link href="/store/new-delivery" className="underline">Start a new quote</Link></main>;
+    return <main className="mx-auto max-w-3xl p-6"><h1 className="text-2xl font-bold">Business does not match this quote</h1><p>Return to the business that created the quote, or request a new quote.</p><Link href={parcelQuoteStartHref(business, storeId)} className="underline">Start a new quote</Link></main>;
   }
   if (business && !selectedStoreId) {
     const [owned, memberships] = await Promise.all([
@@ -65,12 +65,12 @@ export default async function CompleteParcelBookingPage({
       })
     : null;
   if (business && !storePickup) return <main className="mx-auto max-w-3xl space-y-4 p-6"><h1 className="text-2xl font-bold">Business access unavailable</h1><p>Check that you have delivery access to this business and that it is not suspended.</p>{!quote?.storeId && <Link className="underline" href={parcelBookingStepHref(reference, true)}>Choose another business</Link>}</main>;
-  if (business && quote && !quote.storeId && storePickup) {
+  if (business && !quote.storeId && storePickup) {
     const pickup = (quote.metadata as { bookingInput?: { pickupAddress?: Parameters<typeof assertStoreParcelPickupMatches>[0] } } | null)?.bookingInput?.pickupAddress ?? {};
     try { assertStoreParcelPickupMatches(pickup, storePickup.pickupAddress); }
     catch (error) {
       if (!(error instanceof PlatformError)) throw error;
-      return <main className="mx-auto max-w-3xl space-y-4 p-6"><h1 className="text-2xl font-bold">A new quote is needed</h1><p>This older quote does not match the selected business’s current verified collection address. Request a new quote for this business.</p><Link className="underline" href={`/store/new-delivery?storeId=${encodeURIComponent(storePickup.store.id)}`}>Start a new quote</Link></main>;
+      return <main className="mx-auto max-w-3xl space-y-4 p-6"><h1 className="text-2xl font-bold">A new quote is needed</h1><p>This older quote does not match the selected business’s current verified collection address. Request a new quote for this business.</p><Link className="underline" href={parcelQuoteStartHref(true, storePickup.store.id)}>Start a new quote</Link></main>;
     }
   }
 
@@ -90,7 +90,7 @@ export default async function CompleteParcelBookingPage({
             Your quoted price is checked again by the server before any order is created.
           </p>
         </div>
-        <Link href="/quote" className="inline-flex min-h-11 items-center rounded-xl border border-[var(--kt-border-strong)] bg-white px-4 text-sm font-semibold underline underline-offset-4">
+        <Link href={parcelQuoteStartHref(business, selectedStoreId)} className="inline-flex min-h-11 items-center rounded-xl border border-[var(--kt-border-strong)] bg-white px-4 text-sm font-semibold underline underline-offset-4">
           Start a new quote
         </Link>
       </div>

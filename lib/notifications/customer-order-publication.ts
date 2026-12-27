@@ -82,8 +82,13 @@ export async function publishCustomerOrderIntent(db: Prisma.TransactionClient, i
   const deadlineIso = isPaymentRequest ? payload.paymentDeadlineIso : payload.collectionEndsAtIso;
   const deadline = typeof deadlineIso === "string" ? Date.parse(deadlineIso) : null;
   const expiresAt = deadline !== null ? new Date(Math.min(deadline, routeExpiry ?? deadline)) : routeExpiry !== null ? new Date(routeExpiry) : null;
+  // Only specialise the built-in vendor links after resolving the current owner.
+  // Keep custom template destinations and customer-facing events unchanged.
+  const vendorLink = (intent.sourceAuthority === "STORE_READINESS" && template.actionRoute === "/store/get-started") ||
+    (intent.sourceAuthority === "STORE_ORDERS" && intent.eventType === "STORE_ORDER_RECEIVED" && template.actionRoute === "/store/orders");
   const actionRoute = ["COURIER_ORDER", "LEGACY_ORDER"].includes(intent.sourceAuthority) && typeof payload.storeCourierActionRoute === "string"
-    ? payload.storeCourierActionRoute : template.actionRoute;
+    ? payload.storeCourierActionRoute
+    : vendorLink && typeof payload.storeActionRoute === "string" ? payload.storeActionRoute : template.actionRoute;
   const service = new NotificationService(db);
   for (const channel of new Set(channels as ("IN_APP" | "EMAIL")[])) {
     const render = (text: string) => renderNotificationTemplate({ template: text, variables: variables as TemplateVariable[], values, channel, sensitivity: template.sensitivity, actionRoute: actionRoute ?? undefined });

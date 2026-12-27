@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parcelBookingDestination, parcelBookingStepHref } from "@/lib/client-platform/parcel-booking-navigation";
+import { parcelBookingDestination, parcelBookingStepHref, parcelQuoteStartHref } from "@/lib/client-platform/parcel-booking-navigation";
 
 describe("secure parcel booking next step", () => {
   it("takes a booked consumer card payment straight to the server-authorized payment page", () => {
@@ -66,4 +66,10 @@ it("preserves the selected store across COD, digital and fallback bookings only 
   expect(parcelBookingDestination({ ...booking, paymentMethod: "FULL_COD" })).toBe("/store/orders/order-a?storeId=store%2Fa%26b");
   expect(parcelBookingDestination({ ...booking, paymentMethod: "DEPOSIT_PLUS_COD", orderNumber: null })).toBe("/store/orders/order-a?storeId=store%2Fa%26b");
   expect(parcelBookingDestination({ ...booking, business: false, paymentMethod: "DIGITAL_ONLY" })).toBe("/orders/KT-1/payment");
+});
+
+it("keeps quote retries scoped to the selected business without leaking a store into personal quotes", () => {
+  expect(parcelQuoteStartHref(true, "branch&other=2")).toBe("/store/new-delivery?storeId=branch%26other%3D2");
+  expect(parcelQuoteStartHref(true)).toBe("/store/new-delivery");
+  expect(parcelQuoteStartHref(false, "other")).toBe("/quote");
 });

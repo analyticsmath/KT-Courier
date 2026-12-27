@@ -123,13 +123,13 @@ export function StoreOnboardingCockpit({
           description="Published with price, stock & packaging"
         />
         <MetricTile
-          tone={onboarding.metrics.liveStorefrontProducts > 0 ? "blue" : "coral"}
+          tone={onboarding.readyForCheckout ? "blue" : "coral"}
           label="Public storefront"
-          value={onboarding.metrics.liveStorefrontProducts}
+          value={onboarding.readyForCheckout ? onboarding.metrics.liveStorefrontProducts : 0}
           description={
             onboarding.readyForCheckout
               ? "Live for customer checkout"
-              : "Awaiting full certification"
+              : "No listings available for checkout"
           }
         />
       </div>

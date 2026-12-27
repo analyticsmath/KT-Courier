@@ -38,8 +38,13 @@ describe("canonical required-domain notification payloads", () => {
     await expect(resolveRequiredDomainPayload(db, event("MARKETPLACE", "MARKETPLACE_ORDER_CONFIRMED"))).rejects.toMatchObject({ code: "CLIENT_NOTIFICATION_SOURCE_EVIDENCE_INVALID" });
   });
   it("uses the active canonical store owner for vendor order receipts", async () => {
-    const db = asDb({ marketplaceStoreOrder: { findUnique: vi.fn().mockResolvedValue({ publicReference: "store-order", store: { status: "ACTIVE", ownerUserId: "vendor" }, marketplaceOrder: { customerUserId: "customer", checkout: { customerUserId: "customer" } } }) } });
-    expect(await resolveRequiredDomainPayload(db, event("STORE_ORDERS", "STORE_ORDER_RECEIVED", { storeOwnerUserId: "attacker" }))).toEqual({ storeOwnerUserId: "vendor", orderNumber: "store-order" });
+    const db = asDb({ marketplaceStoreOrder: { findUnique: vi.fn().mockResolvedValue({ publicReference: "store-order", storeId: "vendor-branch", store: { status: "ACTIVE", ownerUserId: "vendor" }, marketplaceOrder: { customerUserId: "customer", checkout: { customerUserId: "customer" } } }) } });
+    expect(await resolveRequiredDomainPayload(db, event("STORE_ORDERS", "STORE_ORDER_RECEIVED", {
+      storeOwnerUserId: "attacker", storeActionRoute: "/store/orders?storeId=wrong",
+    }))).toEqual({
+      storeOwnerUserId: "vendor", orderNumber: "store-order",
+      storeActionRoute: "/store/marketplace-orders/store-order?storeId=vendor-branch",
+    });
   });
   it("rejects a status event belonging to another store order", async () => {
     const db = asDb({ marketplaceStoreOrder: { findUnique: vi.fn().mockResolvedValue({ id: "source", store: {}, marketplaceOrder: { customerUserId: null, checkout: { customerUserId: null } } }) }, marketplaceStoreOrderEventIntent: { findUnique: vi.fn().mockResolvedValue({ marketplaceStoreOrderId: "foreign", eventType: "STORE_ORDER_ACCEPTED" }) } });

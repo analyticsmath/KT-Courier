@@ -57,7 +57,7 @@ const baseFacts = (
   hasActiveOperationalPolicy: false,
   hasActiveCommissionPlan: false,
   certification: null,
-  storefrontPublicStatus: null,
+  storefrontDiscoverable: false,
   marketplaceCheckoutAvailable: true,
   now,
   ...overrides,
@@ -151,7 +151,7 @@ describe("store onboarding 5-state projection", () => {
         publishedOffers: 1,
         sellableOffers: 1,
         liveStorefrontProducts: 1,
-        storefrontPublicStatus: "ACTIVE",
+        storefrontDiscoverable: true,
         hasActiveOperationalPolicy: true,
         hasActiveCommissionPlan: true,
         certification: {
@@ -177,8 +177,15 @@ describe("store onboarding 5-state projection", () => {
     expect(closed).toMatchObject({ shopState: "SHOP_PAUSED", readyForCheckout: false, nextAction: { actor: "ADMIN" } });
     expect(closed.stages.find(stage => stage.id === "commercial_certification")?.status).toBe("COMPLETE");
     expect(closed.adminReviewBlockers).toContain("Platform-wide marketplace checkout activation by KT Couriers.");
-    const unpublished = deriveStoreOnboardingProjection({ ...facts, storefrontPublicStatus: "INELIGIBLE" });
+    const unpublished = deriveStoreOnboardingProjection({ ...facts, storefrontDiscoverable: false });
     expect(unpublished).toMatchObject({ shopState: "SHOP_PAUSED", readyForCheckout: false, nextAction: { label: "Await storefront publication", actor: "ADMIN" } });
+    expect(unpublished.blockers).toContain("Public storefront listing requires verification");
+    const missingIndex = deriveStoreOnboardingProjection({ ...facts, liveStorefrontProducts: 0 });
+    expect(missingIndex.readyForCheckout).toBe(false);
+    expect(missingIndex.nextAction.label).toBe("Await storefront publication");
+    expect(missingIndex.stages[2].status).toBe("WAITING_ADMIN");
+    expect(missingIndex.ownerActionBlockers).toEqual([]);
+    expect(missingIndex.adminReviewBlockers).toContain("Public storefront publication verification by KT Couriers.");
     expect(res.shopState).toBe("SHOP_LIVE");
     expect(res.shopStateLabel).toBe("Shop LIVE");
     expect(res.readyForCheckout).toBe(true);
@@ -321,6 +328,8 @@ const preparedOfferFacts = (
 describe("seller offer handoff readiness", () => {
   it("accepts complete seller evidence for independent KT review and publication", () => {
     expect(isStoreOnboardingOwnerOfferPrepared(preparedOfferFacts())).toBe(true);
+    expect(isStoreOnboardingOwnerOfferPrepared(preparedOfferFacts({ variantStatus: "ACTIVE" }))).toBe(true);
+    expect(isStoreOnboardingOwnerOfferPrepared(preparedOfferFacts({ variantStatus: "ARCHIVED" }))).toBe(false);
   });
 
   it("requires publication-grade media, usable stock, price, and delivery package", () => {

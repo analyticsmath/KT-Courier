@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
 import { Button } from "@/components/ui/Button";
 import { ParcelPaymentChoice, type ParcelPaymentMethod, type ParcelCodAvailability, type ParcelCardAvailability, type ParcelWalletAvailability, parcelOnlineFundingAvailable } from "@/components/forms/ParcelPaymentChoice";
-import { parcelBookingDestination, parcelBookingStepHref } from "@/lib/client-platform/parcel-booking-navigation";
+import { parcelBookingDestination, parcelBookingStepHref, parcelQuoteStartHref } from "@/lib/client-platform/parcel-booking-navigation";
 import { ParcelBookedNextStep } from "@/components/forms/ParcelBookedNextStep";
 import { resolveStorePickupSuburb } from "@/lib/marketplace-checkout/store-pickup-selection";
 import {
@@ -372,7 +372,7 @@ export function PublicDeliveryQuoteForm({
         </p>
       )}
       {bookingOnly && error && (
-        <Link className="inline-flex rounded-xl border border-[var(--kt-border-strong)] bg-white px-5 py-3 font-semibold underline" href="/quote">
+        <Link className="inline-flex rounded-xl border border-[var(--kt-border-strong)] bg-white px-5 py-3 font-semibold underline" href={parcelQuoteStartHref(business, storeContextId)}>
           Get a new delivery quote
         </Link>
       )}
@@ -531,7 +531,7 @@ export function PublicDeliveryQuoteForm({
                 : methods.checkoutPaused || methods.cod.reasonCode === "COMMERCE_DISABLED"
                   ? "Online booking is paused. Your quote is still visible until it expires. No delivery or payment has been started."
                   : "No eligible card, EFT or wallet funding is currently available. No payment has been started."}</p>
-              <Link className="underline" href={business ? "/store/new-delivery" : "/quote"}>Get a new quote</Link>
+              <Link className="underline" href={parcelQuoteStartHref(business, storeContextId)}>Get a new quote</Link>
               {" · "}<Link className="underline" href="/contact">Contact support</Link>
               {(methodError || methods?.quoteId === quote.id) && (
                 <Button type="button" variant="secondary" onClick={() => {
