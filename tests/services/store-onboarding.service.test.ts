@@ -367,3 +367,39 @@ describe("seller offer handoff readiness", () => {
     ).toBe(false);
   });
 });
+
+describe("published stock and dated seller approvals", () => {
+  const prepared = {
+    storeStatus: "ACTIVE", pickup: validPickup, activeInventoryLocations: 1,
+    draftOrActiveProducts: 2, approvedProducts: 2, publishedOffers: 2, ownerPreparedOffers: 1,
+  };
+  it("distinguishes an expired approval from a first submission and keeps checkout closed", () => {
+    const res = deriveStoreOnboardingProjection(baseFacts({ ...prepared, sellerIdentityStatus: "EXPIRED" }));
+    expect(res.stages[0].items.find(item => item.label === "Legal seller identity")).toMatchObject({
+      done: false, detail: expect.stringContaining("expired"),
+    });
+    expect(res.nextAction.label).toBe("Resubmit legal seller identity");
+    expect(res.readyForCheckout).toBe(false);
+  });
+
+  it("does not ask for another submission while a scheduled approval is waiting to start", () => {
+    const res = deriveStoreOnboardingProjection(baseFacts({ ...prepared, sellerIdentityStatus: "SCHEDULED" }));
+    expect(res.ownerActionBlockers).toEqual([]);
+    expect(res.stages[0].items.find(item => item.label === "Legal seller identity")).toMatchObject({
+      done: false, detail: expect.stringContaining("future"),
+    });
+    expect(res.readyForCheckout).toBe(false);
+  });
+
+  it("shows publication separately from checkout when package approval is outstanding", () => {
+    const res = deriveStoreOnboardingProjection(baseFacts({
+      ...prepared, hasApprovedSellerIdentity: true, sellerIdentityStatus: "APPROVED",
+    }));
+    expect(res.stages[2].items.find(item => item.label === "Offer review & publication")).toMatchObject({
+      done: true, detail: expect.stringContaining("2 published"),
+    });
+    expect(res.stages[2].items.find(item => item.label.startsWith("Live offer"))?.done).toBe(false);
+    expect(res.nextAction.description).toContain("approved packaging");
+    expect(res.readyForCheckout).toBe(false);
+  });
+});

@@ -1,3 +1,4 @@
+import { describeApprovedSellerWindow } from "@/lib/storefront/store-publication-readiness";
 import { StoreProfileReview } from "@/components/store/StoreProfileReview";
 import { StoreSellingTerritoryEditor } from "@/components/store/StoreSellingTerritoryEditor";
 import { readStoreTerritory } from "@/lib/services/store-selling-territory.service";
@@ -72,7 +73,7 @@ export default async function StoreProfilePage({ searchParams }: { searchParams?
         <ProfileAvatar hasAvatar={!!avatar?.avatarMediaReference} />
       </OperationalPanel>
       <OperationalPanel title="Store photos"><StoreBrandingUploader key={context} storeId={context} /></OperationalPanel>
-      {sellerIdentity ? <div id="seller-identity"><OperationalPanel title="Legal seller identity"><p>{sellerIdentity.currentIdentity ? `Approved version: ${sellerIdentity.currentIdentity.identityVersion}` : "Seller identity requires independent review before checkout."}</p><StoreSellerIdentityForm key={context} storeId={context} currentReference={sellerIdentity.currentIdentity?.publicReference ?? null} existingEvidence={evidenceDocuments.map(item => ({ publicReference: item.publicReference, uploadedAt: item.createdAt.toISOString() }))} /><ul className="mt-4 space-y-2">{sellerIdentity.proposals.map(item => <li key={item.reference}>{item.input.identityVersion} · {item.status.replaceAll("_", " ")}{/^PMO-[a-f0-9-]{36}$/.test(item.input.sourceEvidenceReference) ? <a className="ml-3 underline" href={`/api/private-media/${encodeURIComponent(item.input.sourceEvidenceReference)}`}>Download submitted document</a> : null}</li>)}</ul></OperationalPanel></div> : null}
+      {sellerIdentity ? <div id="seller-identity"><OperationalPanel title="Legal seller identity"><p>{sellerIdentity.currentIdentity ? `Latest approved version · ${sellerIdentity.currentIdentity.identityVersion} · ${describeApprovedSellerWindow(sellerIdentity.currentIdentity)}` : "Seller identity requires independent review before checkout."}</p><StoreSellerIdentityForm key={context} storeId={context} currentReference={sellerIdentity.currentIdentity?.publicReference ?? null} existingEvidence={evidenceDocuments.map(item => ({ publicReference: item.publicReference, uploadedAt: item.createdAt.toISOString() }))} /><ul className="mt-4 space-y-2">{sellerIdentity.proposals.map(item => <li key={item.reference}>{item.input.identityVersion} · {item.status.replaceAll("_", " ")}{/^PMO-[a-f0-9-]{36}$/.test(item.input.sourceEvidenceReference) ? <a className="ml-3 underline" href={`/api/private-media/${encodeURIComponent(item.input.sourceEvidenceReference)}`}>Download submitted document</a> : null}</li>)}</ul></OperationalPanel></div> : null}
       <div id="business-profile">
       <OperationalPanel
         title="Store identity"

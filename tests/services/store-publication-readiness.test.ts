@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { pickupCertificationFingerprint } from "@/lib/admin/store-checkout-certification.service";
 import { describeStoreCheckoutBlockers } from "@/lib/admin/store-checkout-blockers";
 import { REAL_CHECKOUT_PROOF_EVIDENCE_TYPE } from "@/lib/admin/store-checkout-proof-constants";
-import { isStorePubliclyCheckoutReady } from "@/lib/storefront/store-publication-readiness";
+import { describeApprovedSellerWindow, isStorePubliclyCheckoutReady } from "@/lib/storefront/store-publication-readiness";
 
 const pickup = {
   id: "pickup-one", storeId: "store-one", type: "PICKUP", line1: "12 Main Road",
@@ -144,4 +144,11 @@ describe("publication demands the same independent checkout authority as store L
     expect(isStorePubliclyCheckoutReady({ ...input, pickup: { ...pickup, latitude: null } })).toBe(false);
     expect(isStorePubliclyCheckoutReady({ ...input, pickup: { ...pickup, storeId: "another-store" } })).toBe(false);
   });
+});
+
+it("labels the start as inclusive and the expiry as exclusive on both seller screens", () => {
+  const window = { status: "APPROVED", effectiveFrom: now, effectiveUntil: new Date(now.getTime() + 3600000) };
+  expect(describeApprovedSellerWindow(window, new Date(now.getTime() - 1))).toMatch(/^Scheduled/);
+  expect(describeApprovedSellerWindow(window, now)).toContain("Currently effective · From 2026-11-09 08:00 UTC until 2026-11-09 09:00 UTC");
+  expect(describeApprovedSellerWindow(window, window.effectiveUntil)).toMatch(/^Expired/);
 });

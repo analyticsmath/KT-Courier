@@ -58,6 +58,18 @@ export function isStoreSellerIdentityEffective(
   );
 }
 
+export function describeApprovedSellerWindow(
+  identity: NonNullable<StoreSellerIdentityReadinessFact>,
+  now = new Date(),
+): string {
+  const date = (value: Date) => value.toISOString().slice(0, 16).replace("T", " ") + " UTC";
+  const state = isStoreSellerIdentityEffective(identity, now)
+    ? "Currently effective"
+    : identity.effectiveFrom > now ? "Scheduled" : "Expired";
+  return state + " · From " + date(identity.effectiveFrom) +
+    (identity.effectiveUntil ? " until " + date(identity.effectiveUntil) : " · No end date");
+}
+
 export function isStoreOperationalPolicyEffective(
   policy: StoreOperationalPolicyReadinessFact,
   now = new Date(),

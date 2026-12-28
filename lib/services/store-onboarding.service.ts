@@ -99,7 +99,7 @@ export interface StoreOnboardingFacts {
   storeCommerceReadinessRevision: number;
   currentGlobalPolicyRevision: number;
   hasApprovedSellerIdentity: boolean;
-  sellerIdentityStatus: "APPROVED" | "PENDING_REVIEW" | "REJECTED" | "NOT_STARTED";
+  sellerIdentityStatus: "APPROVED" | "SCHEDULED" | "EXPIRED" | "PENDING_REVIEW" | "REJECTED" | "NOT_STARTED";
   businessContactReady: boolean;
   operatingHoursConfigured: boolean;
   pickup: StorePickupAddressCandidate | null;
@@ -233,6 +233,9 @@ export function deriveStoreOnboardingProjection(
   facts: StoreOnboardingFacts,
 ): StoreOnboardingProjection {
   const now = facts.now ?? new Date();
+  const scheduled = facts.sellerIdentityStatus === "SCHEDULED";
+  const expired = facts.sellerIdentityStatus === "EXPIRED";
+  const identitySubmitted = facts.hasApprovedSellerIdentity || scheduled || facts.sellerIdentityStatus === "PENDING_REVIEW";
   const collection = describeStoreCollectionEvidence(facts.pickup);
   const pickupConfigured = collection.checkoutPickupConfigured;
   const pickupMissing = [...collection.missing];
@@ -324,9 +327,9 @@ export function deriveStoreOnboardingProjection(
   }
 
   const ownerActionBlockers: string[] = [];
-  if (!facts.hasApprovedSellerIdentity) {
-    if (facts.sellerIdentityStatus === "PENDING_REVIEW") {
-      // Awaits admin review once submitted
+  if (!identitySubmitted) {
+    if (expired) {
+      ownerActionBlockers.push("Your seller approval expired. Submit a new effective period and supporting evidence in Store settings.");
     } else if (facts.sellerIdentityStatus === "REJECTED") {
       ownerActionBlockers.push("Resubmit corrected legal seller identity and verification document.");
     } else {
@@ -430,7 +433,7 @@ export function deriveStoreOnboardingProjection(
   const stage1Status: StoreOnboardingStageStatus = stage1Done
     ? "COMPLETE"
     : facts.sellerIdentityStatus === "REJECTED" ||
-        facts.sellerIdentityStatus === "NOT_STARTED" || !businessProfileReady
+        facts.sellerIdentityStatus === "NOT_STARTED" || expired || !businessProfileReady
       ? "ACTION_REQUIRED"
       : "WAITING_ADMIN";
 
@@ -467,7 +470,11 @@ export function deriveStoreOnboardingProjection(
       status: stage1Status,
       summary: stage1Done
         ? "Business account active and legal seller identity approved."
-        : facts.sellerIdentityStatus === "NOT_STARTED" || facts.sellerIdentityStatus === "REJECTED"
+        : scheduled && businessProfileReady
+          ? "Seller approval is scheduled. Check the start date in Store settings."
+        : expired
+          ? "The previous approval has expired. Submit updated seller details and supporting evidence."
+        : !identitySubmitted
           ? "Submit your legal owner name, optional trading name, VAT status, and private supporting document."
           : !businessProfileReady
             ? "Confirm business contacts and trading hours in Store settings."
@@ -492,7 +499,11 @@ export function deriveStoreOnboardingProjection(
               ? "Submitted — awaiting independent admin review"
               : facts.sellerIdentityStatus === "REJECTED"
                 ? "Needs correction & resubmission"
-                : "Not submitted yet",
+                : expired
+                  ? "Previous approval expired. Submit updated details for review."
+                  : scheduled
+                    ? "Approved for a future date. Check the effective period in Store settings."
+                    : "Not submitted yet",
         },
         {
           label: "Business contact",
@@ -505,14 +516,14 @@ export function deriveStoreOnboardingProjection(
           detail: facts.operatingHoursConfigured ? "Schedule saved" : "Confirm actual trading hours",
         },
       ],
-      actionLabel: !businessProfileReady && (facts.hasApprovedSellerIdentity || facts.sellerIdentityStatus === "PENDING_REVIEW")
+      actionLabel: !businessProfileReady && identitySubmitted
         ? "Complete business profile"
-        : facts.hasApprovedSellerIdentity
+        : facts.hasApprovedSellerIdentity || scheduled
         ? "View seller identity"
         : facts.sellerIdentityStatus === "PENDING_REVIEW"
           ? "Review submitted identity"
           : "Submit legal seller identity",
-      actionHref: !businessProfileReady && (facts.hasApprovedSellerIdentity || facts.sellerIdentityStatus === "PENDING_REVIEW")
+      actionHref: !businessProfileReady && identitySubmitted
         ? "/store/profile#business-profile"
         : "/store/profile#seller-identity",
     },
@@ -576,10 +587,12 @@ export function deriveStoreOnboardingProjection(
         },
         {
           label: "Offer review & publication",
-          done: facts.sellableOffers > 0,
+          done: facts.publishedOffers > 0 || facts.sellableOffers > 0,
           detail:
             facts.sellableOffers > 0
               ? facts.sellableOffers + " published and checkout-ready"
+              : facts.publishedOffers > 0
+                ? facts.publishedOffers + " published. Checkout still requires a valid price, stock and approved packaging."
               : facts.approvedOffersAwaitingPublication > 0
                 ? facts.approvedOffersAwaitingPublication +
                   " independently approved; awaiting seller readiness checks and KT Couriers publication"
@@ -686,13 +699,10 @@ export function deriveStoreOnboardingProjection(
     nextAction = facts.marketplaceCheckoutAvailable
       ? { label: "Await storefront publication", description: "Your store is certified. KT Couriers must verify the public listing; no further seller setup is required.", href: "/store/support", actor: "ADMIN" }
       : { label: "Await platform activation", description: "Your store is certified. KT Couriers must activate marketplace checkout; no further seller setup is required.", href: "/store/support", actor: "ADMIN" };
-  } else if (
-    facts.sellerIdentityStatus === "NOT_STARTED" ||
-    facts.sellerIdentityStatus === "REJECTED"
-  ) {
+  } else if (!identitySubmitted) {
     nextAction = {
       label:
-        facts.sellerIdentityStatus === "REJECTED"
+        facts.sellerIdentityStatus === "REJECTED" || expired
           ? "Resubmit legal seller identity"
           : "Submit legal seller identity",
       description:
@@ -732,9 +742,10 @@ export function deriveStoreOnboardingProjection(
     };
   } else if (facts.sellableOffers === 0 && facts.ownerPreparedOffers > 0) {
     nextAction = {
-      label: "Awaiting KT Couriers review & publication",
-      description:
-        "Your submitted product and offer details meet the seller handoff checks. KT Couriers must complete independent review and listing publication.",
+      label: facts.publishedOffers > 0 ? "Awaiting KT Couriers checkout review" : "Awaiting KT Couriers review & publication",
+      description: facts.publishedOffers > 0
+        ? "KT Couriers must verify price, stock and approved packaging for a published offer."
+        : "Your submitted product and offer details meet the seller handoff checks. KT Couriers must complete independent review and listing publication.",
       href: "/store/catalog/offers",
       actor: "ADMIN",
     };
@@ -1065,8 +1076,12 @@ export async function getStoreOnboardingByStoreId(
     sellerIdentityStatus = "APPROVED";
   } else if (latestProposal?.status === "PENDING_REVIEW") {
     sellerIdentityStatus = "PENDING_REVIEW";
+  } else if (identityState.currentIdentity && identityState.currentIdentity.effectiveFrom > now) {
+    sellerIdentityStatus = "SCHEDULED";
   } else if (latestProposal?.status === "REJECTED") {
     sellerIdentityStatus = "REJECTED";
+  } else if (identityState.currentIdentity?.effectiveUntil && identityState.currentIdentity.effectiveUntil <= now) {
+    sellerIdentityStatus = "EXPIRED";
   }
 
   const activation = await evaluateLiveCommerceActivation().catch(() => null);

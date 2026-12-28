@@ -120,7 +120,7 @@ export function StoreOnboardingCockpit({
           tone="citrus"
           label="Sellable offers"
           value={onboarding.metrics.sellableOffers}
-          description="Published with price, stock & packaging"
+          description={`${onboarding.metrics.publishedOffers} published · Checkout requires current price, stock and approved packaging`}
         />
         <MetricTile
           tone={onboarding.readyForCheckout ? "blue" : "coral"}
