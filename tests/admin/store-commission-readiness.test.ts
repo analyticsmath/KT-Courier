@@ -57,3 +57,12 @@ describe("marketplace store settlement readiness", () => {
     }));
   });
 });
+
+it("flags a store plan whose period ended while still awaiting independent review", () => {
+  const elapsed = { ...active, status: "UNDER_REVIEW", effectiveUntil: now, approvedAt: null, approvedByUserId: null };
+  expect(classifyStoreCommissionReadiness([elapsed], null, now)).toMatchObject({
+    status: "OUTSIDE_EFFECTIVE_PERIOD", ready: false, planId: elapsed.id,
+  });
+  expect(classifyStoreCommissionReadiness([elapsed, { ...active, id: "valid", versionNumber: 2 }], null, now))
+    .toMatchObject({ ready: true, planId: "valid" });
+});

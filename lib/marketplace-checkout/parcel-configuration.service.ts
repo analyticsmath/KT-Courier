@@ -1,3 +1,5 @@
+import { pickEffectiveActivePackageVersion } from "./effective-packaging";
+export { pickEffectiveActivePackageVersion } from "./effective-packaging";
 import { validateQaPackageReview } from "@/lib/qa-acceptance/package-review";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
@@ -86,24 +88,6 @@ export async function saveTrustedPackageVersion(actorId: string, input: z.infer<
     await tx.adminActivityLog.create({ data: { actorUserId: actorId, action: "CREATE", entityType: "MarketplaceTrustedPackaging", entityId: row.id, message: reason, metadata: { version: value.version, status: value.status, packageCount: value.packages.length } } });
     return value;
   });
-}
-
-export function pickEffectiveActivePackageVersion(
-  versions: readonly TrustedPackageVersion[],
-  now: Date,
-): TrustedPackageVersion | null {
-  const active = versions
-    .filter(
-      (version) =>
-        version.status === "ACTIVE" &&
-        version.approvedByUserId &&
-        version.approvedByUserId !== version.createdByUserId &&
-        version.approvedAt &&
-        new Date(version.effectiveFrom) <= now &&
-        (!version.effectiveTo || new Date(version.effectiveTo) > now),
-    )
-    .sort((left, right) => right.version - left.version);
-  return active[0] ?? null;
 }
 
 function proofOfferPackageSignature(

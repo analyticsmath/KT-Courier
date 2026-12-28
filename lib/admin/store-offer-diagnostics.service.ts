@@ -382,25 +382,22 @@ export async function diagnoseStoreOffersSellability(
         );
       }
 
-      const staleVersionExists =
-        !trustedPackageMatched &&
-        candidateTrustedVersions.some(
-          (c) => c.status === "ACTIVE" && !c.matchesOfferVersion,
-        );
-      const pendingDraftExists =
-        !trustedPackageMatched &&
-        candidateTrustedVersions.some((c) => c.status !== "ACTIVE" && c.matchesOfferVersion);
-
-      const changedMeasurements = candidateTrustedVersions.some(candidate => candidate.status === "ACTIVE" &&
+      const candidates = candidateTrustedVersions.filter(c => c.status !== "RETIRED");
+      const current = candidates.filter(c => !c.effectiveTo || Date.parse(c.effectiveTo) > now.getTime());
+      const pending = current.find(c => c.matchesOfferVersion && (c.status === "DRAFT" || c.status === "APPROVED"));
+      const scheduled = current.find(c => c.matchesOfferVersion && c.status === "ACTIVE" && Date.parse(c.effectiveFrom) > now.getTime());
+      const expired = !current.some(c => c.matchesOfferVersion) && candidates.find(c => c.matchesOfferVersion && c.effectiveTo && Date.parse(c.effectiveTo) <= now.getTime());
+      const stale = current.find(c => c.status === "ACTIVE" && !c.matchesOfferVersion);
+      const changedMeasurements = current.some(candidate => candidate.status === "ACTIVE" &&
         candidate.matchesOfferVersion && candidate.authorityReference.startsWith(PACKAGING_PREFIX) &&
         (!decl || candidate.authorityReference !== PACKAGING_PREFIX + offer.publicReference + ":" + decl.revision));
       const packagingCode = trustedPackageMatched
         ? "TRUSTED_PACKAGING_MATCHED"
+        : expired ? "TRUSTED_PACKAGE_EXPIRED"
+        : scheduled ? "TRUSTED_PACKAGE_SCHEDULED"
+        : pending ? "TRUSTED_PACKAGE_PENDING_APPROVAL_OR_ACTIVATION"
         : changedMeasurements ? "VENDOR_MEASUREMENTS_CHANGED"
-        : staleVersionExists
-          ? "TRUSTED_PACKAGE_PUBLICATION_VERSION_MISMATCH"
-          : pendingDraftExists
-            ? "TRUSTED_PACKAGE_PENDING_APPROVAL_OR_ACTIVATION"
+        : stale ? "TRUSTED_PACKAGE_PUBLICATION_VERSION_MISMATCH"
             : classification.status === "UNSUPPORTED"
               ? "PARCEL_PROFILE_LIMIT_EXCEEDED"
               : "TRUSTED_PACKAGE_MISSING";
@@ -411,11 +408,11 @@ export async function diagnoseStoreOffersSellability(
         passed: trustedPackageMatched,
         detail: trustedPackageMatched
           ? `Classified via trusted packaging v${trustedPackageVersion} (${classification.reason}).`
+          : expired ? `Packaging v${expired.version} for offer revision ${offer.version} expired at ${expired.effectiveTo}. Verify the current measurements and prepare a new version for independent review.`
+          : scheduled ? `Packaging v${scheduled.version} starts at ${scheduled.effectiveFrom}.`
+          : pending ? `Packaging v${pending.version} for offer revision ${offer.version} awaits ${pending.status === "DRAFT" ? "independent approval" : "activation"}.`
           : changedMeasurements ? "The package measurements have changed. Review the latest vendor submission."
-          : staleVersionExists
-            ? `Approved trusted packaging exists but binds to offer revision ${candidateTrustedVersions.find((c) => c.status === "ACTIVE")?.publicationVersion} while offer is now version ${offer.version}. (${classification.reason})`
-            : pendingDraftExists
-              ? `Trusted packaging draft exists for offer v${offer.version} but is ${candidateTrustedVersions.find((c) => c.matchesOfferVersion)?.status}, not ACTIVE.`
+          : stale ? `Approved trusted packaging exists but binds to offer revision ${stale.publicationVersion} while offer is now version ${offer.version}. (${classification.reason})`
               : decl
                 ? `Vendor declaration exists (${decl.lengthCm}x${decl.widthCm}x${decl.heightCm} cm, ${decl.weightKg} kg), awaiting admin TrustedPackageVersion promotion/approval (${classification.reason}).`
                 : `No vendor packaging declaration or approved TrustedPackageVersion found (${classification.reason}).`,

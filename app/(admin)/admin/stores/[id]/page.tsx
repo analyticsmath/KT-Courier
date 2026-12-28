@@ -279,7 +279,7 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
             {commissionReadiness?.status === "READY" ? "Approved commission plan active — checkout settlement gate satisfied"
               : commissionReadiness?.status === "MISSING" ? "No commission plan exists for this store"
               : commissionReadiness?.status === "APPROVED_NOT_ACTIVE" ? "Commission plan approved but not activated"
-              : commissionReadiness?.status === "OUTSIDE_EFFECTIVE_PERIOD" ? "Plan exists but is not currently effective"
+              : commissionReadiness?.status === "OUTSIDE_EFFECTIVE_PERIOD" ? "Check the commission dates. A future plan starts on its effective date. An expired agreement needs a new plan."
               : commissionReadiness?.status === "ENTITLEMENT_MISMATCH" ? "Subscription entitlement does not match an effective approved plan"
               : commissionReadiness?.status === "AMBIGUOUS" ? "Multiple active plans overlap. Finance must resolve the competing agreements."
               : commissionReadiness?.status === "AGREEMENT_INVALID" ? "The active agreement does not meet the independently approved 8–10% subtotal policy."
@@ -293,6 +293,9 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
             {commissionReadiness?.planId
               ? <Link className="underline underline-offset-4" href={`/admin/commission-plans/${encodeURIComponent(commissionReadiness.planId)}`}>Review this commission plan</Link>
               : <Link className="underline underline-offset-4" href={`/admin/commission-plans?storeId=${encodeURIComponent(id)}`}>Prepare commission plan for this store</Link>}
+            {commissionReadiness?.status === "OUTSIDE_EFFECTIVE_PERIOD" && (
+              <Link className="underline underline-offset-4" href={`/admin/commission-plans?storeId=${encodeURIComponent(id)}`}>Prepare a replacement plan for this store</Link>
+            )}
             <Link className="underline underline-offset-4" href="/admin/commission-plans">View commission policies</Link>
           </div>
           <p className="text-xs text-[var(--kt-text-muted)]">Draft creation, independent approval, activation, and any subscription restrictions remain server-authoritative.</p>

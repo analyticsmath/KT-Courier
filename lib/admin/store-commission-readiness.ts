@@ -43,6 +43,7 @@ export function classifyStoreCommissionReadiness(
     plan.status === "ACTIVE" && Boolean(plan.approvedAt) && plan.rules.length > 0 &&
     plan.effectiveFrom <= at && (plan.effectiveUntil === null || plan.effectiveUntil > at));
   if (!effective.length) {
+    if (mostRecent.effectiveUntil && mostRecent.effectiveUntil <= at) return result("OUTSIDE_EFFECTIVE_PERIOD", mostRecent);
     const anyActive = plans.find(plan => plan.status === "ACTIVE");
     if (anyActive?.approvedAt && anyActive.rules.length > 0) return result("OUTSIDE_EFFECTIVE_PERIOD", anyActive);
     if (mostRecent.status === "APPROVED") return result("APPROVED_NOT_ACTIVE", mostRecent);

@@ -1,0 +1,35 @@
+// @vitest-environment jsdom
+import React, { act } from "react";
+import { createRoot } from "react-dom/client";
+import { expect, it, vi } from "vitest";
+import { MarketplaceTrustedPackageManager } from "@/components/admin/MarketplaceTrustedPackageManager";
+
+it("explains who can approve and never preselects retirement", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const initial = [{
+    version: 4, status: "DRAFT" as const, createdByUserId: "maker",
+    approvedByUserId: null, approvedAt: null, effectiveFrom: "2020-01-01T00:00:00Z",
+    effectiveTo: "2020-01-02T00:00:00Z", updatedAt: "2020-01-01T00:00:00Z", packages: [],
+  }];
+  const render = async (actorId: string, canManage: boolean) => act(async () => {
+    root.render(React.createElement(MarketplaceTrustedPackageManager, { initial, actorId, canManage }));
+  });
+  try {
+    await render("maker", true);
+    expect(host.textContent).toContain("You created this draft");
+    expect(host.textContent).toContain("period has ended");
+    expect(host.querySelector('option[value="APPROVE"]')).toBeNull();
+    expect(host.querySelector<HTMLSelectElement>('select[name="action"]')?.value).toBe("");
+    await render("reviewer", false);
+    expect(host.textContent).toContain("Read-only access");
+    expect(host.querySelector('select[name="action"]')).toBeNull();
+    await render("reviewer", true);
+    expect(host.querySelector('option[value="APPROVE"]')).toBeTruthy();
+    expect(host.querySelector<HTMLSelectElement>('select[name="action"]')?.checkValidity()).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

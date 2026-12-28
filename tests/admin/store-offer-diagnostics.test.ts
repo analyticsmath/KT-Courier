@@ -61,3 +61,36 @@ describe("store offer review", () => {
     expect(report?.offers[0].repairLinks.map(link => link.href)).toEqual(["/admin/catalog/products/internal-id"]);
   });
 });
+
+it("distinguishes expired packaging and a pending replacement from the offer revision", async () => {
+  const db = database({ ...source, fulfilmentMode: "COURIER_DELIVERY" });
+  const now = new Date("2026-12-29T00:00:00Z");
+  const draft = {
+    version: 3, status: "DRAFT" as const, createdByUserId: "author",
+    approvedAt: null, approvedByUserId: null,
+    effectiveFrom: "2026-10-24T14:00:00Z", effectiveTo: now.toISOString(),
+    packages: [{ storeId: "seller", offerReference: source.publicReference, variantReference: "var",
+      publicationVersion: "4", modifiers: [], packingRule: "SINGLE_PREPACKAGED_UNIT" as const,
+      lengthCm: 25, widthCm: 20, heightCm: 15, weightKg: 2.1, authorityReference: "vendor-measurements" }],
+  };
+  const elapsed = await diagnoseStoreOffersSellability("seller", { db: db as never, now, trustedPackageVersions: [draft] });
+  expect(elapsed?.offers[0].failedReasonCodes).toContain("TRUSTED_PACKAGE_EXPIRED");
+  const pending = await diagnoseStoreOffersSellability("seller", {
+    db: db as never, now, trustedPackageVersions: [draft, { ...draft, version: 6, effectiveTo: null }],
+  });
+  expect(pending?.offers[0].checks.find(c => c.code === "TRUSTED_PACKAGE_PENDING_APPROVAL_OR_ACTIVATION")?.detail)
+    .toContain("Packaging v6 for offer revision 4");
+});
+
+it("never copies a pending or expired version into the next commercial draft", async () => {
+  const { pickEffectiveActivePackageVersion } = await import("@/lib/marketplace-checkout/effective-packaging");
+  const now = new Date("2026-12-29T00:00:00Z");
+  const active = {
+    version: 1, status: "ACTIVE" as const, createdByUserId: "author", approvedByUserId: "other",
+    approvedAt: "2026-10-24T15:00:00Z", effectiveFrom: "2026-10-24T14:00:00Z", effectiveTo: null, packages: [],
+  };
+  const expired = { ...active, version: 3, effectiveTo: now.toISOString() };
+  const draft = { ...active, version: 5, status: "DRAFT" as const };
+  expect(pickEffectiveActivePackageVersion([expired, draft], now)).toBeNull();
+  expect(pickEffectiveActivePackageVersion([expired, active, draft], now)).toBe(active);
+});

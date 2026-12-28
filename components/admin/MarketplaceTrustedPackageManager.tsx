@@ -1,9 +1,10 @@
 "use client";
 import { utcDateInputToIso } from "@/lib/utils/utc-date-input";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
+import { pickEffectiveActivePackageVersion } from "@/lib/marketplace-checkout/effective-packaging";
 import type { TrustedPackageVersion } from "@/lib/marketplace-checkout/parcel-classification";
 
 import type { PackagingDeclaration } from "@/lib/services/catalog-packaging.service";
@@ -11,6 +12,13 @@ import { MeasuredConsignmentDraft } from "./MeasuredConsignmentDraft";
 
 type Version = TrustedPackageVersion & { updatedAt: string };
 export function MarketplaceTrustedPackageManager({ initial, actorId, canManage }: { initial: Version[]; actorId: string; canManage: boolean }) {
+  const [viewedAt, setViewedAt] = useState<number | null>(null);
+  useEffect(() => {
+    const updateTime = () => setViewedAt(Date.now());
+    updateTime();
+    const timer = window.setInterval(updateTime, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const [declarations, setDeclarations] = useState<PackagingDeclaration[]>([]);
   const [declarationCursor, setDeclarationCursor] = useState<string | null>(null);
   const [versions, setVersions] = useState(initial); const [busy, setBusy] = useState(false); const [message, setMessage] = useState("");
@@ -51,14 +59,14 @@ export function MarketplaceTrustedPackageManager({ initial, actorId, canManage }
     try {
       const entry = { storeId: text("storeId"), offerReference: text("offerReference"), variantReference: text("variantReference"), publicationVersion: text("publicationVersion"), modifiers: JSON.parse(text("modifiers")), packingRule: "SINGLE_PREPACKAGED_UNIT", lengthCm: Number(text("lengthCm")), widthCm: Number(text("widthCm")), heightCm: Number(text("heightCm")), weightKg: Number(text("weightKg")), authorityReference: text("authorityReference") };
       const latest = [...versions].sort((a, b) => b.version - a.version)[0];
-      const current = [...versions].filter(version => version.status !== "RETIRED").sort((a, b) => b.version - a.version)[0];
+      const current = pickEffectiveActivePackageVersion(versions, new Date());
       const packages = (current?.packages ?? []).filter((prior) => !(prior.storeId === entry.storeId && prior.offerReference === entry.offerReference && prior.variantReference === entry.variantReference && prior.publicationVersion === entry.publicationVersion && JSON.stringify(prior.modifiers) === JSON.stringify(entry.modifiers)));
       void request("POST", { expectedVersion: latest?.version ?? 0, effectiveFrom: utcDateInputToIso(text("effectiveFrom")), effectiveTo: text("effectiveTo") ? utcDateInputToIso(text("effectiveTo")) : null, packages: [...packages, entry], bundles: current?.bundles ?? [], reason: text("reason") });
     } catch { setMessage("Enter valid effective dates and a JSON array of modifier selections."); }
   }
   function saveBundle(bundle: NonNullable<TrustedPackageVersion["bundles"]>[number], schedule: {effectiveFrom: string; effectiveTo: string | null; reason: string}) {
     const latest = [...versions].sort((a,b) => b.version - a.version)[0];
-    const current = versions.filter(v => v.status !== "RETIRED").sort((a,b)=>b.version-a.version)[0];
+    const current = pickEffectiveActivePackageVersion(versions, new Date());
     const fingerprint = (lines: typeof bundle.lines) => JSON.stringify(lines.map(line => ({
       offerReference:line.offerReference, variantReference:line.variantReference,
       publicationVersion:line.publicationVersion, quantity:line.quantity,
@@ -76,9 +84,37 @@ export function MarketplaceTrustedPackageManager({ initial, actorId, canManage }
       <div><Label htmlFor="package-from">Packaging effective from (UTC)</Label><Input id="package-from" name="effectiveFrom" type="datetime-local" required /></div><div><Label htmlFor="package-to">Packaging effective until (UTC, optional)</Label><Input id="package-to" name="effectiveTo" type="datetime-local" /></div><div className="sm:col-span-2"><Button type="submit" disabled={busy}>Save packaging draft</Button></div>
     </form> : null}
     {canManage ? <MeasuredConsignmentDraft disabled={busy} onSave={saveBundle} /> : null}
-    {versions.length ? versions.map((version) => <section className="space-y-3 rounded border p-4" key={version.version}><h3>Packaging version {version.version} · {version.status}</h3><p>{version.packages.length} single packages · {(version.bundles ?? []).length} reviewed consignments · {version.effectiveFrom} to {version.effectiveTo ?? "open ended"}</p>
+    {versions.length ? versions.map((version) => <section id={`packaging-v${version.version}`} className="space-y-3 rounded border p-4" key={version.version}><h3>Packaging version {version.version} · {version.status}</h3><p>{version.packages.length} single packages · {(version.bundles ?? []).length} reviewed consignments · {version.effectiveFrom} to {version.effectiveTo ?? "open ended"}</p>
       <ul className="space-y-2 text-sm">{version.packages.map(entry => <li key={`${entry.storeId}:${entry.offerReference}:${entry.variantReference}:${JSON.stringify(entry.modifiers)}`} className="break-words"><p>{entry.offerReference} · {entry.variantReference} · offer revision {entry.publicationVersion}</p><p>{entry.lengthCm} × {entry.widthCm} × {entry.heightCm} cm · {entry.weightKg} kg</p><p>Evidence: {entry.authorityReference}</p></li>)}</ul>
       {(version.bundles ?? []).map((bundle, index) => <article className="space-y-1 rounded-lg border p-3 text-sm" key={`${bundle.storeId}:${index}`}><h4 className="font-medium">Sealed consignment · store {bundle.storeId}</h4><p>{bundle.lines.length} offer lines · {bundle.lengthCm} × {bundle.widthCm} × {bundle.heightCm} cm · {bundle.weightKg} kg</p><p>Evidence: {bundle.authorityReference}</p><ul>{bundle.lines.map((line, i) => <li className="break-words" key={`${line.offerReference}:${i}`}>{line.quantity} × {line.offerReference} · {line.variantReference} · revision {line.publicationVersion}</li>)}</ul></article>)}
-      {canManage && version.status !== "RETIRED" ? <form className="flex flex-wrap gap-3" onSubmit={(event) => { event.preventDefault(); const data = new FormData(event.currentTarget); void request("PATCH", { version: version.version, expectedUpdatedAt: version.updatedAt, action: data.get("action"), reason: data.get("reason") }); }}><div><Label htmlFor={`package-review-${version.version}`}>Packaging review reason</Label><Input id={`package-review-${version.version}`} name="reason" minLength={10} maxLength={500} required /></div><select name="action" aria-label={`Packaging action for version ${version.version}`} className="border p-3">{version.status === "DRAFT" && version.createdByUserId !== actorId ? <option value="APPROVE">Approve independently</option> : null}{version.status === "APPROVED" ? <option value="ACTIVATE">Activate reviewed packaging</option> : null}<option value="RETIRE">Retire packaging version</option></select><Button type="submit" disabled={busy}>Apply packaging action</Button></form> : null}</section>) : <p>No trusted packaging exists. Size-specific tariffs remain unavailable.</p>}
+      {version.status === "DRAFT" && version.createdByUserId === actorId ? (
+        <p className="text-sm font-medium">You created this draft. A different administrator with Manage commercial configuration permission must review it.</p>
+      ) : null}
+      {!canManage && version.status !== "RETIRED" ? (
+        <p className="text-sm">Read-only access. Reviewing packaging requires Manage commercial configuration permission.</p>
+      ) : null}
+      {version.status !== "RETIRED" && viewedAt && version.effectiveTo && Date.parse(version.effectiveTo) <= viewedAt ? (
+        <p className="text-sm font-medium">This period has ended. Check the current seller measurements and prepare a new version for review.</p>
+      ) : null}
+      {canManage && version.status !== "RETIRED" ? (
+        <form key={version.updatedAt} className="flex flex-wrap gap-3" onSubmit={(event) => {
+          event.preventDefault();
+          const data = new FormData(event.currentTarget);
+          if (!data.get("action")) return;
+          void request("PATCH", { version: version.version, expectedUpdatedAt: version.updatedAt, action: data.get("action"), reason: data.get("reason") });
+        }}>
+          <div>
+            <Label htmlFor={`package-review-${version.version}`}>Packaging review reason</Label>
+            <Input id={`package-review-${version.version}`} name="reason" minLength={10} maxLength={500} required />
+          </div>
+          <select name="action" aria-label={`Packaging action for version ${version.version}`} className="border p-3" defaultValue="" required>
+            <option value="" disabled>Choose an action</option>
+            {version.status === "DRAFT" && version.createdByUserId !== actorId ? <option value="APPROVE">Approve independently</option> : null}
+            {version.status === "APPROVED" ? <option value="ACTIVATE">Activate reviewed packaging</option> : null}
+            <option value="RETIRE">Retire packaging version</option>
+          </select>
+          <Button type="submit" disabled={busy}>Apply packaging action</Button>
+        </form>
+      ) : null}</section>) : <p>No trusted packaging exists. Size-specific tariffs remain unavailable.</p>}
   </div>;
 }
