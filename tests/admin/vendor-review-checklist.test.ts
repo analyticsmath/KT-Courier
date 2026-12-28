@@ -30,4 +30,10 @@ describe("vendor account dossier indicators", () => {
   it("does not mark storefront-ready based solely on an offer count", () => {
     expect(vendorReviewChecklist({ ...complete, storefrontActive: false }).find(item => item.key === "catalog")?.ready).toBe(false);
   });
+  it("distinguishes published stock from a checkout-eligible listing", () => {
+    const item = vendorReviewChecklist({ ...complete, indexedCheckoutOffers: 0 }).find(i => i.key === "catalog");
+    expect(item?.ready).toBe(false);
+    expect(item?.explanation).toContain("3 published offer(s)");
+    expect(item?.explanation).toContain("packaging");
+  });
 });

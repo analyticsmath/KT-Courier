@@ -36,6 +36,11 @@ export function StoreRepairCockpit({
 }: StoreRepairCockpitProps) {
   const readyCount = gates.filter((g) => g.ready).length;
   const totalCount = gates.length;
+  const ready = isPubliclyVisible && eligibility !== false && blockers.length === 0
+    && readyCount === totalCount && payableScope !== false && payableScope !== null;
+  const status = ready ? "PUBLICLY READY"
+    : blockers.length ? `${blockers.length} REPAIR ACTIONS NEEDED`
+    : payableScope === false ? "MARKETPLACE PAYMENTS PAUSED" : "REVIEW CHECKOUT";
 
   return (
     <OperationalPanel
@@ -44,8 +49,8 @@ export function StoreRepairCockpit({
       action={
         <div className="flex items-center gap-2">
           <ProtectedStatus
-            label={isPubliclyVisible ? "PUBLICLY READY" : `${blockers.length} REPAIR ACTIONS NEEDED`}
-            tone={isPubliclyVisible ? "success" : "warning"}
+            label={status}
+            tone={ready ? "success" : "warning"}
           />
         </div>
       }
@@ -58,12 +63,14 @@ export function StoreRepairCockpit({
                 Publication Readiness Score: {readyCount} of {totalCount} Gates Satisfied
               </p>
               <p className="text-xs text-[var(--kt-text-muted,#6b7280)] mt-0.5">
-                {isPubliclyVisible
-                  ? `${storeName} satisfies all SQL publication constraints and is visible to public customers.`
-                  : `${storeName} is hidden from public browse/checkout to protect customers and merchant legal compliance.`}
+                {projectionStatus === "Unknown"
+                  ? "The public store listing could not be checked. Refresh before promising checkout."
+                  : isPubliclyVisible
+                    ? `${storeName} appears in the store directory. Check the customer’s delivery route and payment options before promising a sale.`
+                    : `${storeName} is not listed in the public shop. Review the items below.`}
               </p>
             </div>
-            {!isPubliclyVisible && (
+            {!isPubliclyVisible && projectionStatus !== "Unknown" && (
               <span className="text-xs font-mono font-medium text-amber-700 bg-amber-50 border border-amber-200 px-2 py-1 rounded">
                 sql-store-publication: BLOCKED
               </span>

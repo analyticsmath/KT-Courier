@@ -94,4 +94,10 @@ describe("superuser store checkout-blocked inventory", () => {
     expect(describeStoreCheckoutBlockers({ ...base, currentGlobalPolicyRevision: 2 }))
       .toContain("Platform delivery, tax, or operational policy changed since certification");
   });
+  it("alerts the reviewer when all priced and stocked listings fail checkout proof", () => {
+    const offerCounts = { published: 10, searchable: 10, current: 10, sellable: 10 };
+    const reasons = describeStoreCheckoutBlockers({ ...base, offerCounts, indexedCheckoutOffers: 0 });
+    expect(reasons).toEqual([expect.stringContaining("delivery packaging")]);
+    expect(describeStoreCheckoutBlockers({ ...base, offerCounts, indexedCheckoutOffers: 1 })).toEqual([]);
+  });
 });

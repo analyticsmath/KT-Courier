@@ -1,3 +1,4 @@
+import { countIndexedCheckoutOffers } from "@/lib/admin/indexed-checkout-offers";
 import { Prisma } from "@prisma/client";
 import { getStoreCommissionReadiness } from "@/lib/admin/store-commission-readiness";
 import { activeQaStoreDocumentSql, projectionOfferRows, readPublicStoreIds } from "@/lib/storefront/sql-store-publication";
@@ -987,10 +988,7 @@ export async function getStoreOnboardingByStoreId(
 
   // Count only the same offer at the same price in both the checkout proof
   // and searchable stock. A different indexed product cannot make this one live.
-  const indexedPrices = new Map(indexedOffers.filter(row => row.stocked).map(row => [row.offerId, row.priceVersionId]));
-  const liveStorefrontProducts = sellableOffersList.filter(
-    offer => indexedPrices.get(offer.offerId) === offer.priceVersionId,
-  ).length;
+  const liveStorefrontProducts = countIndexedCheckoutOffers(sellableOffersList, indexedOffers);
 
   const packageDeclarations = await listCatalogPackagingForOffers(
     store.id,

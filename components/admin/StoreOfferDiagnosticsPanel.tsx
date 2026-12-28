@@ -69,6 +69,15 @@ export function StoreOfferDiagnosticsPanel({
               )}
               {canRefresh && (offer.listingState === "NEEDS_REFRESH" || offer.listingState === "CURRENT") &&
                 <RefreshStoreListing storeId={report.storeId} offerReference={offer.offerReference} version={offer.offerVersion} />}
+              {offer.failedReasonCodes.includes("TRUSTED_PACKAGE_MISSING") && (
+                <p className="text-sm">
+                  {offer.packaging.declarationPresent
+                    ? "Check the latest measurements in Vendor package submissions and submit the correct revision for independent approval."
+                    : "Ask the store owner to open this product, select Delivery packaging and the matching SKU, enter the packed dimensions, weight and a packing description of at least 10 characters, then select Submit package for review."}
+                  {" "}<Link className="underline" href="/admin/marketplace-delivery-policy">Review delivery packaging</Link>.
+                  Refreshing the listing cannot approve packaging.
+                </p>
+              )}
               {offer.failedReasonCodes.length > 0 ? (
                 <div className="rounded bg-amber-50/70 px-3 py-2 text-xs text-amber-950">
                   <span className="font-semibold">Failed predicates: </span>

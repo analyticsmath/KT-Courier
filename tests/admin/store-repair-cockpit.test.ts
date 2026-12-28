@@ -80,4 +80,14 @@ describe("StoreRepairCockpit component", () => {
     expect(html).not.toContain("sql-store-publication: BLOCKED");
     expect(html).not.toContain("Active Publication Blockers");
   });
+  it("distinguishes a discoverable shop from a store that can accept payment", () => {
+    for (const payableScope of [false, null]) {
+      const html = renderToStaticMarkup(createElement(StoreRepairCockpit, {
+        storeId: "store-123", storeName: "Test Store", isPubliclyVisible: true,
+        blockers: [], gates: gates.map(g => ({ ...g, ready: true })), payableScope,
+      }));
+      expect(html).not.toContain("PUBLICLY READY");
+      expect(html).toContain(payableScope === false ? "MARKETPLACE PAYMENTS PAUSED" : "REVIEW CHECKOUT");
+    }
+  });
 });

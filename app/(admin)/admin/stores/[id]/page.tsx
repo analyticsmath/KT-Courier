@@ -1,7 +1,9 @@
+import { countIndexedCheckoutOffers } from "@/lib/admin/indexed-checkout-offers";
+import { selectEligibleSellableOffersForStore } from "@/lib/admin/store-sellable-offer-proof";
 import { hasCompleteStoreBusinessContact } from "@/lib/storefront/store-business-contact";
 import Link from "next/link";
 import { Prisma } from "@prisma/client";
-import { activePublicStoreDocumentSql, readStoreOfferCounts, noStoreOffers } from "@/lib/storefront/sql-store-publication";
+import { activePublicStoreDocumentSql, projectionOfferRows, readStoreOfferCounts, noStoreOffers } from "@/lib/storefront/sql-store-publication";
 import { evaluateLiveCommerceActivation } from "@/lib/runtime/commercial-release-authority.server";
 import { pickupCertificationFingerprint } from "@/lib/admin/store-checkout-certification.service";
 import type { Metadata } from "next";
@@ -64,7 +66,7 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
   const canOperateCertification = canApprove && canReadOrders;
   const isCertifiableStatus = store.status === "PENDING" || store.status === "ACTIVE";
   const now = new Date();
-  const [storefront, countsByStore, catalogOfferCount, legalSeller, negotiatedRateCount, commissionReadiness, certification, pickupState, globalPolicyRevision, activeOperationalPolicy, qaStoreFlag, offerDiagnostics, publicRows, activation, sellerStatus] = await Promise.all([
+  const [storefront, countsByStore, catalogOfferCount, legalSeller, negotiatedRateCount, commissionReadiness, certification, pickupState, globalPolicyRevision, activeOperationalPolicy, qaStoreFlag, offerDiagnostics, publicRows, activation, sellerStatus, proofOffers, indexedOffers] = await Promise.all([
     prisma.storefrontStoreDocument.findUnique({ where: { storeId: id }, select: { publicStatus: true, publishedOfferCount: true, indexedAt: true } }),
     readStoreOfferCounts(prisma, [id]),
     prisma.storeCatalogOffer.count({ where: { storeId: id } }),
@@ -95,11 +97,14 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
       select: { id: true },
     }),
     prisma.store.findUnique({ where: { id }, select: { isQaAcceptance: true } }),
-    diagnoseStoreOffersSellability(id, { page: offerPage }),
+    diagnoseStoreOffersSellability(id, { page: offerPage, now }),
     prisma.$queryRaw<Array<{ present: boolean }>>(Prisma.sql`SELECT EXISTS (SELECT 1 FROM "StorefrontStoreDocument" WHERE "storeId" = ${id} AND "publicStatus" = 'ACTIVE' AND ${activePublicStoreDocumentSql}) AS present`).catch(() => null),
     evaluateLiveCommerceActivation(process.env).catch(() => null),
     prisma.storeSellerLegalIdentity.findFirst({ where: { storeId: id, status: "APPROVED", effectiveFrom: { lte: now }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: now } }] }, select: { id: true } }),
+    selectEligibleSellableOffersForStore(prisma, id, now),
+    prisma.$queryRaw<Array<{ offerId: string; priceVersionId: string; stocked: boolean | null }>>(projectionOfferRows(id)),
   ]);
+  const indexedCheckoutOffers = countIndexedCheckoutOffers(proofOffers, indexedOffers);
   const offerCounts = countsByStore.get(id) ?? noStoreOffers;
   const publishedOfferCount = offerCounts.published;
   const owner = store.ownerUser;
@@ -111,7 +116,7 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
   const blockers = describeStoreCheckoutBlockers({
     status: store.status,
     name: store.name,
-    publishedOfferCount, offerCounts,
+    publishedOfferCount, offerCounts, indexedCheckoutOffers,
     pickup: pickupCandidate,
     certification,
     operatingHoursConfigured: Boolean(parseStoreOperatingHours(store.operatingHours)),
@@ -168,6 +173,15 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
       actionLabel: "Edit Collection Address",
     },
     {
+      key: "hours",
+      category: "COLLECTION",
+      title: "Trading and collection hours",
+      ready: Boolean(parseStoreOperatingHours(store.operatingHours)),
+      explanation: formatStoreOperatingHoursSummary(store.operatingHours).summary ?? "Confirm trading and pickup times with the owner and save the actual schedule.",
+      actionHref: "#trading-hours",
+      actionLabel: "Review hours",
+    },
+    {
       key: "settlement",
       category: "SETTLEMENT",
       title: "Commission Settlement Plan",
@@ -184,10 +198,10 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
       key: "catalog",
       category: "CATALOG",
       title: "Sellable Catalog Offers",
-      ready: offerCounts.sellable > 0,
-      explanation: offerCounts.sellable > 0
-        ? `${offerCounts.sellable} searchable offer(s) have a current price and enough stock for the minimum quantity.`
-        : offerReadinessReason(offerCounts),
+      ready: indexedCheckoutOffers > 0,
+      explanation: indexedCheckoutOffers > 0
+        ? `${indexedCheckoutOffers} searchable offer(s) match checkout checks for price, stock and any required packaging.`
+        : offerReadinessReason(offerCounts, indexedCheckoutOffers),
       actionHref: `/admin/stores/${encodeURIComponent(id)}#offer-diagnostics`,
       actionLabel: "Inspect Catalog",
     },
@@ -224,8 +238,9 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
     hasBusinessContact: hasCompleteStoreBusinessContact(store),
     hasPickupAddress: store.pickupReadiness.checkoutPickupConfigured && store.pickupReadiness.missing.length === 0,
     hasApprovedSellerIdentity,
-    publishedOfferCount: offerCounts.sellable,
-    storefrontActive: storefront?.publicStatus === "ACTIVE",
+    publishedOfferCount,
+    indexedCheckoutOffers,
+    storefrontActive: isPubliclyVisible,
   });
   return <ProtectedPageFrame>
     <ProtectedPageHeader title={store.name} description={`Vendor account dossier · ${store.status.toLowerCase()} · joined ${date(store.createdAt)}`} />
@@ -298,11 +313,13 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
         </OperationalPanel>
       </div>
     ) : null}
+    <div id="trading-hours">
     <OperationalPanel title="Trading and collection hours" description="Record the store owner's actual trading and collection schedule. Saving hours does not authorize checkout.">
       {canUpdate ? <StoreOperatingHoursEditor storeId={store.id} initialHours={store.operatingHours} /> : (
         <p className="text-sm">{formatStoreOperatingHoursSummary(store.operatingHours).summary ?? "Trading hours have not been supplied."}</p>
       )}
     </OperationalPanel>
+    </div>
     <div id="checkout-certification">
       <OperationalPanel title="Independent checkout and route certification"
         description="Store certification requires two authorized reviewers (both holding stores.approve and orders.read) and evidence matching the mapped collection address, coverage region and active service versions.">
@@ -388,6 +405,7 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
         {fact("Searchable documents", String(offerCounts.searchable))}
         {fact("Current searchable offers", String(offerCounts.current))}
         {fact("Offers with sufficient stock", String(offerCounts.sellable))}
+        {fact("Indexed offers eligible for checkout proof", String(indexedCheckoutOffers))}
         {fact("Public storefront status", storefront?.publicStatus ?? "Not projected")}
         {fact("Delivery orders recorded", String(store.orderCount))}
       </dl>

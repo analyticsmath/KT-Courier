@@ -14,6 +14,7 @@ export type AdminStoreCheckoutFacts = Readonly<{
   name: string;
   publishedOfferCount: number;
   offerCounts?: StoreOfferCounts;
+  indexedCheckoutOffers?: number;
   pickup: StorePickupAddressCandidate | null;
   certification: PublicStoreCheckoutCertificate | null;
   operatingHoursConfigured: boolean;
@@ -38,9 +39,9 @@ export function describeStoreCheckoutBlockers(input: AdminStoreCheckoutFacts): s
   if (!input.operatingHoursConfigured) blockers.push("Valid trading and collection hours required");
   if (!input.businessContactReady) blockers.push("Business contact name, valid email and phone are required");
   const counts = input.offerCounts;
-  const sellableCount = counts?.sellable ?? input.publishedOfferCount;
+  const sellableCount = input.indexedCheckoutOffers ?? counts?.sellable ?? input.publishedOfferCount;
   if (!Number.isSafeInteger(sellableCount) || sellableCount < 1) {
-    blockers.push(offerReadinessReason(counts));
+    blockers.push(offerReadinessReason(counts, input.indexedCheckoutOffers));
   }
   if (input.hasApprovedSellerIdentity !== true) {
     blockers.push("Approved legal seller identity missing or expired");
@@ -119,10 +120,11 @@ export function describeStoreCheckoutBlockers(input: AdminStoreCheckoutFacts): s
   return blockers;
 }
 
-export function offerReadinessReason(counts?: StoreOfferCounts): string {
+export function offerReadinessReason(counts?: StoreOfferCounts, indexedCheckoutOffers?: number): string {
   if (!counts?.published) return "No published products available";
   if (!counts.searchable) return "No active searchable product documents";
   if (!counts.current) return "No searchable offer matches its current price and enabled category module";
   if (!counts.sellable) return "No current offer has enough stock at an active location for its minimum quantity";
+  if (indexedCheckoutOffers === 0) return "No stocked listing matches a checkout-eligible offer at the current price. Check delivery packaging, product media and required options under Product availability and packaging.";
   return "At least one offer meets pricing and stock requirements";
 }
