@@ -843,6 +843,13 @@ describe("Bounded Engineering Closeout E01-E07 (Disposable PostgreSQL)", { timeo
       reason: "Bind Kaventra Space Black v2 for QA checkout",
     });
     settingKeysToClean.push(`production_marketplace_trusted_packages_v${qaPkgDraft.version}`);
+    const pendingOffers = (await getQaAcceptanceDashboard()).reconciliation.qaOffers;
+    expect(pendingOffers.find(o => o.offerReference === spaceBlackOfferRef)).toMatchObject({
+      latestVersionStatus: "DRAFT", latestVersionNumber: qaPkgDraft.version,
+    });
+    expect(pendingOffers.find(o => o.offerReference === silverDraftOfferRef)).toMatchObject({
+      latestVersionStatus: null, latestVersionNumber: null,
+    });
     // Self-approval fails
     await expect(
       reviewAndActivateQaSyntheticPackaging({

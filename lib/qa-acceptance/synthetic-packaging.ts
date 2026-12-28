@@ -1,8 +1,10 @@
+import { selectionKey } from "./package-review";
 import { QaAcceptanceRole, QaAcceptanceRunStatus } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { resolveQaAcceptanceLaneConfig } from "./config";
 import {
   actOnTrustedPackageVersion,
+  pickEffectiveActivePackageVersion,
   listTrustedPackageVersionsSafely,
   saveTrustedPackageVersion,
 } from "@/lib/marketplace-checkout/parcel-configuration.service";
@@ -91,9 +93,9 @@ export async function recordQaSyntheticPackageDraft(input: Readonly<{
 
   const { versions } = await listTrustedPackageVersionsSafely();
   const latestVersion = Math.max(0, ...versions.map((v) => v.version));
-  const currentActiveOrDraft = [...versions]
-    .filter((v) => v.status !== "RETIRED")
-    .sort((a, b) => b.version - a.version)[0];
+  // The version counter is global, but only the effective snapshot can supply
+  // carry-forward entries. A pending commercial draft is never a QA baseline.
+  const active = pickEffectiveActivePackageVersion(versions, new Date());
 
   const entry = {
     storeId: store.id,
@@ -114,59 +116,16 @@ export async function recordQaSyntheticPackageDraft(input: Readonly<{
     },
   };
 
-  const entryKey = (pkg: {
-    storeId: string;
-    offerReference: string;
-    variantReference: string;
-    modifiers: ReadonlyArray<{ optionReference: string; quantity: number }>;
-  }) =>
-    JSON.stringify({
-      storeId: pkg.storeId,
-      offerReference: pkg.offerReference,
-      variantReference: pkg.variantReference,
-      modifiers: [...pkg.modifiers].sort((a, b) => a.optionReference.localeCompare(b.optionReference)),
-    });
-
-  const entryTargetKey = entryKey(entry);
-  const candidatePriorPackages = (currentActiveOrDraft?.packages ?? []).filter(
-    (prior) => entryKey(prior) !== entryTargetKey,
+  const preservedPackages = (active?.packages ?? []).filter(
+    (prior) => selectionKey(prior) !== selectionKey(entry),
   );
-  const priorOfferRefs = [...new Set(candidatePriorPackages.map((p) => p.offerReference))];
-  const priorOfferRows = priorOfferRefs.length
-    ? await prisma.storeCatalogOffer.findMany({
-        where: { publicReference: { in: priorOfferRefs } },
-        select: {
-          publicReference: true,
-          storeId: true,
-          status: true,
-          publicationStatus: true,
-          version: true,
-          variant: { select: { publicReference: true } },
-          publicationSnapshots: { where: { status: "PUBLISHED" }, take: 1, select: { id: true } },
-        },
-      })
-    : [];
-  const priorOfferMap = new Map(priorOfferRows.map((o) => [o.publicReference, o]));
-  const preservedPackages = candidatePriorPackages.filter((prior) => {
-    const src = priorOfferMap.get(prior.offerReference);
-    return Boolean(
-      src &&
-        src.status === "ACTIVE" &&
-        src.publicationStatus === "PUBLISHED" &&
-        src.storeId === prior.storeId &&
-        src.variant.publicReference === prior.variantReference &&
-        String(src.version) === prior.publicationVersion &&
-        src.publicationSnapshots.length === 1,
-    );
-  });
-  const prunedStaleEntriesCount = candidatePriorPackages.length - preservedPackages.length;
 
   const created = await saveTrustedPackageVersion(input.actorUserId, {
     expectedVersion: latestVersion,
     effectiveFrom: new Date(Date.now() - 60_000).toISOString(),
-    effectiveTo: null,
+    effectiveTo: active?.effectiveTo ?? null,
     packages: [...preservedPackages, entry],
-    bundles: currentActiveOrDraft?.bundles ?? [],
+    bundles: active?.bundles ?? [],
     reason: `[QA_SYNTHETIC:${run.publicReference}] ${input.reason.trim()}`,
   });
 
@@ -182,7 +141,7 @@ export async function recordQaSyntheticPackageDraft(input: Readonly<{
       offerReference: offer.publicReference,
       offerVersion: offer.version,
       packageVersion: created.version,
-      prunedStaleEntriesCount,
+      baseVersion: active?.version ?? null,
       qaAcceptanceOnly: true,
     },
   });
@@ -211,42 +170,12 @@ export async function reviewAndActivateQaSyntheticPackaging(input: Readonly<{
     throw new QaPackagingError("QA_CONFIG_UNAVAILABLE", config.reason);
   }
 
-  const { versions } = await listTrustedPackageVersionsSafely();
-  const target = versions.find((v) => v.version === input.version);
-  if (!target) {
-    throw new QaPackagingError("QA_NOT_FOUND", `Trusted package version ${input.version} was not found.`);
-  }
-  const previous = versions
-    .filter((v) => v.version < input.version && v.status !== "RETIRED")
-    .sort((a, b) => b.version - a.version)[0];
-  const prevSerialized = new Set((previous?.packages ?? []).map((p) => JSON.stringify(p)));
-  const introducedEntries = target.packages.filter((p) => !prevSerialized.has(JSON.stringify(p)));
-  const targetsToVerify = introducedEntries.length > 0 ? introducedEntries : target.packages;
-
-  const storeIds = [...new Set(targetsToVerify.map((p) => p.storeId))];
-  const stores = await prisma.store.findMany({
-    where: { id: { in: storeIds } },
-    select: { id: true, isQaAcceptance: true },
-  });
-  const qaStoreSet = new Set(stores.filter((s) => s.isQaAcceptance).map((s) => s.id));
-  for (const entry of targetsToVerify) {
-    if (
-      !qaStoreSet.has(entry.storeId) ||
-      (!entry.qaScope?.qaAcceptanceOnly && !entry.authorityReference.startsWith("qa-synthetic-pkg:"))
-    ) {
-      throw new QaPackagingError(
-        "QA_ISOLATION_VIOLATION",
-        "QA packaging review endpoint may only approve/activate versions containing strictly QA-scoped synthetic packages on enrolled QA stores.",
-      );
-    }
-  }
-
   const acted = await actOnTrustedPackageVersion(input.actorUserId, {
     version: input.version,
     expectedUpdatedAt: input.expectedUpdatedAt,
     action: input.action,
     reason: `[QA_SYNTHETIC_REVIEW] ${input.reason.trim()}`,
-  });
+  }, "QA_ONLY");
   const updatedAt = await readTrustedPackageUpdatedAt(acted.version);
   return { ...acted, updatedAt };
 }

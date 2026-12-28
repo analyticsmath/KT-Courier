@@ -18,7 +18,7 @@ export const metadata: Metadata = {
 export const dynamic = "force-dynamic";
 
 export default async function AdminQaAcceptancePage() {
-  await requireRole(UserRole.SUPER_ADMIN);
+  const viewer = await requireRole(UserRole.SUPER_ADMIN);
   const raw = await getQaAcceptanceDashboard();
   const initial = JSON.parse(JSON.stringify(raw)) as QaAcceptanceDashboardView;
 
@@ -32,7 +32,7 @@ export default async function AdminQaAcceptancePage() {
       <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
         <strong>Isolated Non-Commercial Execution:</strong> Private storefronts under <code className="font-mono">/shop/qa</code> remain hidden from ordinary customers and search engines. Paystack charges strictly enforce <code className="font-mono">sk_test_</code> test keys and settle only into <code className="font-mono">platform-sandbox-acceptance</code> / <code className="font-mono">isQaIsolated</code> wallets.
       </div>
-      <QaAcceptanceControlCenter initial={initial} />
+      <QaAcceptanceControlCenter initial={initial} viewerId={viewer.id} />
       <div className="flex flex-wrap gap-4 text-sm font-semibold underline underline-offset-4">
         <Link href="/admin/payment-providers">Payment providers</Link>
         <Link href="/admin/payment-providers/sandbox-acceptance">Sandbox payment probe (R10)</Link>

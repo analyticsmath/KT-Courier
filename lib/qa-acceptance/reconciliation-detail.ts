@@ -4,7 +4,8 @@ import { diagnoseDriverSettlementReadiness } from "@/lib/services/driver-settlem
 import { listAllQaSettlementRecoveries, type QaSettlementRecoveryRecord } from "./settlement-recovery";
 import { QA_ACCEPTANCE_PLATFORM_ACCOUNTS } from "./config";
 import { diagnoseStoreOffersSellability } from "@/lib/admin/store-offer-diagnostics.service";
-import { listTrustedPackageVersionsSafely } from "@/lib/marketplace-checkout/parcel-configuration.service";
+import { qaPackageChange } from "./package-review";
+import { listTrustedPackageVersionsSafely, pickEffectiveActivePackageVersion } from "@/lib/marketplace-checkout/parcel-configuration.service";
 
 export type QaOrderReconciliationDetail = Readonly<{
   orderId: string;
@@ -101,7 +102,7 @@ export async function buildQaReconciliationDetails(input: Readonly<{
       creditTotal: Prisma.Decimal;
     }>;
   }>;
-  runs: ReadonlyArray<{ id: string; publicReference: string; title: string; status: string }>;
+  runs: ReadonlyArray<{ id: string; publicReference: string; title: string; status: string; storeId?: string | null }>;
   enrolledQaStoreIds: readonly string[];
 }>) {
   const allAccountIds = input.isolatedWallets.flatMap((w) => w.accounts.map((a) => a.id));
@@ -324,33 +325,45 @@ export async function buildQaReconciliationDetails(input: Readonly<{
       diagnoseStoreOffersSellability(sid).catch(() => null),
     ),
   );
-  const latestPackageVersion = [...trustedPackageState.versions].sort((a, b) => b.version - a.version)[0] ?? null;
+  const active = pickEffectiveActivePackageVersion(trustedPackageState.versions, new Date());
+  const pending = trustedPackageState.versions
+    .map(version => ({ version, entry: qaPackageChange(version, active) }))
+    .sort((a, b) => b.version.version - a.version.version);
 
   const qaOffers = storeDiagResults
     .filter((d): d is NonNullable<typeof d> => Boolean(d))
     .flatMap((storeDiag) =>
-      storeDiag.offers.map((offer) => ({
-        storeId: storeDiag.storeId,
-        storeName: storeDiag.storeName,
-        offerReference: offer.offerReference,
-        offerVersion: offer.offerVersion,
-        storeSku: offer.storeSku,
-        title: offer.title,
-        variantReference: offer.variantReference,
-        variantTitle: offer.variantTitle,
-        offerStatus: offer.offerStatus,
-        publicationStatus: offer.publicationStatus,
-        sellableForCheckout: offer.sellableForCheckout,
-        failedReasonCodes: offer.failedReasonCodes,
-        trustedPackageMatched: offer.packaging.trustedPackageMatched,
-        trustedPackageReason: offer.packaging.trustedPackageReason,
-        trustedPackageVersion: offer.packaging.trustedPackageVersion,
-        isQaSyntheticAuthority: offer.packaging.isQaSyntheticAuthority,
-        latestVersionNumber: latestPackageVersion?.version ?? null,
-        latestVersionStatus: latestPackageVersion?.status ?? null,
-        latestVersionUpdatedAt: latestPackageVersion?.updatedAt ?? null,
-        latestVersionCreatedByUserId: latestPackageVersion?.createdByUserId ?? null,
-      })),
+      storeDiag.offers.map((offer) => {
+        const latestPackageVersion = offer.offerStatus === "ACTIVE" && offer.publicationStatus === "PUBLISHED"
+          ? pending.find(({ entry }) => entry && entry.storeId === storeDiag.storeId &&
+            entry.offerReference === offer.offerReference && entry.variantReference === offer.variantReference &&
+            entry.publicationVersion === String(offer.offerVersion) && input.runs.some(run =>
+              run.status === "ACTIVE" && (!run.storeId || run.storeId === storeDiag.storeId) &&
+              run.publicReference === entry.qaScope?.runReference))?.version
+          : undefined;
+        return {
+          storeId: storeDiag.storeId,
+          storeName: storeDiag.storeName,
+          offerReference: offer.offerReference,
+          offerVersion: offer.offerVersion,
+          storeSku: offer.storeSku,
+          title: offer.title,
+          variantReference: offer.variantReference,
+          variantTitle: offer.variantTitle,
+          offerStatus: offer.offerStatus,
+          publicationStatus: offer.publicationStatus,
+          sellableForCheckout: offer.sellableForCheckout,
+          failedReasonCodes: offer.failedReasonCodes,
+          trustedPackageMatched: offer.packaging.trustedPackageMatched,
+          trustedPackageReason: offer.packaging.trustedPackageReason,
+          trustedPackageVersion: offer.packaging.trustedPackageVersion,
+          isQaSyntheticAuthority: offer.packaging.isQaSyntheticAuthority,
+          latestVersionNumber: latestPackageVersion?.version ?? null,
+          latestVersionStatus: latestPackageVersion?.status ?? null,
+          latestVersionUpdatedAt: latestPackageVersion?.updatedAt ?? null,
+          latestVersionCreatedByUserId: latestPackageVersion?.createdByUserId ?? null,
+        };
+      }),
     );
 
   const heldBalance = heldAccount?.currentBalance ?? new Prisma.Decimal(0);

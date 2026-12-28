@@ -1,3 +1,4 @@
+import { validateQaPackageReview } from "@/lib/qa-acceptance/package-review";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/db/prisma";
@@ -87,7 +88,7 @@ export async function saveTrustedPackageVersion(actorId: string, input: z.infer<
   });
 }
 
-function pickEffectiveActivePackageVersion(
+export function pickEffectiveActivePackageVersion(
   versions: readonly TrustedPackageVersion[],
   now: Date,
 ): TrustedPackageVersion | null {
@@ -128,7 +129,11 @@ function proofOfferPackageSignature(
   return entries.length ? JSON.stringify(entries) : null;
 }
 
-export async function actOnTrustedPackageVersion(actorId: string, input: z.infer<typeof TrustedPackageActionSchema>) {
+export async function actOnTrustedPackageVersion(
+  actorId: string,
+  input: z.infer<typeof TrustedPackageActionSchema>,
+  reviewScope: "STANDARD" | "QA_ONLY" = "STANDARD",
+) {
   const data = TrustedPackageActionSchema.parse(input);
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${prefix}))`;
@@ -142,20 +147,20 @@ export async function actOnTrustedPackageVersion(actorId: string, input: z.infer
       if (prior.status !== "APPROVED" || !prior.approvedAt || !prior.approvedByUserId || prior.approvedByUserId === prior.createdByUserId) throw new PlatformError("APPROVAL_REQUIRED", "Independent packaging approval is required before activation.", 409);
       next.status = "ACTIVE";
     } else next.status = "RETIRED";
-    const beforeRows =
-      data.action === "ACTIVATE" || data.action === "RETIRE"
-        ? await tx.systemSetting.findMany({ where: { key: { startsWith: prefix } } })
-        : [];
+    const beforeRows = await tx.systemSetting.findMany({ where: { key: { startsWith: prefix } } });
+    const beforeVersions = beforeRows.flatMap((entry) => {
+      const parsedRow = TrustedPackageVersionSchema.safeParse(entry.value);
+      return parsedRow.success ? [parsedRow.data] : [];
+    });
+    if (data.action !== "RETIRE") {
+      await validateQaPackageReview(tx, prior, pickEffectiveActivePackageVersion(beforeVersions, new Date()), reviewScope === "QA_ONLY");
+    }
     await tx.systemSetting.update({ where: { id: row.id, updatedAt: row.updatedAt }, data: { value: next as unknown as Prisma.InputJsonValue } });
     await tx.adminActivityLog.create({ data: { actorUserId: actorId, action: "UPDATE", entityType: "MarketplaceTrustedPackaging", entityId: row.id, message: data.reason, metadata: { version: next.version, beforeStatus: prior.status, afterStatus: next.status } } });
     if (data.action === "ACTIVATE" || data.action === "RETIRE") {
       // Only invalidate stores whose certified proof offer packaging actually changed or was removed;
       // activating a new version to add packaging for another product must not delist live stores.
       const now = new Date();
-      const beforeVersions = beforeRows.flatMap((entry) => {
-        const parsedRow = TrustedPackageVersionSchema.safeParse(entry.value);
-        return parsedRow.success ? [parsedRow.data] : [];
-      });
       const afterVersions = beforeVersions.map((version) => (version.version === next.version ? next : version));
       const beforeActive = pickEffectiveActivePackageVersion(beforeVersions, now);
       const afterActive = pickEffectiveActivePackageVersion(afterVersions, now);

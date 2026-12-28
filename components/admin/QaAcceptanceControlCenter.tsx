@@ -205,7 +205,7 @@ export interface QaAcceptanceDashboardView {
   };
 }
 
-export function QaAcceptanceControlCenter({ initial }: { initial: QaAcceptanceDashboardView }) {
+export function QaAcceptanceControlCenter({ initial, viewerId }: { initial: QaAcceptanceDashboardView; viewerId: string }) {
   const [dashboard, setDashboard] = useState<QaAcceptanceDashboardView>(initial);
   const [search, setSearch] = useState("");
   const [busy, setBusy] = useState(false);
@@ -891,7 +891,7 @@ export function QaAcceptanceControlCenter({ initial }: { initial: QaAcceptanceDa
             </div>
             <ul className="space-y-2">
               {dashboard.reconciliation.qaOffers.map((offer) => {
-                const activeRunId = dashboard.runs.find((r) => r.status === "ACTIVE" && (!r.store || r.store.id === offer.storeId))?.id ?? dashboard.runs.find((r) => r.status === "ACTIVE")?.id ?? "";
+                const activeRunId = dashboard.runs.find((r) => r.status === "ACTIVE" && (!r.store || r.store.id === offer.storeId))?.id ?? "";
                 return (
                   <li key={offer.offerReference} className="flex flex-wrap items-center justify-between gap-2 rounded border bg-white p-2.5">
                     <div>
@@ -904,7 +904,7 @@ export function QaAcceptanceControlCenter({ initial }: { initial: QaAcceptanceDa
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
-                        disabled={busy || !activeRunId || offer.offerStatus !== "ACTIVE" || offer.publicationStatus !== "PUBLISHED"}
+                        disabled={busy || !activeRunId || Boolean(offer.latestVersionNumber) || offer.offerStatus !== "ACTIVE" || offer.publicationStatus !== "PUBLISHED"}
                         onClick={() =>
                           callSubEndpoint(
                             "/api/admin/qa-acceptance/synthetic-packaging",
@@ -926,7 +926,9 @@ export function QaAcceptanceControlCenter({ initial }: { initial: QaAcceptanceDa
                       >
                         Record QA Synthetic Pkg
                       </button>
-                      {offer.latestVersionStatus === "DRAFT" && offer.latestVersionNumber && offer.latestVersionUpdatedAt ? (
+                      {offer.latestVersionStatus === "DRAFT" && offer.latestVersionCreatedByUserId === viewerId ? (
+                        <span>Waiting for a different administrator to review v{offer.latestVersionNumber}.</span>
+                      ) : offer.latestVersionStatus === "DRAFT" && offer.latestVersionNumber && offer.latestVersionUpdatedAt ? (
                         <button
                           type="button"
                           disabled={busy}
