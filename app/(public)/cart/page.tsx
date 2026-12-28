@@ -1,3 +1,4 @@
+import { CustomerAccountSwitch } from "@/components/auth/CustomerAccountSwitch";
 import type { Metadata } from "next";
 import { connection } from "next/server";
 import Link from "next/link";
@@ -48,6 +49,7 @@ export default async function MarketplaceCartPage() {
           <Link href="/shop/qa" className="font-semibold underline underline-offset-4">Back to QA Storefront</Link>
         </div>
       ) : null}
+      {user && user.role !== "CUSTOMER" && !qaCtx && !controlledAccess?.eligible && <CustomerAccountSwitch />}
       <CartExperience />
     </>
   );

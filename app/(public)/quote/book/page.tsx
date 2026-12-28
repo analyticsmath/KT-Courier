@@ -1,3 +1,4 @@
+import { CustomerAccountSwitch } from "@/components/auth/CustomerAccountSwitch";
 import { readCompanyContact } from "@/lib/public-site/company-contact.server";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -32,7 +33,12 @@ export default async function CompleteParcelBookingPage({
   const user = await getCurrentUser();
   if (!user) redirect(`/login?returnUrl=${encodeURIComponent(bookingHref)}`);
   if (user.status !== "ACTIVE") redirect("/account");
-  if (user.role !== "CUSTOMER" && user.role !== "STORE") redirect("/account");
+  if (user.role !== "CUSTOMER" && user.role !== "STORE") {
+    return <main className="mx-auto max-w-3xl p-6">
+      <h1 className="mb-4 text-2xl font-bold">Complete your delivery</h1>
+      <CustomerAccountSwitch quoteId={reference} business={workspace === "store"} storeId={storeId} />
+    </main>;
+  }
   const quote = await readPublicQuote(reference, user.id).catch((error: unknown) => {
     if (error instanceof PlatformError && ["QUOTE_NOT_FOUND", "QUOTE_EXPIRED"].includes(error.code)) return null;
     throw error;

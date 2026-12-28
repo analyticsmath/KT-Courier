@@ -1,4 +1,5 @@
 "use client";
+import { CustomerAccountSwitch } from "@/components/auth/CustomerAccountSwitch";
 import { scopeStoreHref } from "@/lib/client-platform/store-context-links";
 import { ParcelHandlingFields, useParcelHandling } from "@/components/forms/ParcelHandlingFields";
 import { collectionSlot, type CollectionSchedule } from "@/lib/client-platform/collection-schedule";
@@ -45,6 +46,7 @@ type Quote = {
 };
 export function PublicDeliveryQuoteForm({
   signedIn = false,
+  needsCustomerSwitch = false,
   supportEmail = "support@ktcouriers.com",
   business = false,
   storeContextId = null,
@@ -56,6 +58,7 @@ export function PublicDeliveryQuoteForm({
   defaultPickup,
 }: {
   signedIn?: boolean;
+  needsCustomerSwitch?: boolean;
   supportEmail?: string;
   business?: boolean;
   storeContextId?: string | null;
@@ -703,6 +706,8 @@ export function PublicDeliveryQuoteForm({
                 <Button href={parcelBookingStepHref(quote.id, business, storeContextId)}>
                   Continue to delivery details
                 </Button>
+              ) : needsCustomerSwitch ? (
+                <CustomerAccountSwitch quoteId={quote.id} />
               ) : (
                 <>
                   <Button href={`/login?returnUrl=${encodeURIComponent(parcelBookingStepHref(quote.id, business, storeContextId))}`}>

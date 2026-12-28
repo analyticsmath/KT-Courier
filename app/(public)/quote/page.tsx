@@ -47,6 +47,7 @@ export default async function Page({
           <div className={`${styles.body} ${styles.quoteBody}`}>
             <PublicDeliveryQuoteForm supportEmail={(await readCompanyContact()).supportEmail}
               signedIn={u?.role === "CUSTOMER"}
+              needsCustomerSwitch={Boolean(u && u.role !== "CUSTOMER")}
               business={false}
               reference={p.reference}
               savedAddresses={savedAddresses}
