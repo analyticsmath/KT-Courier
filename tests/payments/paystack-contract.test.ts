@@ -381,6 +381,9 @@ describe("Paystack 24 Deterministic Contract Test Suite", () => {
     });
 
     expect(mockClient.verifyTransaction).toHaveBeenCalledWith("atm_bg_1");
+    expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 15_000,
+    }));
     expect(prisma.paymentAttempt.findUnique).toHaveBeenCalledWith({ where: { merchantReference: "atm_bg_1" }, include: { payment: true } });
     expect(result.outcome).toBe("APPLIED");
     expect(prisma.paymentAttempt.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ providerReference: "atm_bg_1" }) }));

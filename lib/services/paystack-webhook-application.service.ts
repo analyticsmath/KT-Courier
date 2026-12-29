@@ -1270,7 +1270,13 @@ export async function applyPaystackWebhookEvent(
         ledgerJournalReference: journal.reference,
         postCommitAdminAlert,
       });
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    }, {
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      // Late settlement also posts the wallet refund, reconciliation and
+      // notification intents atomically. Allow the same budget as the
+      // notification publisher. Provider verification stays outside the lock.
+      timeout: 15_000,
+    });
   });
 
   // Drain outbox asynchronously for immediate downstream effects
