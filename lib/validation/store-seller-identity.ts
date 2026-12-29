@@ -85,7 +85,8 @@ export const StoreSellerIdentityReviewSchema = z.object({
   proposalReference: text(8, 100), expectedUpdatedAt: z.string().datetime(),
   operationId: text(8, 100).regex(/^[A-Za-z0-9:_-]+$/),
   action: z.enum(["APPROVE", "REJECT"]), reason: text(8, 240),
-  evidenceReference: text(8, 240), confirmIndependentReview: z.literal(true),
+  // Older review screens send this explicitly. The stored proposal owns the reference.
+  evidenceReference: text(8, 240).optional(), confirmIndependentReview: z.literal(true),
 }).strict();
 export type SellerIdentityProposalInput = z.input<typeof StoreSellerIdentityProposalSchema>;
 export type ResolvedSellerIdentityProposalInput = Omit<z.infer<typeof StoreSellerIdentityProposalSchema>, "identityVersion"> & {

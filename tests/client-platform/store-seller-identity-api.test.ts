@@ -55,6 +55,12 @@ describe("seller identity API scope and review authority", () => {
     expect((await POST(request({ ...input, legalName: "x".repeat(20_000) }))).status).toBe(413);
     state.rate.mockResolvedValue({ ok: false, retryAfterSeconds: 5 }); expect((await POST(request(input))).status).toBe(429); expect(state.submit).not.toHaveBeenCalled();
   });
+  it("accepts a decision without asking the reviewer to re-enter the owner's reference", async () => {
+    const body = { ...command, evidenceReference: undefined };
+    const result = await review(request(body), { params: Promise.resolve({ id: "selected-store" }) });
+    expect(result.status).toBe(200);
+    expect(state.review.mock.calls[0][2]).not.toHaveProperty("evidenceReference");
+  });
   it("requires both current store approval and legal publication grants", async () => {
     expect((await review(request(command), { params: Promise.resolve({ id: "selected-store" }) })).status).toBe(200);
     expect(state.admin).toHaveBeenCalledWith([PERMISSIONS.STORES_APPROVE, PERMISSIONS.LEGAL_DOCUMENTS_PUBLISH], { request: expect.any(NextRequest), requireAll: true });

@@ -12,13 +12,28 @@ import { ProtectedPageHeader } from "@/components/protected-v2/surfaces/Protecte
 import { OperationalPanel } from "@/components/protected-v2/surfaces/OperationalPanel";
 export default async function StoreSellerIdentityPage({ params }: { params: Promise<{ id: string }> }) {
   const user = await requireAdminPagePermission(PERMISSIONS.STORES_READ); await requireAdminPagePermission(PERMISSIONS.LEGAL_DOCUMENTS_READ);
-  const { id } = await params; const store = await prisma.store.findUnique({ where: { id }, select: { name: true, isQaAcceptance: true } }); if (!store) notFound();
+  const { id } = await params; const store = await prisma.store.findUnique({ where: { id }, select: { name: true, isQaAcceptance: true, ownerUserId: true, status: true } }); if (!store) notFound();
   const state = await getStoreSellerIdentityState(id);
   const [canApprove, canPublish, canReadEvidence] = await Promise.all([
     PERMISSIONS.STORES_APPROVE, PERMISSIONS.LEGAL_DOCUMENTS_PUBLISH, PERMISSIONS.PRIVATE_MEDIA_READ,
   ].map(permissionKey => hasPermission({ userId: user.id, role: user.role, permissionKey })));
   const allowed = canApprove && canPublish;
   const missing = [!canApprove && PERMISSIONS.STORES_APPROVE, !canPublish && PERMISSIONS.LEGAL_DOCUMENTS_PUBLISH].filter(Boolean);
+  const reviewIssue = (item: (typeof state.proposals)[number]) => {
+    if (store.ownerUserId !== item.makerUserId) return "The store owner changed. Ask the current owner to submit their seller details.";
+    if (item.makerUserId === user.id) return "Another authorised administrator must review your submission.";
+    if (!["ACTIVE", "PENDING"].includes(store.status)) return "The store must be pending or active before a seller review.";
+    return null;
+  };
+  const approvalIssue = (item: (typeof state.proposals)[number]) => {
+    if (item.input.expectedIdentityReference !== (state.currentIdentity?.publicReference ?? null))
+      return "A newer seller version was approved. Ask the owner to submit updated details if necessary.";
+    if (item.input.effectiveUntil && new Date(item.input.effectiveUntil) <= new Date())
+      return "This submission has expired. Ask the owner to submit current details.";
+    if (state.currentIdentity && new Date(item.input.effectiveFrom) <= state.currentIdentity.effectiveFrom)
+      return "The new version must start after the latest approved version began. Ask the owner to correct the start date.";
+    return null;
+  };
   const hasPending = state.proposals.some(item => item.status === "PENDING_REVIEW");
   return <ProtectedPageFrame><ProtectedPageHeader title="Seller identity review" eyebrow="Store governance" description={store.name} />
     {store.isQaAcceptance ? (
@@ -35,7 +50,10 @@ export default async function StoreSellerIdentityPage({ params }: { params: Prom
     {!hasPending && <p>No owner submissions are awaiting review. The owner can submit a new declaration under Store settings → Legal seller identity.</p>}
     {state.proposals.map(item => <OperationalPanel key={item.reference} title={`${item.input.identityVersion} · ${item.status.replaceAll("_", " ")}`}>
       <dl className="grid gap-2 break-words sm:grid-cols-2"><dt>Legal seller name</dt><dd>{item.input.legalName}</dd><dt>Trading name</dt><dd>{item.input.tradingName ?? "Not supplied"}</dd><dt>Registration reference</dt><dd>{item.input.registrationReference ?? "Not supplied"}</dd><dt>VAT status</dt><dd>{item.input.vatRegistrationStatus}</dd><dt>VAT reference</dt><dd>{item.input.vatNumber ?? "Not supplied"}</dd><dt>Receipt classification</dt><dd>{item.input.invoiceClassification}</dd><dt>Terms reference</dt><dd>{item.input.termsReference ?? "Not supplied"}</dd><dt>Effective from</dt><dd>{item.input.effectiveFrom}</dd><dt>Effective until</dt><dd>{item.input.effectiveUntil ?? "Open ended"}</dd><dt>Supplied evidence</dt><dd>{item.input.sourceEvidenceReference}{/^PMO-[a-f0-9-]{36}$/.test(item.input.sourceEvidenceReference) ? canReadEvidence ? <a className="mt-2 block underline" href={`/api/private-media/${encodeURIComponent(item.input.sourceEvidenceReference)}`}>Download supplied verification document</a> : <p>Document access requires private_media.read. Refer this case to an authorised reviewer.</p> : null}</dd></dl>
-      {item.status === "PENDING_REVIEW" && allowed ? <StoreSellerIdentityReview storeId={id} proposalReference={item.reference} updatedAt={item.updatedAt} /> : null}
+      {item.status === "PENDING_REVIEW" && allowed && (reviewIssue(item)
+        ? <p>{reviewIssue(item)}</p>
+        : <StoreSellerIdentityReview key={item.updatedAt} storeId={id} proposalReference={item.reference}
+            updatedAt={item.updatedAt} approvalIssue={approvalIssue(item)} />)}
     </OperationalPanel>)}
   </ProtectedPageFrame>;
 }

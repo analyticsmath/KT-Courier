@@ -368,7 +368,7 @@ test.describe("Vendor onboarding cockpit, VAT display, validation UX & increment
     await page.goto(`/admin/stores/${store.id}/seller-identity`);
     const reviewRegion = page.getByRole("region", { name: "Independent seller identity review", exact: true });
     await reviewRegion.getByLabel("Seller review reason", { exact: true }).fill("V005 unregistered sole trader review");
-    await reviewRegion.getByLabel("Reviewed evidence reference", { exact: true }).fill(`REVIEWED_${uploadedDocRef}`);
+    await expect(reviewRegion.getByLabel("Reviewed evidence reference", { exact: true })).toHaveCount(0);
     await reviewRegion.getByLabel("I have independently reviewed the supplied seller details and evidence.", { exact: true }).check();
     const idApproveWait = page.waitForResponse((r) => r.url().endsWith(`/api/admin/stores/${store.id}/seller-identity`));
     await reviewRegion.getByRole("button", { name: "Approve seller identity", exact: true }).click();

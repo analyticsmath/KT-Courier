@@ -46,6 +46,19 @@ async function fixture() {
 const review = (proposal: { reference: string; updatedAt: string; input?: { sourceEvidenceReference?: string } }, action: "APPROVE" | "REJECT" = "APPROVE"): SellerIdentityReviewInput => ({ proposalReference: proposal.reference, expectedUpdatedAt: proposal.updatedAt, operationId: randomUUID(), action, reason: "Synthetic independent review only", evidenceReference: proposal.input?.sourceEvidenceReference ?? "PMO-11111111-1111-4111-8111-111111111111", confirmIndependentReview: true });
 describe("seller identity owner submission and independent approval on real PostgreSQL", () => {
   beforeAll(() => requireDisposableStoreSettlementDatabase());
+  it.each(["APPROVE", "REJECT"] as const)("links %s and its retry to the exact owner evidence without retyping it", async action => {
+    const f = await fixture();
+    const pending = await submitStoreSellerIdentity(f.store.id, f.owner.id, f.input);
+    const command = { ...review(pending, action), evidenceReference: undefined };
+    await expect(reviewStoreSellerIdentity(f.store.id, f.checker.id, { ...command, evidenceReference: "PMO-" + randomUUID() }))
+      .rejects.toMatchObject({ code: "SELLER_REVIEW_EVIDENCE_MISMATCH" });
+    const result = await reviewStoreSellerIdentity(f.store.id, f.checker.id, command);
+    expect(result.status).toBe(action === "APPROVE" ? "APPROVED" : "REJECTED");
+    expect(result.review?.evidenceReference).toBe(f.input.sourceEvidenceReference);
+    await expect(reviewStoreSellerIdentity(f.store.id, f.checker.id, command)).resolves.toMatchObject({
+      replayed: true, review: { evidenceReference: f.input.sourceEvidenceReference },
+    });
+  }, 15_000);
   it("serializes owner submission and review replays with one canonical identity and no financial writes", async () => {
     const f = await fixture(), journals = await prisma.ledgerJournal.count(), payments = await prisma.payment.count();
     const pending = await Promise.all([submitStoreSellerIdentity(f.store.id, f.owner.id, f.input), submitStoreSellerIdentity(f.store.id, f.owner.id, f.input)]);

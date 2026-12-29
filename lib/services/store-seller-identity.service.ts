@@ -212,18 +212,25 @@ export async function submitStoreSellerIdentity(storeId: string, actorUserId: st
 }
 
 export async function reviewStoreSellerIdentity(storeId: string, actorUserId: string, raw: SellerIdentityReviewInput) {
-  const input = StoreSellerIdentityReviewSchema.parse(raw);
+  const command = StoreSellerIdentityReviewSchema.parse(raw);
   return prisma.$transaction(async tx => {
     await lockStore(tx, storeId);
     const [store, actor] = await Promise.all([tx.store.findUnique({ where: { id: storeId } }), tx.user.findUnique({ where: { id: actorUserId }, select: { role: true, status: true } })]);
     if (!store || !["PENDING", "ACTIVE"].includes(store.status) || actor?.status !== "ACTIVE" || !["ADMIN", "SUPER_ADMIN"].includes(actor.role)) throw new PlatformError("SELLER_REVIEW_DENIED", "A pending or active store and active administrator are required.", 403);
-    const row = await tx.systemSetting.findFirst({ where: { key: { startsWith: prefix(storeId) }, value: { path: ["reference"], equals: input.proposalReference } } });
+    const row = await tx.systemSetting.findFirst({ where: { key: { startsWith: prefix(storeId) }, value: { path: ["reference"], equals: command.proposalReference } } });
     if (!row) throw new PlatformError("SELLER_PROPOSAL_NOT_FOUND", "Seller identity proposal was not found.", 404);
     const saved = proposal(row.value);
     if (saved.storeId !== storeId || saved.makerUserId !== store.ownerUserId) throw new PlatformError("SELLER_PROPOSAL_OWNER_CHANGED", "Seller ownership changed; request a fresh owner submission.", 409);
     if (saved.makerUserId === actorUserId || store.ownerUserId === actorUserId) throw new PlatformError("SELLER_INDEPENDENT_REVIEW_REQUIRED", "A separate administrator must review the owner's submission.", 403);
     const submission = await tx.adminActivityLog.findFirst({ where: { actorUserId: saved.makerUserId, action: "CREATE", entityType: "StoreSellerIdentityProposal", entityId: saved.reference, AND: [{ metadata: { path: ["storeId"], equals: storeId } }, { metadata: { path: ["requestHash"], equals: saved.requestHash } }] } });
     if (!submission) throw new PlatformError("SELLER_SUBMISSION_EVIDENCE_INVALID", "The owner's canonical submission evidence is missing.", 409);
+    // Resolve under the store lock. Keep the original command on a legacy
+    // replay so its recorded hash and audit trail are still verifiable.
+    const source = saved.input.sourceEvidenceReference;
+    if (saved.status === "PENDING_REVIEW" && command.evidenceReference && command.evidenceReference !== source) {
+      throw new PlatformError("SELLER_REVIEW_EVIDENCE_MISMATCH", "The document reference differs from the seller submission. Refresh the page and check the linked evidence.", 409);
+    }
+    const input = { ...command, evidenceReference: command.evidenceReference ?? source };
     if (saved.status !== "PENDING_REVIEW") {
       if (!saved.review || saved.reviewerUserId !== actorUserId || digest(saved.review) !== digest(input)) throw new PlatformError("SELLER_REVIEW_CONFLICT", "This proposal already has a different review.", 409);
       const reviewAudit = await tx.adminActivityLog.findFirst({ where: { actorUserId, action: "STATUS_CHANGE", entityType: "StoreSellerIdentityProposal", entityId: saved.reference, AND: [{ metadata: { path: ["ownerRequestHash"], equals: saved.requestHash } }, { metadata: { path: ["reviewRequestHash"], equals: digest(input) } }] } });
@@ -237,7 +244,8 @@ export async function reviewStoreSellerIdentity(storeId: string, actorUserId: st
       const current = await latestIdentity(tx, storeId);
       if (current?.publicReference !== (saved.input.expectedIdentityReference ?? undefined)) throw new PlatformError("SELLER_IDENTITY_STALE", "The seller identity changed after submission; request a new proposal.", 409);
       const start = new Date(saved.input.effectiveFrom), end = saved.input.effectiveUntil ? new Date(saved.input.effectiveUntil) : null;
-      if ((end && end <= new Date()) || (current && start <= current.effectiveFrom)) throw new PlatformError("SELLER_EFFECTIVE_WINDOW_INVALID", "Use a valid successor effective window.", 422);
+      if (end && end <= new Date()) throw new PlatformError("SELLER_EFFECTIVE_WINDOW_INVALID", "These seller details have expired. Ask the owner to submit current details.", 422);
+      if (current && start <= current.effectiveFrom) throw new PlatformError("SELLER_EFFECTIVE_WINDOW_INVALID", "Ask the owner to submit a start date after the latest approved version began.", 422);
       const overlap = await tx.storeSellerLegalIdentity.findFirst({ where: { storeId, status: "APPROVED", ...(current ? { id: { not: current.id } } : {}), ...(end ? { effectiveFrom: { lt: end } } : {}), OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: start } }] }, select: { id: true } });
       if (overlap) throw new PlatformError("SELLER_IDENTITY_WINDOW_OVERLAP", "Existing seller identity windows overlap; resolve their reviewed authority before approving.", 409);
       if (current && (!current.effectiveUntil || current.effectiveUntil > start)) await tx.storeSellerLegalIdentity.update({ where: { id: current.id }, data: { effectiveUntil: start } });

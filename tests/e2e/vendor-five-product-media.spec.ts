@@ -199,7 +199,7 @@ test("new vendor verifies, creates five products with ten images, publishes, sel
   await login(page, "superadmin@ktcouriers.local"); await page.goto(`/admin/stores/${store.id}/seller-identity`);
   const sellerReview = page.getByRole("region", { name: "Independent seller identity review", exact: true });
   await sellerReview.getByLabel("Seller review reason", { exact: true }).fill("Synthetic independent seller review only");
-  await sellerReview.getByLabel("Reviewed evidence reference", { exact: true }).fill(`REVIEWED_${uploadedEvidenceRef}`);
+  await expect(sellerReview.getByLabel("Reviewed evidence reference", { exact: true })).toHaveCount(0);
   await sellerReview.getByLabel("I have independently reviewed the supplied seller details and evidence.", { exact: true }).check();
   const reviewedSeller = page.waitForResponse(response => response.url().endsWith(`/api/admin/stores/${store.id}/seller-identity`));
   await sellerReview.getByRole("button", { name: "Approve seller identity", exact: true }).click(); const sellerApproved = await reviewedSeller; expect(sellerApproved.status(), await sellerApproved.text()).toBe(200);
