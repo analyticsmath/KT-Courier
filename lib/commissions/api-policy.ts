@@ -18,6 +18,7 @@ export function validateCommissionJsonRequest(request: NextRequest): NextRespons
 export function commissionApiError(error: unknown): NextResponse {
   if (!(error instanceof CommissionError)) return commissionNoStoreJson({ error: "Commission service is temporarily unavailable." }, 503);
   switch (error.code) {
+    case "COMMISSION_PLAN_EXPIRED": return commissionNoStoreJson({ error: "This store agreement has ended. Check the dates and prepare a current plan." }, 409);
     case "COMMISSION_PLAN_NOT_FOUND": case "COMMISSION_ACCRUAL_NOT_FOUND": return commissionNoStoreJson({ error: "Commission record was not found." }, 404);
     case "COMMISSION_IDEMPOTENCY_CONFLICT": case "COMMISSION_SETTLEMENT_ALREADY_ACCRUED": case "COMMISSION_POLICY_OVERLAP": return commissionNoStoreJson({ error: "Commission operation conflicts with existing financial evidence." }, 409);
     case "COMMISSION_PRODUCTION_LOCKED": case "COMMISSION_PRODUCTION_VALIDATION_REQUIRED": return commissionNoStoreJson({ error: "Commission operations are inactive pending consolidated validation approval.", blockReason: "CONSOLIDATED_VALIDATION_NOT_APPROVED" }, 503);
