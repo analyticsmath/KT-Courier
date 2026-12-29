@@ -990,7 +990,9 @@ export async function spendWalletForParcelOrderWithinTransaction(
 
   const admissionBlock = await newCommerceAdmissionBlockReason(
     order.cashOnDelivery?.cashObligation?.gt(0) ? "COD" : "PARCEL_WALLET_CHECKOUT",
-    { db: tx, isQaAcceptance: order.isQaAcceptance, admission: input.admission },
+    { db: tx, isQaAcceptance: order.isQaAcceptance, admission: input.admission,
+      personalParcel: order.deliveryType === "PARCEL_DOCUMENT" && !order.storeId
+        ? { stage: "funding", transaction: tx, pricingSnapshot: order.pricingSnapshot } : undefined },
   );
   if (admissionBlock) throw new PaymentError("PAYMENT_PROVIDER_PRODUCTION_NOT_READY", admissionBlock);
 

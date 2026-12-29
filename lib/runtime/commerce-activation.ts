@@ -1,4 +1,4 @@
-import { isAdminDigitalCheckout } from "@/lib/runtime/digital-checkout";
+import { hasPersonalCodDecision, isAdminDigitalCheckout } from "@/lib/runtime/digital-checkout";
 /**
  * KT Couriers — Authoritative Commerce Activation Authority
  *
@@ -242,10 +242,11 @@ export function evaluateCommerceActivation(
   const parcelCardAllowed = customerCheckoutAllowed && parcelPolicyEligible && isCommercialOperationIncluded("PARCEL_CARD_CHECKOUT", source);
   const storeCardAllowed = customerCheckoutAllowed && storePolicyEligible && isCommercialOperationIncluded("MARKETPLACE_CHECKOUT", source);
   const eftChannelAllowed = customerCheckoutAllowed && eftApproved && isCommercialOperationIncluded("PARCEL_EFT_CHECKOUT", source);
-  const codOffered = !adminDigitalCheckout && customerCheckoutAllowed && codPolicyEligible && isCommercialOperationIncluded("COD", source);
+  const codInScope = !adminDigitalCheckout || hasPersonalCodDecision(context.releaseAuthorization);
+  const codOffered = codInScope && customerCheckoutAllowed && codPolicyEligible && isCommercialOperationIncluded("COD", source);
 
   if (!isCommercialOperationIncluded("MARKETPLACE_CHECKOUT", source)) reasonCodes.push("MARKETPLACE_OUTSIDE_RELEASE_SCOPE");
-  if (adminDigitalCheckout || !isCommercialOperationIncluded("COD", source)) reasonCodes.push("COD_OUTSIDE_RELEASE_SCOPE");
+  if (!codInScope || !isCommercialOperationIncluded("COD", source)) reasonCodes.push("COD_OUTSIDE_RELEASE_SCOPE");
   if (adminDigitalCheckout || !isCommercialOperationIncluded("PARCEL_EFT_CHECKOUT", source)) reasonCodes.push("EFT_OUTSIDE_RELEASE_SCOPE");
 
   if (publicCheckoutExposed && !parcelPolicyEligible) {

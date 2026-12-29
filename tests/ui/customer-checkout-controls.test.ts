@@ -11,7 +11,7 @@ const api = vi.fn();
 let root: Root;
 let host: HTMLDivElement;
 const initial: CheckoutPanel = {
-  parcelContentsReady: true, canEnableDigital: true, shopIncluded: true, parcelOpen: false, shopOpen: false,
+  personalCod: null, parcelContentsReady: true, canEnableDigital: true, shopIncluded: true, parcelOpen: false, shopOpen: false,
   version: 3, scopeVersion: 0, paused: false, unavailable: false, reason: "RELEASE_AUTHORIZATION_NOT_FOUND",
 };
 async function render(changes: Partial<CheckoutPanel> = {}, owner = true, canManage = true) {
@@ -55,4 +55,18 @@ it("prevents a misleading enable button for non-owners and reports stale changes
   await act(async () => button("Resume checkout")!.click());
   expect(host.querySelector("[role=alert]")?.textContent).toContain("setting changed");
   expect(router.refresh).toHaveBeenCalledOnce();
+});
+
+it("offers personal COD separately to the owner only and sends the displayed policy versions", async () => {
+  const panel = { canEnableDigital: false, parcelOpen: true, personalCod: { enabled: false, current: 0, policies: ["standard:1", "express:3"] } };
+  const label = "Enable parcel COD for 2 approved policies";
+  await render(panel, false);
+  expect(button(label)).toBeUndefined();
+  await render(panel);
+  api.mockResolvedValueOnce(Response.json({ control: { version: 4 } }));
+  await act(async () => button(label)!.click());
+  expect(JSON.parse(api.mock.calls[0][1].body)).toMatchObject({
+    action: "ENABLE_PARCEL_COD", expectedVersion: 3, scopeVersion: 0, policies: panel.personalCod.policies,
+  });
+  expect(router.refresh).toHaveBeenCalledTimes(1);
 });

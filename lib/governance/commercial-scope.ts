@@ -1,4 +1,4 @@
-import { digitalCheckoutConfig, supportsDigitalScope } from "@/lib/runtime/digital-checkout";
+import { digitalCheckoutConfig, supportsDigitalScope, supportsPersonalCod } from "@/lib/runtime/digital-checkout";
 import { subscriptionAuthorizationVaultConfigured } from "@/lib/subscriptions/providers/paystack-authorization-vault";
 import { Prisma } from "@prisma/client";
 import { PARCEL_DIGITAL_EXCLUDED_CAPABILITIES, digitalProfileDefinition, isScopedDigitalProfile } from "@/services/release-authority/src/launch-profiles.mjs";
@@ -129,6 +129,11 @@ export const CommercialControlSchema = z
     state: z.enum(["ACTIVE", "PAUSED"]).optional(),
     paused: z.boolean().optional(),
     digitalCheckout: z.object({
+      personalCod: z.object({
+        policies: z.array(z.string().min(1)).min(1).max(500),
+        enabledBy: z.string().min(1),
+        enabledAt: z.string().datetime(),
+      }).strict().optional(),
       config: z.string().regex(/^[0-9a-f]{64}$/),
       scopeVersion: z.number().int().nonnegative(),
       enabledBy: z.string().min(1),
@@ -949,6 +954,7 @@ export async function readGovernedCommerceControlState(
 export async function setGovernedCommerceControlState(
   actorUserId: string,
   input: Readonly<{ paused: boolean; reason: string; expectedVersion?: number;
+    personalCod?: { enabled: boolean; scopeVersion: number; policies: string[] };
     enableDigital?: { config: string; scopeVersion: number } }>,
   options: Readonly<{ now?: Date }> = {},
 ): Promise<GovernedCommerceControlState> {
@@ -972,6 +978,28 @@ export async function setGovernedCommerceControlState(
         throw new ModuleActivationError("CONTROL_CHANGED", 409, "Checkout settings changed. Refresh before trying again.");
       }
       let digitalCheckout = parsed.success ? parsed.data.digitalCheckout : undefined;
+      if (input.personalCod) {
+        const actor = await tx.user.findFirst({ where: { id: actorUserId, status: "ACTIVE", role: "SUPER_ADMIN" }, select: { id: true } });
+        if (!actor) throw new ModuleActivationError("OWNER_REQUIRED", 403, "Only an active Super Admin can change personal parcel cash.");
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${GOVERNED_COMMERCIAL_LAUNCH_SCOPE_KEY}))`;
+        const scope = await readGovernedCommercialLaunchScope({ db: tx, now });
+        if (!parsed.success || !digitalCheckout || parsed.data.paused || parsed.data.state !== "ACTIVE" || input.paused ||
+            input.expectedVersion === undefined || input.enableDigital || digitalCheckout.scopeVersion !== scope.version ||
+            input.personalCod.scopeVersion !== scope.version || digitalCheckout.config !== digitalCheckoutConfig(process.env) ||
+            !supportsPersonalCod(scope, process.env)) {
+          throw new ModuleActivationError("CONTROL_CHANGED", 409, "Refresh checkout before changing parcel cash.");
+        }
+        if (input.personalCod.enabled) {
+          const { currentHalfDepositPolicies } = await import("@/lib/production-readiness/parcel-cod.server");
+          const policies = await currentHalfDepositPolicies(tx, now);
+          if (!policies.length || policies.length > 500 || JSON.stringify(policies) !== JSON.stringify(input.personalCod.policies)) {
+            throw new ModuleActivationError("CONTROL_CHANGED", 409, "Approved policies changed. Review the latest parcel cash terms.");
+          }
+          digitalCheckout = { ...digitalCheckout, personalCod: { policies, enabledBy: actor.id, enabledAt: now.toISOString() } };
+        } else {
+          delete digitalCheckout.personalCod;
+        }
+      }
       if (input.enableDigital) {
         const actor = await tx.user.findFirst({ where: { id: actorUserId, status: "ACTIVE", role: "SUPER_ADMIN" }, select: { id: true } });
         if (!actor) throw new ModuleActivationError("OWNER_REQUIRED", 403, "Only an active Super Admin can open digital checkout.");
@@ -1012,7 +1040,7 @@ export async function setGovernedCommerceControlState(
           action: "UPDATE",
           entityType: "SystemSetting",
           entityId: GOVERNED_COMMERCE_CONTROL_KEY,
-          message: input.enableDigital ? "Super Admin enabled digital customer checkout" : `Public commerce control set to ${input.paused ? "PAUSED" : "RESUMED"}`,
+          message: input.personalCod ? (input.personalCod.enabled ? "Super Admin enabled approved personal parcel COD" : "Super Admin disabled personal parcel COD") : input.enableDigital ? "Super Admin enabled digital customer checkout" : `Public commerce control set to ${input.paused ? "PAUSED" : "RESUMED"}`,
           metadata: next,
         },
       });

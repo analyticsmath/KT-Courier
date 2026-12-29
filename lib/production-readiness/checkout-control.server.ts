@@ -4,7 +4,9 @@ import { readGovernedCommerceControlState, readGovernedCommercialLaunchScope } f
 import { resolvePaystackConfiguration } from "@/lib/payments/providers/paystack/paystack-config";
 import { evaluateCommerceActivation } from "@/lib/runtime/commerce-activation";
 import { resolveVerifiedCommercialReleaseAuthorization } from "@/lib/runtime/commercial-release-authority.server";
-import { digitalCheckoutConfig, supportsDigitalScope } from "@/lib/runtime/digital-checkout";
+import { prisma } from "@/lib/db/prisma";
+import { currentHalfDepositPolicies } from "./parcel-cod.server";
+import { digitalCheckoutConfig, supportsDigitalScope, supportsPersonalCod } from "@/lib/runtime/digital-checkout";
 import { isCommercialOperationIncluded } from "@/lib/runtime/commercial-launch-profile";
 
 // This small projection also powers the action endpoint. The control must
@@ -29,7 +31,14 @@ export async function readCheckoutControlPanel() {
     !activation.adminDigitalCheckout;
   const parcelOpen = liveProvider && activation.parcelCardAllowed;
   const shopOpen = liveProvider && activation.storeCardAllowed;
+  const cashControl = parcelOpen && !!activation.adminDigitalCheckout && supportsPersonalCod(scope, process.env);
+  const approved = cashControl ? await currentHalfDepositPolicies(prisma, new Date()).catch(() => null) : null;
+  const enabled = control.digitalCheckout?.personalCod?.policies ?? [];
   return {
+    personalCod: cashControl ? {
+      policies: approved, enabled: enabled.length > 0,
+      current: approved?.filter(key => enabled.includes(key)).length ?? 0,
+    } : null,
     version: control.version,
     scopeVersion: scope.version,
     paused: control.paused,

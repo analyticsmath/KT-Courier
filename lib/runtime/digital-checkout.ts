@@ -41,9 +41,19 @@ export function hasCurrentDigitalControl(control: GovernedCommerceControlState,
     control.digitalCheckout.config === digitalCheckoutConfig(env);
 }
 
+export function supportsPersonalCod(scope: GovernedCommercialLaunchScopeState, env: EnvironmentRecord): boolean {
+  return resolveCommercialLaunchProfile(env) === "CORE_PLATFORM" && supportsDigitalScope(scope, env) &&
+    !scope.excludedCapabilities.includes("COD_DEPOSIT_AND_CASH");
+}
+
+export function personalCodPolicies(control: GovernedCommerceControlState, scope: GovernedCommercialLaunchScopeState, env: EnvironmentRecord) {
+  return hasCurrentDigitalControl(control, scope, env) && supportsPersonalCod(scope, env)
+    ? control.digitalCheckout?.personalCod?.policies ?? [] : [];
+}
+
 // Keep the server decision request-local. Neither a JSON payload nor an
 // authorization error by itself constitutes permission to take a payment.
-const decisions = new WeakMap<CommercialReleaseAuthorizationSnapshot, { config: string; until: number }>();
+const decisions = new WeakMap<CommercialReleaseAuthorizationSnapshot, { config: string; until: number; personalCod: boolean }>();
 export function bindDigitalCheckout(snapshot: CommercialReleaseAuthorizationSnapshot,
   control: GovernedCommerceControlState, scope: GovernedCommercialLaunchScopeState,
   env: EnvironmentRecord, now: Date): CommercialReleaseAuthorizationSnapshot {
@@ -54,8 +64,14 @@ export function bindDigitalCheckout(snapshot: CommercialReleaseAuthorizationSnap
     launchScopeVersion: scope.version,
     excludedCapabilities: [...scope.excludedCapabilities, "COD_DEPOSIT_AND_CASH", "PAYSTACK_EFT"],
   });
-  decisions.set(decision, { config: control.digitalCheckout.config, until: now.getTime() + 30_000 });
+  // Marketplace reads excludedCapabilities. Keep cash excluded there even
+  // when an owner has separately enabled only personal parcel deposits.
+  decisions.set(decision, { personalCod: personalCodPolicies(control, scope, env).length > 0, config: control.digitalCheckout.config, until: now.getTime() + 30_000 });
   return decision;
+}
+
+export function hasPersonalCodDecision(snapshot: CommercialReleaseAuthorizationSnapshot | null | undefined): boolean {
+  return !!snapshot && decisions.get(snapshot)?.personalCod === true;
 }
 
 export function isAdminDigitalCheckout(snapshot: CommercialReleaseAuthorizationSnapshot | null | undefined,

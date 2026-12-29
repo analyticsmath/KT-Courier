@@ -115,6 +115,7 @@ export function ProductionReadinessBoard({
         <p className="mt-1 text-2xl font-semibold">{byResponsibility[key].length}</p>
         <p className="text-xs text-[var(--kt-text-muted)]">{description}</p>
         {byResponsibility[key].length > 0 && <ul className="mt-2 space-y-1 text-xs">{byResponsibility[key].map(entry => <li key={entry.key}>
+          {entry.reasonCode === "PROTECTED_DATA_AUDIT_REQUIRED" && <p className="mb-1">The release operator must compare a read-only snapshot from before deployment with the deployed revision, then register the audit receipt for independent review. This check does not switch off owner-enabled card payments.</p>}
           <Link className="underline" href={routes[entry.key]?.href ?? (key === "DEVELOPMENT" ? "https://github.com/analyticsmath/KT-Courier/actions" : "#launch-gates-heading")}>{readable(entry.key)}</Link>
         </li>)}</ul>}
       </div>)}
@@ -416,6 +417,8 @@ export function ProductionReadinessBoard({
                     <td className="p-3 font-mono text-[11px] text-[var(--kt-text-soft)]">
                       {row.lastBlockerCode ?? "NONE"}
                       {excludedByPolicy ? " (excluded from v1 scope; locked)" : ""}
+                      {row.key === "COD_DEPOSIT_AND_CASH" && commerceActivation?.adminDigitalCheckout && !row.eligibleForLiveUse &&
+                        <a className="block underline" href="#personal-parcel-cod">Review Super Admin parcel COD control</a>}
                       {!row.eligibleForLiveUse && actionLink && <Link href={actionLink.href} className="mt-1 block font-sans font-semibold text-[var(--kt-brand-blue)] underline underline-offset-2">{actionLink.label}</Link>}
                     </td>
                   </tr>

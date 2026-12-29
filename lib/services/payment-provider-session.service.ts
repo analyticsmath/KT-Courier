@@ -231,7 +231,7 @@ async function reserveAttempt(
     const paymentBeforeLock = await tx.payment.findUnique({
       where: { id: input.paymentId },
       include: {
-        order: { select: { id: true, orderNumber: true, storeId: true, status: true, priceEstimate: true, paymentDueAt: true, cashOnDelivery: { select: { cashObligation: true } } } },
+        order: { select: { id: true, orderNumber: true, storeId: true, status: true, priceEstimate: true, paymentDueAt: true, deliveryType: true, pricingSnapshot: true, cashOnDelivery: { select: { cashObligation: true } } } },
         user: { select: { email: true, name: true } },
       },
     });
@@ -321,7 +321,7 @@ async function reserveAttempt(
     const payment = await tx.payment.findUnique({
       where: { id: input.paymentId },
       include: {
-        order: { select: { id: true, orderNumber: true, storeId: true, status: true, priceEstimate: true, paymentDueAt: true, cashOnDelivery: { select: { cashObligation: true } } } },
+        order: { select: { id: true, orderNumber: true, storeId: true, status: true, priceEstimate: true, paymentDueAt: true, deliveryType: true, pricingSnapshot: true, cashOnDelivery: { select: { cashObligation: true } } } },
         user: { select: { email: true, name: true } },
       },
     });
@@ -355,6 +355,8 @@ async function reserveAttempt(
           : paymentChannel === "EFT" ? "PARCEL_EFT_CHECKOUT" : "PARCEL_CARD_CHECKOUT",
       {
         db: tx, isQaAcceptance: payment.isQaAcceptance, expectedScopeVersion,
+        personalParcel: payment.order?.deliveryType === "PARCEL_DOCUMENT" && !payment.order.storeId && paymentChannel !== "EFT"
+          ? { stage: "funding", transaction: tx, pricingSnapshot: payment.order.pricingSnapshot } : undefined,
         admission: controlledAcceptanceApproved && payment.orderId ? {
           controlledSubject: {
             userId: payerId, kind: "COURIER_ORDER", subjectId: payment.orderId,

@@ -144,3 +144,37 @@ describe("Owner-operated production checkout", () => {
     expect((await request("ENABLE_DIGITAL", 1)).status).toBe(409);
   });
 });
+
+describe("Independent personal parcel deposit control", () => {
+  const toggle = (enabled: boolean, version: number, policies = ["policy:1"]) => POST(new Request("https://ktcouriers.example/api/admin/production-readiness/control", {
+    method: "POST", body: JSON.stringify({ action: enabled ? "ENABLE_PARCEL_COD" : "DISABLE_PARCEL_COD", expectedVersion: version, policies, scopeVersion: 0, reason: "Approved personal deposits" }),
+  }) as NextRequest);
+  it("binds the current reviewed split, keeps marketplace and EFT out, and rechecks funding", async () => {
+    const reader = await import("@/lib/production-readiness/parcel-cod.server");
+    const current = vi.spyOn(reader, "currentHalfDepositPolicies").mockResolvedValue(["policy:1"]);
+    try {
+      expect((await request()).status).toBe(200);
+      fixture.actor.role = "ADMIN";
+      expect((await toggle(true, 1)).status).toBe(403);
+      fixture.actor.role = "SUPER_ADMIN";
+      expect((await toggle(true, 1, ["other:1"])).status).toBe(409);
+      expect((await toggle(true, 1)).status).toBe(200);
+      const releaseAuthorization = await resolveVerifiedCommercialReleaseAuthorization({ bypassCache: true });
+      expect(evaluateCommerceActivation(process.env, { releaseAuthorization, codPolicyEligible: true }))
+        .toMatchObject({ parcelCardAllowed: true, codOffered: true, eftChannelAllowed: false });
+      expect(evaluateCommerceActivation(process.env, { releaseAuthorization, codPolicyEligible: false }).codOffered).toBe(false);
+      expect(releaseAuthorization.excludedCapabilities).toContain("COD_DEPOSIT_AND_CASH");
+      expect(await newCommerceAdmissionBlockReason("COD", { db })).toBeTruthy();
+      expect(await newCommerceAdmissionBlockReason("COD", { db, personalParcel: { stage: "booking" } })).toBeNull();
+      expect(await newCommerceAdmissionBlockReason("MARKETPLACE_CHECKOUT", { db, marketplaceChannel: "COD" })).toBeTruthy();
+      const funding = () => newCommerceAdmissionBlockReason("COD", { db, personalParcel: { stage: "funding", transaction: db, pricingSnapshot: { paymentPolicy: { id: "policy", version: 1, mode: "DEPOSIT_PLUS_COD" } } } });
+      expect(await funding()).toBeNull();
+      current.mockResolvedValue(["policy:2"]);
+      expect(await funding()).toBe("COD_POLICY_INELIGIBLE");
+      expect((await toggle(false, 1)).status).toBe(409);
+      expect((await toggle(false, 2)).status).toBe(200);
+      expect(await funding()).toBeTruthy();
+      expect((await readCheckoutControlPanel()).parcelOpen).toBe(true);
+    } finally { current.mockRestore(); }
+  });
+});

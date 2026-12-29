@@ -1,3 +1,4 @@
+import { personalCodPolicies } from "@/lib/runtime/digital-checkout";
 import { isCommercialOperationIncluded } from "@/lib/runtime/commercial-launch-profile";
 import { readGovernedCommercialLaunchScope, readGovernedCommerceControlState } from "@/lib/governance/commercial-scope";
 import { ModuleCommercialPolicySchema } from "@/lib/commercial/module-price-policy";
@@ -246,7 +247,9 @@ export async function resolvePaymentBreakdown(
       const control = await readGovernedCommerceControlState({ db: settings });
       if (control.digitalCheckout) {
         const scope = await readGovernedCommercialLaunchScope({ db: settings });
-        if (scope.readAvailable === false || control.digitalCheckout.scopeVersion === scope.version)
+        const approvedPersonal = personalParcelCod && mode === "DEPOSIT_PLUS_COD" && Number(p.depositPercent) === 0.5 &&
+          !p.depositAmount && personalCodPolicies(control, scope, process.env).includes(p.id + ":" + p.versionNumber);
+        if (scope.readAvailable === false || (control.digitalCheckout.scopeVersion === scope.version && !approvedPersonal))
           throw new PaymentPolicyError("COD_PRODUCTION_APPROVAL_REQUIRED", "This checkout accepts online payment in full.");
       }
     }

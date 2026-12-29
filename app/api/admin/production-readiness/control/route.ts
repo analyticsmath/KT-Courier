@@ -13,7 +13,8 @@ import {
 
 const ControlSchema = z
   .object({
-    action: z.enum(["PAUSE", "RESUME", "ENABLE_DIGITAL"]),
+    action: z.enum(["PAUSE", "RESUME", "ENABLE_DIGITAL", "ENABLE_PARCEL_COD", "DISABLE_PARCEL_COD"]),
+    policies: z.array(z.string().min(1).max(128)).max(500).optional(),
     expectedVersion: z.number().int().nonnegative().optional(),
     scopeVersion: z.number().int().nonnegative().optional(),
     reason: z.string().trim().min(5).max(300),
@@ -50,6 +51,17 @@ export async function POST(request: NextRequest) {
   }
 
   try {
+    let personalCod;
+    if (parsed.data.action === "ENABLE_PARCEL_COD" || parsed.data.action === "DISABLE_PARCEL_COD") {
+      if (auth.user.role !== "SUPER_ADMIN") return json({ error: "Only a Super Admin can change personal parcel COD." }, 403);
+      const panel = await readCheckoutControlPanel();
+      const enabled = parsed.data.action === "ENABLE_PARCEL_COD";
+      if (!panel.personalCod || panel.version !== parsed.data.expectedVersion || panel.scopeVersion !== parsed.data.scopeVersion ||
+          (enabled && (!panel.personalCod.policies?.length || JSON.stringify(panel.personalCod.policies) !== JSON.stringify(parsed.data.policies)))) {
+        return json({ error: "Payment settings or policies changed. Review them before retrying." }, 409);
+      }
+      personalCod = { enabled, scopeVersion: panel.scopeVersion, policies: parsed.data.policies ?? [] };
+    }
     let enableDigital;
     if (parsed.data.action === "ENABLE_DIGITAL") {
       if (auth.user.role !== "SUPER_ADMIN") return json({ error: "Only a Super Admin can enable live payments." }, 403);
@@ -64,6 +76,7 @@ export async function POST(request: NextRequest) {
     const control = await setGovernedCommerceControlState(auth.user.id, {
       expectedVersion: parsed.data.expectedVersion,
       enableDigital,
+      personalCod,
       paused: parsed.data.action === "PAUSE",
       reason: parsed.data.reason,
     });

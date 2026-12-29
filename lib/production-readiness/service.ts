@@ -2,7 +2,8 @@ import { evaluateRetentionPolicyCoverage, RETENTION_POLICY_OPTIONS } from "@/lib
 import { isScopedDigitalProfile } from "@/services/release-authority/src/launch-profiles.mjs";
 import { prisma } from "@/lib/db/prisma";
 import { resolveCommercialLaunchProfile } from "@/lib/runtime/commercial-launch-profile";
-import { evaluateCodPolicyReadiness } from "@/lib/production-readiness/cod-readiness";
+import { isAdminDigitalCheckout } from "@/lib/runtime/digital-checkout";
+import { readParcelCodPolicies } from "./parcel-cod.server";
 import { applyReleaseAndParityGuardsToEntries } from "@/lib/production-readiness/readiness-guards";
 import {
   reconcileBoardWithCapabilityMatrix,
@@ -35,7 +36,7 @@ import { effectiveParcelHandlingPolicy } from "@/lib/services/parcel-handling.se
 import { parcelClassifications } from "@/lib/commercial/parcel-handling-contract";
 import { usableParcelProfiles } from "@/lib/commercial/parcel-profiles";
 import { resolvePaystackConfiguration } from "@/lib/payments/providers/paystack/paystack-config";
-import { BankInstructionsSchema, readBankInstructions } from "@/lib/client-platform/driver-cash.service";
+import { readBankInstructions } from "@/lib/client-platform/driver-cash.service";
 import {
   PRODUCTION_READINESS_REPAIR_LINKS,
   capability,
@@ -338,45 +339,12 @@ export async function getProductionReadiness() {
     // The owner-approved initial COD model is a 50% digital deposit plus 50%
     // driver cash on explicitly scoped personal parcel routes. Store-specific
     // legacy drafts and full-COD policies do not satisfy this launch gate.
-    const rows = await prisma.paymentMethodPolicy.findMany({ where: {
-      status: "ACTIVE", mode: "DEPOSIT_PLUS_COD", storeId: null, orderType: "PARCEL_DOCUMENT",
-      effectiveFrom: { lte: now }, OR: [{ effectiveTo: null }, { effectiveTo: { gt: now } }],
-    } });
-    const bank = await prisma.systemSetting.findUnique({ where: { key: "client_cash_deposit_bank" }, select: { value: true, updatedAt: true } });
-    const bankParsed = bank ? BankInstructionsSchema.safeParse(bank.value) : null;
-    const bankValid = !!bankParsed?.success;
-    const [services, regions] = await Promise.all([
-      prisma.deliveryServiceDefinition.findMany({
-        where: { status: "ACTIVE" },
-        select: { stableKey: true, status: true, effectiveFrom: true, effectiveTo: true },
-      }),
-      prisma.deliveryRegion.findMany({
-        select: {
-          id: true,
-          active: true,
-          pricingEnabled: true,
-          province: true,
-          coverageMode: true,
-          centerLat: true,
-          centerLng: true,
-          coverageRadiusKm: true,
-          maxDistanceKm: true,
-        },
-      }),
-    ]);
-    const activeServicesByKey = new Map(services.map((s) => [s.stableKey, s]));
-    const regionsById = new Map(regions.map((r) => [r.id, r]));
-    const bankMeta = (bank?.value && typeof bank.value === "object" ? bank.value : null) as { updatedByUserId?: string } | null;
-    const { eligible, rejectedReasons } = evaluateCodPolicyReadiness(rows, {
-      activeServicesByKey,
-      regionsById,
-      bank: {
-        valid: bankValid,
-        updatedAtIso: bank?.updatedAt.toISOString() ?? null,
-        updatedByUserId: typeof bankMeta?.updatedByUserId === "string" ? bankMeta.updatedByUserId : null,
-      },
-      now,
-    });
+    const assessed = await readParcelCodPolicies(prisma, now);
+    const { rejectedReasons } = assessed;
+    const selected = commerceControl.digitalCheckout?.personalCod?.policies;
+    const eligible = selected && isAdminDigitalCheckout(releaseAuthorization, process.env, now)
+      ? assessed.eligible.filter(row => !row.orderId && Number(row.depositPercent) === 0.5 && selected.includes(row.id + ":" + row.versionNumber))
+      : assessed.eligible;
     return capability("cod_policy", eligible.length ? "READY" : "BLOCKED_EXTERNAL_INPUT", eligible.length ? "COD_SCOPED_APPROVAL_CURRENT" : "COD_APPROVED_SCOPE_MISSING", "Eligible personal parcel cash requires an independently reviewed online deposit and driver cash split, initially 50/50, an approved service, area, cash limit and unchanged remittance instructions. Full COD and store-specific policies do not satisfy this launch gate.", "FINANCE", { scopedPolicyCount: eligible.length, rejectedPolicyCount: rejectedReasons.length, rejectedPolicyReasons: rejectedReasons.map((r) => r.reason) });
   });
   await probe("cod_remittance", async () => {

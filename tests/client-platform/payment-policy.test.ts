@@ -1,3 +1,4 @@
+import { digitalCheckoutConfig } from "@/lib/runtime/digital-checkout";
 import { beforeEach, describe, it, expect, vi } from "vitest";
 import { Prisma } from "@prisma/client";
 import { GOVERNED_COMMERCE_CONTROL_KEY, GOVERNED_COMMERCIAL_LAUNCH_SCOPE_KEY } from "@/lib/governance/commercial-scope";
@@ -573,6 +574,25 @@ describe("scoped cash payment policies", () => {
       expect(await resolvePaymentBreakdown(args)).toMatchObject({
         mode: "DEPOSIT_PLUS_COD", digitalRequired: "89.50", cashRequired: "89.50",
       });
+      vi.stubEnv("KT_DATABASE_CLASSIFICATION", "production");
+      vi.stubEnv("KT_COMMERCIAL_LAUNCH_PROFILE", "CORE_PLATFORM");
+      vi.stubEnv("KT_COMMERCE_ENABLED", "true");
+      vi.stubEnv("PAYSTACK_MODE", "live");
+      vi.stubEnv("PAYSTACK_SECRET_KEY", "sk_live_synthetic_policy_test");
+      const policies = ["policy:1"];
+      const digitalCheckout = {
+        config: digitalCheckoutConfig(process.env), scopeVersion: 0, enabledAt: date.toISOString(), enabledBy: "owner",
+        personalCod: { policies, enabledAt: date.toISOString(), enabledBy: "owner" },
+      };
+      const lookup = db.systemSetting.findUnique.getMockImplementation()!;
+      db.systemSetting.findUnique.mockImplementation(async input => input.where.key === GOVERNED_COMMERCE_CONTROL_KEY ?
+        { value: { version: 2, state: "ACTIVE", paused: false, reason: "Owner enabled cash", updatedByUserId: "owner", updatedAt: date.toISOString(), digitalCheckout } } : lookup(input));
+      const fresh = { ...args, newCustomerCheckout: true };
+      expect(await resolvePaymentBreakdown(fresh)).toMatchObject({ digitalRequired: "89.50", cashRequired: "89.50" });
+      await expect(resolvePaymentBreakdown({ ...fresh, destinationLocality: { ...fresh.destinationLocality, suburb: "Hillbrow" } }))
+        .rejects.toMatchObject({ code: "HIGH_RISK_CASH_RESTRICTED" });
+      policies[0] = "policy:2";
+      await expect(resolvePaymentBreakdown(fresh)).rejects.toMatchObject({ code: "COD_PRODUCTION_APPROVAL_REQUIRED" });
     } finally { vi.unstubAllEnvs(); }
   });
 

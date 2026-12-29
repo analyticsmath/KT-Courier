@@ -41,15 +41,20 @@ export function CustomerCheckoutControls({ panel, canManage, owner }: {
     startTransition(() => router.refresh());
   }
 
-  async function update() {
-    if (!showAction || busy) return;
+  const cash = panel.personalCod;
+  async function update(cashAction?: "ENABLE_PARCEL_COD" | "DISABLE_PARCEL_COD") {
+    if (!showAction || busy || (cashAction && (!cash || !owner))) return;
     setSaving(true);
     setError("");
     try {
       const response = await fetch("/api/admin/production-readiness/control", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, expectedVersion: panel.version, scopeVersion: panel.scopeVersion, reason: label + " from the customer checkout dashboard" }),
+        body: JSON.stringify({
+          action: cashAction ?? action, expectedVersion: panel.version, scopeVersion: panel.scopeVersion,
+          policies: cashAction === "ENABLE_PARCEL_COD" ? cash?.policies : undefined,
+          reason: (cashAction ?? label) + " from the customer checkout dashboard",
+        }),
         signal: AbortSignal.timeout(15_000),
       });
       const data = await response.json();
@@ -81,13 +86,28 @@ export function CustomerCheckoutControls({ panel, canManage, owner }: {
       {" "}<Link className="underline" href="/admin/shipping-package-policies">Review parcel contents</Link>
     </p>}
     <div className="flex flex-wrap items-center gap-4 text-sm">
-      {showAction && <button type="button" onClick={update} disabled={busy} className="min-h-11 rounded-lg bg-[var(--kt-brand-navy)] px-4 font-semibold text-white disabled:opacity-60">
+      {showAction && <button type="button" onClick={() => update()} disabled={busy} className="min-h-11 rounded-lg bg-[var(--kt-brand-navy)] px-4 font-semibold text-white disabled:opacity-60">
         {saving ? "Saving…" : label}
       </button>}
       <button type="button" onClick={() => { setError(""); refresh(); }} disabled={busy} className="min-h-11 underline">{refreshing ? "Checking…" : "Refresh status"}</button>
       <Link className="underline" href="/admin/payment-providers">Provider diagnostics</Link>
       <Link className="underline" href="/admin/stores?status=CHECKOUT_BLOCKED">Store setup</Link>
     </div>
+    {cash && <section id="personal-parcel-cod" className="space-y-2 rounded-xl border p-4 text-sm">
+      <h3 className="font-semibold">Personal parcel cash on delivery</h3>
+      <p role="status">{!cash.policies ? "Policy status unavailable. Refresh to check again." :
+        cash.current ? "Enabled for " + cash.current + " approved policies." :
+        cash.enabled ? "No selected policies are currently eligible." : "Off. Online payments remain available."}</p>
+      <p>Customers pay 50% online before acceptance. Drivers collect the balance on delivery. Only approved routes and limits apply. High-risk locations, store orders and EFT are excluded.</p>
+      <Link href="/admin/payment-policies" className="underline">Review policy limits and services</Link>
+      {cash.policies?.length === 0 && <p>Approve a current 50/50 personal parcel policy with remittance instructions first.</p>}
+      {canManage && owner ? <div className="flex flex-wrap gap-3">
+        {cash.policies && cash.policies.length > cash.current && <button type="button" disabled={busy} className="min-h-11 rounded-lg bg-[var(--kt-brand-navy)] px-4 text-white" onClick={() => update("ENABLE_PARCEL_COD")}>
+          Enable parcel COD for {cash.policies.length} approved policies
+        </button>}
+        {cash.enabled && <button type="button" disabled={busy} className="min-h-11 underline" onClick={() => update("DISABLE_PARCEL_COD")}>Turn off personal parcel COD</button>}
+      </div> : <p>A Super Admin can change this setting.</p>}
+    </section>}
     {error && <p role="alert" className="text-sm text-[var(--kt-red)]">{error}</p>}
     <p className="text-sm text-[var(--kt-text-soft)]">Drivers can share GPS on an assigned delivery after allowing location access. No test upload is required.</p>
   </section>;

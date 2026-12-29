@@ -1,4 +1,4 @@
-import { hasCurrentDigitalControl } from "./digital-checkout";
+import { hasCurrentDigitalControl, personalCodPolicies } from "./digital-checkout";
 import { isScopedDigitalProfile } from "@/services/release-authority/src/launch-profiles.mjs";
 import { GOVERNED_COMMERCE_CONTROL_KEY, GOVERNED_COMMERCIAL_LAUNCH_SCOPE_KEY, readGovernedCommerceControlState, readGovernedCommercialLaunchScope, readOptionalModuleActivation } from "@/lib/governance/commercial-scope";
 import type { ActivationDbClient } from "@/lib/governance/module-activation";
@@ -31,6 +31,7 @@ export async function newCommerceAdmissionBlockReason(
     isQaAcceptance?: boolean;
     expectedScopeVersion?: number | null;
     marketplaceChannel?: "EFT" | "COD";
+    personalParcel?: { stage: "booking" } | { stage: "funding"; pricingSnapshot: unknown; transaction: Prisma.TransactionClient };
     admission?: NewCommerceAdmissionContext;
   }>,
 ): Promise<string | null> {
@@ -82,7 +83,25 @@ export async function newCommerceAdmissionBlockReason(
       requestedScope !== scope.version) return "RELEASE_AUTHORIZATION_SCOPE_MISMATCH";
   if (control.digitalCheckout && scope.version === control.digitalCheckout.scopeVersion) {
     if (!hasCurrentDigitalControl(control, scope, env)) return "DIGITAL_CONFIG_CHANGED";
-    if (options.marketplaceChannel || operation === "COD" || operation === "PARCEL_EFT_CHECKOUT" ||
+    if (operation === "COD") {
+      const policies = personalCodPolicies(control, scope, env);
+      const parcel = options.personalParcel;
+      if (!policies.length || !parcel || options.marketplaceChannel || controlledApproved)
+        return "COMMERCIAL_OPERATION_OUTSIDE_RELEASE_SCOPE";
+      // Booking resolves the exact policy below this lock. At payment, bind
+      // the saved split to the same still-effective, independently reviewed version.
+      if (parcel.stage === "funding") {
+        const saved = (parcel.pricingSnapshot as { paymentPolicy?: { mode?: string; id?: string; version?: number } } | null)?.paymentPolicy;
+        if (saved?.mode !== "DEPOSIT_PLUS_COD" || !saved.id || !Number.isInteger(saved.version))
+          return "COD_POLICY_INELIGIBLE";
+        const key = saved.id + ":" + saved.version;
+        if (!policies.includes(key)) return "COD_POLICY_INELIGIBLE";
+        const { currentHalfDepositPolicies } = await import("@/lib/production-readiness/parcel-cod.server");
+        if (!(await currentHalfDepositPolicies(parcel.transaction, new Date())).includes(key))
+          return "COD_POLICY_INELIGIBLE";
+      }
+    }
+    if (options.marketplaceChannel || operation === "PARCEL_EFT_CHECKOUT" ||
         operation === "ADVERTISING_CHECKOUT") return "COMMERCIAL_OPERATION_OUTSIDE_RELEASE_SCOPE";
   }
   if (operation === "ADVERTISING_CHECKOUT") {
