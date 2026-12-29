@@ -94,6 +94,10 @@ export class CloudinaryImageStorage {
     if (!bytes.byteLength || bytes.byteLength > maximumBytes) throw new CloudinaryImageStorageError("FAILURE", "Image exceeds its upload size bound.");
     const isVideo = this.resourceType === "video";
     await this.metadata(await this.post(`${this.resourceType}/upload`, {
+      // Cloudinary dynamic folders do not infer the Media Library location
+      // from public_id. Keep existing signed identifiers and reads unchanged.
+      asset_folder: publicId.slice(0, publicId.lastIndexOf("/")),
+      use_asset_folder_as_public_id_prefix: "false",
       public_id: publicId, type: "authenticated", overwrite: "false", unique_filename: "false",
       ...(isVideo ? { allowed_formats: "mp4", media_metadata: "true" } : {}),
     }, bytes), publicId, isVideo);

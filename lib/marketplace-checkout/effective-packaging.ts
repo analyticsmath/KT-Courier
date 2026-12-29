@@ -1,5 +1,9 @@
 import type { TrustedPackageVersion } from "./parcel-classification";
 
+export function packagingPeriodEnded(effectiveTo: string | null, now: number): boolean {
+  return effectiveTo !== null && Date.parse(effectiveTo) <= now;
+}
+
 export function pickEffectiveActivePackageVersion(
   versions: readonly TrustedPackageVersion[],
   now: Date,

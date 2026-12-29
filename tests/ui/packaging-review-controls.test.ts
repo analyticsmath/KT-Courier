@@ -13,8 +13,9 @@ it("explains who can approve and never preselects retirement", async () => {
     approvedByUserId: null, approvedAt: null, effectiveFrom: "2020-01-01T00:00:00Z",
     effectiveTo: "2020-01-02T00:00:00Z", updatedAt: "2020-01-01T00:00:00Z", packages: [],
   }];
+  const versions = [{ ...initial[0], version: 5, effectiveTo: null }, ...initial];
   const render = async (actorId: string, canManage: boolean) => act(async () => {
-    root.render(React.createElement(MarketplaceTrustedPackageManager, { initial, actorId, canManage }));
+    root.render(React.createElement(MarketplaceTrustedPackageManager, { initial: versions, actorId, canManage }));
   });
   try {
     await render("maker", true);
@@ -26,7 +27,9 @@ it("explains who can approve and never preselects retirement", async () => {
     expect(host.textContent).toContain("Read-only access");
     expect(host.querySelector('select[name="action"]')).toBeNull();
     await render("reviewer", true);
-    expect(host.querySelector('option[value="APPROVE"]')).toBeTruthy();
+    expect(host.querySelector('#packaging-v5 option[value="APPROVE"]')).toBeTruthy();
+    expect(host.querySelector('#packaging-v4 option[value="APPROVE"]')).toBeNull();
+    expect(host.querySelector('#packaging-v4 option[value="RETIRE"]')).toBeTruthy();
     expect(host.querySelector<HTMLSelectElement>('select[name="action"]')?.checkValidity()).toBe(false);
   } finally {
     await act(async () => root.unmount());

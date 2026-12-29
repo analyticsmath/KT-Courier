@@ -1,4 +1,4 @@
-import { pickEffectiveActivePackageVersion } from "./effective-packaging";
+import { packagingPeriodEnded, pickEffectiveActivePackageVersion } from "./effective-packaging";
 export { pickEffectiveActivePackageVersion } from "./effective-packaging";
 import { validateQaPackageReview } from "@/lib/qa-acceptance/package-review";
 import { Prisma } from "@prisma/client";
@@ -56,6 +56,9 @@ export async function saveTrustedPackageVersion(actorId: string, input: z.infer<
   const data = TrustedPackageDraftSchema.parse(input);
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${prefix}))`;
+    if (packagingPeriodEnded(data.effectiveTo, Date.now())) {
+      throw new PlatformError("PACKAGE_PERIOD_ENDED", "The packaging end date must be in the future. Check the UTC dates.", 422);
+    }
     const rows = await tx.systemSetting.findMany({ where: { key: { startsWith: prefix } } });
     let latest = 0;
     for (const row of rows) {
@@ -124,6 +127,9 @@ export async function actOnTrustedPackageVersion(
     const row = await tx.systemSetting.findUnique({ where: { key: prefix + data.version } });
     if (!row || row.updatedAt.toISOString() !== data.expectedUpdatedAt) throw new PlatformError("VERSION_CONFLICT", "Trusted packaging changed. Refresh before review.", 409);
     const prior = TrustedPackageVersionSchema.parse(row.value); const next = { ...prior };
+    if (data.action !== "RETIRE" && packagingPeriodEnded(prior.effectiveTo, Date.now())) {
+      throw new PlatformError("PACKAGE_PERIOD_ENDED", "This packaging period has ended. Check the current measurements and prepare a new version.", 409);
+    }
     if (data.action === "APPROVE") {
       if (prior.status !== "DRAFT" || prior.createdByUserId === actorId) throw new PlatformError("INDEPENDENT_REVIEW_REQUIRED", "A different authorized administrator must review the measured package evidence.", 403);
       next.status = "APPROVED"; next.approvedByUserId = actorId; next.approvedAt = new Date().toISOString();

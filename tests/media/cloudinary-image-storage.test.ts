@@ -19,6 +19,10 @@ describe("authenticated Cloudinary image originals", () => {
     expect(url).toBe("https://api.cloudinary.com/v1_1/test-cloud/image/upload");
     const form = init!.body as FormData;
     expect(form.get("type")).toBe("authenticated"); expect(form.get("overwrite")).toBe("false");
+    expect(form.get("asset_folder")).toBe("kt-courier/catalog/catalog-media");
+    expect(form.get("public_id")).toBe(evidence.public_id);
+    expect(form.get("use_asset_folder_as_public_id_prefix")).toBe("false");
+    expect((request.mock.calls[1][1]!.body as FormData).has("asset_folder")).toBe(false);
     expect(form.get("api_secret")).toBeNull(); expect(form.get("signature")).toMatch(/^[a-f0-9]{64}$/);
     expect(request.mock.calls[2][0]).toBe("https://api.cloudinary.com/v1_1/test-cloud/asset/download");
     const download = request.mock.calls[2][1]!.body as FormData;

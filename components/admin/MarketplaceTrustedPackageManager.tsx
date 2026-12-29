@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
-import { pickEffectiveActivePackageVersion } from "@/lib/marketplace-checkout/effective-packaging";
+import { packagingPeriodEnded, pickEffectiveActivePackageVersion } from "@/lib/marketplace-checkout/effective-packaging";
 import type { TrustedPackageVersion } from "@/lib/marketplace-checkout/parcel-classification";
 
 import type { PackagingDeclaration } from "@/lib/services/catalog-packaging.service";
@@ -84,20 +84,23 @@ export function MarketplaceTrustedPackageManager({ initial, actorId, canManage }
       <div><Label htmlFor="package-from">Packaging effective from (UTC)</Label><Input id="package-from" name="effectiveFrom" type="datetime-local" required /></div><div><Label htmlFor="package-to">Packaging effective until (UTC, optional)</Label><Input id="package-to" name="effectiveTo" type="datetime-local" /></div><div className="sm:col-span-2"><Button type="submit" disabled={busy}>Save packaging draft</Button></div>
     </form> : null}
     {canManage ? <MeasuredConsignmentDraft disabled={busy} onSave={saveBundle} /> : null}
-    {versions.length ? versions.map((version) => <section id={`packaging-v${version.version}`} className="space-y-3 rounded border p-4" key={version.version}><h3>Packaging version {version.version} · {version.status}</h3><p>{version.packages.length} single packages · {(version.bundles ?? []).length} reviewed consignments · {version.effectiveFrom} to {version.effectiveTo ?? "open ended"}</p>
-      <ul className="space-y-2 text-sm">{version.packages.map(entry => <li key={`${entry.storeId}:${entry.offerReference}:${entry.variantReference}:${JSON.stringify(entry.modifiers)}`} className="break-words"><p>{entry.offerReference} · {entry.variantReference} · offer revision {entry.publicationVersion}</p><p>{entry.lengthCm} × {entry.widthCm} × {entry.heightCm} cm · {entry.weightKg} kg</p><p>Evidence: {entry.authorityReference}</p></li>)}</ul>
+    {versions.length ? versions.map((version) => {
+      const ended = viewedAt !== null && packagingPeriodEnded(version.effectiveTo, viewedAt);
+      const canProgress = !ended && (viewedAt !== null || version.effectiveTo === null);
+      return <section id={`packaging-v${version.version}`} className="space-y-3 rounded border p-4" key={version.version}><h3>Packaging version {version.version} · {version.status}</h3><p>{version.packages.length} single packages · {(version.bundles ?? []).length} reviewed consignments · {version.effectiveFrom} to {version.effectiveTo ?? "open ended"}</p>
+      <ul className="space-y-2 text-sm">{version.packages.map(entry => <li key={`${entry.storeId}:${entry.offerReference}:${entry.variantReference}:${JSON.stringify(entry.modifiers)}`} className="break-words"><p>Store {entry.storeId} · {entry.offerReference} · {entry.variantReference} · offer revision {entry.publicationVersion}</p><p>{entry.lengthCm} × {entry.widthCm} × {entry.heightCm} cm · {entry.weightKg} kg</p><p>Evidence: {entry.authorityReference}</p></li>)}</ul>
       {(version.bundles ?? []).map((bundle, index) => <article className="space-y-1 rounded-lg border p-3 text-sm" key={`${bundle.storeId}:${index}`}><h4 className="font-medium">Sealed consignment · store {bundle.storeId}</h4><p>{bundle.lines.length} offer lines · {bundle.lengthCm} × {bundle.widthCm} × {bundle.heightCm} cm · {bundle.weightKg} kg</p><p>Evidence: {bundle.authorityReference}</p><ul>{bundle.lines.map((line, i) => <li className="break-words" key={`${line.offerReference}:${i}`}>{line.quantity} × {line.offerReference} · {line.variantReference} · revision {line.publicationVersion}</li>)}</ul></article>)}
-      {version.status === "DRAFT" && version.createdByUserId === actorId ? (
+      {canProgress && version.status === "DRAFT" && version.createdByUserId === actorId ? (
         <p className="text-sm font-medium">You created this draft. A different administrator with Manage commercial configuration permission must review it.</p>
       ) : null}
       {!canManage && version.status !== "RETIRED" ? (
         <p className="text-sm">Read-only access. Reviewing packaging requires Manage commercial configuration permission.</p>
       ) : null}
-      {version.status !== "RETIRED" && viewedAt && version.effectiveTo && Date.parse(version.effectiveTo) <= viewedAt ? (
+      {version.status !== "RETIRED" && ended ? (
         <p className="text-sm font-medium">This period has ended. Check the current seller measurements and prepare a new version for review.</p>
       ) : null}
       {canManage && version.status !== "RETIRED" ? (
-        <form key={version.updatedAt} className="flex flex-wrap gap-3" onSubmit={(event) => {
+        <form key={version.updatedAt + String(ended)} className="flex flex-wrap gap-3" onSubmit={(event) => {
           event.preventDefault();
           const data = new FormData(event.currentTarget);
           if (!data.get("action")) return;
@@ -109,12 +112,12 @@ export function MarketplaceTrustedPackageManager({ initial, actorId, canManage }
           </div>
           <select name="action" aria-label={`Packaging action for version ${version.version}`} className="border p-3" defaultValue="" required>
             <option value="" disabled>Choose an action</option>
-            {version.status === "DRAFT" && version.createdByUserId !== actorId ? <option value="APPROVE">Approve independently</option> : null}
-            {version.status === "APPROVED" ? <option value="ACTIVATE">Activate reviewed packaging</option> : null}
+            {canProgress && version.status === "DRAFT" && version.createdByUserId !== actorId ? <option value="APPROVE">Approve independently</option> : null}
+            {canProgress && version.status === "APPROVED" ? <option value="ACTIVATE">Activate reviewed packaging</option> : null}
             <option value="RETIRE">Retire packaging version</option>
           </select>
           <Button type="submit" disabled={busy}>Apply packaging action</Button>
         </form>
-      ) : null}</section>) : <p>No trusted packaging exists. Size-specific tariffs remain unavailable.</p>}
+      ) : null}</section>}) : <p>No trusted packaging exists. Size-specific tariffs remain unavailable.</p>}
   </div>;
 }

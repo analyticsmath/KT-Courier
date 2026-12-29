@@ -22,6 +22,7 @@ export async function requireAdminApiPermission(
   options?: {
     request?: Request;
     message?: string;
+    requireAll?: boolean;
   }
 ): Promise<AdminApiAuthResult> {
   const user = await getCurrentUser();
@@ -44,7 +45,7 @@ export async function requireAdminApiPermission(
     )
   );
 
-  if (allowedChecks.some(Boolean)) return { user };
+  if (allowedChecks.length && (options?.requireAll ? allowedChecks.every(Boolean) : allowedChecks.some(Boolean))) return { user };
 
   await recordSecurityEvent({
     type: SECURITY_EVENT_TYPES.PERMISSION_DENIED,

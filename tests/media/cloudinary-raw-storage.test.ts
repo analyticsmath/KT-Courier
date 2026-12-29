@@ -23,6 +23,7 @@ describe("authenticated document and report storage", () => {
     expect(form.get("type")).toBe("authenticated");
     expect(form.get("overwrite")).toBe("false");
     expect(form.get("public_id")).toBe(evidence.public_id);
+    expect(form.get("asset_folder")).toBe(config.prefix + "/private-media");
   });
 
   it("rejects public delivery evidence and cross-resource metadata", async () => {

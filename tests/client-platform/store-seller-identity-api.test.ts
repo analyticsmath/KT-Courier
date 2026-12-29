@@ -57,7 +57,7 @@ describe("seller identity API scope and review authority", () => {
   });
   it("requires both current store approval and legal publication grants", async () => {
     expect((await review(request(command), { params: Promise.resolve({ id: "selected-store" }) })).status).toBe(200);
-    expect(state.admin).toHaveBeenCalledWith([PERMISSIONS.STORES_APPROVE, PERMISSIONS.LEGAL_DOCUMENTS_PUBLISH], { request: expect.any(NextRequest) });
+    expect(state.admin).toHaveBeenCalledWith([PERMISSIONS.STORES_APPROVE, PERMISSIONS.LEGAL_DOCUMENTS_PUBLISH], { request: expect.any(NextRequest), requireAll: true });
     expect(state.review).toHaveBeenCalledWith("selected-store", "checker", command);
   });
   it("requires coherent supplied VAT and effective-window facts before any write", async () => {

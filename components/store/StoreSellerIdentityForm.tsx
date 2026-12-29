@@ -25,6 +25,7 @@ export function StoreSellerIdentityForm({ currentReference, existingEvidence = [
   const [effectiveFromDefault] = useState(() => defaultUtcDateTimeLocal());
   const [evidenceReference, setEvidenceReference] = useState("");
   const [availableEvidence, setAvailableEvidence] = useState(() => [...existingEvidence]);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [documentFile, setDocumentFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   // A placeholder is an example, not a submitted version. The server
@@ -42,12 +43,13 @@ export function StoreSellerIdentityForm({ currentReference, existingEvidence = [
       setAvailableEvidence(current => [{ publicReference: reference, uploadedAt: new Date().toISOString() }, ...current.filter(doc => doc.publicReference !== reference)]);
       setEvidenceReference(reference);
       setDocumentFile(null);
+      if (fileInput.current) fileInput.current.value = "";
       setStatus("Private document uploaded and linked automatically. Submit the seller details below to send it for review.");
     } catch { setError("Document upload could not be confirmed. Please retry."); }
     finally { setUploading(false); }
   }
   async function submit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault(); if (pending.current) return; pending.current = true; setBusy(true); setError(""); setFieldErrors({}); setStatus("");
+    event.preventDefault(); if (pending.current || uploading || !evidenceReference) return; pending.current = true; setBusy(true); setError(""); setFieldErrors({}); setStatus("");
     const data = new FormData(event.currentTarget), value = (key: string) => String(data.get(key) ?? "").trim(), optional = (key: string) => value(key) || null;
     try {
       const version = optional("identityVersion");
@@ -91,6 +93,7 @@ export function StoreSellerIdentityForm({ currentReference, existingEvidence = [
       {availableEvidence.length > 0 && <div className="space-y-1">
         <label htmlFor="seller-existing-evidence">Use a previously uploaded verification document</label>
         <select id="seller-existing-evidence" className="min-h-11 w-full rounded border p-2" value={evidenceReference} onChange={event => {
+          if (fileInput.current) fileInput.current.value = "";
           setEvidenceReference(event.target.value); setDocumentFile(null); setError(""); setFieldErrors({}); setStatus(event.target.value ? "Existing private document selected for this submission." : "");
         }}>
           <option value="">Select a document or upload a new one</option>
@@ -100,7 +103,7 @@ export function StoreSellerIdentityForm({ currentReference, existingEvidence = [
       </div>}
 
       <label htmlFor="seller-evidence-file">Verification file</label>
-      <FileInput id="seller-evidence-file" accept="application/pdf,image/jpeg,image/png,image/webp" onChange={event => { setDocumentFile(event.target.files?.[0] ?? null); setEvidenceReference(""); setStatus(""); }} />
+      <FileInput ref={fileInput} id="seller-evidence-file" accept="application/pdf,image/jpeg,image/png,image/webp" onChange={event => { setDocumentFile(event.target.files?.[0] ?? null); setEvidenceReference(""); setError(""); setFieldErrors({}); setStatus(""); }} />
       <p className="text-sm">PDF, JPEG, PNG or WebP, up to 10 MB. The system generates your internal document reference automatically upon upload.</p>
       <Button type="button" disabled={!documentFile || uploading} onClick={uploadEvidence}>{uploading ? "Uploading document…" : "Upload supporting document"}</Button>
       {/^PMO-[a-f0-9-]{36}$/.test(evidenceReference) ? (
@@ -168,6 +171,7 @@ export function StoreSellerIdentityForm({ currentReference, existingEvidence = [
     </div>
     <label className="flex items-start gap-2"><input name="confirmSuppliedDetails" type="checkbox" required />I confirm these are the supplied seller details and evidence for review.</label>
     {error ? <p role="alert">{error}</p> : null}<p role="status" aria-live="polite">{status}</p>
+    {!evidenceReference && <p className="text-sm">{documentFile ? "Choose Upload supporting document above to link the selected file before submitting." : "Select an existing document or upload a verification file above to enable submission."}</p>}
     <Button type="submit" disabled={busy || uploading || !evidenceReference}>{busy ? "Submitting seller details…" : "Submit seller identity"}</Button>
   </form>;
 }
