@@ -34,11 +34,11 @@ export function StoreSellerIdentityReview({ storeId, proposalReference, updatedA
     setBusy(true);
     setError("");
     const fields = { proposalReference, expectedUpdatedAt: updatedAt, action, reason: reason.trim(), confirmIndependentReview: confirmed };
-    const signature = JSON.stringify(fields);
-    if (command.current?.signature !== signature) command.current = { signature, body: { ...fields, operationId: crypto.randomUUID() } };
     try {
+      const signature = JSON.stringify(fields);
+      if (command.current?.signature !== signature) command.current = { signature, body: { ...fields, operationId: crypto.randomUUID() } };
       const response = await fetch(`/api/admin/stores/${storeId}/seller-identity`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(command.current.body),
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(command.current.body), signal: AbortSignal.timeout(25_000),
       });
       const reply = await response.json();
       if (!response.ok) {
@@ -59,7 +59,7 @@ export function StoreSellerIdentityReview({ storeId, proposalReference, updatedA
   }
 
   return <section aria-label="Independent seller identity review" className="mt-4 space-y-3 border-t pt-4">
-    <p className="text-sm">Check the seller details and supporting evidence above. The system links that evidence to your decision automatically.</p>
+    <p className="text-sm">Check the seller details and supporting evidence above. The system links that evidence to your decision automatically. If you reject the submission, the store owner will see your reason.</p>
     {approvalIssue && <p className="text-sm text-amber-900" role="status">{approvalIssue}</p>}
     <div className="space-y-1">
       <label htmlFor={reasonId}>Seller review reason</label>

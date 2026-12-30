@@ -169,12 +169,14 @@ async function allocateSellerIdentityVersion(
     const val = (row.value as { input?: { identityVersion?: unknown } } | null)?.input?.identityVersion;
     if (typeof val === "string" && val) used.add(val);
   }
-  const stem = (nameSeed.trim() || "SELLER").replace(/_V\d+$/i, "");
-  for (let version = 1; version < 10_000; version += 1) {
-    const candidate = suggestSellerIdentityVersion(stem, version) || `SELLER_V${version}`;
+  // Normalise first. "Shop V1" and "Shop-V1" also become SHOP_V1.
+  // Re-normalising those raw names inside the loop would keep returning V1.
+  const stem = suggestSellerIdentityVersion(nameSeed).replace(/_V\d+$/, "") || "SELLER";
+  for (let version = 1; version <= used.size + 1; version += 1) {
+    const candidate = `${stem}_V${version}`;
     if (!used.has(candidate)) return candidate;
   }
-  return `SELLER_V${Date.now()}`;
+  throw new PlatformError("SELLER_VERSION_UNAVAILABLE", "Choose a new seller identity version.", 409);
 }
 
 export async function submitStoreSellerIdentity(storeId: string, actorUserId: string, raw: SellerIdentityProposalInput) {

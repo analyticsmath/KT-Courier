@@ -36,9 +36,9 @@ export function StoreSellerIdentityForm({ currentReference, existingEvidence = [
     setUploading(true); setError(""); setFieldErrors({}); setStatus("");
     try {
       const data = new FormData(); data.set("file", documentFile);
-      const response = await fetch(storeId ? `/api/store/seller-identity/documents?storeId=${encodeURIComponent(storeId)}` : "/api/store/seller-identity/documents", { method: "POST", body: data });
+      const response = await fetch(storeId ? `/api/store/seller-identity/documents?storeId=${encodeURIComponent(storeId)}` : "/api/store/seller-identity/documents", { method: "POST", body: data, signal: AbortSignal.timeout(90_000) });
       const reply = await response.json();
-      if (!response.ok || !reply.document?.publicReference) { setError(reply.error ?? "Document upload could not be confirmed."); return; }
+      if (!response.ok || !/^PMO-[0-9a-f-]{36}$/i.test(reply.document?.publicReference ?? "")) { setError(reply.error ?? "Document upload could not be confirmed."); return; }
       const reference = String(reply.document.publicReference);
       setAvailableEvidence(current => [{ publicReference: reference, uploadedAt: new Date().toISOString() }, ...current.filter(doc => doc.publicReference !== reference)]);
       setEvidenceReference(reference);
@@ -50,8 +50,8 @@ export function StoreSellerIdentityForm({ currentReference, existingEvidence = [
   }
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (pending.current || uploading || !evidenceReference) return; pending.current = true; setBusy(true); setError(""); setFieldErrors({}); setStatus("");
-    const data = new FormData(event.currentTarget), value = (key: string) => String(data.get(key) ?? "").trim(), optional = (key: string) => value(key) || null;
     try {
+      const data = new FormData(event.currentTarget), value = (key: string) => String(data.get(key) ?? "").trim(), optional = (key: string) => value(key) || null;
       const version = optional("identityVersion");
       const fields = {
         expectedIdentityReference: currentReference,
@@ -71,14 +71,26 @@ export function StoreSellerIdentityForm({ currentReference, existingEvidence = [
       };
       const signature = JSON.stringify(fields);
       if (command.current?.signature !== signature) command.current = { signature, body: { ...fields, operationId: crypto.randomUUID() } };
-      const response = await fetch(storeId ? `/api/store/seller-identity?storeId=${encodeURIComponent(storeId)}` : "/api/store/seller-identity", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(command.current.body) });
+      const response = await fetch(storeId ? `/api/store/seller-identity?storeId=${encodeURIComponent(storeId)}` : "/api/store/seller-identity", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(command.current.body), signal: AbortSignal.timeout(25_000) });
       const reply = await response.json();
       if (!response.ok) {
         if (reply.fieldErrors && typeof reply.fieldErrors === "object") setFieldErrors(reply.fieldErrors as Record<string, string>);
         setError(reply.error ?? "Seller details could not be submitted.");
         return;
       }
-      setStatus("Seller identity submitted for independent review."); router.refresh();
+      // A retry can arrive after an administrator has already decided.
+      // Only acknowledge the matching store, operation and uploaded document.
+      const saved = reply.proposal;
+      if (!saved?.reference || (storeId && saved.storeId !== storeId) ||
+          saved.input?.operationId !== command.current.body.operationId ||
+          saved.input?.sourceEvidenceReference !== evidenceReference) {
+        throw new Error("Seller submission was not confirmed.");
+      }
+      if (saved.status === "PENDING_REVIEW") setStatus("Seller identity submitted for independent review.");
+      else if (saved.status === "APPROVED") setStatus("Seller identity approved for its effective dates.");
+      else if (saved.status === "REJECTED") setStatus("The administrator rejected this submission. Review the feedback below before submitting a correction.");
+      else throw new Error("Unrecognised seller decision.");
+      router.refresh();
     } catch { setError("Submission could not be confirmed. Retry the same details to check this request."); }
     finally { pending.current = false; setBusy(false); }
   }
@@ -113,7 +125,7 @@ export function StoreSellerIdentityForm({ currentReference, existingEvidence = [
         </div>
       ) : null}
     </fieldset>
-    <div className="grid gap-4 sm:grid-cols-2">
+    <fieldset disabled={busy} className="grid min-w-0 gap-4 sm:grid-cols-2">
       <div><label htmlFor="seller-legal-name">Legal seller name</label><Input id="seller-legal-name" name="legalName" value={legalNameDraft} onChange={event => setLegalNameDraft(event.target.value)} error={fieldErrors.legalName} required maxLength={240} helpText="For an individual seller, enter the legal name of the owner, not just the shop name." /></div>
       <label>Trading name (optional)<Input name="tradingName" value={tradingNameDraft} onChange={event => setTradingNameDraft(event.target.value)} error={fieldErrors.tradingName} maxLength={160} placeholder="Pammy Bakes" /></label>
       <div><label htmlFor="seller-registration-reference">Registration reference (optional)</label><Input id="seller-registration-reference" name="registrationReference" error={fieldErrors.registrationReference} maxLength={160} helpText="Leave blank if not formally registered. Do not invent a registration number." /></div>
@@ -168,8 +180,8 @@ export function StoreSellerIdentityForm({ currentReference, existingEvidence = [
           <label>Identity version (optional reference, auto-generated if left blank)<Input name="identityVersion" value={identityVersion} onChange={event => setIdentityVersion(event.target.value)} error={fieldErrors.identityVersion} maxLength={80} pattern={String.raw`[A-Za-z0-9][A-Za-z0-9_.\-]*`} title="Use letters, numbers, underscores, periods or hyphens, without spaces. Example: PAMMY_BAKES_V1" placeholder={`Auto-generated (e.g. ${suggestedVersion})`} helpText="Leave blank to always get a new, unused version, including when correcting a previous submission. Enter a reference only if you need to specify one yourself." /></label>
         </div>
       </details>
-    </div>
-    <label className="flex items-start gap-2"><input name="confirmSuppliedDetails" type="checkbox" required />I confirm these are the supplied seller details and evidence for review.</label>
+    </fieldset>
+    <label className="flex items-start gap-2"><input disabled={busy} name="confirmSuppliedDetails" type="checkbox" required />I confirm these are the supplied seller details and evidence for review.</label>
     {error ? <p role="alert">{error}</p> : null}<p role="status" aria-live="polite">{status}</p>
     {!evidenceReference && <p className="text-sm">{documentFile ? "Choose Upload supporting document above to link the selected file before submitting." : "Select an existing document or upload a verification file above to enable submission."}</p>}
     <Button type="submit" disabled={busy || uploading || !evidenceReference}>{busy ? "Submitting seller details…" : "Submit seller identity"}</Button>

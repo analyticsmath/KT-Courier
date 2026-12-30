@@ -23,6 +23,11 @@ import {
 import { PACKAGING_PREFIX } from "@/lib/services/catalog-packaging.service";
 import { createHash } from "node:crypto";
 
+// This long, multi-role journey also runs late in the full catalogue. Give
+// it its own worker-scoped launch fixture so it starts with a fresh browser
+// just as in directed acceptance, without changing channel, retries or data.
+test.use({ launchOptions: {} });
+
 test("new vendor verifies, creates five products with ten images, publishes, sells and delivers through persisted chat", async ({ page }, info) => {
   test.setTimeout(900_000);
   assertDisposablePaystackAcceptance();
@@ -120,11 +125,18 @@ test("new vendor verifies, creates five products with ten images, publishes, sel
   const utcDate = new Date().toISOString().slice(0, 16);
   await seller.getByLabel("Effective from (UTC)", { exact: true }).fill(utcDate);
   await seller.getByLabel("I confirm these are the supplied seller details and evidence for review.", { exact: true }).check();
-  const sellerSubmitted = page.waitForResponse(response => new URL(response.url()).pathname === "/api/store/seller-identity" && new URL(response.url()).searchParams.get("storeId") === store.id && response.request().method() === "POST");
-  await seller.getByRole("button", { name: "Submit seller identity", exact: true }).click();
-  const pendingSeller = await sellerSubmitted;
+  const [pendingSeller] = await Promise.all([
+    page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname === "/api/store/seller-identity" && url.searchParams.get("storeId") === store.id
+        && response.request().method() === "POST";
+    }, { timeout: 30_000 }),
+    seller.getByRole("button", { name: "Submit seller identity", exact: true }).click(),
+  ]);
   expect(pendingSeller.status(), await pendingSeller.text()).toBe(201);
   const pendingSellerPayload = await pendingSeller.json();
+  expect(pendingSellerPayload.proposal).toMatchObject({ storeId: store.id, status: "PENDING_REVIEW" });
+  await expect(seller.getByRole("status")).toContainText("Seller identity submitted for independent review.");
   expect(pendingSellerPayload.proposal?.input?.sourceEvidenceReference).toBe(uploadedEvidenceRef);
   expect(await prisma.storeSellerLegalIdentity.count({ where: { storeId: store.id } })).toBe(0);
   expect((await page.request.post(`/api/admin/stores/${store.id}/seller-identity`, { headers, data: {} })).status()).toBe(403);

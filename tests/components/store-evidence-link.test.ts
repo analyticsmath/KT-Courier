@@ -54,3 +54,52 @@ it("links only the uploaded or reselected store document, including after a fail
     vi.unstubAllGlobals();
   }
 });
+
+it("reuses the same command after lost confirmation and displays the stored decision", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const reference = "PMO-11111111-1111-4111-8111-111111111111";
+  const post = vi.fn()
+    .mockRejectedValueOnce(new DOMException("Connection timed out", "TimeoutError"))
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ proposal: { storeId: "wrong" } }) })
+    .mockImplementation(async (_url: string, init: RequestInit) => ({
+      ok: true, json: async () => ({ proposal: {
+        storeId: "selected", reference: "SLP-12345678", status: "REJECTED",
+        input: JSON.parse(String(init.body)),
+      } }),
+    }));
+  vi.stubGlobal("fetch", post);
+  try {
+    await act(async () => root.render(createElement(StoreSellerIdentityForm, {
+      storeId: "selected", currentReference: null, existingEvidence: [{ publicReference: reference, uploadedAt: "2026-01-01" }],
+    })));
+    const picker = host.querySelector<HTMLSelectElement>("#seller-existing-evidence")!;
+    picker.value = reference;
+    await act(async () => { picker.dispatchEvent(new Event("change", { bubbles: true })); });
+    const form = host.querySelector("form")!;
+    const name = host.querySelector<HTMLInputElement>("#seller-legal-name")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Example owner");
+      name.dispatchEvent(new Event("input", { bubbles: true }));
+      host.querySelector<HTMLInputElement>('[name="confirmSuppliedDetails"]')!.click();
+    });
+    const submit = () => act(async () => { form.requestSubmit(); });
+    await submit();
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post.mock.calls[0][1].signal).toBeDefined();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Retry");
+    await submit();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Retry");
+    await submit();
+    expect(post).toHaveBeenCalledTimes(3);
+    expect(new Set(post.mock.calls.map(call => call[1].body)).size).toBe(1);
+    expect(JSON.parse(post.mock.calls[0][1].body)).toMatchObject({
+      legalName: "Example owner", operationId: expect.any(String), sourceEvidenceReference: reference,
+    });
+    expect(host.querySelector('[role="status"]')?.textContent).toContain("rejected");
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

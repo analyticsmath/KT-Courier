@@ -59,6 +59,21 @@ describe("seller identity owner submission and independent approval on real Post
       replayed: true, review: { evidenceReference: f.input.sourceEvidenceReference },
     });
   }, 15_000);
+  it("allocates a fresh version after a rejected seller corrects a version-like trading name", async () => {
+    const f = await fixture();
+    const input = { ...f.input, tradingName: "Store V1", identityVersion: undefined };
+    const first = await submitStoreSellerIdentity(f.store.id, f.owner.id, input);
+    expect(first.input.identityVersion).toBe("STORE_V1");
+    await reviewStoreSellerIdentity(f.store.id, f.checker.id, review(first, "REJECT"));
+    const retry = await submitStoreSellerIdentity(f.store.id, f.owner.id, input);
+    expect(retry).toMatchObject({ reference: first.reference, status: "REJECTED", replayed: true });
+    const second = await submitStoreSellerIdentity(f.store.id, f.owner.id,
+      { ...input, operationId: randomUUID(), legalName: "Corrected sole trader" });
+    expect(second.input.identityVersion).toBe("STORE_V2");
+    await expect(reviewStoreSellerIdentity(f.store.id, f.checker.id, review(second)))
+      .resolves.toMatchObject({ status: "APPROVED" });
+  }, 15_000);
+
   it("serializes owner submission and review replays with one canonical identity and no financial writes", async () => {
     const f = await fixture(), journals = await prisma.ledgerJournal.count(), payments = await prisma.payment.count();
     const pending = await Promise.all([submitStoreSellerIdentity(f.store.id, f.owner.id, f.input), submitStoreSellerIdentity(f.store.id, f.owner.id, f.input)]);
