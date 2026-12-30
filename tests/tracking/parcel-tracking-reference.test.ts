@@ -30,6 +30,9 @@ describe("owner-safe tracking number lookup", () => {
     const parcel = parseDeliveryTrackingReference("kt-2026-001234")!;
     expect(trackingLoginReturnUrl(parcel, false)).toBe("/track?reference=KT-2026-001234");
     expect(trackingLoginReturnUrl(parcel, true)).toBe("/track?reference=KT-2026-001234&workspace=store");
+    expect(trackingLoginReturnUrl(parcel, true, "store/2&other=1"))
+      .toBe("/track?reference=KT-2026-001234&workspace=store&storeId=store%2F2%26other%3D1");
+    expect(trackingLoginReturnUrl(parcel, false, "ignored")).toBe("/track?reference=KT-2026-001234");
     const marketplace = parseDeliveryTrackingReference("morder_" + "b".repeat(32))!;
     expect(trackingLoginReturnUrl(marketplace, false)).toBe("/track?reference=morder_" + "b".repeat(32));
   });

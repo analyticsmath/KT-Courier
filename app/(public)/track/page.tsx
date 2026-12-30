@@ -2,10 +2,10 @@ import { EditorialMotion } from "@/components/public-v3/redesign/EditorialMotion
 import styles from "@/components/public-v3/foundation/utility-experience.module.css";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { prisma } from "@/lib/db/prisma";
 import { getCurrentUser } from "@/lib/auth/current-user";
-import { storeAccess } from "@/lib/client-platform/store-access";
+import { storeParcelTrackingDestination } from "@/lib/tracking/store-parcel-tracking.server";
 import { parseDeliveryTrackingReference, trackingLoginReturnUrl } from "@/lib/tracking/parcel-tracking-reference";
 import { cookies } from "next/headers";
 import { MARKETPLACE_ORDER_COOKIE } from "@/lib/marketplace-checkout/tokens";
@@ -21,13 +21,15 @@ export const metadata: Metadata = {
 export default async function ParcelTrackingLookupPage({
   searchParams,
 }: {
-  searchParams: Promise<{ reference?: string; workspace?: string }>;
+  searchParams: Promise<{ reference?: string; workspace?: string; storeId?: string | string[] }>;
 }) {
   const params = await searchParams;
   const raw = typeof params.reference === "string" ? params.reference : "";
   const lookup = parseDeliveryTrackingReference(raw);
   const entered = raw.trim().length > 0;
   const storeWorkspace = params.workspace === "store";
+  const storeId = params.storeId;
+  if (storeId !== undefined && (typeof storeId !== "string" || !storeId.trim() || storeId.length > 128)) notFound();
   const user = await getCurrentUser();
   const signedIn =
     user?.status === "ACTIVE" &&
@@ -56,17 +58,11 @@ export default async function ParcelTrackingLookupPage({
     const reference = lookup.reference;
     const business = storeWorkspace || user.role === "STORE";
     if (business) {
-      const access = await storeAccess(user.id, "deliveries").catch(() => null);
-      if (access) {
-        const order = await prisma.order.findFirst({
-          where: { orderNumber: reference, storeId: access.store.id },
-          select: { id: true },
-        });
-        if (order) redirect(`/store/orders/${encodeURIComponent(order.id)}`);
-      }
+      const destination = await storeParcelTrackingDestination(user.id, reference, storeId);
+      if (destination) redirect(destination);
     } else {
       const order = await prisma.order.findFirst({
-        where: { orderNumber: reference, customerId: user.id },
+        where: { orderNumber: reference, customerId: user.id, storeId: null },
         select: { id: true },
       });
       if (order) redirect(`/account/orders/${encodeURIComponent(order.id)}`);
@@ -123,6 +119,7 @@ export default async function ParcelTrackingLookupPage({
               {storeWorkspace && (
                 <input type="hidden" name="workspace" value="store" />
               )}
+              {storeId && (storeWorkspace || user?.role === "STORE") && <input type="hidden" name="storeId" value={storeId} />}
               <button type="submit">View delivery</button>
             </form>
             {entered && !lookup && (
@@ -131,14 +128,14 @@ export default async function ParcelTrackingLookupPage({
                 delivery from your account order history.
               </p>
             )}
-            {entered && lookup && !signedIn && !notOwned && (
+            {entered && lookup && !signedIn && (
               <div className={styles.result} role="status">
                 <p className="text-sm">
                   Sign in to the account that booked this delivery to see its
                   location and proof of delivery.
                 </p>
                 <Link
-                  href={"/login?returnUrl=" + encodeURIComponent(trackingLoginReturnUrl(lookup, storeWorkspace))}
+                  href={"/login?returnUrl=" + encodeURIComponent(trackingLoginReturnUrl(lookup, storeWorkspace, storeId))}
                   className="mt-3 inline-flex underline underline-offset-4"
                 >
                   Sign in securely
@@ -160,7 +157,9 @@ export default async function ParcelTrackingLookupPage({
                 delivery.{" "}
                 {user?.role === "CUSTOMER" && (
                   <Link
-                    href={storeWorkspace ? "/track" : "/track?workspace=store"}
+                    href={lookup?.kind === "PARCEL"
+                      ? trackingLoginReturnUrl(lookup, !storeWorkspace)
+                      : storeWorkspace ? "/track" : "/track?workspace=store"}
                     className="underline underline-offset-4"
                   >
                     Switch to {storeWorkspace ? "personal" : "store"} tracking

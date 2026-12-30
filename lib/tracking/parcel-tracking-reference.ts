@@ -19,8 +19,11 @@ export function parseDeliveryTrackingReference(value: string): DeliveryTrackingR
 }
 
 /** Authenticated order ownership, not the reference, authorizes details. */
-export function trackingLoginReturnUrl(lookup: DeliveryTrackingReference, storeWorkspace: boolean): string {
+export function trackingLoginReturnUrl(lookup: DeliveryTrackingReference, storeWorkspace: boolean, storeId?: string): string {
   const params = new URLSearchParams({ reference: lookup.reference });
-  if (storeWorkspace && lookup.kind === "PARCEL") params.set("workspace", "store");
+  if (storeWorkspace && lookup.kind === "PARCEL") {
+    params.set("workspace", "store");
+    if (storeId) params.set("storeId", storeId);
+  }
   return "/track?" + params.toString();
 }

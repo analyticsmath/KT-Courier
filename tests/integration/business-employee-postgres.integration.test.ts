@@ -1,3 +1,4 @@
+import { storeParcelTrackingDestination } from "@/lib/tracking/store-parcel-tracking.server";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createHash, randomUUID } from "node:crypto";
 import { prisma } from "@/lib/db/prisma";
@@ -19,6 +20,35 @@ async function foundation() {
 
 describe("business employee lifecycle on isolated PostgreSQL", { timeout: 20_000 }, () => {
   beforeAll(() => requireDisposableStoreSettlementDatabase());
+  it("keeps parcel tracking within the selected business and current employee permissions", async () => {
+    const { owner, store, employee, membership, token } = await foundation();
+    const order = await prisma.order.create({ data: {
+      orderNumber: "KT-2026-" + randomUUID().slice(0, 8).toUpperCase(),
+      storeId: store.id, source: "STORE", deliveryType: "PARCEL_DOCUMENT",
+    } });
+    const url = `/store/orders/${order.id}?storeId=${store.id}`;
+    const lookup = (userId: string, storeId?: string) => storeParcelTrackingDestination(userId, order.orderNumber, storeId);
+    await acceptEmployeeInvitation(employee.id, token);
+    await expect(lookup(employee.id)).resolves.toBeNull();
+    const permissions = async (modules: string[]) => prisma.storeEmployeeMembership.update({
+      where: { id: membership.id }, data: { permissions: modules },
+    });
+    for (const partial of [["finance"], ["orders"], ["deliveries"]]) {
+      await permissions(partial);
+      await expect(lookup(employee.id, store.id)).resolves.toBeNull();
+    }
+    await permissions(["orders", "deliveries"]);
+    await expect(lookup(employee.id, store.id)).resolves.toBe(url);
+    const other = await prisma.store.create({ data: {
+      name: "Second business", slug: "second-" + randomUUID(), ownerUserId: owner.id, status: "ACTIVE",
+    } });
+    await expect(lookup(owner.id)).resolves.toBe(url);
+    await expect(lookup(owner.id, other.id)).resolves.toBeNull();
+    await expect(lookup(owner.id, store.id)).resolves.toBe(url);
+    await prisma.storeEmployeeMembership.update({ where: { id: membership.id }, data: { status: "DISABLED" } });
+    await expect(lookup(employee.id)).resolves.toBeNull();
+  });
+
   it("binds a hashed invitation to the verified employee and preserves owner authority through disable, reactivation and removal", async () => {
     const source = await foundation();
     expect(source.membership).toMatchObject({ status: "INVITED", userId: null, inviteTokenHash: createHash("sha256").update(source.token).digest("hex"), permissions: ["products"] });

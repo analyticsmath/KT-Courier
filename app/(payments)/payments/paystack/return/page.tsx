@@ -6,6 +6,7 @@ import { requireAuth } from "@/lib/auth/guards";
 import { getAuthorizedParcelReturnStoreId, getCustomerPaymentStatus, getOwnedPaymentIdentity } from "@/lib/services/payment-customer-query.service";
 import { hasPaystackCallbackReference } from "@/lib/payments/providers/paystack/paystack-callback-urls";
 import { recoverPendingPaystackPaymentForPaymentId } from "@/lib/services/paystack-verify-recovery.service";
+import { canTrackStoreParcel } from "@/lib/tracking/store-parcel-tracking.server";
 import { PaymentError } from "@/lib/payments/errors";
 import { CustomerPaymentParamsSchema } from "@/lib/validation/payments";
 
@@ -51,7 +52,8 @@ export default async function PaystackReturnPage({
     }
   }
 
+  const canTrack = !storeId || await canTrackStoreParcel(user.id, storeId);
   return <ProtectedPageFrame className="max-w-xl">
-    <PaystackReturnContent initialPayment={payment} cancelledInBrowser={isCancelled} storeContextId={storeId ?? undefined} />
+    <PaystackReturnContent canTrack={canTrack} initialPayment={payment} cancelledInBrowser={isCancelled} storeContextId={storeId ?? undefined} />
   </ProtectedPageFrame>;
 }

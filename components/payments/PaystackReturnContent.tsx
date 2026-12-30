@@ -1,16 +1,19 @@
 "use client";
 
 import Link from "next/link";
+import { trackingLoginReturnUrl } from "@/lib/tracking/parcel-tracking-reference";
 import type { CustomerPaymentStatusDto } from "@/lib/dto/payment.dto";
 import { useCustomerPaymentPolling } from "@/components/payments/PaymentStatusPoller";
-import { OperationalPanel, ProtectedPageHeader } from "@/components/protected-v2";
+import { OperationalPanel } from "@/components/protected-v2/surfaces/OperationalPanel";
+import { ProtectedPageHeader } from "@/components/protected-v2/surfaces/ProtectedPageHeader";
 import { resolvePaystackReturnPresentation } from "@/lib/payment-presentation/paystack-return-presentation";
 import { getCustomerPaymentStatusPresentation } from "@/lib/payment-presentation/payment-status";
 
-export function PaystackReturnContent({ initialPayment, cancelledInBrowser, storeContextId }: {
+export function PaystackReturnContent({ initialPayment, cancelledInBrowser, storeContextId, canTrack }: {
   initialPayment: CustomerPaymentStatusDto;
   cancelledInBrowser: boolean;
   storeContextId?: string;
+  canTrack: boolean;
 }) {
   const payment = useCustomerPaymentPolling(initialPayment, storeContextId);
   const view = resolvePaystackReturnPresentation(payment.status, cancelledInBrowser);
@@ -26,9 +29,9 @@ export function PaystackReturnContent({ initialPayment, cancelledInBrowser, stor
       <div className="flex flex-wrap gap-4 pt-2">
         {payment.subjectType === "MANAGED_MARKETING_REQUEST" ? <Link href="/store/advertising" className="eo-text-link text-sm font-semibold">Return to advertising campaigns</Link> : <>
         <Link href={`/orders/${encodeURIComponent(payment.orderReference)}/payment${storeContextId ? `?storeId=${encodeURIComponent(storeContextId)}` : ""}`} className="eo-text-link text-sm font-semibold">Payment details</Link>
-        <Link href={`/track?reference=${encodeURIComponent(payment.orderReference)}`} className="eo-text-link text-sm font-semibold">
+        {canTrack && <Link href={trackingLoginReturnUrl({ kind: "PARCEL", reference: payment.orderReference }, Boolean(storeContextId), storeContextId)} className="eo-text-link text-sm font-semibold">
           {payment.status === "SUCCEEDED" ? "Track your delivery" : "View order status"}
-        </Link></>}
+        </Link>}</>}
       </div>
     </OperationalPanel>
   </>;
