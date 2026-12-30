@@ -120,9 +120,15 @@ export function renderEmailHtml(opts: LayoutOptions): string {
 </html>`;
 }
 
-// Separate the booking number only for the two standard payment subjects.
+// Only reformat recognised subjects. Unrecognised or customised subjects stay intact.
 // Keep every digit, wallet breakdown and cash instruction from the reviewed message.
 function paymentHeading(title: string) {
+  const pending = /^booking ([a-z0-9_-]+) received — payment required$/i.exec(title);
+  if (pending) return { title: "Payment required", reference: "Parcel " + pending[1] };
+  const deposit = /^(R\d+\.\d{2}) deposit confirmed for ([a-z0-9_-]+) \((R\d+\.\d{2} cash (?:due|collected))\)$/i.exec(title);
+  if (deposit) return { title: "Deposit confirmed", reference: "Parcel " + deposit[2] + " · " + deposit[1] + " paid · " + deposit[3] };
+  const accepted = /^order ([a-z0-9_-]+) accepted \((R\d+\.\d{2} cash (?:due|collected))\)$/i.exec(title);
+  if (accepted) return { title: "Booking accepted", reference: "Parcel " + accepted[1] + " · " + accepted[2] };
   const match = /^payment confirmed for ([a-z0-9_-]+)$/i.exec(title);
   if (match) return { title: "Payment confirmed", reference: "Parcel " + match[1] };
   const receipt = /^payment ([a-z0-9_-]+) confirmed$/i.exec(title);

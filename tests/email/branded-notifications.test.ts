@@ -93,3 +93,24 @@ it("keeps the verified deposit and the outstanding amount distinct in a readable
   expect(html).not.toMatch(/border-left|box-shadow|linear-gradient|fully paid/i);
   expect(html).toContain("View my orders");
 });
+
+it.each(["due", "collected"])("preserves COD cash %s when shortening a real deposit subject", state => {
+  const html = renderCanonicalEmail({
+    title: `KT Couriers: R50.51 deposit confirmed for KT-2048 (R50.50 cash ${state})`,
+    body: "Your R50.51 deposit for parcel KT-2048 is verified.",
+    actionRoute: "/account/orders",
+  });
+  expect(html).toContain("Deposit confirmed</h1>");
+  expect(html).toContain(`Parcel KT-2048 · R50.51 paid · R50.50 cash ${state}`);
+  expect(html).not.toContain("/track");
+});
+
+it("points booking requests to payment details before collection", () => {
+  const mail = renderTemplate(EmailTemplateType.ORDER_CONFIRMATION, {
+    name: "Mia", orderNumber: "KT-42", deliveryType: "Parcel", pickupAddress: "Randburg", dropoffAddress: "Pretoria",
+  });
+  for (const content of [mail.html, mail.text]) {
+    expect(content).toContain("/account/orders");
+    expect(content).not.toContain("/track");
+  }
+});

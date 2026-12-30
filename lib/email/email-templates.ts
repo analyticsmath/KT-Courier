@@ -187,7 +187,7 @@ function renderOtp(ctx: OtpContext): RenderedEmail {
   const text = `Hi ${ctx.name},\n\nYour verification code is: ${ctx.otp}\n\nIt expires in ${ctx.expiresMinutes} minutes.\n\nKeep this code private. If you didn’t request it, ignore this email.`;
   return {
     subject,
-    html: renderEmailHtml({ title, body }),
+    html: renderEmailHtml({ title, body, preheader: `Your code expires in ${ctx.expiresMinutes} minutes. Keep it private.` }),
     text: renderEmailText(title, text),
   };
 }
@@ -203,7 +203,7 @@ function renderPasswordReset(ctx: PasswordResetContext): RenderedEmail {
   `;
   return {
     subject,
-    html: renderEmailHtml({ title, body, actionUrl: ctx.resetUrl, actionLabel: "Reset password" }),
+    html: renderEmailHtml({ title, body, preheader: `This password reset link expires in ${ctx.expiresMinutes} minutes.`, actionUrl: ctx.resetUrl, actionLabel: "Reset password" }),
     text: renderEmailText(title, `Hi ${ctx.name},\n\nWe received a password reset request. Use this link to reset your password (expires in ${ctx.expiresMinutes} minutes):\n\n${ctx.resetUrl}\n\nIf you did not request a reset, ignore this email.`),
   };
 }
@@ -271,13 +271,13 @@ function renderOrderConfirmation(ctx: OrderConfirmationContext): RenderedEmail {
       </tr>
     </table>
     ${price}
-    <p>We will notify you when your order status is updated.</p>
+    <p>We’ll let you know when your order status changes.</p>
   `;
   const textBody = `Hi ${ctx.name},\n\nYour delivery request has been received.\n\nOrder: ${ctx.orderNumber}\nDelivery type: ${ctx.deliveryType}\nPickup: ${ctx.pickupAddress}\nDropoff: ${ctx.dropoffAddress}${ctx.priceEstimate ? `\nEstimated price: ${ctx.priceEstimate}` : ""}\n\nWe will notify you when your order status is updated.`;
   return {
     subject,
-    html: renderEmailHtml({ title, body, actionUrl: ctx.orderUrl ?? "/track", actionLabel: "Track delivery" }),
-    text: renderEmailText(title, textBody, ctx.orderUrl ?? "/track"),
+    html: renderEmailHtml({ title, body, actionUrl: ctx.orderUrl ?? "/account/orders", actionLabel: "View order" }),
+    text: renderEmailText(title, textBody, ctx.orderUrl ?? "/account/orders"),
   };
 }
 
@@ -289,7 +289,6 @@ function renderOrderStatusChanged(ctx: OrderStatusChangedContext): RenderedEmail
     : "";
   const body = `
     <p>Hi ${ctx.name},</p>
-    <p>The status of your delivery order has been updated.</p>
     <table style="width:100%;border-collapse:collapse;margin:20px 0;font-size:14px;">
       <tr>
         <td style="padding:10px 0;border-bottom:1px solid #e3e7e4;vertical-align:top;color:#565e58;width:34%;padding-right:12px;">Order number</td>
@@ -312,9 +311,8 @@ function renderOrderStatusChanged(ctx: OrderStatusChangedContext): RenderedEmail
 
 function renderAdminNewOrder(ctx: AdminNewOrderContext): RenderedEmail {
   const subject = `New delivery request: ${ctx.orderNumber}`;
-  const title = "New delivery request received";
+  const title = "New delivery request";
   const body = `
-    <p>A new delivery request has been submitted on the KT Couriers platform.</p>
     <table style="width:100%;border-collapse:collapse;margin:20px 0;font-size:14px;">
       <tr>
         <td style="padding:10px 0;border-bottom:1px solid #e3e7e4;vertical-align:top;color:#565e58;width:34%;padding-right:12px;">Order number</td>
@@ -356,7 +354,7 @@ function renderDeliveryOtp(ctx: DeliveryOtpContext): RenderedEmail {
   const text = `Hi ${ctx.name},\n\nGive this code to your assigned driver only once you have received your parcel.\n\nYour delivery confirmation code is:\n\n  ${ctx.otp}\n\nValid for ${ctx.expiresMinutes} minutes.\n\nOrder: ${ctx.orderNumber}\n\nNever share this code over the phone or by message.`;
   return {
     subject,
-    html: renderEmailHtml({ title, body, actionUrl: ctx.orderUrl, actionLabel: "View order" }),
+    html: renderEmailHtml({ title, body, preheader: "Only share your code with the driver after you receive your parcel.", actionUrl: ctx.orderUrl, actionLabel: "View order" }),
     text: renderEmailText(title, text, ctx.orderUrl),
   };
 }
