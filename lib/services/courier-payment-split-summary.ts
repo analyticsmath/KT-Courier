@@ -232,7 +232,7 @@ export async function describeCourierOrderPaymentSplitFromDb(
           ? " via wallet balance"
           : "";
 
-    const paymentConfirmedBody = `We received your R${depositPaidZar} deposit${breakdownNote} for parcel ${order.orderNumber}. ${cash.message}`;
+    const paymentConfirmedBody = `Your R${depositPaidZar} deposit${breakdownNote} for parcel ${order.orderNumber} is verified. ${cash.message}`;
     const acceptanceBody = `We’ve accepted parcel booking ${order.orderNumber} after receiving your R${depositPaidZar} deposit. ${cash.message}`;
 
     return Object.freeze({
