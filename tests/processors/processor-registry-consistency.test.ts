@@ -109,6 +109,17 @@ describe("Workstream A: Processor Registry and Compile-Time Closure", () => {
 
     expect(paymentResult.success).toBe(true);
     expect(paymentResult.mode).toBe("DRY_RUN");
+    expect(dryRunDb.paymentVerifiedEventIntent.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      take: 10,
+      where: expect.objectContaining({
+        eventType: "PAYMENT_SUCCEEDED_VERIFIED",
+        deliveries: { none: { consumer: "PAYMENT_SUCCESS_DISPATCH_V1", status: { in: ["COMPLETED", "RECONCILIATION_REQUIRED"] } } },
+      }),
+    }));
+    expect(dryRunDb.payment.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      take: 10,
+      where: expect.objectContaining({ status: "SUCCEEDED", successWebhookEventId: null, successLedgerJournalId: { not: null } }),
+    }));
     expect(paymentResult.itemsClaimed).toBe(0);
     expect(paymentResult.itemsCompleted).toBe(0);
     expect(paymentResult.safeSummary).toContain("[DRY_RUN]");

@@ -48,7 +48,10 @@ describe("Phase 20 settlement and recovery composition", () => {
   });
 
   it("wires Phase 12 successful payment handling to the durable marketplace finalizer", () => {
-    expect(source("lib/services/paystack-webhook-application.service.ts")).toContain("PAYMENT_SUCCEEDED_VERIFIED");
+    const webhook = source("lib/services/paystack-webhook-application.service.ts");
+    expect(source("lib/payments/verified-payment-work.ts")).toContain('VERIFIED_PAYMENT_EVENT_TYPE = "PAYMENT_SUCCEEDED_VERIFIED"');
+    expect(webhook).toContain('import { VERIFIED_PAYMENT_EVENT_TYPE } from "@/lib/payments/verified-payment-work"');
+    expect(webhook).toContain("eventType: VERIFIED_PAYMENT_EVENT_TYPE");
     const hook = source("lib/marketplace-checkout/marketplace-payment-success-hook.service.ts");
     for (const token of ["createOrResolveFinalizationReceipt", "finalizePaidMarketplaceCheckout", "markCheckoutReconciliationRequired"]) expect(hook).toContain(token);
     const processor = source("lib/payments/verified-payment-event-processor.service.ts");

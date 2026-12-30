@@ -5,21 +5,14 @@ import { onVerifiedMarketplacePaymentSucceededInProduction } from "@/lib/marketp
 import { onVerifiedSubscriptionPaymentSucceededInProduction } from "@/lib/subscriptions/subscription-payment-success-hook.service";
 import { ManagedMarketingService } from "@/lib/advertising/managed-marketing.service";
 import { openPaymentReconciliationCaseWithinTransaction } from "@/lib/services/payment-reconciliation.service";
-import { consumeVerifiedRecoveryEffect, listVerifiedRecoveryCandidates } from "./verified-payment-recovery-effects";
-import { VERIFIED_PAYMENT_EVENT_TYPE } from "@/lib/services/paystack-webhook-application.service";
+import { consumeVerifiedRecoveryEffect } from "./verified-payment-recovery-effects";
+import {
+  listSignedCandidates, listVerifiedRecoveryCandidates,
+  VERIFIED_PAYMENT_EVENT_TYPE, VERIFIED_PAYMENT_EVENT_CONSUMER, type VerifiedPaymentEvent,
+} from "./verified-payment-work";
+export { countVerifiedPaymentWork, VERIFIED_PAYMENT_EVENT_CONSUMER, type VerifiedPaymentEvent } from "./verified-payment-work";
 
-export const VERIFIED_PAYMENT_EVENT_CONSUMER = "PAYMENT_SUCCESS_DISPATCH_V1" as const;
 const PROCESSING_LEASE_MS = 5 * 60_000;
-
-export type VerifiedPaymentEvent = Readonly<{
-  id: string;
-  publicReference: string;
-  eventIdentity: string;
-  paymentId: string;
-  successfulAttemptId: string;
-  webhookEventId: string;
-  subjectType: "COURIER_ORDER" | "MARKETPLACE_CHECKOUT" | "SUBSCRIPTION_INVOICE" | "MANAGED_MARKETING_REQUEST";
-}>;
 
 type EventClaim = Readonly<{ kind: "CLAIMED"; receiptId: string; attemptCount: number } | { kind: "SKIPPED" }>;
 
@@ -88,19 +81,7 @@ function operationId(event: VerifiedPaymentEvent): string {
 
 export function createPrismaVerifiedPaymentEventRepository(database: any = prisma): VerifiedPaymentEventRepository & { listCandidates(limit: number, subjectTypes?: readonly VerifiedPaymentEvent["subjectType"][]): Promise<VerifiedPaymentEvent[]> } {
   return Object.freeze({
-    async listCandidates(limit, subjectTypes) {
-      const bounded = Math.max(1, Math.min(limit, 500));
-      return database.paymentVerifiedEventIntent.findMany({
-        where: {
-          eventType: VERIFIED_PAYMENT_EVENT_TYPE,
-          ...(subjectTypes?.length ? { subjectType: { in: subjectTypes } } : {}),
-          deliveries: { none: { consumer: VERIFIED_PAYMENT_EVENT_CONSUMER, status: { in: ["COMPLETED", "RECONCILIATION_REQUIRED"] } } },
-        },
-        select: { id: true, publicReference: true, eventIdentity: true, paymentId: true, successfulAttemptId: true, webhookEventId: true, subjectType: true },
-        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-        take: bounded,
-      });
-    },
+    listCandidates: (limit, subjectTypes) => listSignedCandidates(database, limit, subjectTypes),
     async claim(event) {
       return database.$transaction(async (tx: any) => {
           await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "PaymentVerifiedEventIntent" WHERE "id" = ${event.id} FOR UPDATE`);
@@ -160,14 +141,6 @@ export function createPrismaVerifiedPaymentEventRepository(database: any = prism
       }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
     },
   });
-}
-
-/** Read-only inventory includes both signed webhook and authenticated Verify
- * API receipt work, so the production worker wakes for either source. */
-export async function countVerifiedPaymentWork(limit: number, subjectTypes?: readonly VerifiedPaymentEvent["subjectType"][]): Promise<number> {
-  const signed = await createPrismaVerifiedPaymentEventRepository().listCandidates(limit, subjectTypes);
-  const recovered = await listVerifiedRecoveryCandidates(prisma, limit - signed.length, subjectTypes);
-  return signed.length + recovered.length;
 }
 
 export async function consumeVerifiedPaymentEvents(input: Readonly<{ limit: number; subjectTypes?: readonly VerifiedPaymentEvent["subjectType"][] }>): Promise<Readonly<Record<VerifiedPaymentEventConsumeOutcome, number>>> {

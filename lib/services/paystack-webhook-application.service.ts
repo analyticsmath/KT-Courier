@@ -54,7 +54,8 @@ import { describeCourierOrderPaymentSplitFromDb } from "@/lib/services/courier-p
 import { createQaPaystackClient, resolveQaAcceptanceLaneConfig, resolveQaPaystackWebhookSecrets } from "@/lib/qa-acceptance/config";
 import { ensureQaPlatformSandboxAccountsInTx } from "@/lib/qa-acceptance/ledger";
 
-export const VERIFIED_PAYMENT_EVENT_TYPE = "PAYMENT_SUCCEEDED_VERIFIED" as const;
+import { VERIFIED_PAYMENT_EVENT_TYPE } from "@/lib/payments/verified-payment-work";
+export { VERIFIED_PAYMENT_EVENT_TYPE };
 export const VERIFIED_PAYMENT_EVENT_SCHEMA_VERSION = 1 as const;
 
 export const PaystackChargeSuccessDataSchema = z.object({

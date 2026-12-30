@@ -2,37 +2,17 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { hasRecoveredDownstreamReceipt } from "./verified-parcel-receipt";
 import { openPaymentReconciliationCaseWithinTransaction } from "@/lib/services/payment-reconciliation.service";
-import type { VerifiedPaymentEvent, VerifiedPaymentEventEffects, VerifiedPaymentEventConsumeOutcome } from "./verified-payment-event-processor.service";
+import type { VerifiedPaymentEventEffects, VerifiedPaymentEventConsumeOutcome } from "./verified-payment-event-processor.service";
 
-type Subject = Exclude<VerifiedPaymentEvent["subjectType"], "COURIER_ORDER">;
-type Candidate = { id: string; subjectType: Subject; successfulAttemptId: string | null };
-const incomplete: Record<Subject, Prisma.PaymentWhereInput> = {
-  MARKETPLACE_CHECKOUT: { subjectType: "MARKETPLACE_CHECKOUT", marketplaceCheckoutId: { not: null }, marketplaceOrderId: null },
-  SUBSCRIPTION_INVOICE: { subjectType: "SUBSCRIPTION_INVOICE", subscriptionInvoiceId: { not: null }, subscriptionInvoice: { is: { status: "ISSUED" } } },
-  MANAGED_MARKETING_REQUEST: { subjectType: "MANAGED_MARKETING_REQUEST", managedMarketingRequestId: { not: null }, managedMarketingBillingEvidence: { is: null } },
-};
+import { verifiedRecoveryCandidatesWhere, type Candidate } from "./verified-payment-work";
+export { verifiedRecoveryCandidatesWhere, listVerifiedRecoveryCandidates } from "./verified-payment-work";
 
+type Subject = Candidate["subjectType"];
 const completed: Record<Subject, Prisma.PaymentWhereInput> = {
   MARKETPLACE_CHECKOUT: { marketplaceOrderId: { not: null }, marketplaceOrderSubject: { isNot: null } },
   SUBSCRIPTION_INVOICE: { subscriptionInvoice: { is: { status: "PAID" } }, SubscriptionInvoiceSettlement: { is: { status: "SETTLED" } } },
   MANAGED_MARKETING_REQUEST: { managedMarketingBillingEvidence: { isNot: null } },
 };
-
-export function verifiedRecoveryCandidatesWhere(subjects?: readonly VerifiedPaymentEvent["subjectType"][]): Prisma.PaymentWhereInput {
-  return {
-    provider: "PAYSTACK", status: "SUCCEEDED", reconciliationStatus: "RESOLVED", isQaAcceptance: false, qaAcceptanceRunId: null,
-    successLedgerJournalId: { not: null }, successfulAttemptId: { not: null }, successWebhookEventId: null,
-    successfulAttempt: { is: { provider: "PAYSTACK", providerEnvironment: "PRODUCTION", status: "SUCCEEDED" } },
-    statusHistory: { some: { reasonCode: "PAYSTACK_VERIFY_API_CONFIRMED", actorType: "PROVIDER", toStatus: "SUCCEEDED" } },
-    OR: (Object.keys(incomplete) as Subject[]).filter(subject => !subjects || subjects.includes(subject)).map(subject => incomplete[subject]),
-  };
-}
-
-export async function listVerifiedRecoveryCandidates(db: Pick<Prisma.TransactionClient, "payment">, limit: number, subjects?: readonly VerifiedPaymentEvent["subjectType"][]): Promise<Candidate[]> {
-  if (limit <= 0) return [];
-  const rows = await db.payment.findMany({ where: verifiedRecoveryCandidatesWhere(subjects), select: { id: true, subjectType: true, successfulAttemptId: true }, orderBy: [{ succeededAt: "asc" }, { id: "asc" }], take: Math.min(limit, 500) });
-  return rows.filter((row): row is Candidate => row.subjectType !== "COURIER_ORDER");
-}
 
 /** The receipt is already committed. Never create a synthetic webhook or
  * another financial receipt. Effects each own their canonical idempotency

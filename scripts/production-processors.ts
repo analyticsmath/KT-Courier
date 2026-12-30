@@ -31,7 +31,7 @@ import { resolveAdvertisingGovernedReady } from "../lib/advertising/production-l
 import { PROCESSOR_REGISTRY, type ProcessorName } from "../lib/processors/processor-registry";
 import { checkMarketplaceStoreOrderInitializationReadiness } from "../lib/processors/marketplace-store-order-readiness";
 import type { ClusterProcessorHeartbeatValue, ProductionProcessor } from "../lib/processors/production-loop";
-import { countVerifiedPaymentWork } from "../lib/payments/verified-payment-event-processor.service";
+import { countVerifiedPaymentWork } from "../lib/payments/verified-payment-work";
 import { listPendingCustomerOrderIntents } from "../lib/notifications/customer-order-publication";
 import { emailWorkWhere } from "../lib/notifications/email-delivery-recovery";
 import { hasRequiredDomainNotificationWork } from "../lib/notifications/required-domain-intake";

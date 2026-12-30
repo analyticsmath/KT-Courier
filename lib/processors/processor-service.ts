@@ -305,9 +305,7 @@ export const PROCESSOR_HANDLERS: Record<ImplementedProcessorName, ProcessorHandl
   },
   "consume-verified-payment-events": async ({ mode, batchSize }) => {
     if (mode === "DRY_RUN") {
-      const { countVerifiedPaymentWork } = await import(
-        "@/lib/payments/verified-payment-event-processor.service"
-      );
+      const { countVerifiedPaymentWork } = await import("@/lib/payments/verified-payment-work");
       const candidateCount = await countVerifiedPaymentWork(batchSize);
       return {
         itemsExamined: candidateCount,
@@ -426,9 +424,7 @@ export const PROCESSOR_HANDLERS: Record<ImplementedProcessorName, ProcessorHandl
 
   "finalize-paid-marketplace-checkouts": async ({ mode, batchSize }) => {
     if (mode === "DRY_RUN") {
-      const { countVerifiedPaymentWork } = await import(
-        "@/lib/payments/verified-payment-event-processor.service"
-      );
+      const { countVerifiedPaymentWork } = await import("@/lib/payments/verified-payment-work");
       const candidateCount = await countVerifiedPaymentWork(batchSize, [
         "MARKETPLACE_CHECKOUT",
       ]);
