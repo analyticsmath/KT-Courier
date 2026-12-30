@@ -1774,58 +1774,97 @@ svg {
   }
 }
 
-.commission-page { display: grid; grid-template-columns: minmax(0,1fr); gap: 20px; max-width: 1160px; color: #132d48; font-size: 14px; }
-.cp-card { border: 1px solid #dee6ef; background: white; border-radius: 16px; box-shadow: 0 3px 8px rgb(8 35 63 / 4%); min-width: 0; overflow-wrap: anywhere; }
-.cp-heading { padding: 20px 24px; }
-.cp-heading h2 { font-size: 19px; font-weight: 650; letter-spacing: -.025em; }
-.cp-heading p, .cp-span, .cp-defaults p { margin-top: 4px; line-height: 1.55; color: #52657a; }
-.commission-page small { display: block; font-size: 13px; font-weight: 400; color: #566981; margin-top: 5px; }
-.cp-heading small, .cp-defaults small { display: inline; margin-left: 6px; }
-.cp-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 18px 24px; padding: 0 24px 24px; }
-.cp-span { grid-column: 1/-1; border-top: 1px solid #e7ecf3; padding-top: 16px; }
-.commission-page label { font-weight: 600; }
+/* Finance register. Reuse the ink, rules and action treatment of the admin desk. */
+.commission-page {
+  --ink: #202522;
+  --secondary: #515a55;
+  --line: #e2e7e4;
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 24px;
+  max-width: 1180px;
+  font-size: 14px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.commission-page .eo-page-header { align-items: center; margin: 0; }
+.commission-page .eo-page-header__title { color: var(--ink); font-weight: 650; letter-spacing: -.045em; }
+.commission-page .cp-primary, .commission-page button {
+  display: inline-flex; justify-content: center; align-items: center; padding: 10px 20px;
+  min-height: 44px; border-radius: 8px; background: var(--ink); color: white;
+  font-size: 14px; font-weight: 600; line-height: 1.25;
+}
+.commission-page button:disabled { opacity: .55; cursor: wait; }
+.commission-page :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.cp-filter { display: flex; align-items: center; flex-wrap: wrap; column-gap: 24px; border-bottom: 1px solid var(--line); }
+.cp-filter a { display: inline-flex; align-items: center; min-height: 44px; color: var(--secondary); font-weight: 500; }
+.cp-filter a[aria-current] { color: var(--ink); font-weight: 650; text-decoration: underline 2px; text-underline-offset: 9px; }
+.cp-register { width: 100%; border-collapse: separate; border-spacing: 0; text-align: left; }
+.cp-register :is(th,td) { padding: 16px 10px; vertical-align: middle; text-align: left; background: transparent; border: none; border-bottom: 1px solid var(--line); }
+.cp-register thead th { font-size: 13px; font-weight: 550; color: var(--secondary); padding-block: 0 12px; }
+.cp-register th:first-child { padding-left: 0; width: 34%; }
+.cp-register :is(th,td):last-child { padding-right: 0; }
+.cp-register :is(th,td):nth-child(3) { text-align: right; padding-right: clamp(16px,3vw,54px); }
+.cp-register tbody tr { position: relative; }
+.cp-register tbody tr:is(:hover,:focus-within) { background: #f7f8f7; }
+.cp-register tbody th { font-weight: 600; font-size: 15px; }
+.cp-register tbody a { color: var(--ink); text-decoration: none; }
+.cp-register tbody a::after { position: absolute; inset: 0; content: ""; }
+.cp-register tbody tr:is(:hover,:focus-within) .cp-name { text-decoration: underline; text-underline-offset: 4px; }
+.cp-register tbody td:nth-child(3) { font-weight: 600; }
+.cp-register small, .cp-ref, .commission-page li small { display: block; color: var(--secondary); font-size: 12px; margin-top: 4px; font-weight: 400; }
+.cp-ref { font-family: var(--eo-font-mono,monospace); }
+.cp-register [data-state=ACTIVE] { color: #266448; }
+.cp-register [data-state=REJECTED], .commission-page [role=alert] { color: #973328; }
+.cp-editor { max-width: 870px; }
+.cp-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 18px 24px; padding: 16px 0 24px; }
+.cp-fields legend, .cp-settings summary, .cp-defaults summary { font-weight: 600; font-size: 16px; letter-spacing: -.02em; }
+.cp-form > fieldset+fieldset legend { width: 100%; border-top: 1px solid var(--line); padding-top: 20px; }
+.cp-settings, .cp-defaults { padding-block: 18px; border-top: 1px solid var(--line); }
+.cp-settings .cp-fields { padding-bottom: 0; }
+.cp-settings summary, .cp-defaults summary { cursor: pointer; }
+.cp-defaults small { margin-left: 10px; font-size: 13px; font-weight: 400; color: var(--secondary); }
+.cp-defaults p { max-width: 70ch; margin-block: 12px; }
+.cp-fields > *, .cp-form fieldset { min-width: 0; }
+.cp-fields small, .cp-span, .cp-defaults p, .cp-footer p:not([role=alert]) { color: var(--secondary); font-size: 13px; font-weight: 400; }
+.cp-fields small { display: block; margin-top: 6px; }
+.cp-span { grid-column: 1/-1; margin-top: -10px; }
+.commission-page label { font-weight: 550; }
 .commission-page :is(input:not([type=checkbox]),select) {
   display: block; width: 100%; min-width: 0; min-height: 44px; margin-top: 6px;
-  border-radius: 9px; border: 1px solid #bfcedf; background-color: white; color: #102944;
+  border-radius: 7px; border: 1px solid #c6cdc9; background: white; color: var(--ink);
   padding: 10px 12px; font-size: 14px; font-weight: 400;
 }
-.commission-page input[readonly] { background: #f2f6fa; }
-.commission-page :is(input, select, button, a, summary):focus-visible { outline: 3px solid #2466aa; outline-offset: 2px; }
-.cp-footer { display: flex; align-items: center; flex-wrap: wrap; justify-content: end; gap: 16px; padding: 16px 24px; background: #f7faff; border-top: 1px solid #e1e9f2; border-radius: 0 0 16px 16px; }
+.commission-page input[readonly] { background: #f7f8f7; }
+.cp-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; justify-content: flex-end; border-top: 1px solid var(--line); padding-top: 20px; }
 .cp-footer p { margin-right: auto; }
-.cp-footer [role=alert] { color: #a72924; }
-.cp-footer a, .commission-page > a { color: #144f8c; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
-.commission-page button { min-height: 44px; padding: 10px 19px; border-radius: 9px; color: #103f71; background: #eaf2fb; font-size: 14px; font-weight: 600; }
-.commission-page .cp-primary, .commission-page [aria-label="commission-plan-actions"] button:first-child { background: #144f8c; color: white; }
-.commission-page button:disabled { opacity: .6; cursor: wait; }
-.cp-defaults { padding: 16px 24px; }
-.cp-defaults summary { cursor: pointer; font-weight: 600; }
-.cp-defaults p { margin: 12px 0; }
-.cp-row { display: grid; grid-template-columns: minmax(0,2fr) 124px 1fr minmax(164px,1.2fr) 20px; align-items: center; gap: 16px; padding: 17px 24px; border-top: 1px solid #e6ecf2; font-variant-numeric: tabular-nums; }
-.cp-head { background: #f5f8fc; color: #4c6078; font-weight: 600; font-size: 13px; padding-block: 12px; }
-.cp-row strong { font-size: 15px; font-weight: 620; }
-.cp-row .cp-ref { font-family: ui-monospace, monospace; font-size: 12px; color: #21598c; }
-.cp-arrow { font-size: 24px; color: #24568b; }
-.cp-status { font-weight: 600; font-size: 12px; background: #edf1f5; color: #39506c; padding: 5px 10px; border-radius: 8px; justify-self: start; }
-.cp-status:is([data-state="ACTIVE"],[data-state="APPROVED"]) { color: #14603e; background: #e5f7ee; }
-.cp-status[data-state="UNDER_REVIEW"] { color: #80500d; background: #fff3d6; }
-.cp-status[data-state="REJECTED"] { color: #9e262b; background: #fff0f0; }
-.cp-row:focus-visible, a.cp-row:hover { background: #f1f7ff; box-shadow: inset 3px 0 #2466aa; }
-.commission-page dl { display: grid; grid-template-columns: minmax(80px, 1fr) 3fr; gap: 12px; }
-.commission-page dt { color: #566981; }
+.cp-footer a, .commission-page > a { width: fit-content; text-decoration: underline; text-underline-offset: 4px; }
+.commission-page dl { display: grid; grid-template-columns: minmax(80px,1fr) 3fr; gap: 12px; }
+.commission-page dt { color: var(--secondary); }
 .commission-page dd { font-weight: 550; }
-.commission-page ol li { padding-block: 12px; border-top: 1px solid #e1e9f2; }
-@media (max-width: 1024px) {
-  .cp-head { display: none; }
-  .cp-row:not(.cp-head) { position: relative; grid-template-columns: 1fr 1.35fr; padding: 18px 36px 18px 18px; gap: 12px; }
-  .cp-row > :first-child { grid-column: 1/-1; }
-  .cp-arrow { position: absolute; right: 15px; top: 14px; }
-  .cp-status { grid-column: 1/-1; }
+.commission-page ol li { padding-block: 12px; border-top: 1px solid var(--line); }
+@media (max-width: 960px) {
+  .cp-register, .cp-register tbody { display: block; }
+  .cp-register thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .cp-register tbody tr { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 6px 10px; border-bottom: 1px solid var(--line); padding: 18px 0; }
+  .cp-register tbody :is(th,td):nth-child(n) { padding: 0; border: none; width: auto; font-size: 13px; }
+  .cp-register tbody th:first-child { grid-column: 1/-1; font-size: 16px; }
+  .cp-register tbody td:nth-child(3) { grid-row: 2; grid-column: 2; }
+  .cp-register tbody td[data-label] { grid-column: 1/-1; color: var(--secondary); }
+  .cp-register td[data-label]::before { content: attr(data-label) " (SAST)  "; font-weight: 550; }
+  .cp-register small { display: inline; margin-left: 6px; }
+  .cp-filter { column-gap: 17px; }
 }
 @media (max-width: 680px) {
-  .cp-fields { grid-template-columns: minmax(0,1fr); padding: 0 16px 16px; }
-  .cp-heading, .cp-defaults, .cp-footer { padding: 16px; }
-  .cp-defaults small { display: block; margin-left: 0; }
+  .cp-fields { grid-template-columns: minmax(0,1fr); }
+  .cp-defaults small { display: block; margin: 5px 0 0; }
   .commission-page :is(input:not([type=checkbox]),select) { font-size: 16px; }
   .cp-footer button { width: 100%; }
 }
+
+.kt-receipt { font-variant-numeric: tabular-nums; }
+.kt-receipt > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 5px 12px; border-bottom: 1px solid #e2e7e4; padding: 14px 0; align-items: baseline; }
+.kt-receipt dt { font-size: 14px; color: #515a55; }
+.kt-receipt dd { max-width: 100%; overflow-wrap: anywhere; color: #202522; }
+.kt-receipt .eo-status { background: none; padding: 0; border: 0; font-size: 14px; }

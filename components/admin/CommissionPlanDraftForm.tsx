@@ -67,12 +67,10 @@ export function CommissionPlanDraftForm({ stores = [], selectedStoreId, moduleRa
     }
   }
   return <form onSubmit={event => { event.preventDefault(); void submit(new FormData(event.currentTarget)); }}
-    onChange={() => setMessage(null)} className="cp-card" aria-label="create-commission-plan">
-    <div className="cp-heading"><h2>Create commission plan draft</h2>
-      <p>A second administrator must approve the plan before it can take effect.</p>
-    </div>
+    onChange={() => setMessage(null)} className="cp-form" aria-label="create-commission-plan">
     <fieldset className="cp-fields" disabled={busy || !!created}>
-    <div><label htmlFor="commission-subject">Policy subject</label><select id="commission-subject" value={subjectType} onChange={(event) => setSubjectType(event.target.value)}><option value="COURIER_ORDER">Courier orders</option><option value="MARKETPLACE_STORE_ORDER" disabled={!stores.length}>Marketplace store settlement</option></select></div>
+      <legend>Commission terms</legend>
+    <div><label htmlFor="commission-subject">Policy subject</label><select id="commission-subject" value={subjectType} onChange={(event) => setSubjectType(event.target.value)}><option value="COURIER_ORDER">Courier orders</option><option value="MARKETPLACE_STORE_ORDER" disabled={!stores.length}>Marketplace store</option></select></div>
     {subjectType === "COURIER_ORDER" && (
       <div>
         <label htmlFor="commission-courier-scope">Courier policy scope</label>
@@ -88,7 +86,7 @@ export function CommissionPlanDraftForm({ stores = [], selectedStoreId, moduleRa
       <div><label htmlFor="commission-store">Store</label><select id="commission-store" name="storeId" required defaultValue={selectedStoreId ?? ""}><option value="" disabled>Choose a pending or active store</option>{stores.map((store) => <option key={store.id} value={store.id}>{store.name}{store.status === "PENDING" ? " (pending)" : ""}</option>)}</select></div>
       {moduleRates.length > 0 && <label>Rate source
         <select value={moduleId} onChange={event => setModuleId(event.target.value)}>
-          <option value="">Individually negotiated</option>
+          <option value="">Agreed with the store</option>
           {moduleRates.map(rate => <option key={rate.id} value={rate.id}>{rate.name} · {(rate.bps / 100).toFixed(2)}%</option>)}
         </select>
         <small>This rate applies across the store. Future rate changes need a new agreement.</small>
@@ -102,13 +100,22 @@ export function CommissionPlanDraftForm({ stores = [], selectedStoreId, moduleRa
         min={storePlan ? 8 : 0} max={storePlan ? 10 : 100} step="0.01" required aria-describedby="rate-help" />
       <small id="rate-help">{storePlan ? "8–10% of the seller subtotal, excluding delivery." : "Enter a percentage from 0 to 100."}</small>
     </div>
-    <p className="cp-span">Enter dates in South African time (SAST). Leave the end blank for an ongoing plan.</p>
+    </fieldset>
+    <fieldset className="cp-fields" disabled={busy || !!created}>
+      <legend>Effective dates</legend>
+      <p className="cp-span">South African time (SAST). Leave the end date blank for an ongoing plan.</p>
     <label htmlFor="commission-effective-from">Effective from<input id="commission-effective-from" name="effectiveFrom" type="datetime-local" required /></label>
-    <label htmlFor="commission-effective-until">Effective until (exclusive)<input id="commission-effective-until" name="effectiveUntil" type="datetime-local" /></label>
+    <label htmlFor="commission-effective-until">End date (exclusive)<input id="commission-effective-until" name="effectiveUntil" type="datetime-local" /></label>
+    </fieldset>
+    <details className="cp-settings" open>
+      <summary>Calculation settings</summary>
+      <fieldset className="cp-fields" disabled={busy || !!created}>
     <label htmlFor="commission-calculation-version">Calculation version<input id="commission-calculation-version" name="calculationVersion" defaultValue="commission-v1" required /></label>
     <label htmlFor="commission-rule-code">Platform rule code<input id="commission-rule-code" name="ruleCode" defaultValue="PLATFORM_COMMISSION" required /></label>
     </fieldset>
+    </details>
     <div className="cp-footer">
+      {!message && !created && <p>A second administrator must approve the draft before activation.</p>}
       {message && <p role="alert">{message}</p>}
       {created ? <><p role="status">Draft {created.publicReference} created.</p>
         <Link href={`/admin/commission-plans/${created.id}`}>Review draft →</Link>

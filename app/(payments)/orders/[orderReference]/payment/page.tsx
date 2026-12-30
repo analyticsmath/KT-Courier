@@ -100,36 +100,36 @@ export default async function OrderPaymentPage({
         description="Review the amount and payment status for this booking."
       />
       <OperationalPanel className="space-y-5">
-        <dl className="grid gap-4 sm:grid-cols-2">
+        <dl className="kt-receipt">
           <div>
-            <dt className="text-xs font-bold uppercase text-[var(--kt-text-muted)]">
+            <dt className="text-sm">
               Order reference
             </dt>
-            <dd className="mt-1 font-bold">{page.orderReference}</dd>
+            <dd className="font-medium">{page.orderReference}</dd>
           </div>
           <div>
-            <dt className="text-xs font-bold uppercase text-[var(--kt-text-muted)]">
+            <dt className="text-sm">
               Amount
             </dt>
-            <dd className="mt-1 font-mono text-xl font-black">
+            <dd className="text-lg font-semibold tabular-nums">
               ZAR {page.amount}
             </dd>
           </div>
           <div>
-            <dt className="text-xs font-bold uppercase text-[var(--eo-text-muted)]">
+            <dt className="text-sm">
               Payment status
             </dt>
-            <dd className="mt-1">
+            <dd className="min-w-0">
               <ProtectedStatus
                 {...getCustomerPaymentStatusPresentation(page.payment?.status)}
               />
             </dd>
           </div>
           <div>
-            <dt className="text-xs font-bold uppercase text-[var(--kt-text-muted)]">
+            <dt className="text-sm">
               Provider
             </dt>
-            <dd className="mt-1">{page.payment && page.payment.provider !== "PAYSTACK" && page.canCheckout === false
+            <dd className="min-w-0">{page.payment && page.payment.provider !== "PAYSTACK" && page.canCheckout === false
               ? "Recorded payment" : !page.payment && page.canCheckout === false ? "Online payment unavailable" : "Paystack"}</dd>
           </div>
         </dl>

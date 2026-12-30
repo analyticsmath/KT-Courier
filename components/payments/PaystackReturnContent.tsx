@@ -17,11 +17,11 @@ export function PaystackReturnContent({ initialPayment, cancelledInBrowser, stor
   return <>
     <ProtectedPageHeader eyebrow="Secure confirmation" title={view.title} description={payment.orderReference} />
     <OperationalPanel className="space-y-4">
-      <p className="font-semibold text-[var(--kt-ink-navy)]" role="status" aria-live="polite">{view.description}</p>
-      <dl className="grid gap-4 rounded-xl bg-kt-surface-muted p-4 sm:grid-cols-2">
-        <div><dt>Payment amount</dt><dd className="text-lg font-semibold">{payment.currency} {payment.amount}</dd></div>
+      <p className="text-[#202522]" role="status" aria-live="polite">{view.description}</p>
+      <dl className="kt-receipt">
+        <div><dt>Payment amount</dt><dd className="font-semibold">{payment.currency} {payment.amount}</dd></div>
         <div><dt>Status</dt><dd className="font-semibold" aria-live="polite">{getCustomerPaymentStatusPresentation(payment.status).label}</dd></div>
-        <div className="sm:col-span-2"><dt>Payment reference</dt><dd className="break-all font-mono text-sm">{payment.publicReference}</dd></div>
+        <div className="min-w-0"><dt>Payment reference</dt><dd className="break-all font-mono text-sm">{payment.publicReference}</dd></div>
       </dl>
       <div className="flex flex-wrap gap-4 pt-2">
         {payment.subjectType === "MANAGED_MARKETING_REQUEST" ? <Link href="/store/advertising" className="eo-text-link text-sm font-semibold">Return to advertising campaigns</Link> : <>

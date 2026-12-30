@@ -86,7 +86,7 @@
 .productTruthNotice {
   background-color: var(--kt-public-surface-primary);
   border: 1px solid var(--kt-public-border-subtle);
-  border-left: 3px solid var(--kt-public-text-primary);
+
   padding: 18px 22px;
   display: flex;
   flex-direction: column;

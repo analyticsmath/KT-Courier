@@ -428,7 +428,7 @@ export function ReconciliationManager({ initialCases }: ReconciliationManagerPro
               {/* Timeline */}
               <div>
                 <span className="font-semibold block text-[--kt-text-muted]">Case Timeline</span>
-                <div className="space-y-1 mt-1 border-l-2 border-[--kt-border] pl-3">
+                <div className="space-y-1 mt-1 border-t border-[var(--kt-soft-border)] pt-3">
                   {activeCase.timeline.map((item, idx) => (
                     <div key={idx} className="py-1">
                       <span className="font-semibold text-xs">{item.eventType}</span> —{" "}

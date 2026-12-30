@@ -66,7 +66,7 @@
 }
 
 .errorSummary {
-  border-inline-start: 3px solid var(--kt-state-error);
+  border: 1px solid var(--kt-public-border-subtle);
   background: var(--kt-state-surface);
   color: var(--kt-state-error);
   padding: 0.85rem 1rem;
@@ -110,7 +110,7 @@
   display: flex;
   align-items: flex-start;
   gap: 0.75rem;
-  border-inline-start: 3px solid var(--kt-state-success);
+  border: 1px solid var(--kt-public-border-subtle);
   background: var(--kt-state-surface);
   color: var(--kt-state-success);
   padding: 1rem;

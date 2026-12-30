@@ -28,11 +28,12 @@
 .details > div:first-child { padding-top: 0; }
 .details > div:last-child { border-bottom: 0; padding-bottom: 0; }
 .details dd { margin: 0; color: var(--eo-text-secondary); font-size: .875rem; line-height: 1.45; overflow-wrap: anywhere; }
-.notice { margin: 0; border-left: 3px solid var(--eo-warning); padding-left: var(--eo-space-3); color: var(--eo-text-secondary); font-size: .8125rem; line-height: 1.55; }
+.notice { margin: 0;  padding-block: var(--eo-space-3); color: var(--eo-text-secondary); font-size: .8125rem; line-height: 1.55; font-weight: 550; }
 .financialValue { color: var(--eo-text); font-size: 1.5rem; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
 .inbox { display: grid; gap: var(--eo-space-3); margin: 0; padding: 0; list-style: none; }
 .inboxItem { border: 1px solid var(--eo-line); border-radius: var(--eo-radius-compact); background: var(--eo-surface); padding: var(--eo-space-4); }
-.inboxUnread { border-left: 3px solid var(--eo-operational); }
+.inboxUnread { background: #f5f7f5; }
+.inboxUnread h2 { font-weight: 700; }
 .inboxItem h2 { margin: 0; color: var(--eo-text); font-size: .9375rem; font-weight: 650; }
 .inboxItem p { margin: var(--eo-space-2) 0 0; color: var(--eo-text-secondary); font-size: .8125rem; line-height: 1.5; }
 .inboxItem time { display: block; margin-top: var(--eo-space-2); color: var(--eo-text-muted); font-size: .75rem; }

@@ -406,7 +406,7 @@ export function IncidentManager({ initialIncidents }: IncidentManagerProps) {
             {/* Append-only Timeline */}
             <div>
               <h4 className="font-bold text-xs uppercase text-[--kt-text-muted] mb-2">Append-Only Incident Timeline</h4>
-              <div className="space-y-2 border-l-2 border-[--kt-border] pl-3 text-xs">
+              <div className="space-y-2 border-t border-[var(--kt-soft-border)] pt-3 text-xs">
                 {activeIncident.timeline?.map((t, i) => (
                   <div key={i} className="py-1">
                     <span className="font-bold font-mono">{t.eventType}</span> — <span>{t.safeNote}</span>

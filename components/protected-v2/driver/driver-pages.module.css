@@ -32,7 +32,7 @@
 .scope :global(.eo-driver-detail-grid) { display: grid; gap: var(--eo-space-4); grid-template-columns: minmax(0, 1fr); }
 .scope :global(.eo-driver-availability-options) { display: grid; gap: var(--eo-space-2); grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: var(--eo-space-4); }
 .scope :global(.eo-driver-availability-option) { display: grid; min-height: 104px; align-content: center; gap: 5px; border: 1px solid var(--eo-line-strong); border-radius: var(--eo-radius-control); background: var(--eo-surface); padding: var(--eo-space-3); color: var(--eo-text); text-align: left; }
-.scope :global(.eo-driver-availability-option[aria-pressed="true"]) { border-color: var(--eo-operational); box-shadow: inset 3px 0 0 var(--eo-operational); }
+.scope :global(.eo-driver-availability-option[aria-pressed="true"]) { border-color: var(--eo-text); background: var(--eo-surface-subtle); outline: 1px solid var(--eo-text); }
 .scope :global(.eo-driver-availability-option strong) { font-size: .875rem; }
 .scope :global(.eo-driver-availability-option span) { color: var(--eo-text-secondary); font-size: .75rem; line-height: 1.35; }
 .scope :global(.eo-driver-availability-option:disabled) { cursor: not-allowed; opacity: .58; }

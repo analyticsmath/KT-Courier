@@ -9,6 +9,7 @@ async function api(page: Page, path: string, method: string, body?: unknown) {
 test.describe("finance commission administration in the disposable browser", () => {
   test("authors a store-specific draft from an explicit rate without approving it", async ({ page }) => {
     await login(page, "superadmin@ktcouriers.local"); await page.goto("/admin/commission-plans");
+    await page.getByRole("link", { name: "New plan", exact: true }).click();
     await page.getByLabel("Policy subject").selectOption("MARKETPLACE_STORE_ORDER");
     await page.getByLabel("Store", { exact: true }).selectOption({ label: "E2E Store" });
     const storeId = await page.getByLabel("Store", { exact: true }).inputValue();

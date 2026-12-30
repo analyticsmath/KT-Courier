@@ -337,7 +337,7 @@
 
 .dataState {
   background: var(--kt-public-canvas-secondary);
-  border-inline-start: 3px solid var(--kt-public-signal);
+
   padding: clamp(1.3rem, 4vw, 2.5rem);
 }
 
@@ -378,7 +378,7 @@
 }
 
 .inlineNote {
-  border-inline-start: 2px solid var(--kt-public-line-strong);
+
   color: var(--kt-public-text-secondary);
   line-height: 1.6;
   margin: 1.5rem 0 0;

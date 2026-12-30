@@ -161,7 +161,7 @@
   padding: 4px 8px;
   background-color: var(--kt-public-surface-tertiary);
   color: var(--kt-public-text-primary);
-  border-left: 2px solid var(--kt-public-text-primary);
+
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -171,7 +171,7 @@
 .editorialBadgeDark {
   background-color: var(--kt-public-surface-inverse);
   color: var(--kt-public-text-inverse);
-  border-left: 2px solid var(--kt-public-border-inverse);
+
 }
 
 /* Route Meta */

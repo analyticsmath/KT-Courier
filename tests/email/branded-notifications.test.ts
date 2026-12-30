@@ -79,3 +79,17 @@ it("does not offer parcel tracking for an unpaid booking or a failed payment", (
   expect(html).not.toContain("/track");
   expect(html).not.toContain("undefined");
 });
+
+it("keeps the verified deposit and the outstanding amount distinct in a readable receipt", () => {
+  const html = renderCanonicalEmail({
+    title: "KT Couriers: payment confirmed for KT-2048",
+    body: "Your R50.51 deposit for parcel KT-2048 is verified. R50.50 cash is due to the driver at delivery.",
+    actionRoute: "/account/orders",
+  });
+  expect(html).toContain("Payment confirmed</h1>");
+  expect(html).toContain("Parcel KT-2048");
+  expect(html).toContain("R50.51</strong> deposit");
+  expect(html).toContain("R50.50</strong> cash is due");
+  expect(html).not.toMatch(/border-left|box-shadow|linear-gradient|fully paid/i);
+  expect(html).toContain("View my orders");
+});

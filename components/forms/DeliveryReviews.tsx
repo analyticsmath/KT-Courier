@@ -147,7 +147,7 @@ export function DeliveryReviews({
             <p className="text-sm">{r.authorName}</p>
             <p className="whitespace-pre-wrap">{r.body}</p>
             {r.response && (
-              <div className="border-l-2 border-[var(--eo-border)] pl-4">
+              <div className="border-t border-[var(--kt-soft-border)] pt-3">
                 <p className="font-medium">Business response</p>
                 <p className="mt-2 whitespace-pre-wrap">{r.response}</p>
               </div>

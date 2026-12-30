@@ -91,7 +91,7 @@ export function ShuttleServiceView({ service }: AuthoredServiceViewProps) {
       </section>
 
       {/* 2. Route Coordination Protocol Note */}
-      <section className="py-4 border-l-2 border-[var(--kt-public-text-primary)] pl-6 space-y-1">
+      <section className="py-4 border-t border-[var(--kt-soft-border)] pt-3 space-y-1">
         <h3 className="font-display text-base font-bold text-[var(--kt-public-text-primary)]">
           Commercial Hub-to-Hub Transport
         </h3>

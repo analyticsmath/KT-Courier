@@ -44,6 +44,6 @@
 :global([data-kt-protected-system="editorial-operations-v1"] .eo-definition-list dd) { margin: .3rem 0 0; color: var(--eo-text); font-size: .875rem; }
 :global([data-kt-protected-system="editorial-operations-v1"] .eo-panel-copy),
 :global([data-kt-protected-system="editorial-operations-v1"] .eo-internal-note) { margin: .8rem 0 0; color: var(--eo-text-secondary); font-size: .8125rem; line-height: 1.5; }
-:global([data-kt-protected-system="editorial-operations-v1"] .eo-internal-note) { border-left: 3px solid var(--eo-warning); background: var(--eo-warning-soft); padding: .65rem .75rem; }
+:global([data-kt-protected-system="editorial-operations-v1"] .eo-internal-note) {  background: var(--eo-warning-soft); padding: .65rem .75rem; }
 :global([data-kt-protected-system="editorial-operations-v1"] .eo-assignment-summary) { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
 :global([data-kt-protected-system="editorial-operations-v1"] .eo-assignment-summary p) { margin: .25rem 0 0; color: var(--eo-text-muted); font-size: .8125rem; }

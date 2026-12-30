@@ -196,9 +196,9 @@ export function PaymentCheckoutClient({
         </p>
       )}
       {error && <p role="alert" className="text-sm font-semibold text-[var(--kt-red)]">{error}</p>}
-      {statusNotice && <p role="status" className="rounded-xl bg-[var(--kt-surface-muted)] px-4 py-3 text-sm font-medium text-[var(--kt-brand-navy)]">{statusNotice}</p>}
+      {statusNotice && <p role="status" className="py-3 text-sm font-medium text-[#202522]">{statusNotice}</p>}
       {payment && ["REQUIRES_ACTION", "PROCESSING", "PROVIDER_PENDING"].includes(payment.status) && (
-        <p role="status" className="rounded-xl border border-[var(--kt-border-strong)] bg-white px-4 py-3 text-sm">
+        <p role="status" className="py-3 text-sm">
           We’re waiting for Paystack to confirm your payment. Do not submit another charge.
           Check the latest status below.
         </p>
@@ -207,7 +207,7 @@ export function PaymentCheckoutClient({
         <p role="status">The payment deadline has passed. If you already paid, check the payment status before making a new booking.</p>
       )}
       {!deadlinePassed && canUseWallet && limits && (
-        <div className="space-y-2 rounded-xl border border-[var(--kt-border-strong)] p-4 text-sm">
+        <div className="space-y-3 border-t border-[#e2e7e4] pt-5 text-sm">
           <label htmlFor="parcel-wallet" className="block font-semibold">Use wallet balance (optional)</label>
           <p id="wallet-limit">Available R {walletAvailable}. Use up to R {limits.maximum} toward the amount due online.</p>
           <div className="flex flex-wrap items-center gap-3">
@@ -225,11 +225,11 @@ export function PaymentCheckoutClient({
         </div>
       )}
       {(provider.active || provider.eftActive) && !terminal && !walletOnly && (
-        <fieldset className="space-y-2 rounded-xl border border-[var(--kt-border-strong)] bg-white p-4">
-          <legend className="px-1 text-xs font-bold uppercase tracking-wide text-[var(--kt-text-muted)]">
+        <fieldset className="space-y-3 py-2">
+          <legend className="text-base font-semibold text-[#202522]">
             How would you like to pay?
           </legend>
-          <label className="flex cursor-pointer items-center gap-3 text-sm font-medium text-[var(--kt-brand-navy)]">
+          <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-medium text-[#202522]">
             <input
               type="radio"
               name="paystack-channel"
@@ -241,9 +241,9 @@ export function PaymentCheckoutClient({
             <span>Card (Visa / Mastercard via Paystack)</span>
           </label>
           <label
-            className={`flex items-center gap-3 text-sm ${
+            className={`flex min-h-11 items-center gap-3 text-sm ${
               provider.eftActive
-                ? "cursor-pointer font-medium text-[var(--kt-brand-navy)]"
+                ? "cursor-pointer font-medium text-[#202522]"
                 : "cursor-not-allowed text-[var(--kt-text-muted)]"
             }`}
           >
@@ -267,7 +267,7 @@ export function PaymentCheckoutClient({
         onClick={startCheckout}
         disabled={busy || checkingStatus || !fundingAvailable || Boolean(terminal) || invalid}
         aria-busy={busy}
-        className="inline-flex h-11 items-center justify-center rounded-xl bg-[var(--kt-brand-blue)] px-5 text-sm font-extrabold text-white disabled:cursor-not-allowed disabled:opacity-50"
+        className="inline-flex h-11 items-center justify-center rounded-lg bg-[#202522] px-5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
       >
         {busy ? "Preparing payment…" : terminal ? `Payment ${getCustomerPaymentStatusPresentation(payment!.status).label.toLowerCase()}` : walletOnly ? "Pay with wallet" : "Pay with Paystack"}
       </button>
@@ -279,7 +279,7 @@ export function PaymentCheckoutClient({
           <button type="button" onClick={refreshPaymentStatus}
             disabled={checkingStatus || busy}
             aria-busy={checkingStatus}
-            className="inline-flex min-h-11 items-center rounded-xl border border-[var(--kt-border-strong)] bg-white px-4 text-sm font-semibold text-[var(--kt-brand-navy)] disabled:opacity-50">
+            className="inline-flex min-h-11 items-center rounded-lg border border-[#c8ceca] bg-white px-4 text-sm font-semibold text-[#202522] disabled:opacity-50">
             {checkingStatus ? "Checking payment…" : "Check payment status"}
           </button>
         </div>

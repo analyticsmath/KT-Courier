@@ -70,7 +70,7 @@ export function PharmacyServiceView({ service }: AuthoredServiceViewProps) {
       </section>
 
       {/* 2. Restrained Factual Notice (Zero HUD, Zero Speculation) */}
-      <section className="py-5 px-6 bg-[var(--kt-public-surface-inverse)]/[0.02] border-l-2 border-[var(--kt-public-text-primary)] border-y border-r border-[var(--kt-public-border-default)]/30 space-y-1.5">
+      <section className="py-5 px-6 bg-[var(--kt-public-surface-inverse)]/[0.02] border-t border-[var(--kt-soft-border)] pt-3 border-y border-r border-[var(--kt-public-border-default)]/30 space-y-1.5">
         <div className="font-mono text-xs uppercase tracking-wider text-[var(--kt-public-text-primary)] font-bold">
           Careful Transport Protocol
         </div>

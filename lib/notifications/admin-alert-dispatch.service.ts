@@ -188,7 +188,7 @@ function renderAdminAlertEmail(input: {
     title: safeTitle,
     preheader: eventLabel,
     body: `<p>${escapeEmailHtml(eventLabel)}</p><p>${escapeEmailHtml(safeSummary)}</p>
-      <p style="font-size:14px;color:#52657a;">Reference: <code>${escapeEmailHtml(reference)}</code></p>`,
+      <p style="font-size:14px;color:#515a55;">Reference: <code>${escapeEmailHtml(reference)}</code></p>`,
     actionUrl: input.adminPath,
     actionLabel: "Review in Admin",
   });

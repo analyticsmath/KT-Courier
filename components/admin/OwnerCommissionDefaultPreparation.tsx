@@ -30,7 +30,7 @@ export function OwnerCommissionDefaultPreparation() {
     }
   }
 
-  return <details className="cp-card cp-defaults" aria-label="owner-approved-commission-defaults">
+  return <details className="cp-defaults" aria-label="owner-approved-commission-defaults">
     <summary>Prepare missing plans in bulk <small>30% courier · 8% store</small></summary>
     <p>Only active stores and services without a plan receive a draft. Existing terms stay unchanged. Each draft still needs review and activation.</p>
     <button type="button" onClick={() => void prepare()} disabled={busy}>

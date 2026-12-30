@@ -823,7 +823,7 @@
   flex-direction: column;
   padding: 16px 20px;
   background-color: transparent;
-  border-left: 3px solid transparent;
+
   text-decoration: none;
   color: var(--kt-public-text-primary);
   transition: background-color 140ms ease, border-color 140ms ease;
@@ -833,8 +833,9 @@
 .merchantNameRowActive,
 .merchantNameRow:hover {
   background-color: var(--kt-public-surface-primary);
-  border-left-color: var(--kt-public-interactive-text);
 }
+
+.merchantNameRowActive .merchantNameTitle { font-weight: 690; }
 
 .merchantNameTitle {
   font-size: 1.25rem;
