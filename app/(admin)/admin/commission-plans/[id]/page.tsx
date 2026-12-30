@@ -1,3 +1,6 @@
+import Link from "next/link";
+import { planDate, planLabel, planScope } from "@/components/admin/commission-display";
+import { prisma } from "@/lib/db/prisma";
 import { notFound } from "next/navigation";
 import { AdministrationPanel } from "@/components/protected-v2/admin/AdministrationRoutePrimitives";
 import { ProtectedPageHeader } from "@/components/protected-v2/surfaces/ProtectedPageHeader";
@@ -14,22 +17,25 @@ export default async function CommissionPlanDetailPage({ params }: { params: Pro
   const expired = Boolean(plan.effectiveUntil && new Date(plan.effectiveUntil) <= new Date());
   const isMaker = user?.id === plan.createdBy?.id;
   const canEdit = user && plan.status === "DRAFT" && plan.createdBy?.id === user.id && await hasPermission({ userId: user.id, role: user.role, permissionKey: PERMISSIONS.COMMISSION_PLANS_MANAGE });
-  return <div className="max-w-5xl space-y-6">
-    <ProtectedPageHeader eyebrow="Commission policy" title="Commission Plans" description={`${plan.publicReference} — ${plan.status}`} />
+  const store = plan.scopeKey.startsWith("STORE:") && user && await hasPermission({ userId: user.id, role: user.role, permissionKey: PERMISSIONS.STORES_READ })
+    ? await prisma.store.findUnique({ where: { id: plan.scopeKey.slice(6) }, select: { id: true, name: true } }) : null;
+  return <div className="commission-page">
+    <Link href="/admin/commission-plans#plans">← All commission plans</Link>
+    <ProtectedPageHeader eyebrow="Commission policy" title={planScope(plan.scopeKey, new Map(store ? [[store.id, store.name]] : []))} description={`${plan.publicReference} · ${planLabel(plan.status)}`} />
     <AdministrationPanel><dl>
-      <dt>Version</dt><dd>{plan.versionNumber}</dd><dt>Scope</dt><dd>{plan.scopeKey}</dd>
-      <dt>Basis</dt><dd>{plan.basisType}</dd><dt>Effective period</dt><dd>{plan.effectiveFrom} to {plan.effectiveUntil ?? "open"}</dd>
+      <dt>Version</dt><dd>{plan.versionNumber}</dd><dt>Scope</dt><dd>{planScope(plan.scopeKey, new Map(store ? [[store.id, store.name]] : []))}</dd>
+      <dt>Basis</dt><dd>{planLabel(plan.basisType)}</dd><dt>Effective period</dt><dd>{planDate(plan.effectiveFrom)} {plan.effectiveUntil ? "to " + planDate(plan.effectiveUntil) : "onwards"} (SAST)</dd>
       <dt>Creator</dt><dd>{plan.createdBy?.label ?? "Unknown"}</dd><dt>Approver</dt><dd>{plan.approvedBy?.label ?? "Not approved"}</dd>
     </dl></AdministrationPanel>
     {canEdit && <AdministrationPanel><CommissionPlanEditor key={`${plan.id}:${plan.version}`} plan={plan} /></AdministrationPanel>}
     <AdministrationPanel><h2 className="mb-3 text-lg font-semibold">Rules</h2>
       <div className="overflow-x-auto"><table className="w-full text-left text-sm" aria-label="commission-plan-rules">
         <thead><tr><th>Code</th><th>Allocation</th><th>Beneficiary</th><th>Method</th><th>Value</th><th>Priority</th></tr></thead>
-        <tbody>{plan.rules.map((rule) => <tr key={rule.publicReference}><td>{rule.ruleCode}</td><td>{rule.allocationType}</td><td>{rule.beneficiaryType}</td><td>{rule.calculationMethod}</td><td>{rule.rateBasisPoints ?? rule.fixedAmount}</td><td>{rule.priority}</td></tr>)}</tbody>
+        <tbody>{plan.rules.map((rule) => <tr key={rule.publicReference}><td>{rule.ruleCode}</td><td>{planLabel(rule.allocationType)}</td><td>{planLabel(rule.beneficiaryType)}</td><td>{planLabel(rule.calculationMethod)}</td><td>{rule.rateBasisPoints == null ? "R" + rule.fixedAmount : rule.rateBasisPoints / 100 + "%"}</td><td>{rule.priority}</td></tr>)}</tbody>
       </table></div>
     </AdministrationPanel>
     <AdministrationPanel><h2 className="mb-3 text-lg font-semibold">Lifecycle history</h2>
-      <ol>{plan.history.map((entry) => <li key={entry.operationId}>{entry.toStatus} — {entry.reasonCode ?? "No reason"} — {entry.actorLabel} — {entry.createdAt}</li>)}</ol>
+      <ol>{plan.history.map((entry) => <li key={entry.operationId}><strong>{planLabel(entry.toStatus)}</strong> · {entry.actorLabel}<small>{planDate(entry.createdAt)} SAST {entry.reasonCode && " · " + entry.reasonCode}</small></li>)}</ol>
     </AdministrationPanel>
     {expired && <p role="status">This plan’s effective period has ended. Approval cannot enable checkout for new orders. Check the agreed terms before preparing a replacement.</p>}
     {isMaker && plan.status === "UNDER_REVIEW" && <p>You created this plan. A different administrator must approve it.</p>}

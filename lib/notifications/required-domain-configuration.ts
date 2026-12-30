@@ -1,3 +1,4 @@
+import { hasPreviousStandardCopy } from "./previous-standard-copy";
 import { isCurrentNotificationRouteVersion } from "./route-repair-policy";
 import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
@@ -35,7 +36,10 @@ export async function prepareRequiredDomainNotifications(db: Prisma.TransactionC
       !latestTemplateVersion || latestTemplateVersion.status === "RETIRED" ||
       definition.variables.some((requiredVar) => !declaredVars.has(requiredVar)) ||
       (latestTemplateVersion.plainTextTemplate !== definition.body &&
-        definition.sourceAuthority === "COURIER_ORDER");
+        (definition.sourceAuthority === "COURIER_ORDER" ||
+          (latestTemplateVersion.status === "PUBLISHED" &&
+            latestTemplateVersion.subjectTemplate === definition.title &&
+            hasPreviousStandardCopy(latestTemplateVersion.plainTextTemplate))));
     if (needsUpgradeVersion) {
       const version = await authority.templates.createVersion(template!.publicReference, {
         purpose: "TRANSACTIONAL",

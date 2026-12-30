@@ -21,7 +21,7 @@ export function OwnerCommissionDefaultPreparation() {
       });
       const data = await response.json() as Partial<PreparationResult> & { error?: string };
       if (!response.ok) throw new Error(data.error ?? "Commission defaults could not be prepared.");
-      setMessage(`Prepared ${data.prepared ?? 0} draft(s); preserved ${data.preserved ?? 0} existing scope(s). Independent review is required before activation.`);
+      setMessage(`Drafts prepared: ${data.prepared ?? 0}. Existing plans unchanged: ${data.preserved ?? 0}.`);
       router.refresh();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Commission defaults could not be prepared.");
@@ -30,12 +30,12 @@ export function OwnerCommissionDefaultPreparation() {
     }
   }
 
-  return <section className="space-y-3 rounded border border-[--kt-border] p-4" aria-label="owner-approved-commission-defaults">
-    <h2 className="font-semibold">Prepare owner-approved default drafts</h2>
-    <p className="text-sm text-[--kt-text-muted]">Prepares the 30% courier and 8% store commission defaults only for active scopes with no existing plan. Existing operator terms are preserved. These remain editable drafts; finance review and activation are still required. This creates no charge or settlement.</p>
-    <button type="button" onClick={() => void prepare()} disabled={busy} className="min-h-12 rounded border px-4">
+  return <details className="cp-card cp-defaults" aria-label="owner-approved-commission-defaults">
+    <summary>Prepare missing plans in bulk <small>30% courier · 8% store</small></summary>
+    <p>Only active stores and services without a plan receive a draft. Existing terms stay unchanged. Each draft still needs review and activation.</p>
+    <button type="button" onClick={() => void prepare()} disabled={busy}>
       {busy ? "Preparing drafts…" : "Prepare missing commission drafts"}
     </button>
-    {message ? <p role="status" aria-live="polite">{message}</p> : null}
-  </section>;
+    {message && <p role="status">{message}</p>}
+  </details>;
 }

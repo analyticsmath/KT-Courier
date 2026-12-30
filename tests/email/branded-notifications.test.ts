@@ -62,3 +62,20 @@ describe("KT Couriers transactional email experience", () => {
     expect(renderEmailText("Delivery confirmed", "Reference KT-123", "/track")).toContain("/track");
   });
 });
+
+it("keeps the code out of the subject and preview, even with a leading zero", () => {
+  for (const type of [EmailTemplateType.EMAIL_VERIFICATION_OTP, EmailTemplateType.DELIVERY_OTP]) {
+    const mail = renderTemplate(type, { otp: "012345", orderNumber: "KT-42", name: "Zola", expiresMinutes: 10 });
+    expect(mail.subject).not.toContain("012345");
+    expect(mail.html.split("</div>")[0]).not.toContain("012345");
+    expect(mail.html.match(/012345/g)).toHaveLength(1);
+    expect(mail.text).toContain("012345");
+    expect(mail.html).not.toContain("Track a parcel");
+  }
+});
+
+it("does not offer parcel tracking for an unpaid booking or a failed payment", () => {
+  const html = renderCanonicalEmail({ title: "Parcel payment failed", body: "Check your payment status." });
+  expect(html).not.toContain("/track");
+  expect(html).not.toContain("undefined");
+});

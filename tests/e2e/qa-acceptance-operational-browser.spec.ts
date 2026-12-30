@@ -1647,7 +1647,7 @@ test.describe("Operational Browser Acceptance: E01-E07 & Reconciliation Security
 
     // ─── 7. Historical QA Driver Earnings Recovery + Negative Isolation ───
     await login(page, admin1Email);
-    await page.goto("/admin/commission-plans");
+    await page.goto("/admin/commission-plans?view=qa-recovery");
     const histItem = page.locator("li", { hasText: histOrderNumber });
     await expect(histItem).toBeVisible();
     await histItem.getByRole("button", { name: "Prepare QA Recovery", exact: true }).click();
@@ -1664,7 +1664,7 @@ test.describe("Operational Browser Acceptance: E01-E07 & Reconciliation Security
     expect(commRecovRes.status()).toBe(409);
 
     await login(page, admin2Email);
-    await page.goto("/admin/commission-plans");
+    await page.goto("/admin/commission-plans?view=qa-recovery");
     await page
       .locator("li", { hasText: histOrderNumber })
       .getByRole("button", { name: /Independently Approve & Settle QA Earning/ })

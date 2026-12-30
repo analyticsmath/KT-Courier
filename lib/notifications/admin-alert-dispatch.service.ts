@@ -1,3 +1,4 @@
+import { renderEmailHtml, escapeEmailHtml } from "@/lib/email/email-renderer";
 import { createHash, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
@@ -181,27 +182,16 @@ function renderAdminAlertEmail(input: {
   const safeSummary = sanitizeSafeText(input.summary, 240);
   const link = buildAdminAbsoluteLink(input.adminPath);
   const subject = `[KT Admin Alert] ${eventLabel}: ${safeTitle}`;
-  const body = [
-    `${eventLabel}`,
-    `Title: ${safeTitle}`,
-    `Reference: ${sanitizeSafeText(input.aggregateReference, 120)}`,
-    `Details: ${safeSummary}`,
-    `Admin path: ${input.adminPath}`,
-    `Open link: ${link}`,
-  ].join("\n");
-  const escaped = (text: string) =>
-    text
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
-  const htmlBody = [
-    `<h2>${escaped(eventLabel)}</h2>`,
-    `<p><strong>${escaped(safeTitle)}</strong></p>`,
-    `<p>${escaped(safeSummary)}</p>`,
-    `<p>Reference: <code>${escaped(sanitizeSafeText(input.aggregateReference, 120))}</code></p>`,
-    `<p><a href="${escaped(link)}">Review in Admin (${escaped(input.adminPath)})</a></p>`,
-  ].join("");
+  const reference = sanitizeSafeText(input.aggregateReference, 120);
+  const body = [eventLabel, safeTitle, safeSummary, `Reference: ${reference}`, link].join("\n\n");
+  const htmlBody = renderEmailHtml({
+    title: safeTitle,
+    preheader: eventLabel,
+    body: `<p>${escapeEmailHtml(eventLabel)}</p><p>${escapeEmailHtml(safeSummary)}</p>
+      <p style="font-size:14px;color:#52657a;">Reference: <code>${escapeEmailHtml(reference)}</code></p>`,
+    actionUrl: input.adminPath,
+    actionLabel: "Review in Admin",
+  });
   return { subject, body, htmlBody };
 }
 

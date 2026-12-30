@@ -40,7 +40,7 @@ export function CommissionPlanActions({ id, status, canReview, canApprove, expir
 
   return <section aria-label="commission-plan-actions">
     <h2 className="font-semibold">Lifecycle actions</h2>
-    <div className="flex gap-2">
+    <div className="mt-3 flex flex-wrap gap-2">
       {!expired && status === "DRAFT" && canReview && <button type="button" disabled={busy} onClick={() => void action("submit")}>Submit for review</button>}
       {!expired && status === "UNDER_REVIEW" && canApprove && <button type="button" disabled={busy} onClick={() => void action("approve")}>Approve</button>}
       {status === "UNDER_REVIEW" && canReview && <button type="button" disabled={busy} onClick={() => void action("reject")}>Reject</button>}

@@ -1748,3 +1748,84 @@ svg {
     }
   }
 }
+
+/* Give native controls and plain tables a usable baseline. Component styles and
+   Tailwind utilities take precedence over these low-specificity defaults. */
+@layer base {
+  :where(*, ::before, ::after) { border-color: var(--kt-border, #dde4ed); }
+  :where([data-kt-protected-system] main) :where(
+    input:not([class], [type="checkbox"], [type="radio"], [type="hidden"], [type="file"], [type="range"], [type="color"], [type="submit"], [type="image"]),
+    textarea:not([class]), select:not([class])
+  ) {
+    display: block; min-width: 0; width: 100%; max-width: 100%; min-height: 42px;
+    padding: .55rem .75rem; margin-top: .35rem; border: 1px solid #bccada;
+    border-radius: .55rem; background-color: white; font: inherit; color: #142e49;
+  }
+  :where([data-kt-protected-system] main form) button:not([class]) {
+    min-height: 42px; padding: .55rem 1rem; border-radius: .55rem;
+    background: #eaf2fb; font-weight: 600; color: #103f71;
+  }
+  :where([data-kt-protected-system] main) :where(table:not(.eo-table)) :where(td,th):not([class]) {
+    padding: .75rem; border-bottom: 1px solid #e5ebf2; overflow-wrap: anywhere; vertical-align: middle;
+  }
+  :where([data-kt-protected-system] main table) th:not([class]) { background: #f6f8fb; color: #455569; }
+  :where([data-kt-protected-system] main td) a:not([class]) {
+    color: #144f8c; text-decoration: underline; text-underline-offset: 3px;
+  }
+}
+
+.commission-page { display: grid; grid-template-columns: minmax(0,1fr); gap: 20px; max-width: 1160px; color: #132d48; font-size: 14px; }
+.cp-card { border: 1px solid #dee6ef; background: white; border-radius: 16px; box-shadow: 0 3px 8px rgb(8 35 63 / 4%); min-width: 0; overflow-wrap: anywhere; }
+.cp-heading { padding: 20px 24px; }
+.cp-heading h2 { font-size: 19px; font-weight: 650; letter-spacing: -.025em; }
+.cp-heading p, .cp-span, .cp-defaults p { margin-top: 4px; line-height: 1.55; color: #52657a; }
+.commission-page small { display: block; font-size: 13px; font-weight: 400; color: #566981; margin-top: 5px; }
+.cp-heading small, .cp-defaults small { display: inline; margin-left: 6px; }
+.cp-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 18px 24px; padding: 0 24px 24px; }
+.cp-span { grid-column: 1/-1; border-top: 1px solid #e7ecf3; padding-top: 16px; }
+.commission-page label { font-weight: 600; }
+.commission-page :is(input:not([type=checkbox]),select) {
+  display: block; width: 100%; min-width: 0; min-height: 44px; margin-top: 6px;
+  border-radius: 9px; border: 1px solid #bfcedf; background-color: white; color: #102944;
+  padding: 10px 12px; font-size: 14px; font-weight: 400;
+}
+.commission-page input[readonly] { background: #f2f6fa; }
+.commission-page :is(input, select, button, a, summary):focus-visible { outline: 3px solid #2466aa; outline-offset: 2px; }
+.cp-footer { display: flex; align-items: center; flex-wrap: wrap; justify-content: end; gap: 16px; padding: 16px 24px; background: #f7faff; border-top: 1px solid #e1e9f2; border-radius: 0 0 16px 16px; }
+.cp-footer p { margin-right: auto; }
+.cp-footer [role=alert] { color: #a72924; }
+.cp-footer a, .commission-page > a { color: #144f8c; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.commission-page button { min-height: 44px; padding: 10px 19px; border-radius: 9px; color: #103f71; background: #eaf2fb; font-size: 14px; font-weight: 600; }
+.commission-page .cp-primary, .commission-page [aria-label="commission-plan-actions"] button:first-child { background: #144f8c; color: white; }
+.commission-page button:disabled { opacity: .6; cursor: wait; }
+.cp-defaults { padding: 16px 24px; }
+.cp-defaults summary { cursor: pointer; font-weight: 600; }
+.cp-defaults p { margin: 12px 0; }
+.cp-row { display: grid; grid-template-columns: minmax(0,2fr) 124px 1fr minmax(164px,1.2fr) 20px; align-items: center; gap: 16px; padding: 17px 24px; border-top: 1px solid #e6ecf2; font-variant-numeric: tabular-nums; }
+.cp-head { background: #f5f8fc; color: #4c6078; font-weight: 600; font-size: 13px; padding-block: 12px; }
+.cp-row strong { font-size: 15px; font-weight: 620; }
+.cp-row .cp-ref { font-family: ui-monospace, monospace; font-size: 12px; color: #21598c; }
+.cp-arrow { font-size: 24px; color: #24568b; }
+.cp-status { font-weight: 600; font-size: 12px; background: #edf1f5; color: #39506c; padding: 5px 10px; border-radius: 8px; justify-self: start; }
+.cp-status:is([data-state="ACTIVE"],[data-state="APPROVED"]) { color: #14603e; background: #e5f7ee; }
+.cp-status[data-state="UNDER_REVIEW"] { color: #80500d; background: #fff3d6; }
+.cp-status[data-state="REJECTED"] { color: #9e262b; background: #fff0f0; }
+.cp-row:focus-visible, a.cp-row:hover { background: #f1f7ff; box-shadow: inset 3px 0 #2466aa; }
+.commission-page dl { display: grid; grid-template-columns: minmax(80px, 1fr) 3fr; gap: 12px; }
+.commission-page dt { color: #566981; }
+.commission-page dd { font-weight: 550; }
+.commission-page ol li { padding-block: 12px; border-top: 1px solid #e1e9f2; }
+@media (max-width: 1024px) {
+  .cp-head { display: none; }
+  .cp-row:not(.cp-head) { position: relative; grid-template-columns: 1fr 1.35fr; padding: 18px 36px 18px 18px; gap: 12px; }
+  .cp-row > :first-child { grid-column: 1/-1; }
+  .cp-arrow { position: absolute; right: 15px; top: 14px; }
+  .cp-status { grid-column: 1/-1; }
+}
+@media (max-width: 680px) {
+  .cp-fields { grid-template-columns: minmax(0,1fr); padding: 0 16px 16px; }
+  .cp-heading, .cp-defaults, .cp-footer { padding: 16px; }
+  .cp-defaults small { display: block; margin-left: 0; }
+  .commission-page :is(input:not([type=checkbox]),select) { font-size: 16px; }
+  .cp-footer button { width: 100%; }
+}

@@ -46,7 +46,7 @@ async function describeCashTerms(db: SplitDbClient, cod: CodCollectionEvidence, 
   return {
     cashDueZar: "0.00", cashCollectedZar: collected,
     label: `R${collected} cash collected`,
-    message: `R${collected} cash was recorded by the driver; no cash balance is due. Driver bank remittance is tracked separately.`,
+    message: `R${collected} cash was recorded by the driver. No cash balance is due.`,
   };
 }
 
@@ -150,7 +150,7 @@ export async function describeCourierOrderPaymentSplitFromDb(
     const cash = await describeCashTerms(db, cod, Boolean(cod.isQaAcceptance || order.isQaAcceptance));
     if (!cash) return null;
     const totalZar = cod.authoritativePayable.toFixed(2);
-    const acceptanceBody = `Your parcel order ${order.orderNumber} was accepted under approved cash-on-delivery terms. ${cash.message} Check your KT Couriers account for current progress.`;
+    const acceptanceBody = `We’ve accepted parcel booking ${order.orderNumber} for cash on delivery. ${cash.message}`;
 
     return Object.freeze({
       mode: "FULL_COD",
@@ -230,10 +230,10 @@ export async function describeCourierOrderPaymentSplitFromDb(
         ? ` (R${walletPaid.toFixed(2)} wallet + R${providerPaid.toFixed(2)} online)`
         : walletPaid.greaterThan(0) && providerPaid.isZero()
           ? " via wallet balance"
-          : " in the financial ledger";
+          : "";
 
-    const paymentConfirmedBody = `Your R${depositPaidZar} deposit${breakdownNote} for parcel order ${order.orderNumber} was verified. ${cash.message}`;
-    const acceptanceBody = `Your parcel order ${order.orderNumber} was accepted with your verified R${depositPaidZar} deposit. ${cash.message} Check your KT Couriers account for current progress.`;
+    const paymentConfirmedBody = `We received your R${depositPaidZar} deposit${breakdownNote} for parcel ${order.orderNumber}. ${cash.message}`;
+    const acceptanceBody = `We’ve accepted parcel booking ${order.orderNumber} after receiving your R${depositPaidZar} deposit. ${cash.message}`;
 
     return Object.freeze({
       mode: "DEPOSIT_PLUS_COD",
@@ -275,9 +275,9 @@ export async function describeCourierOrderPaymentSplitFromDb(
     cashDueZar: "0.00",
     cashCollectedZar: "0.00",
     paymentConfirmedTitle: `KT Couriers: payment confirmed for ${order.orderNumber}`,
-    paymentConfirmedBody: `Full digital payment of R${paidZar}${digitalBreakdown} for parcel order ${order.orderNumber} has been verified and recorded in the financial ledger.`,
+    paymentConfirmedBody: `We received R${paidZar}${digitalBreakdown} for parcel ${order.orderNumber}. Your booking is paid in full.`,
     acceptanceTitle: `KT Couriers: order ${order.orderNumber} accepted`,
-    acceptanceBody: `Your parcel order ${order.orderNumber} has full verified digital payment (R${paidZar}) and was accepted for driver dispatch. Check your KT Couriers account for live progress.`,
+    acceptanceBody: `We’ve accepted parcel booking ${order.orderNumber}. Your R${paidZar} payment is confirmed. Check your order for driver and collection updates.`,
     adminPaidTitle: `Parcel order paid (${payRefLabel})`,
     adminPaidSummary: `Verified full digital payment of R${paidZar}${digitalBreakdown} (${payRefLabel}) in ledger.`,
     adminAcceptedSummary: `Full digital payment ${payRefLabel} (R${paidZar}) verified in ledger; parcel moved to CONFIRMED.`,

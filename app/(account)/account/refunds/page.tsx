@@ -19,7 +19,7 @@ export default async function CustomerRefundsPage({ searchParams }: { searchPara
   const disabledReason = readiness.productionValidationApproved ? null : `New refund requests are temporarily unavailable (${readiness.blockReason ?? "RUNTIME_UNAVAILABLE"}). No payment or order status will be changed.`;
   const rows = refunds.data.map((refund) => ({ ...refund, id: refund.publicReference }));
   return (
-    <CustomerPage eyebrow="Customer payments" title="Refunds" description="Request and track refunds without exposing provider, ledger, or internal review information.">
+    <CustomerPage eyebrow="Customer payments" title="Refunds" description="Request a refund and check the progress of previous requests.">
       <OperationalPanel title="Request a refund" description={disabledReason ? "Refund execution remains locked in the current production state." : "Submit a request using an existing payment reference."}><RefundRequestForm disabledReason={disabledReason} /></OperationalPanel>
       <OperationalPanel title="Refund history">
         <EditorialTable

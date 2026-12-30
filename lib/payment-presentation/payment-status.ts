@@ -4,17 +4,17 @@ export type CustomerPaymentPresentation = Readonly<{
 }>;
 
 const PAYMENT_STATUSES: Readonly<Record<string, CustomerPaymentPresentation>> = {
-  CREATED: { label: "Not prepared", tone: "neutral" },
-  PROVIDER_PENDING: { label: "Awaiting provider confirmation", tone: "warning" },
+  CREATED: { label: "Awaiting payment", tone: "neutral" },
+  PROVIDER_PENDING: { label: "Awaiting confirmation", tone: "warning" },
   PROCESSING: { label: "Confirmation in progress", tone: "information" },
   SUCCEEDED: { label: "Confirmed", tone: "success" },
   FAILED: { label: "Not completed", tone: "danger" },
   CANCELLED: { label: "Not completed", tone: "neutral" },
   EXPIRED: { label: "Expired", tone: "neutral" },
-  UNKNOWN: { label: "Outcome requires verification", tone: "neutral" },
+  UNKNOWN: { label: "Checking payment", tone: "neutral" },
 };
 
 /** Presentation-only map: unknown canonical values never imply a payment outcome. */
 export function getCustomerPaymentStatusPresentation(status: string | null | undefined): CustomerPaymentPresentation {
-  return status ? PAYMENT_STATUSES[status] ?? { label: "Payment status unavailable", tone: "neutral" } : { label: "Not prepared", tone: "neutral" };
+  return status ? PAYMENT_STATUSES[status] ?? { label: "Payment status unavailable", tone: "neutral" } : { label: "Awaiting payment", tone: "neutral" };
 }

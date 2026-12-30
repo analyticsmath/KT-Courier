@@ -13,27 +13,27 @@ export function resolvePaystackReturnPresentation(
   if (canonicalStatus === "SUCCEEDED") {
     return {
       title: "Payment confirmed",
-      description: "Your payment has been verified and recorded. You can now follow the delivery's operational progress.",
+      description: "We’ve verified your payment. Keep the reference below in case you need help.",
       tone: "success",
     };
   }
   if (["FAILED", "CANCELLED", "EXPIRED"].includes(canonicalStatus)) {
     return {
       title: "Payment not completed",
-      description: "No completed payment is recorded for this attempt. Review the payment details before trying again.",
+      description: "This payment didn’t go through. If your bank shows a charge, contact us before paying again.",
       tone: "warning",
     };
   }
   if (cancelledInBrowser) {
     return {
       title: "Checkout not completed",
-      description: "You returned from Paystack without completing checkout. An outstanding payment may still be processing, so check its status before trying again.",
+      description: "Checkout closed before we could confirm your payment. Check the status before trying again.",
       tone: "warning",
     };
   }
   return {
     title: "We are checking your payment",
-    description: "You have returned from Paystack. We are waiting for verified payment confirmation.",
+    description: "We’re waiting for Paystack to confirm the result. Please don’t pay again while we check.",
     tone: "information",
   };
 }

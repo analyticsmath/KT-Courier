@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db/prisma";
 import { renderTemplate } from "@/lib/email/email-templates";
-import { escapeEmailHtml, renderEmailHtml } from "@/lib/email/email-renderer";
+import { emailCode, escapeEmailHtml, renderEmailHtml } from "@/lib/email/email-renderer";
 import { EmailTemplateType } from "@/types/db";
 import {
   NotificationPolicyError,
@@ -201,22 +201,20 @@ export async function deliverSecurityEmail(deliveryId: string) {
             title: "Verify your checkout email",
             preheader: "Your secure KT Couriers checkout verification code.",
             body: `<p>Hi ${escapeEmailHtml(String(values.name))},</p>
-              <p>Enter the code below to verify the email address used for checkout updates.</p>
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:26px 0;">
-                <tr><td align="center" bgcolor="#F4F4F4" style="padding:20px;background-color:#F4F4F4;font-size:34px;font-weight:700;line-height:42px;letter-spacing:7px;color:#191919;">${escapeEmailHtml(String(values.otp))}</td></tr>
-              </table>
+              <p>Enter this code at checkout to receive updates about your order.</p>
+              ${emailCode(String(values.otp))}
               <p>The code expires in <strong>15 minutes</strong>. If you did not request it, ignore this email.</p>
               <p style="color:#595959;font-size:14px;">Verifying your email does not confirm payment or place an order.</p>`,
           }),
         }
       : intent.eventType === "STORE_PICKUP_CODE"
         ? {
-            subject: "Your KT Couriers store pickup handoff code",
+            subject: "Your KT Couriers store collection code",
             text: `Your store pickup verification code is ${String(values.otp)} for order ${String(values.orderNumber)}. Give it only to the assigned driver when releasing the prepared packages. It expires in 10 minutes. If you did not initiate the handoff, contact KT Couriers.`,
             html: renderEmailHtml({
-              title: "Verify store handoff",
+              title: "Confirm store collection",
               preheader: "Secure six-digit collection code",
-              body: `<p>Release the prepared order only to the authorized assigned driver.</p><p style="font-size:30px;font-weight:700;letter-spacing:5px;">${escapeEmailHtml(String(values.otp))}</p><p>Order: ${escapeEmailHtml(String(values.orderNumber))}</p><p>Expires in 10 minutes. If you did not initiate this handoff, contact KT Couriers.</p>`,
+              body: `<p>Give this code to the assigned driver only when you hand over the packages.</p>${emailCode(String(values.otp))}<p>Order: ${escapeEmailHtml(String(values.orderNumber))}</p><p>Expires in 10 minutes. If you did not initiate this handoff, contact KT Couriers.</p>`,
             }),
           }
         : intent.eventType === "PICKUP_OTP"
@@ -225,8 +223,8 @@ export async function deliverSecurityEmail(deliveryId: string) {
             text: `Hi ${String(values.name ?? "Sender")},\n\nYour six-digit parcel pickup code is ${String(values.otp)}. Share it only with the assigned driver when they collect your parcel. It expires in ${String(values.expiresMinutes)} minutes.\n\nIf you did not request this pickup, contact KT Couriers.`,
             html: renderEmailHtml({
               title: "Confirm parcel collection",
-              preheader: "One-time sender handover verification",
-              body: `<p>Hi ${escapeEmailHtml(String(values.name ?? "Sender"))},</p><p>Give this code only to your assigned KT Couriers driver when your parcel is collected.</p><p style="font-size:30px;font-weight:700;letter-spacing:5px;">${escapeEmailHtml(String(values.otp))}</p><p>This code expires in ${escapeEmailHtml(String(values.expiresMinutes))} minutes.</p><p>If you did not request this collection, contact KT Couriers.</p>`,
+              preheader: "Share this code only when your driver collects the parcel.",
+              body: `<p>Hi ${escapeEmailHtml(String(values.name ?? "Sender"))},</p><p>Give this code only to your assigned KT Couriers driver when your parcel is collected.</p>${emailCode(String(values.otp))}<p>This code expires in ${escapeEmailHtml(String(values.expiresMinutes))} minutes.</p><p>If you did not request this collection, contact KT Couriers.</p>`,
             }),
           }
         : renderTemplate(templateType, values);

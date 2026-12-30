@@ -33,3 +33,22 @@ describe("reconcile notification governance drafts", () => {
     expect(versions()[0]).toMatchObject({ status: "ACTIVE" });
   });
 });
+
+it("offers a new standard payment draft once and preserves the published message and custom copy", async () => {
+  const db = createNotificationMemoryDb();
+  await prepareRequiredDomainNotifications(db);
+  const versions = (event: string) => {
+    const def = requiredDomainNotificationDefinitions.find(entry => entry.eventType === event)!;
+    const template = db.__state.notificationTemplate.find((row: { key: string }) => row.key === def.templateKey);
+    return db.__state.notificationTemplateVersion.filter((row: { templateId: string }) => row.templateId === template.id);
+  };
+  const prior = versions("PAYMENT_SUCCEEDED_VERIFIED")[0];
+  const custom = versions("REFUND_STATUS_CHANGED")[0];
+  Object.assign(prior, { status: "PUBLISHED", plainTextTemplate: "Payment {{paymentReference}} for R{{amount}} has been verified. Keep this reference when contacting KT Couriers for assistance." });
+  Object.assign(custom, { status: "PUBLISHED", plainTextTemplate: "Custom refund update" });
+  await prepareRequiredDomainNotifications(db);
+  await prepareRequiredDomainNotifications(db);
+  expect(versions("PAYMENT_SUCCEEDED_VERIFIED")).toHaveLength(2);
+  expect(prior.status).toBe("PUBLISHED");
+  expect(versions("REFUND_STATUS_CHANGED")).toHaveLength(1);
+});

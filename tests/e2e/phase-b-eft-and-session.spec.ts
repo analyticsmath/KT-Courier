@@ -91,7 +91,7 @@ test.describe("Phase B Browser Closure — F05 EFT honesty, CR-062 guest cart au
 
     await expect(eftRadio).toBeVisible();
     await expect(eftRadio).toBeDisabled();
-    await expect(page.getByText(/Instant EFT via Paystack \(Unavailable until Paystack EFT channel is approved\)/)).toBeVisible();
+    await expect(page.getByText(/Instant EFT via Paystack \(currently unavailable\)/)).toBeVisible();
 
     // Prepare payment and prove server rejects forced EFT channel request with HTTP 503 EFT_UNAVAILABLE
     const prepResult = await page.evaluate(async (ordId) => {

@@ -173,7 +173,7 @@ export function PaymentCheckoutClient({
           throw new Error("Checkout destination is not Paystack HTTPS.");
         }
       } catch {
-        throw new Error("Payment checkout returned an invalid handoff URL.");
+        throw new Error("We couldn’t open Paystack securely. Check your payment status before trying again.");
       }
       operations.current.clear("checkout");
       window.location.assign(checkoutUrl.toString());
@@ -192,14 +192,14 @@ export function PaymentCheckoutClient({
       )}
       {provider.environment === "production" && !provider.active && !provider.eftActive && !canUseWallet && (
         <p className="rounded-xl bg-slate-100 px-4 py-3 text-sm text-slate-700">
-          Payment checkout is unavailable until secure provider confirmation is enabled.
+          Online payment is temporarily unavailable. Please try again later or contact support with your booking number.
         </p>
       )}
       {error && <p role="alert" className="text-sm font-semibold text-[var(--kt-red)]">{error}</p>}
       {statusNotice && <p role="status" className="rounded-xl bg-[var(--kt-surface-muted)] px-4 py-3 text-sm font-medium text-[var(--kt-brand-navy)]">{statusNotice}</p>}
       {payment && ["REQUIRES_ACTION", "PROCESSING", "PROVIDER_PENDING"].includes(payment.status) && (
         <p role="status" className="rounded-xl border border-[var(--kt-border-strong)] bg-white px-4 py-3 text-sm">
-          Your payment is awaiting completion or verification with Paystack. Do not submit another charge.
+          We’re waiting for Paystack to confirm your payment. Do not submit another charge.
           Check the latest status below.
         </p>
       )}
@@ -227,7 +227,7 @@ export function PaymentCheckoutClient({
       {(provider.active || provider.eftActive) && !terminal && !walletOnly && (
         <fieldset className="space-y-2 rounded-xl border border-[var(--kt-border-strong)] bg-white p-4">
           <legend className="px-1 text-xs font-bold uppercase tracking-wide text-[var(--kt-text-muted)]">
-            Paystack payment channel
+            How would you like to pay?
           </legend>
           <label className="flex cursor-pointer items-center gap-3 text-sm font-medium text-[var(--kt-brand-navy)]">
             <input
@@ -257,7 +257,7 @@ export function PaymentCheckoutClient({
             />
             <span>
               Instant EFT via Paystack
-              {!provider.eftActive ? " (Unavailable until Paystack EFT channel is approved)" : ""}
+              {!provider.eftActive ? " (currently unavailable)" : ""}
             </span>
           </label>
         </fieldset>
@@ -274,7 +274,7 @@ export function PaymentCheckoutClient({
       {payment && (
         <div className="flex flex-wrap items-center gap-4">
           <p className="text-sm text-[var(--kt-text-muted)]" role="status">
-            Current payment state: {getCustomerPaymentStatusPresentation(payment.status).label}.
+            Payment status: {getCustomerPaymentStatusPresentation(payment.status).label}.
           </p>
           <button type="button" onClick={refreshPaymentStatus}
             disabled={checkingStatus || busy}

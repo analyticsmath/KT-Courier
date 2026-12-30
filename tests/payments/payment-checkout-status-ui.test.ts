@@ -20,7 +20,7 @@ describe("courier payment processing UX", () => {
       initialPayment: { ...payment, status: "PROCESSING" }, provider,
     }));
     expect(html).toContain("Check payment status");
-    expect(html).toContain("Your payment is awaiting completion or verification with Paystack.");
+    expect(html).toContain("We’re waiting for Paystack to confirm your payment. Do not submit another charge.");
     expect(html).toContain("disabled");
   });
 

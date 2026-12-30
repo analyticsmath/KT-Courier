@@ -96,8 +96,8 @@ export default async function OrderPaymentPage({
     <ProtectedPageFrame className="max-w-2xl">
       <ProtectedPageHeader
         eyebrow="Secure payment"
-        title={`Pay for ${page.orderReference}`}
-        description="The payable amount is taken from the confirmed server-side order quote."
+        title={page.payment?.status === "SUCCEEDED" ? "Payment details" : `Pay for ${page.orderReference}`}
+        description="Review the amount and payment status for this booking."
       />
       <OperationalPanel className="space-y-5">
         <dl className="grid gap-4 sm:grid-cols-2">
@@ -134,7 +134,7 @@ export default async function OrderPaymentPage({
           </div>
         </dl>
         {page.collectionNotice && <p role="status">{page.collectionNotice}</p>}
-        {page.paymentDueAtIso && <p>Payment deadline is {formatDashboardDateTime(page.paymentDueAtIso)}.</p>}
+        {page.paymentDueAtIso && page.payment?.status !== "SUCCEEDED" && <p>Payment deadline is {formatDashboardDateTime(page.paymentDueAtIso)}.</p>}
         {effectiveCanCheckout === false ? (
           <p role="status" className="text-sm">
             {effectiveBlockReason}

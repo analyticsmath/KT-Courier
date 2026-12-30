@@ -34,6 +34,7 @@ export default async function AdminQaAcceptancePage() {
       </div>
       <QaAcceptanceControlCenter initial={initial} viewerId={viewer.id} />
       <div className="flex flex-wrap gap-4 text-sm font-semibold underline underline-offset-4">
+        <Link href="/admin/commission-plans?view=qa-recovery">Recover historical QA settlements</Link>
         <Link href="/admin/payment-providers">Payment providers</Link>
         <Link href="/admin/payment-providers/sandbox-acceptance">Sandbox payment probe (R10)</Link>
         <Link href="/shop/qa">Open private QA storefront</Link>

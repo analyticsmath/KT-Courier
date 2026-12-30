@@ -31,12 +31,12 @@ export interface LayoutOptions {
 const PUBLIC_SITE = "https://www.ktcouriers.com";
 const LOGO_URL = `${PUBLIC_SITE}/images/kt-couriers/brand/icon-192.png`;
 const COLORS = {
-  ink: "#191919",
-  muted: "#595959",
-  surface: "#F4F4F4",
+  ink: "#092843",
+  muted: "#52657A",
+  surface: "#EFF4F9",
   white: "#FFFFFF",
-  line: "#E2E2E2",
-  action: "#982C35",
+  line: "#DFE8F1",
+  action: "#145493",
 };
 
 export function escapeEmailHtml(value: string): string {
@@ -60,6 +60,13 @@ function trustedEmailUrl(value: string): string {
   return url.toString();
 }
 
+/** Receives a raw code. Keep it contiguous for copy and autofill. */
+export function emailCode(code: string) {
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:22px 0;">
+    <tr><td align="center" bgcolor="#EDF5FF" style="padding:18px 4px;border-radius:12px;color:#103F71;font-family:Consolas,monospace;font-size:30px;font-weight:700;letter-spacing:5px;line-height:38px;">${escapeEmailHtml(code)}</td></tr>
+  </table>`;
+}
+
 export function renderEmailHtml(opts: LayoutOptions): string {
   const brand = opts.brand;
   const brandName = brand?.tradingName || brand?.legalName || "KT Couriers";
@@ -73,8 +80,8 @@ export function renderEmailHtml(opts: LayoutOptions): string {
   const vat = brand?.vatNumber ? `<span style="padding-left:12px;">VAT: ${escapeEmailHtml(brand.vatNumber)}</span>` : "";
   const action = actionUrl ? `
                 <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin-top:30px;margin-bottom:28px;">
-                  <tr><td bgcolor="${COLORS.action}" style="background-color:${COLORS.action};">
-                    <a href="${actionUrl}" style="display:inline-block;padding:16px 25px;color:#FFFFFF;background-color:${COLORS.action};font-size:15px;line-height:20px;font-weight:700;text-decoration:none;min-height:20px;">${actionLabel} &rarr;</a>
+                  <tr><td bgcolor="${COLORS.action}" style="background-color:${COLORS.action};border-radius:9px;">
+                    <a href="${actionUrl}" style="display:inline-block;border-radius:9px;padding:14px 24px;color:#FFFFFF;background-color:${COLORS.action};font-size:15px;line-height:20px;font-weight:700;text-decoration:none;min-height:20px;">${actionLabel} &rarr;</a>
                   </td></tr>
                 </table>` : "";
   return `<!DOCTYPE html>
@@ -82,41 +89,40 @@ export function renderEmailHtml(opts: LayoutOptions): string {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1.0">
-  <meta name="color-scheme" content="light dark">
+  <meta name="color-scheme" content="light">
   <title>${title}</title>
   <style>
     @media screen and (max-width:620px) {
       .email-shell { width:100% !important; }
-      .email-gutter { padding-left:24px !important; padding-right:24px !important; }
-      .email-title { font-size:29px !important; line-height:35px !important; }
+      .email-gutter { padding-left:18px !important; padding-right:18px !important; }
+      .email-title { font-size:24px !important; line-height:30px !important; }
     }
   </style>
 </head>
 <body style="margin:0;padding:0;background-color:${COLORS.surface};color:${COLORS.ink};font-family:Arial,Helvetica,sans-serif;">
   <div style="display:none!important;visibility:hidden;opacity:0;color:transparent;height:0;width:0;overflow:hidden;mso-hide:all;">${preheader}</div>
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${COLORS.surface}" style="width:100%;background-color:${COLORS.surface};border-collapse:collapse;">
-    <tr><td align="center" style="padding:32px 12px;">
+    <tr><td align="center" style="padding:24px 10px;">
       <!--[if mso]><table role="presentation" width="600" align="center"><tr><td><![endif]-->
-      <table role="presentation" class="email-shell" width="600" cellpadding="0" cellspacing="0" border="0" bgcolor="${COLORS.white}" style="width:100%;max-width:600px;background-color:${COLORS.white};border-collapse:collapse;">
-        <tr><td class="email-gutter" style="padding:28px 44px 26px;border-bottom:1px solid ${COLORS.line};">
+      <table role="presentation" class="email-shell" width="600" cellpadding="0" cellspacing="0" border="0" bgcolor="${COLORS.white}" style="width:100%;max-width:600px;background-color:${COLORS.white};border-collapse:separate;border-radius:18px;overflow:hidden;table-layout:fixed;">
+        <tr><td class="email-gutter" style="padding:20px 36px;border-top:5px solid #145493;border-bottom:1px solid ${COLORS.line};">
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
             <tr>
               <td width="58" valign="middle" style="width:58px;">
                 <img src="${LOGO_URL}" width="48" height="48" alt="KT Couriers" style="display:block;width:48px;height:48px;max-width:48px;border:0;object-fit:contain;">
               </td>
-              <td valign="middle" style="font-size:19px;line-height:24px;font-weight:800;letter-spacing:-0.5px;color:${COLORS.ink};">KT COURIERS</td>
+              <td valign="middle" style="font-size:19px;line-height:24px;font-weight:800;letter-spacing:-0.5px;color:${COLORS.ink};">${safeName}</td>
             </tr>
           </table>
         </td></tr>
-        <tr><td class="email-gutter" style="padding:44px 44px 38px;">
-          <h1 class="email-title" style="margin:0 0 23px;font-family:Arial,Helvetica,sans-serif;font-size:34px;line-height:40px;font-weight:700;letter-spacing:-1px;color:${COLORS.ink};">${title}</h1>
-          <div style="font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:26px;color:${COLORS.ink};">${opts.body}</div>
+        <tr><td class="email-gutter" style="padding:30px 36px 26px;overflow-wrap:anywhere;word-break:break-word;">
+          <h1 class="email-title" style="margin:0 0 18px;font-family:Arial,Helvetica,sans-serif;font-size:28px;line-height:34px;font-weight:700;letter-spacing:-1px;color:${COLORS.ink};">${title}</h1>
+          <div style="font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:25px;color:#29435D;">${opts.body}</div>
           ${action}
-          <p style="margin:32px 0 0;padding:22px 0 0;border-top:1px solid ${COLORS.line};font-size:13px;line-height:22px;color:${COLORS.muted};">Need an update? <a href="${PUBLIC_SITE}/track" style="color:${COLORS.action};text-decoration:underline;">Track a parcel</a> or <a href="${PUBLIC_SITE}/contact" style="color:${COLORS.action};text-decoration:underline;">contact our team</a>.</p>
+          <p style="margin:32px 0 0;padding:22px 0 0;border-top:1px solid ${COLORS.line};font-size:13px;line-height:22px;color:${COLORS.muted};">Need help? <a href="${PUBLIC_SITE}/contact" style="color:${COLORS.action};text-decoration:underline;">Contact our team</a>.</p>
         </td></tr>
-        <tr><td class="email-gutter" bgcolor="${COLORS.ink}" style="padding:30px 44px;background-color:${COLORS.ink};">
-          <p style="margin:0 0 12px;color:#FFFFFF;font-size:16px;font-weight:700;line-height:22px;">From checkout to doorstep.</p>
-          <p style="margin:0 0 12px;color:#E8E8E8;font-size:12px;line-height:19px;">This is a service email relating to your ${safeName} account, order or delivery. No promotional subscription is required to receive essential service updates.</p>
+        <tr><td class="email-gutter" bgcolor="${COLORS.ink}" style="padding:20px 36px;background-color:${COLORS.ink};">
+          <p style="margin:0 0 5px;color:#FFFFFF;font-size:14px;font-weight:700;line-height:22px;">From checkout to doorstep.</p>
           <p style="margin:0;color:#E8E8E8;font-size:12px;line-height:19px;">&copy; ${new Date().getFullYear()} ${safeName} · South Africa ${reg} ${vat}${support ? `<br>Support: <a href="mailto:${escapeEmailHtml(support)}" style="color:#FFFFFF;">${escapeEmailHtml(support)}</a>` : ""}</p>
         </td></tr>
       </table>
@@ -138,14 +144,21 @@ export function renderCanonicalEmail(opts: { brand?: CompanyBrandSnapshot | null
   const paragraphs = opts.body.split(/\n\s*\n/).filter(Boolean).map((paragraph) =>
     `<p style="margin:0 0 16px;">${escapeEmailHtml(paragraph).replace(/\n/g, "<br>")}</p>`
   ).join("");
-  const trackingFallback = /\b(?:delivery|parcel|courier booking)\b/i.test(opts.title) ? "/track" : undefined;
+  const labels: Record<string, string> = {
+    "/account/orders": "View my orders", "/track": "Track your delivery",
+    "/account/wallet": "View wallet", "/store/orders": "Open store orders",
+    "/driver/assignments": "View assignments", "/store/get-started": "Complete store setup",
+    "/account": "Open my account", "/driver/earnings": "View earnings", "/store/earnings": "View earnings",
+    "/driver/withdrawals": "View withdrawals", "/store/withdrawals": "View withdrawals", "/account/payments": "View payments",
+  };
+  const trackingFallback = !/payment|cancelled|refund|failed|deposit|booking received/i.test(opts.title) && /\b(?:delivery|parcel|courier booking)\b/i.test(opts.title) ? "/track" : undefined;
   const actionUrl = opts.actionRoute || trackingFallback;
   return renderEmailHtml({
-    title: opts.title,
+    title: opts.title.replace(/^KT Couriers:\s*/i, "").replace(/^./, first => first.toUpperCase()),
     brand: opts.brand,
     body: paragraphs,
     actionUrl,
-    actionLabel: actionUrl === "/track" ? "Track your delivery" : "View details",
+    actionLabel: actionUrl ? labels[actionUrl.split("?")[0]] ?? "View details" : undefined,
     preheader: opts.body.slice(0, 130),
   });
 }
@@ -156,11 +169,11 @@ export function renderEmailText(title: string, body: string, actionUrl?: string,
     ? `${brand.physicalAddress.city}, ${brand.physicalAddress.country || "South Africa"}`
     : "South Africa";
   const lines = [
-    name, "====================", "", title, "--------------------", "",
+    name, "", title, "",
     body.replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "").trim(), "",
   ];
   if (actionUrl) lines.push(trustedEmailUrl(actionUrl), "");
-  lines.push("--------------------", `You received this email because of activity on your ${name} account or delivery request.`, `© ${name} · ${location}`);
+  lines.push("", `© ${name} · ${location}`);
   if (brand?.registrationNumber) lines.push(`Reg: ${brand.registrationNumber}`);
   if (brand?.supportEmail) lines.push(`Support: ${brand.supportEmail}`);
   return lines.join("\n");
