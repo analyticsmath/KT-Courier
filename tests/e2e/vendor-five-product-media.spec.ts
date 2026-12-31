@@ -395,6 +395,9 @@ test("new vendor verifies, creates five products with ten images, publishes, sel
   for (const width of [320, 390, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 }); await page.goto(`/shop/stores/${store.slug}`);
     await expect(page.getByRole("navigation", { name: "Breadcrumb", exact: true })).toHaveCount(1);
+    if (width < 768) {
+      await expect(page.getByRole("link", { name: "Back to stores", exact: true })).toHaveAttribute("href", "/shop/stores");
+    }
     const storeHeader = page.locator("section[aria-labelledby='store-title']");
     await expect(storeHeader.getByText("Mon–Fri", { exact: true })).toBeVisible();
     await expect(storeHeader.getByText("08:00–17:00", { exact: true })).toBeVisible();

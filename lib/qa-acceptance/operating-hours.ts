@@ -135,5 +135,12 @@ export function storefrontHours(hours: StoreOperatingHours | null) {
   const rows = ranges.map(({ first, last, time }) => ({
     days: first === last ? first : `${first}–${last}`, time,
   }));
-  return { rows, collection: hours.collectionWindowNote || null };
+  // Compact the standard schedule under its own heading. Keep custom
+  // instructions verbatim, including any exceptions supplied by the store.
+  const note = hours.collectionWindowNote;
+  const standard = note?.match(/^Courier collection (Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday) to (Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2}:\d{2}) to (\d{2}:\d{2}) SAST\.?$/);
+  const collection = standard
+    ? `${standard[1].slice(0, 3)}–${standard[2].slice(0, 3)} · ${standard[3]}–${standard[4]} SAST`
+    : note || null;
+  return { rows, collection };
 }

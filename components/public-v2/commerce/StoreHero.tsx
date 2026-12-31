@@ -33,6 +33,14 @@ export function StoreHero({ store, qaMode = false }: StoreHeroProps) {
           ? [{ label: "QA Storefront", href: "/shop/qa" }, { label: store.name }]
           : [{ label: "Shop", href: "/shop" }, { label: "Stores", href: "/shop/stores" }, { label: store.name }]}
         />
+        <nav aria-label="Breadcrumb" className={styles.storeBack}>
+          <Link href={qaMode ? "/shop/qa" : "/shop/stores"}>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none">
+              <path d="M14 8H2M7 3L2 8l5 5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            {qaMode ? "Back to QA storefront" : "Back to stores"}
+          </Link>
+        </nav>
         <div className={styles.storeMasthead}>
           <div className={styles.storeProfile}>
             <div className={styles.storeIdentity}>

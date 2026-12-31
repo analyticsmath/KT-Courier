@@ -116,13 +116,15 @@ describe("Store operating hours schema and projection", () => {
 
   it("groups adjacent hours only, retaining overnight windows and the collection note", () => {
     expect(storefrontHours(null)).toBeNull();
+    const custom = "Courier collection by appointment. Closed on public holidays.";
+    expect(storefrontHours({ ...DEFAULT_STORE_OPERATING_HOURS, collectionWindowNote: custom })?.collection).toBe(custom);
     expect(storefrontHours(DEFAULT_STORE_OPERATING_HOURS)).toEqual({
       rows: [
         { days: "Mon–Fri", time: "08:00–17:00" },
         { days: "Sat", time: "09:00–13:00" },
         { days: "Sun", time: "Closed" },
       ],
-      collection: DEFAULT_STORE_OPERATING_HOURS.collectionWindowNote,
+      collection: "Mon–Fri · 09:00–16:30 SAST",
     });
     expect(storefrontHours({
       ...DEFAULT_STORE_OPERATING_HOURS,
