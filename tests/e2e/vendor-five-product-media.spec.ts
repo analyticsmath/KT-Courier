@@ -398,7 +398,8 @@ test("new vendor verifies, creates five products with ten images, publishes, sel
     if (width < 768) {
       await expect(page.getByRole("link", { name: "Back to stores", exact: true })).toHaveAttribute("href", "/shop/stores");
     }
-    const storeHeader = page.locator("section[aria-labelledby='store-title']");
+    const storeHeader = page.locator("#main-content").getByRole("region", { name: store.name, exact: true });
+    await expect(storeHeader).toHaveCount(1);
     await expect(storeHeader.getByText("Mon–Fri", { exact: true })).toBeVisible();
     await expect(storeHeader.getByText("08:00–17:00", { exact: true })).toBeVisible();
     await expect(storeHeader.getByText("Courier collection", { exact: true })).toBeVisible();
