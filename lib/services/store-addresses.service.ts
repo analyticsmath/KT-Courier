@@ -10,6 +10,17 @@ import {
   type SavedAddressDto,
 } from "@/lib/services/customer-addresses.service";
 
+// Checkout evidence is bound to the store that owns the saved row. The
+// shared customer address projection intentionally omits that association.
+type StorePickupAddressDto = SavedAddressDto & { storeId: string };
+
+function toStorePickupAddressDto(address: Address, storeId: string): StorePickupAddressDto {
+  if (address.type !== "PICKUP" || !address.storeId || address.storeId !== storeId) {
+    throw new Error("Pickup address does not belong to the selected store.");
+  }
+  return { ...toSavedAddressDto(address), storeId: address.storeId };
+}
+
 export interface StorePickupAddressState {
   store: Pick<
     Store,
@@ -25,7 +36,7 @@ export interface StorePickupAddressState {
     | "country"
     | "defaultPickupAddressId"
   >;
-  pickupAddress: SavedAddressDto | null;
+  pickupAddress: StorePickupAddressDto | null;
 }
 
 export async function getStorePickupAddress(
@@ -59,7 +70,7 @@ export async function getStorePickupAddressForStore(storeId: string): Promise<St
   );
   return {
     store,
-    pickupAddress: pickup ? toSavedAddressDto(pickup) : null,
+    pickupAddress: pickup ? toStorePickupAddressDto(pickup, storeId) : null,
   };
 }
 
@@ -153,7 +164,7 @@ export async function upsertStorePickupAddress(
   userId: string,
   input: StorePickupAddressInput,
   explicitStoreId?: string | null,
-): Promise<SavedAddressDto | null> {
+): Promise<StorePickupAddressDto | null> {
   const store = (await storeAccess(userId, "settings", explicitStoreId)).store;
 
   if (!store) return null;
@@ -166,10 +177,10 @@ export async function upsertStorePickupAddressForStore(
   storeId: string,
   actorUserId: string,
   input: StorePickupAddressInput,
-): Promise<SavedAddressDto | null> {
+): Promise<StorePickupAddressDto | null> {
   const store = { id: storeId };
 
-  const pickupAddress = await prisma.$transaction(async (tx) => {
+  return prisma.$transaction(async (tx) => {
     // Serialize with administrative store activation. The live projection and
     // any recertification state change must commit with the new pickup address.
     await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "Store" WHERE "id" = ${store.id} FOR UPDATE`);
@@ -239,8 +250,6 @@ export async function upsertStorePickupAddressForStore(
         },
       },
     });
-    return address;
+    return toStorePickupAddressDto(address, store.id);
   });
-
-  return toSavedAddressDto(pickupAddress);
 }

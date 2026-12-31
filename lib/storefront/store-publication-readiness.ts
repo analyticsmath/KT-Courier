@@ -83,6 +83,15 @@ export function isStoreOperationalPolicyEffective(
   );
 }
 
+type CheckoutCertificationFacts = Readonly<{
+  pickup: StorePickupAddressCandidate | null;
+  certification: PublicStoreCheckoutCertificate | null;
+  storeCommerceReadinessRevision: number;
+  currentGlobalPolicyRevision: number;
+  isQaAcceptanceStore?: boolean;
+  now?: Date;
+}>;
+
 /** Public Live status must not be based on legacy ACTIVE flags or a map pin
  * alone. It requires independently reviewed route AND paid-checkout receipts
  * bound to the exact current store-owned collection point, plus an effective
@@ -92,23 +101,16 @@ export function isStoreOperationalPolicyEffective(
  * projection; reading the storefront must separately recheck this authority
  * when serving documents cached before expiry.
  */
-export function isStorePubliclyCheckoutReady(input: Readonly<{
+export function isStorePubliclyCheckoutReady(input: CheckoutCertificationFacts & Readonly<{
   status: string;
   name: string;
   documentsCount: number;
-  pickup: StorePickupAddressCandidate | null;
-  certification: PublicStoreCheckoutCertificate | null;
   operatingHoursConfigured: boolean;
   businessContactReady: boolean;
   hasApprovedSellerIdentity: boolean;
   hasActiveOperationalPolicy: boolean;
   hasActiveCommissionPlan: boolean;
-  storeCommerceReadinessRevision: number;
-  currentGlobalPolicyRevision: number;
-  isQaAcceptanceStore?: boolean;
-  now?: Date;
 }>): boolean {
-  const { pickup, certification } = input;
   if (
     input.operatingHoursConfigured !== true || input.businessContactReady !== true ||
     input.hasApprovedSellerIdentity !== true ||
@@ -117,6 +119,16 @@ export function isStorePubliclyCheckoutReady(input: Readonly<{
   ) {
     return false;
   }
+  if (input.status !== "ACTIVE" || input.name.trim().length === 0 ||
+      !Number.isSafeInteger(input.documentsCount) || input.documentsCount <= 0) return false;
+  return isStoreCheckoutCertificationCurrent(input);
+}
+
+/** Keep the admin gate and renewal prompt aligned with the storefront,
+ * independent of unrelated conditions such as stock and store hours. */
+export function isStoreCheckoutCertificationCurrent(input: CheckoutCertificationFacts): boolean {
+  const { pickup, certification } = input;
+  const now = input.now ?? new Date();
   if (
     !Number.isSafeInteger(input.storeCommerceReadinessRevision) ||
     input.storeCommerceReadinessRevision < 1 ||
@@ -125,9 +137,7 @@ export function isStorePubliclyCheckoutReady(input: Readonly<{
   ) {
     return false;
   }
-  if (input.status !== "ACTIVE" || input.name.trim().length === 0 ||
-      !Number.isSafeInteger(input.documentsCount) || input.documentsCount <= 0 ||
-      !pickup?.id || !pickup.storeId || pickup.type !== "PICKUP" ||
+  if (!pickup?.id || !pickup.storeId || pickup.type !== "PICKUP" ||
       !completeStorePickupAddress(pickup) || !certification) return false;
   if (input.isQaAcceptanceStore !== true && isQaOnlyCheckoutProofMetadata(certification.proofMetadata)) {
     return false;
@@ -138,10 +148,10 @@ export function isStorePubliclyCheckoutReady(input: Readonly<{
       certification.approvedByUserId === certification.preparedByUserId ||
       !(certification.approvedAt instanceof Date) ||
       !Number.isFinite(certification.approvedAt.getTime()) ||
-      certification.approvedAt.getTime() > (input.now ?? new Date()).getTime() ||
+      certification.approvedAt.getTime() > now.getTime() ||
       !(certification.expiresAt instanceof Date) ||
       !Number.isFinite(certification.expiresAt.getTime()) ||
-      certification.expiresAt.getTime() <= (input.now ?? new Date()).getTime() ||
+      certification.expiresAt.getTime() <= now.getTime() ||
       !/^[a-f0-9]{64}$/.test(certification.routeEvidenceDigest ?? "") ||
       !/^[a-f0-9]{64}$/.test(certification.checkoutEvidenceDigest ?? "") ||
       !/^[a-f0-9]{64}$/.test(certification.engineProofDigest ?? "") ||

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { pickupCertificationFingerprint } from "@/lib/admin/store-checkout-certification.service";
 import { describeStoreCheckoutBlockers } from "@/lib/admin/store-checkout-blockers";
 import { REAL_CHECKOUT_PROOF_EVIDENCE_TYPE } from "@/lib/admin/store-checkout-proof-constants";
-import { describeApprovedSellerWindow, isStorePubliclyCheckoutReady } from "@/lib/storefront/store-publication-readiness";
+import { describeApprovedSellerWindow, isStoreCheckoutCertificationCurrent, isStorePubliclyCheckoutReady } from "@/lib/storefront/store-publication-readiness";
 
 const pickup = {
   id: "pickup-one", storeId: "store-one", type: "PICKUP", line1: "12 Main Road",
@@ -46,6 +46,22 @@ const input = {
 describe("publication demands the same independent checkout authority as store Live approval", () => {
   it("permits an active, stocked, complete and independently certified store", () => {
     expect(isStorePubliclyCheckoutReady(input)).toBe(true);
+  });
+
+  it("separates valid certification from inventory while rejecting changed pickups and stale proof", () => {
+    const outOfStock = { ...input, documentsCount: 0 };
+    expect(isStoreCheckoutCertificationCurrent(outOfStock)).toBe(true);
+    expect(isStorePubliclyCheckoutReady(outOfStock)).toBe(false);
+    for (const changed of [
+      { ...input, pickup: { ...pickup, storeId: "store-two" } },
+      { ...input, pickup: { ...pickup, latitude: -26.2 } },
+      { ...input, currentGlobalPolicyRevision: 4 },
+      { ...input, certification: { ...cert, proofOfferReference: " " } },
+      { ...input, certification: { ...cert, proofMetadata: { qaAcceptanceOnly: true } } },
+    ]) {
+      expect(isStoreCheckoutCertificationCurrent(changed)).toBe(false);
+      expect(isStorePubliclyCheckoutReady(changed)).toBe(false);
+    }
   });
 
   it("never publishes a legacy ACTIVE store merely because it has a pickup pin and products", () => {

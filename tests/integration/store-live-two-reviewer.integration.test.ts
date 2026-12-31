@@ -1,4 +1,6 @@
 import { DEFAULT_STORE_OPERATING_HOURS } from "@/lib/qa-acceptance/operating-hours";
+import { getStorePickupAddressForStore } from "@/lib/services/store-addresses.service";
+import { describeStoreCheckoutBlockers } from "@/lib/admin/store-checkout-blockers";
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -531,6 +533,21 @@ describe("locked two-person store certification and activation (isolated Postgre
     expect(approved.status).toBe("APPROVED");
     const certificate = await prisma.storeCheckoutCertification.findUniqueOrThrow({ where: { storeId: store.id } });
     expect(certificate.approvedByUserId).toBe(ids.admins[1]);
+    // The dossier reads the mapped pickup, unlike the preflight's raw DB row.
+    const dossier = await getStorePickupAddressForStore(store.id);
+    const mappedPickup = dossier!.pickupAddress!;
+    expect(mappedPickup.storeId).toBe(store.id);
+    expect(computeStorePickupFingerprint(mappedPickup)).toBe(certificate.pickupFingerprint);
+    const facts = {
+      status: "ACTIVE", name: store.name, publishedOfferCount: 1, pickup: mappedPickup, certification: certificate,
+      operatingHoursConfigured: true, businessContactReady: true, hasApprovedSellerIdentity: true,
+      hasActiveOperationalPolicy: true, hasActiveCommissionPlan: true,
+      storeCommerceReadinessRevision: certificate.sourceCommerceReadinessRevision!,
+      currentGlobalPolicyRevision: certificate.globalPolicyRevision!,
+    };
+    expect(describeStoreCheckoutBlockers(facts)).toEqual([]);
+    expect(describeStoreCheckoutBlockers({ ...facts, pickup: { ...mappedPickup, line1: "99 Changed Street" } }))
+      .toContain("Reconfirm the saved pickup against current approved checkout evidence");
     await expect(approveStoreCheckoutCertification(store.id, ids.admins[1], pending.revision, preflightOpts))
       .rejects.toMatchObject({ code: "CERTIFICATION_VERSION_CONFLICT" });
 

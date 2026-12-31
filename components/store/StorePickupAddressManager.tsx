@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AddressAutocomplete, type AddressAutocompleteValue } from "@/components/maps/AddressAutocomplete";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -15,6 +15,14 @@ import {
   storePickupSetupState,
 } from "@/lib/marketplace-checkout/store-pickup-selection";
 import { isMerchantPickupEvidenceComplete } from "@/lib/store-presentation/merchant-pickup-evidence";
+
+type PickupReadiness = {
+  stage: string;
+  blockers: string[];
+  checkoutCertified?: boolean;
+  routeVerified?: boolean;
+  routeFeasibility?: { verified: boolean; checkedAt: string } | null;
+};
 
 interface LegacyPickupAddress {
   storeName?: string | null;
@@ -128,17 +136,19 @@ export function StorePickupAddressManager({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [readiness, setReadiness] = useState<{ stage: string; blockers: string[]; outstandingChecks: string[]; routeFeasibility?: { verified: boolean; checkedAt: string } | null } | null>(null);
+  const [readiness, setReadiness] = useState<PickupReadiness | null>(null);
+  const initialCheck = useRef<AbortController | null>(null);
   // A registered merchant may have an address but still be blocked from
   // checkout. Show the server's exact region/collection blockers immediately,
   // without asking the merchant to resave unchanged location data.
   useEffect(() => {
     const controller = new AbortController();
+    initialCheck.current = controller;
     void fetch(endpoint, {
       credentials: "same-origin", cache: "no-store", signal: controller.signal,
     })
       .then(async response => response.ok
-        ? await response.json() as { readiness?: { stage: string; blockers: string[]; outstandingChecks: string[]; routeFeasibility?: { verified: boolean; checkedAt: string } | null } | null }
+        ? await response.json() as { readiness?: PickupReadiness | null }
         : null)
       .then(result => {
         if (!controller.signal.aborted && result?.readiness) setReadiness(result.readiness);
@@ -229,7 +239,7 @@ export function StorePickupAddressManager({
       });
       const data = await res.json() as {
         pickupAddress?: SavedAddressDto;
-        readiness?: { stage: string; blockers: string[]; outstandingChecks: string[]; routeFeasibility?: { verified: boolean; checkedAt: string } | null } | null;
+        readiness?: PickupReadiness | null;
         error?: string;
         fields?: Record<string, string>;
       };
@@ -240,8 +250,10 @@ export function StorePickupAddressManager({
         return;
       }
 
+      // A slow initial check must not overwrite the new address's save result.
+      initialCheck.current?.abort();
       setCurrent(data.pickupAddress);
-      setReadiness(data.readiness ?? { stage: "UNVERIFIED", blockers: ["PICKUP_COVERAGE_UNVERIFIED"], outstandingChecks: [] });
+      setReadiness(data.readiness ?? { stage: "UNVERIFIED", blockers: ["PICKUP_COVERAGE_UNVERIFIED"] });
       setForm(initialForm(data.pickupAddress, legacyAddress));
       setFormOpen(false);
     } catch {
@@ -281,7 +293,11 @@ export function StorePickupAddressManager({
       {readiness && !formOpen && (
         <div role="status" className="rounded-xl border border-[var(--kt-border)] bg-[var(--kt-surface-muted)] px-4 py-3 text-sm">
           <strong>Collection area check: {readiness.stage === "PICKUP_AREA_READY" ? "Pickup service area recorded" : "Needs further verification"}</strong>
-          <p className="mt-1 text-[var(--kt-text-muted)]">Saving an address does not activate your store. Trading hours, the actual destination road route, seller checks, and checkout still require verification.</p>
+          <p className="mt-1 text-[var(--kt-text-muted)]">
+            {readiness.stage === "PICKUP_AREA_READY" && readiness.checkoutCertified && readiness.routeVerified
+              ? "The saved pickup matches the current checkout certification."
+              : "Saving an address does not activate your store. Checkout also checks the actual destination road route and store eligibility."}
+          </p>
           {readiness.routeFeasibility && <p className="mt-1">Representative road route: {readiness.routeFeasibility.verified ? "verified" : "not verified"} · {new Date(readiness.routeFeasibility.checkedAt).toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg" })} SAST. Buyer destinations are checked separately.</p>}
           {readiness.blockers.length ? <ul className="mt-2 list-disc space-y-1 pl-5">
             {readiness.blockers.map(code => <li key={code}>{

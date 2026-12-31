@@ -19,7 +19,7 @@ export default async function StorePickupPage({ searchParams }: { searchParams: 
     <ProtectedPageFrame>
       <ProtectedPageHeader eyebrow="Store collection" title="Pickup address" description={`Manage the collection address for ${store.name}.`} />
       <OperationalPanel title="Pickup address" description="This address is used for store courier requests.">
-        <StorePickupAddressManager pickupAddress={state?.pickupAddress ?? null}
+        <StorePickupAddressManager key={context} pickupAddress={state?.pickupAddress ?? null}
           endpoint={`/api/store/pickup-address?storeId=${context}`}
           legacyAddress={{ storeName: store.name, contactName: store.contactName, contactPhone: store.contactPhone,
             line1: store.addressLine1, line2: store.addressLine2, city: store.city, province: store.province,

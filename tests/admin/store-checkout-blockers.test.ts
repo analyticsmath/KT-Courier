@@ -84,6 +84,17 @@ describe("superuser store checkout-blocked inventory", () => {
     expect(describeStoreCheckoutBlockers({ ...base, pickup: { ...pickup, latitude: -26.2001 } }))
       .toContain("Reconfirm the saved pickup against current approved checkout evidence");
   });
+  it("does not attribute missing review evidence or invalid policy revisions to an address change", () => {
+    for (const changes of [{ preparedByUserId: "" }, { approvedAt: new Date("2026-11-09T13:00:00Z") }]) {
+      expect(describeStoreCheckoutBlockers({ ...base, certification: { ...cert, ...changes } }))
+        .toEqual(["Independent route and paid-checkout review incomplete"]);
+    }
+    expect(describeStoreCheckoutBlockers({ ...base, currentGlobalPolicyRevision: 0,
+      certification: { ...cert, globalPolicyRevision: 0 } }))
+      .toEqual(["Checkout certification could not be verified against current store and policy records"]);
+    expect(describeStoreCheckoutBlockers({ ...base, pickup: { ...pickup, storeId: null } }))
+      .toEqual(["Pickup ownership or map details could not be verified for checkout certification"]);
+  });
   it("flags synthetic evidence, missing commission plan, and revision drift", () => {
     expect(describeStoreCheckoutBlockers({ ...base, hasActiveCommissionPlan: false }))
       .toContain("Active store commission plan missing or expired");

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Prisma } from "@prisma/client";
 import { activePublicStoreDocumentSql, projectionOfferRows, readStoreOfferCounts, noStoreOffers } from "@/lib/storefront/sql-store-publication";
 import { evaluateLiveCommerceActivation } from "@/lib/runtime/commercial-release-authority.server";
-import { pickupCertificationFingerprint } from "@/lib/admin/store-checkout-certification.service";
+import { isStoreCheckoutCertificationCurrent } from "@/lib/storefront/store-publication-readiness";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db/prisma";
@@ -32,7 +32,6 @@ import { ProtectedPageHeader } from "@/components/protected-v2/surfaces/Protecte
 import { OperationalPanel } from "@/components/protected-v2/surfaces/OperationalPanel";
 import { getGlobalCommercePolicyRevision } from "@/lib/admin/commerce-readiness-revision";
 import { describeStoreCheckoutBlockers, offerReadinessReason } from "@/lib/admin/store-checkout-blockers";
-import { REAL_CHECKOUT_PROOF_EVIDENCE_TYPE } from "@/lib/admin/store-checkout-engine-proof.service";
 import { classifySellerRegistration } from "@/lib/admin/seller-identity-display";
 import { QaSandboxBanner } from "@/components/qa-acceptance/QaSandboxBanner";
 import { diagnoseStoreOffersSellability } from "@/lib/admin/store-offer-diagnostics.service";
@@ -113,7 +112,7 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
   const hasActiveCommissionPlan = commissionReadiness?.status === "READY";
   const hasApprovedSellerIdentity = Boolean(sellerStatus);
 
-  const blockers = describeStoreCheckoutBlockers({
+  const checkoutFacts = {
     status: store.status,
     name: store.name,
     publishedOfferCount, offerCounts, indexedCheckoutOffers,
@@ -128,25 +127,14 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
     currentGlobalPolicyRevision: globalPolicyRevision,
     isQaAcceptanceStore: Boolean(qaStoreFlag?.isQaAcceptance),
     now,
-  });
+  };
+  const blockers = describeStoreCheckoutBlockers(checkoutFacts);
 
   const projectedVisible = publicRows ? publicRows[0]?.present === true : null;
   const isPubliclyVisible = projectedVisible === true;
   const eligible = !qaStoreFlag?.isQaAcceptance && blockers.length === 0;
   const payableScope = activation ? Boolean(activation.publicCheckoutExposed && activation.storeCardAllowed) : null;
-  let pickupFingerprintMatches = false;
-  if (pickupCandidate && certification) {
-    try { pickupFingerprintMatches = certification.pickupAddressId === pickupCandidate.id && certification.pickupFingerprint === pickupCertificationFingerprint(pickupCandidate); } catch { /* Incomplete pickup. */ }
-  }
-  const certificationReady = Boolean(certification?.status === "APPROVED" && certification.approvedAt && certification.approvedAt <= now &&
-        certification.expiresAt > now && certification.approvedByUserId && certification.approvedByUserId !== certification.preparedByUserId &&
-        certification.evidenceType === REAL_CHECKOUT_PROOF_EVIDENCE_TYPE &&
-        /^[a-f0-9]{64}$/.test(certification.routeEvidenceDigest ?? "") &&
-        /^[a-f0-9]{64}$/.test(certification.checkoutEvidenceDigest ?? "") &&
-        /^[a-f0-9]{64}$/.test(certification.engineProofDigest ?? "") &&
-        certification.proofOfferReference && certification.proofPriceVersionReference && pickupFingerprintMatches &&
-        certification.sourceCommerceReadinessRevision === (store.commerceReadinessRevision ?? 1) &&
-        certification.globalPolicyRevision === globalPolicyRevision);
+  const certificationReady = isStoreCheckoutCertificationCurrent(checkoutFacts);
   if (eligible && projectedVisible === false) blockers.push("Eligible records are not currently discoverable in the public storefront projection. Reconcile the projection before opening checkout.");
   if (projectedVisible === null) blockers.push("Public storefront query unavailable; discoverability could not be checked.");
   const sellerRegistrationSummary = classifySellerRegistration(legalSeller);
@@ -359,11 +347,11 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
           </div>
         ) : (
           <StoreCheckoutCertificationPanel
-            key={`${store.id}:${certification?.revision ?? "new"}:${certification?.status ?? "none"}:${store.commerceReadinessRevision}:${globalPolicyRevision}`}
+            key={`${store.id}:${certification?.revision ?? "new"}:${certification?.status ?? "none"}:${store.commerceReadinessRevision}:${globalPolicyRevision}:${certificationReady}`}
             storeId={store.id}
             initial={certification}
             currentAdminUserId={admin.id}
-            initialNeedsRenewal={Boolean(certification?.status === "APPROVED" && (certification.expiresAt <= now || certification.evidenceType !== REAL_CHECKOUT_PROOF_EVIDENCE_TYPE || certification.sourceCommerceReadinessRevision !== store.commerceReadinessRevision || certification.globalPolicyRevision !== globalPolicyRevision || !/^[a-f0-9]{64}$/.test(certification.routeEvidenceDigest ?? "") || !/^[a-f0-9]{64}$/.test(certification.checkoutEvidenceDigest ?? "") || !/^[a-f0-9]{64}$/.test(certification.engineProofDigest ?? "") || !certification.proofOfferReference || !certification.proofPriceVersionReference))}
+            initialNeedsRenewal={certification?.status === "APPROVED" && !certificationReady}
           />
         )}
       </OperationalPanel>

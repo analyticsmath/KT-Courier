@@ -210,7 +210,7 @@ export function StoreOverviewPage({
               <strong>Collection point</strong>
               <span>
                 {pickupConfigured
-                  ? "Collection details saved — coverage to be verified"
+                  ? "Collection address saved"
                   : "Complete the collection address"}
               </span>
             </li>

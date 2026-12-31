@@ -61,7 +61,9 @@ export function describeStoreCheckoutBlockers(input: AdminStoreCheckoutFacts): s
   if (!cert) {
     blockers.push("Independent route and checkout certification missing");
   } else {
-    if (cert.status !== "APPROVED" || !cert.approvedAt || !cert.approvedByUserId ||
+    if (cert.status !== "APPROVED" || !cert.preparedByUserId || !cert.approvedByUserId ||
+      !(cert.approvedAt instanceof Date) || !Number.isFinite(cert.approvedAt.getTime()) ||
+      cert.approvedAt.getTime() > now.getTime() ||
       cert.approvedByUserId === cert.preparedByUserId ||
       !/^[a-f0-9]{64}$/.test(cert.routeEvidenceDigest ?? "") ||
       !/^[a-f0-9]{64}$/.test(cert.checkoutEvidenceDigest ?? "")) {
@@ -94,7 +96,7 @@ export function describeStoreCheckoutBlockers(input: AdminStoreCheckoutFacts): s
           blockers.push("Reconfirm the saved pickup against current approved checkout evidence");
         }
       } catch {
-        blockers.push("Reconfirm the saved pickup against current approved checkout evidence");
+        blockers.push("Pickup ownership or map details could not be verified for checkout certification");
       }
     }
   }
@@ -115,7 +117,8 @@ export function describeStoreCheckoutBlockers(input: AdminStoreCheckoutFacts): s
     isQaAcceptanceStore: input.isQaAcceptanceStore,
     now,
   }) && blockers.length === 0) {
-    blockers.push("Reconfirm the saved pickup against current approved checkout evidence");
+    // A readiness mismatch alone does not establish that a pickup changed.
+    blockers.push("Checkout certification could not be verified against current store and policy records");
   }
   return blockers;
 }

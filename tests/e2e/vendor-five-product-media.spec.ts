@@ -388,6 +388,9 @@ test("new vendor verifies, creates five products with ten images, publishes, sel
   const certified = await approveStoreCheckoutCertification(store.id, reviewer.id, realCert.revision);
   expect(certified.status).toBe("APPROVED");
   await expect.poll(async () => (await prisma.storefrontStoreDocument.findUnique({ where: { storeId: store.id } }))?.publicStatus).toBe("ACTIVE");
+  await page.goto(`/admin/stores/${store.id}`);
+  await expect(page.getByText("Independent certification matches the current collection fingerprint, approved evidence and policy revisions.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Reconfirm the saved pickup against current approved checkout evidence")).toHaveCount(0);
   await login(page, "e2e-paystack-vendor-five-products@ktcouriers.local");
   for (const width of [320, 390, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 }); await page.goto(`/shop/stores/${store.slug}`);

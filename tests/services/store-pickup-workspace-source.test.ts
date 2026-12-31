@@ -3,10 +3,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ access: vi.fn(), findUnique: vi.fn() }));
 vi.mock("@/lib/client-platform/store-access", () => ({ storeAccess: mocks.access }));
 vi.mock("@/lib/db/prisma", () => ({ prisma: { store: { findUnique: mocks.findUnique } } }));
-vi.mock("@/lib/services/customer-addresses.service", () => ({ toSavedAddressDto: (address: unknown) => address }));
+import { computeStorePickupFingerprint } from "@/lib/admin/store-pickup-fingerprint";
+import { getStorePickupAddressForStore } from "@/lib/services/store-addresses.service";
 import { getStorePickupAddress } from "@/lib/services/store-addresses.service";
 
 const pickup = {
+  suburb: null,
   id: "saved-1", storeId: "store-1", type: "PICKUP", line1: "120 Market Street",
   line2: "Sandton", city: "Johannesburg", province: "Gauteng", country: "South Africa",
   postalCode: "2196", latitude: -26.1, longitude: 28.05, isDefault: false,
@@ -18,6 +20,19 @@ beforeEach(() => {
 });
 
 describe("vendor pickup source matches marketplace checkout pickup selection", () => {
+  it.each(["store-1", "store-2"])("preserves the certified pickup through the real address mapper for %s", async storeId => {
+    const address = {
+      ...pickup, id: storeId + "-pickup", storeId, placeId: "place-1",
+      latitude: "-26.1234567", longitude: "28.1234567",
+    };
+    mocks.findUnique.mockResolvedValue({ id: storeId, defaultPickupAddress: address, savedAddresses: [] });
+    const result = await getStorePickupAddressForStore(storeId);
+    const fingerprint = computeStorePickupFingerprint(address);
+    expect(fingerprint).toBeTruthy();
+    expect(computeStorePickupFingerprint(result!.pickupAddress)).toBe(fingerprint);
+    expect(result?.pickupAddress).toMatchObject({ storeId, latitude: -26.1234567, longitude: 28.1234567 });
+  });
+
   it("presents a valid saved pickup when an old default reference is missing", async () => {
     mocks.findUnique.mockResolvedValue({
       id: "store-1", defaultPickupAddress: null, savedAddresses: [pickup],
