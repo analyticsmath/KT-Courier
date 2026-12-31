@@ -2,7 +2,10 @@
 
 import { useEffect, useId, useState } from "react";
 
-export function GuestCheckoutEmailUpdates({ checkoutReference }: { checkoutReference: string }) {
+export function GuestCheckoutEmailUpdates({ checkoutReference, onVerificationPending }: {
+  checkoutReference: string;
+  onVerificationPending?: (pending: boolean) => void;
+}) {
   const id = useId();
   const [required, setRequired] = useState(false);
   const [verified, setVerified] = useState(false);
@@ -22,6 +25,10 @@ export function GuestCheckoutEmailUpdates({ checkoutReference }: { checkoutRefer
     return () => { current = false; };
   }, [checkoutReference]);
 
+  useEffect(() => {
+    onVerificationPending?.(required && !verified);
+  }, [onVerificationPending, required, verified]);
+
   async function mutate(path: string, method: string, body: Record<string, unknown>) {
     setBusy(true); setError(""); setMessage("");
     try {
@@ -33,9 +40,9 @@ export function GuestCheckoutEmailUpdates({ checkoutReference }: { checkoutRefer
     finally { setBusy(false); }
   }
   if (!required) return null;
-  return <section aria-labelledby={`${id}-heading`} style={{ marginTop: 16 }}>
-    <h3 id={`${id}-heading`}>Guest checkout email updates</h3>
-    <p>Verify your email to receive order, payment and refund updates. You can continue shopping without an account.</p>
+  return <section id="guest-verification" tabIndex={-1} aria-labelledby={`${id}-heading`} style={{ marginTop: 16, scrollMarginTop: 128 }}>
+    <h3 id={`${id}-heading`}>Guest email verification</h3>
+    {!verified && <p>Verify your email before payment. Request a code below and enter it here. Email updates are optional.</p>}
     <p role="status" aria-live="polite">{message || (verified ? "Email verified." : "")}</p>
     {error && <p id={`${id}-error`} role="alert">{error}</p>}
     {!verified && <button type="button" disabled={busy} onClick={async () => {

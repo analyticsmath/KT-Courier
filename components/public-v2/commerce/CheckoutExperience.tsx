@@ -208,6 +208,7 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
   const [contactEmail, setContactEmail] = useState("");
   const [contactPhone, setContactPhone] = useState("");
   const [contactMethod, setContactMethod] = useState("EMAIL");
+  const [guestVerificationPending, setGuestVerificationPending] = useState(false);
   const [contactRevision, setContactRevision] = useState(0);
 
   // Step 2: Address
@@ -670,6 +671,27 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
 
     const activeRef = checkoutRef || checkout.reference;
 
+    // A guest may have verified in another tab since the contact step.
+    // Resolve that before recording consent or trying to reserve inventory.
+    if (guestVerificationPending) {
+      try {
+        const check = await fetch(`/api/checkout/${encodeURIComponent(activeRef)}/contact-verification`, { cache: "no-store" });
+        if (!check.ok) throw new Error();
+        const result = await check.json();
+        if (result.verified !== true) {
+          document.getElementById("guest-verification")?.focus();
+          setSubmitting(false);
+          return;
+        }
+        setGuestVerificationPending(false);
+        setContactRevision(revision => revision + 1);
+      } catch {
+        setErrorMessage("Could not confirm email verification. Please try again.");
+        setSubmitting(false);
+        return;
+      }
+    }
+
     try {
       // 1. Acknowledge
       const ackOpId = `ack-${crypto.randomUUID()}`;
@@ -1064,7 +1086,7 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
             ) : (
               <div style={{ fontSize: "0.9rem", color: "var(--kt-public-text-muted)" }}>
                 {contactName} · {contactEmail} · {contactPhone} ({contactMethod})
-                {checkout && <GuestCheckoutEmailUpdates key={contactRevision} checkoutReference={checkoutRef || checkout.reference} />}
+                {checkout && <GuestCheckoutEmailUpdates onVerificationPending={setGuestVerificationPending} key={contactRevision} checkoutReference={checkoutRef || checkout.reference} />}
               </div>
             )}
           </div>
@@ -1394,6 +1416,9 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
                     {cashEligibility?.eligible && <label className="flex gap-2"><input type="radio" name="marketplace-payment-preference" checked={paymentPreference === "DEPOSIT_PLUS_COD"} disabled={submitting} onChange={() => void changeReviewedPaymentPreference("DEPOSIT_PLUS_COD")} /> Pay {formatMoney(cashEligibility.digitalRequired ?? "0.00")} online + {formatMoney(cashEligibility.cashRequired ?? "0.00")} cash at delivery</label>}
                     {!splitOnly && !cashEligibility?.eligible && paymentPreference === "DEPOSIT_PLUS_COD" && <p role="alert">Cash eligibility expired. Select online payment or review the delivery again.</p>}
                   </fieldset>}
+                  {guestVerificationPending && <p role="status">
+                    <a className="font-semibold underline" href="#guest-verification">Verify your email</a> before continuing to payment. Your review will stay open.
+                  </p>}
                   <label style={{ display: "flex", alignItems: "flex-start", gap: 10, fontSize: "0.9rem", cursor: "pointer" }}>
                     <input
                       type="checkbox"

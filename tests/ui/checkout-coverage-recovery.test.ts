@@ -10,7 +10,6 @@ vi.mock("next/link", async () => {
   return { default: ({ href, children, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement>) => React.createElement("a", { href, ...props }, children) };
 });
 vi.mock("@/components/maps/AddressAutocomplete", () => ({ AddressAutocomplete: () => null }));
-vi.mock("@/components/public-v2/commerce/GuestCheckoutEmailUpdates", () => ({ GuestCheckoutEmailUpdates: () => null }));
 
 const checkout = {
   reference: "checkout_test", status: "CREATED", currency: "ZAR", version: 1,
@@ -58,6 +57,7 @@ it.each([
   { reason: "STORE_PICKUP_UNVERIFIED", details: "This store's collection address could not be verified.", expectedLink: "/shop/stores" },
 ])("gives the correct recovery path for $reason", async ({ reason, details, expectedLink }) => {
   fetchMock.mockImplementation(async (url: string) => {
+    if (url.endsWith("/contact-verification")) return reply(200, { required: false, verified: true });
     if (url.endsWith("/delivery-services")) return reply(200, { model: "MATRIX", services: [] });
     if (url.endsWith("/contact")) return reply(200, { checkout: { ...checkout, version: 2 } });
     if (url.endsWith("/delivery-address")) return reply(422, { code: "CHECKOUT_REVIEW_REQUIRED", error: details, reason });
@@ -99,7 +99,7 @@ async function clickButton(name: string) {
   await act(async () => { button!.click(); await new Promise(resolve => setTimeout(resolve, 0)); });
 }
 
-async function checkoutThroughReview(scenario: "PRICE_INCREASE" | "LOST_RESPONSE" | "ANOTHER_TAB" | "OPTION_FAILURE") {
+async function checkoutThroughReview(scenario: "PRICE_INCREASE" | "LOST_RESPONSE" | "ANOTHER_TAB" | "OPTION_FAILURE" | "VERIFY_GUEST") {
   const contact = { recipientName: "Buyer", email: "buyer@example.test", phone: "0821234567" };
   const deliveryAddress = { line1: "1 Test Street", city: "Johannesburg", suburb: "Rosebank", province: "Gauteng", postalCode: "2196" };
   const totals = { ...checkout.totals, promotionDiscount: "50.00", deliveryFeeTotal: "10.00", grandTotal: "114.00" };
@@ -112,7 +112,13 @@ async function checkoutThroughReview(scenario: "PRICE_INCREASE" | "LOST_RESPONSE
     changes: scenario === "PRICE_INCREASE" ? [{ type: "PRICE_INCREASE" }] : [],
     paymentWindow: { availableUntil: "2031-11-01T10:10:10Z", remainingMs: 900_000, canCancel: false },
     reviewVersion: version >= 5 ? 2 : 1, status: version > 6 ? "RESERVED" : version >= 5 ? status : "VALIDATING" });
-  fetchMock.mockImplementation(async (url: string) => {
+  let verified = scenario !== "VERIFY_GUEST";
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/contact-verification")) {
+      if (init?.method === "POST") return reply(200, { verificationReference: "challenge", verified: false });
+      if (init?.method === "PUT") verified = true;
+      return reply(200, { required: scenario === "VERIFY_GUEST", verified });
+    }
     if (url.endsWith("/delivery-services")) return reply(200, { model: "MATRIX", services: [] });
     if (scenario === "OPTION_FAILURE" && url.endsWith("/delivery-options") && !optionFailed) {
       optionFailed = true;
@@ -181,4 +187,26 @@ it("re-quotes the saved address after a failed selection and allows review witho
   expect(host.textContent).toContain("Continue to payment");
   expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/contact"))).toHaveLength(1);
   expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/delivery-quotes"))).toHaveLength(2);
+});
+
+it("keeps the review and delivery fee while a guest verifies before consent and inventory reservation", async () => {
+  const reservations = await checkoutThroughReview("VERIFY_GUEST");
+  const terms = Array.from(host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
+    .find(box => box.closest("label")?.textContent?.includes("I accept"))!;
+  await act(async () => { terms.click(); });
+  await clickButton("Continue to payment");
+  expect(document.activeElement?.id).toBe("guest-verification");
+  expect(fetchMock.mock.calls.some(([url]) => url.endsWith("/acknowledge"))).toBe(false);
+  expect(reservations()).toBe(0);
+  await clickButton("Send verification code");
+  const code = host.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]')!;
+  await act(async () => { setInputValue(code, "123456"); });
+  await submit(code.form!);
+  expect(host.textContent).toContain("Email verified.");
+  expect(host.textContent).not.toContain("Your review will stay open");
+  expect(terms.checked).toBe(true);
+  expect(host.querySelector('aside[aria-label="Order summary"]')?.textContent).toMatch(/10[,.]00/);
+  await clickButton("Continue to payment");
+  expect(reservations()).toBe(1);
+  expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/review"))).toHaveLength(1);
 });
