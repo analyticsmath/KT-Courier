@@ -7,6 +7,7 @@ import { resolveMarketplaceCartLine, type CartOwner } from "@/lib/marketplace-ch
 import type { PromotionEvaluationAdapter, ReviewLine, RevalidatedLine, WelcomeEligibilityAdapter } from "@/lib/marketplace-checkout/checkout-review.service";
 import { createPrismaCustomerDeliveryEntitlementRepository, SubscriptionAwareMarketplaceDeliveryQuoteAdapter } from "@/lib/subscriptions/subscription-delivery-benefit.service";
 import { resolvePromotionProductionComposition } from "@/lib/promotions/promotion-composition-root";
+import { MarketplaceCheckoutError } from "./errors";
 import { resolveMarketplaceOperationApproval } from "@/lib/marketplace-checkout/controlled-acceptance-bridge";
 import { Prisma } from "@prisma/client";
 import { createHash } from "node:crypto";
@@ -142,9 +143,10 @@ export async function executeMarketplaceDeliveryQuotes(input: Readonly<{
   const repository = createPrismaMarketplaceReviewRepository();
   return repository.transaction(async () => {
     const checkout = await repository.lockCheckout(input.reference, input.owner);
-    if (!checkout || checkout.version !== input.expectedVersion) throw new Error("Checkout delivery evidence is stale.");
-      const serviceArea = checkout.addressServiceAreaReference;
-      if (!serviceArea) throw new Error("A validated service area is required before delivery quoting.");
+    if (!checkout) throw new MarketplaceCheckoutError("CHECKOUT_ACCESS_DENIED", "Checkout is unavailable.");
+    if (checkout.version !== input.expectedVersion) throw new MarketplaceCheckoutError("CHECKOUT_VERSION_CONFLICT", "Checkout changed. Refresh and try again.");
+    const serviceArea = checkout.addressServiceAreaReference;
+    if (!serviceArea) throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "Confirm the delivery address before calculating delivery.");
     return Promise.all(checkout.groups.map(async (group) => ({ storeReference: group.storeReference, ...await composition.deliveryQuotes.quoteStoreGroup({
       checkoutReference: checkout.publicReference,
       storeReference: group.storeReference,

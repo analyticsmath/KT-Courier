@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { StoreHero, CommerceResultsLayout } from "@/components/public-v2/commerce";
 import styles from "@/components/public-v2/commerce/commerce.module.css";
-import { marketplaceHref, marketplaceSlug, marketplaceStoreHref, marketplaceStoresHref } from "@/lib/public-marketplace/routes";
+import { marketplaceSlug, marketplaceStoreHref } from "@/lib/public-marketplace/routes";
 import { getStorefrontStore } from "@/lib/services/storefront-catalog.service";
 import { parseMarketplaceSearchParams, type MarketplaceSearchParams } from "@/lib/public-marketplace/search-params";
 import { storefrontFilterHasCrawlRisk } from "@/lib/storefront/search/storefront-filter-url";
@@ -61,12 +61,7 @@ export default async function StorePage({
 
       {/* Scoped Store Catalog Results */}
       <CommerceResultsLayout
-        breadcrumbs={[
-          { label: "Shop", href: marketplaceHref() },
-          { label: "Stores", href: marketplaceStoresHref() },
-          { label: store.name },
-        ]}
-        description={`Browse ${store.name}’s live catalog. Availability is confirmed from the selected product, store and delivery details.`}
+        hideDefaultIntro
         emptyDescription="This storefront does not have matching products at the moment."
         emptyTitle="No published products yet"
         filters={filters}

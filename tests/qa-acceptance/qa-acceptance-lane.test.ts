@@ -12,6 +12,7 @@ import {
 import {
   DEFAULT_STORE_OPERATING_HOURS,
   formatStoreOperatingHoursSummary,
+  storefrontHours,
   parseStoreOperatingHours,
   StoreOperatingHoursSchema,
 } from "@/lib/qa-acceptance/operating-hours";
@@ -111,6 +112,26 @@ describe("Store operating hours schema and projection", () => {
     expect(formatStoreOperatingHoursSummary(overnight).summary).toContain("18:00-08:00 (next day)");
     expect(StoreOperatingHoursSchema.safeParse({ ...overnight, timezone: "UTC" }).success).toBe(false);
     expect(parseStoreOperatingHours("not-an-object")).toBeNull();
+  });
+
+  it("groups adjacent hours only, retaining overnight windows and the collection note", () => {
+    expect(storefrontHours(null)).toBeNull();
+    expect(storefrontHours(DEFAULT_STORE_OPERATING_HOURS)).toEqual({
+      rows: [
+        { days: "Mon–Fri", time: "08:00–17:00" },
+        { days: "Sat", time: "09:00–13:00" },
+        { days: "Sun", time: "Closed" },
+      ],
+      collection: DEFAULT_STORE_OPERATING_HOURS.collectionWindowNote,
+    });
+    expect(storefrontHours({
+      ...DEFAULT_STORE_OPERATING_HOURS,
+      days: { ...DEFAULT_STORE_OPERATING_HOURS.days, wednesday: { closed: false, open: "20:00", close: "05:00" } },
+    })?.rows.slice(0, 3)).toEqual([
+      { days: "Mon–Tue", time: "08:00–17:00" },
+      { days: "Wed", time: "20:00–05:00 (next day)" },
+      { days: "Thu–Fri", time: "08:00–17:00" },
+    ]);
   });
 
   it("formats configured trading hours clearly", () => {

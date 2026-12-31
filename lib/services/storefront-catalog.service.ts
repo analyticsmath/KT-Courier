@@ -6,7 +6,7 @@ import {
   activePublicProductDocumentSql,
   activeQaStoreDocumentSql,
 } from "@/lib/storefront/sql-store-publication";
-import { formatStoreOperatingHoursSummary } from "@/lib/qa-acceptance/operating-hours";
+import { formatStoreOperatingHoursSummary, storefrontHours } from "@/lib/qa-acceptance/operating-hours";
 import { prisma } from "@/lib/db/prisma";
 import { loadStorefrontDocuments, PostgresStorefrontSearchAdapter } from "@/lib/storefront/search/storefront-search-adapter";
 import { StorefrontSearchService } from "@/lib/storefront/search/storefront-search.service";
@@ -67,7 +67,7 @@ export async function listStorefrontStores(input: { query?: string; category?: s
         serviceAreaReferences: publicArray(row.serviceAreaReferences),
         publishedOfferCount: row.publishedOfferCount,
         scheduleStatus: publicStoreScheduleStatus(rawHours),
-        ...(hours.summary ? { operatingHoursSummary: hours.summary } : {}),
+        ...(hours.summary ? { operatingHoursSummary: hours.summary, tradingHours: storefrontHours(hours.hours) } : {}),
       };
     });
 }
@@ -107,7 +107,7 @@ export async function getStorefrontStore(slug: string, options: { includeProduct
   ]);
   const rawHours = row.operatingHours ?? null;
   const hours = formatStoreOperatingHoursSummary(rawHours);
-  return { reference: row.storePublicReference, slug: row.slug, name: row.name, ...(row.shortDescription ? { description: row.shortDescription } : {}), ...(row.logoMediaReference ? { logoMediaReference: row.logoMediaReference } : {}), ...(row.heroMediaReference ? { heroMediaReference: row.heroMediaReference } : {}), categories: storeCategories.map((c) => c.reference), storeCategories, fulfilmentModes: publicArray(row.fulfilmentModes), serviceAreaReferences: publicArray(row.serviceAreaReferences), publishedOfferCount: row.publishedOfferCount, ratingAverage: reviews._count.rating ? Math.round((reviews._avg.rating ?? 0) * 10) / 10 : null, ratingCount: reviews._count.rating, scheduleStatus: publicStoreScheduleStatus(rawHours), ...(hours.summary ? { operatingHoursSummary: hours.summary } : {}), products };
+  return { reference: row.storePublicReference, slug: row.slug, name: row.name, ...(row.shortDescription ? { description: row.shortDescription } : {}), ...(row.logoMediaReference ? { logoMediaReference: row.logoMediaReference } : {}), ...(row.heroMediaReference ? { heroMediaReference: row.heroMediaReference } : {}), categories: storeCategories.map((c) => c.reference), storeCategories, fulfilmentModes: publicArray(row.fulfilmentModes), serviceAreaReferences: publicArray(row.serviceAreaReferences), publishedOfferCount: row.publishedOfferCount, ratingAverage: reviews._count.rating ? Math.round((reviews._avg.rating ?? 0) * 10) / 10 : null, ratingCount: reviews._count.rating, scheduleStatus: publicStoreScheduleStatus(rawHours), ...(hours.summary ? { operatingHoursSummary: hours.summary, tradingHours: storefrontHours(hours.hours) } : {}), products };
 }
 
 export type StorefrontModifierOptionDTO = {
@@ -406,6 +406,7 @@ export async function getQaStorefrontStore(slug: string, allowedStoreIds?: reado
     publishedOfferCount: row.publishedOfferCount,
     scheduleStatus: publicStoreScheduleStatus(storeRecord.operatingHours),
     operatingHoursSummary: hours.summary,
+    tradingHours: storefrontHours(hours.hours),
     products: products.map((doc) => ({ ...doc, storeName: row.name })),
   };
 }

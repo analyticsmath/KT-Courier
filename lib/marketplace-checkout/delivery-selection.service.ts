@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db/prisma";
 import { MarketplaceCheckoutError } from "@/lib/marketplace-checkout/errors";
 import { centsToZar, parseZarToCents } from "@/lib/marketplace-checkout/policy";
 import { resolveAndAssertMarketplaceCheckoutOperation } from "@/lib/marketplace-checkout/composition-root";
+import { resolveMarketplaceOperationApproval } from "@/lib/marketplace-checkout/controlled-acceptance-bridge";
 import { withSerializableRetry } from "@/lib/db/serializable-retry";
 import type { CheckoutOwner, CheckoutOperation } from "@/lib/marketplace-checkout/checkout.service";
 import { getMarketplaceCheckoutForOwner } from "@/lib/marketplace-checkout/checkout.service";
@@ -44,7 +45,10 @@ export type DeliverySelectionInput = {
  * multi-store selections, and the operation receipt commits with the totals.
  */
 export async function selectMarketplaceCheckoutDeliveryOptions(input: DeliverySelectionInput): Promise<any> {
-  const composition = resolveAndAssertMarketplaceCheckoutOperation("DELIVERY_QUOTE");
+  // Selection re-quotes the order. Resolve the same server-side authority as
+  // the preview and review, including on retries after a lost response.
+  const approval = await resolveMarketplaceOperationApproval({ reference: input.reference, owner: input.owner });
+  const composition = resolveAndAssertMarketplaceCheckoutOperation("DELIVERY_QUOTE", approval);
   const ownerWhere = input.owner.type === "CUSTOMER"
     ? { customerUserId: input.owner.userId }
     : { guestAccessTokenHash: input.owner.guestTokenHash };

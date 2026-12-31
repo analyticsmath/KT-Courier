@@ -58,11 +58,6 @@ export default async function QaPrivateStoreDetailPage({
       </div>
       <StoreHero qaMode store={store} />
       <section className="mx-auto max-w-5xl space-y-4 px-4 py-8 sm:px-6">
-        {store.operatingHoursSummary ? (
-          <div className="rounded-lg border border-[var(--kt-public-border-default)] bg-[var(--kt-public-surface-primary)] p-4 text-sm text-[var(--kt-public-text-secondary)]">
-            <strong className="text-[var(--kt-public-text-primary)]">Trading &amp; collection hours:</strong> {store.operatingHoursSummary}
-          </div>
-        ) : null}
         <h2 className="text-xl font-bold text-[var(--kt-public-text-primary)]">Published QA Catalog</h2>
         {cards.length === 0 ? (
           <p className="text-sm text-[var(--kt-public-text-muted)]">No published QA offers are currently active for this store.</p>

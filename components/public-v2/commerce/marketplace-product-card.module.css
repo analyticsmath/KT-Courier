@@ -9,10 +9,10 @@
 .brand { overflow: hidden; color: var(--kt-public-text-muted-on-surface); font-size: .68rem; font-weight: 700; letter-spacing: .07em; text-overflow: ellipsis; text-transform: uppercase; white-space: nowrap; }
 .title { display: -webkit-box; overflow: hidden; margin-top: 6px; color: inherit; font-size: .9rem; font-weight: 650; line-height: 1.26; text-decoration: none; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .availability { margin-top: 7px; color: var(--kt-public-text-muted-on-surface); font-size: .7rem; line-height: 1.25; }
-.bottom { display: flex; align-items: end; justify-content: space-between; gap: 6px; margin-top: auto; padding-top: 12px; }
-.price { min-width: 0; font-size: 1rem; font-weight: 700; line-height: 1.15; }
-.price small { font-size: .7rem; font-weight: 500; }
-.basket { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border: 1px solid var(--kt-public-text-primary); border-radius: 8px; background: var(--kt-public-surface-primary); color: var(--kt-public-text-primary); cursor: pointer; }
+.bottom { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin-top: auto; padding-top: 12px; }
+.price { min-width: 0; font-size: 1.05rem; font-weight: 650; line-height: 1.25; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.price small { display: block; font-size: .73rem; font-weight: 450; color: var(--kt-public-text-muted-on-surface); }
+.basket { margin-inline-start: auto; display: grid; flex: none; place-items: center; width: 40px; height: 40px; border: 1px solid var(--kt-public-text-primary); border-radius: 8px; background: var(--kt-public-surface-primary); color: var(--kt-public-text-primary); cursor: pointer; }
 .basket svg { width: 20px; height: 20px; }
 .basket:hover:not(:disabled) { background: var(--kt-public-text-primary); color: var(--kt-public-surface-primary); }
 .basket:disabled { opacity: .4; cursor: not-allowed; }

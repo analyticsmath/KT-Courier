@@ -9,7 +9,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ re
   const limited = await enforceMarketplaceMutation(request, "checkout");
   if (limited) return limited;
   try {
-    const owner = await marketplaceOwner(request, "checkout"); if (!owner) throw new Error("Checkout access is required.");
+    const owner = await marketplaceOwner(request, "checkout"); if (!owner) return marketplaceJson({ error: "Checkout access is required." }, 401);
     const body = await readMarketplaceJson(request);
     assertExactKeys(body, ["operationId", "requestHash", "checkoutVersion", "paymentPreference"]);
     const operationId = stringField(body, "operationId", 120); const clientHash = stringField(body, "requestHash", 160);

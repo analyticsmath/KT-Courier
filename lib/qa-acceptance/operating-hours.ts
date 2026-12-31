@@ -118,3 +118,22 @@ export function formatStoreOperatingHoursSummary(raw: unknown): StoreScheduleDis
     hours,
   });
 }
+
+/** Public display only. Consecutive days with identical hours share a row. */
+export function storefrontHours(hours: StoreOperatingHours | null) {
+  if (!hours) return null;
+  const ranges: { first: string; last: string; time: string }[] = [];
+  for (const day of STORE_WEEKDAYS) {
+    const { closed, open, close } = hours.days[day];
+    const time = closed || !open || !close
+      ? "Closed"
+      : `${open}–${close}${close < open ? " (next day)" : ""}`;
+    const previous = ranges.at(-1);
+    if (previous?.time === time) previous.last = DAY_LABELS[day];
+    else ranges.push({ first: DAY_LABELS[day], last: DAY_LABELS[day], time });
+  }
+  const rows = ranges.map(({ first, last, time }) => ({
+    days: first === last ? first : `${first}–${last}`, time,
+  }));
+  return { rows, collection: hours.collectionWindowNote || null };
+}

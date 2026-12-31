@@ -394,6 +394,11 @@ test("new vendor verifies, creates five products with ten images, publishes, sel
   await login(page, "e2e-paystack-vendor-five-products@ktcouriers.local");
   for (const width of [320, 390, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 }); await page.goto(`/shop/stores/${store.slug}`);
+    await expect(page.getByRole("navigation", { name: "Breadcrumb", exact: true })).toHaveCount(1);
+    const storeHeader = page.locator("section[aria-labelledby='store-title']");
+    await expect(storeHeader.getByText("Mon–Fri", { exact: true })).toBeVisible();
+    await expect(storeHeader.getByText("08:00–17:00", { exact: true })).toBeVisible();
+    await expect(storeHeader.getByText("Courier collection", { exact: true })).toBeVisible();
     const storeCategories = page.getByRole("navigation", { name: "Store categories", exact: true });
     await expect(storeCategories.getByRole("link")).toHaveCount(2);
     expect(await storeCategories.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);

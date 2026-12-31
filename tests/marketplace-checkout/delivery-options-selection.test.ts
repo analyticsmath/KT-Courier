@@ -27,6 +27,12 @@ const mockPrisma = vi.hoisted(() => ({
 
 vi.mock("@/lib/db/prisma", () => ({ prisma: mockPrisma }));
 
+const approval = vi.hoisted(() => ({ releaseAuthorization: { authorized: true } }));
+const resolveApproval = vi.hoisted(() => vi.fn(async () => approval));
+vi.mock("@/lib/marketplace-checkout/controlled-acceptance-bridge", () => ({
+  resolveMarketplaceOperationApproval: resolveApproval,
+}));
+
 const mockComposition = vi.hoisted(() => ({
   deliveryQuotes: {
     quoteStoreGroup: vi.fn(),
@@ -61,6 +67,7 @@ vi.mock("@/lib/marketplace-checkout/checkout.service", () => ({
   })),
 }));
 
+import { resolveAndAssertMarketplaceCheckoutOperation } from "@/lib/marketplace-checkout/composition-root";
 import { selectMarketplaceCheckoutDeliveryOptions } from "@/lib/marketplace-checkout/delivery-selection.service";
 
 describe("Phase 1 Acceptance: Delivery Option Selection Persistence", () => {
@@ -96,6 +103,18 @@ describe("Phase 1 Acceptance: Delivery Option Selection Persistence", () => {
       merchandiseSubtotal: "100.00", modifierSubtotal: "0.00",
       deliveryFee: "35.00", groupTotal: "135.00",
     }]);
+  });
+
+  it.each([owner, { type: "GUEST" as const, guestTokenHash: "guest" }])("checks current delivery authorization for $type before reading or writing selections", async buyer => {
+    vi.mocked(resolveAndAssertMarketplaceCheckoutOperation).mockImplementationOnce(() => { throw new Error("release unavailable"); });
+    await expect(selectMarketplaceCheckoutDeliveryOptions({
+      reference: "chk_ref_abc", owner: buyer,
+      operation: { operationId: "no-auth", requestHash: "hash", expectedVersion: 2 },
+    })).rejects.toThrow("release unavailable");
+    expect(resolveApproval).toHaveBeenCalledWith({ reference: "chk_ref_abc", owner: buyer });
+    expect(resolveAndAssertMarketplaceCheckoutOperation).toHaveBeenCalledWith("DELIVERY_QUOTE", approval);
+    expect(mockPrisma.marketplaceCheckout.findFirst).not.toHaveBeenCalled();
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
   });
 
   it("checks the checkout version again under the row lock after external quoting", async () => {

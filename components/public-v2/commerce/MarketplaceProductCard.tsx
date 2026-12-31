@@ -26,7 +26,7 @@ export function MarketplaceProductCard({ product, variant, priority = false, cla
   const href = qaMode && publicHref ? publicHref.replace(/^\/shop\/products\//, "/shop/qa/products/") : publicHref;
   const canQuickBuy = Boolean(href) && (product.availability === "IN_STOCK" || product.availability === "LOW_STOCK" || hasConfirmedNonStockOffer(product));
   const src = product.primaryMedia ? `/api/catalog/media/${product.primaryMedia.publicReference}` : undefined;
-  const meta = product.brandName || (product.storeCount > 1 ? `Available from ${product.storeCount} stores` : availabilityLabel(product.availability, product.acceptsOrdersWithoutStockCount));
+  const meta = product.brandName || (product.storeCount > 1 ? `Available from ${product.storeCount} stores` : variant === "related" ? availabilityLabel(product.availability, product.acceptsOrdersWithoutStockCount) : null);
   const availability = `${availabilityLabel(product.availability, product.acceptsOrdersWithoutStockCount)}${product.variantCount > 1 ? ` · ${product.variantCount} options` : ""}${typeof product.price.includesTax === "boolean" ? ` · ${product.price.includesTax ? "Incl. VAT" : "No VAT added"}` : ""}`;
   const capture = (event: React.MouseEvent<HTMLAnchorElement>) => {
     if (src) captureSourceMedia(`product-${product.productReference}`, event.currentTarget, src, product.primaryMedia?.alt || product.title);
@@ -40,7 +40,7 @@ export function MarketplaceProductCard({ product, variant, priority = false, cla
       {href ? <Link aria-label={`View ${product.title}`} className={styles.media} data-kt-sticky-mode="VIEW" href={href} onClick={capture}>{media}</Link>
         : <div aria-disabled="true" className={styles.media}>{media}</div>}
       <div className={styles.body}>
-        <span className={styles.brand}>{meta}</span>
+        {meta && <span className={styles.brand}>{meta}</span>}
         {href ? <Link className={styles.title} data-kt-sticky-mode="VIEW" href={href} onClick={capture}>{product.title}</Link>
           : <strong className={styles.title}>{product.title}</strong>}
         {variant !== "related" && <span className={styles.availability}>{availability}</span>}

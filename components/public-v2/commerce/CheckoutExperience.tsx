@@ -424,6 +424,7 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
 
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
+        if (err.code === "CHECKOUT_VERSION_CONFLICT") setRefreshRequired(true);
         if (err.code === "CHECKOUT_REVIEW_REQUIRED") {
           const pickupBlocked = ["STORE_PICKUP_INCOMPLETE", "STORE_PICKUP_UNVERIFIED"].includes(err.reason);
           setStorePickupReviewRequired(pickupBlocked);
@@ -433,20 +434,14 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
       }
 
       const data = await res.json();
-      let nextVersion: number | null = null;
-      if (data.checkout && data.checkout.storeGroups) {
-        setCheckout(retainCheckoutPresentation(data.checkout, checkout));
-        nextVersion = data.checkout.version;
-      } else {
-        const saved = await readOwnedCheckout(activeRef);
-        setCheckout(retainCheckoutPresentation(saved, checkout));
-        nextVersion = saved.version;
+      const saved = data.checkout?.storeGroups ? data.checkout : await readOwnedCheckout(activeRef);
+      if (saved.reference !== activeRef || !Number.isSafeInteger(saved.version) || saved.version < 1) {
+        throw new Error("The saved checkout version could not be verified. Refresh before continuing.");
       }
-
+      const current = retainCheckoutPresentation(saved, checkout);
+      setCheckout(current);
       invalidateReview();
-      if (!Number.isSafeInteger(nextVersion) || nextVersion === null || nextVersion < 1) throw new Error("The saved checkout version could not be verified. Refresh before continuing.");
-      // Auto-trigger delivery quotes
-      await calculateQuotes(nextVersion);
+      await calculateQuotes(current);
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : "Failed to save address.");
     } finally {
@@ -455,10 +450,11 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
   };
 
   // Step 3: Calculate Quotes
-  const calculateQuotes = async (version: number) => {
-    if (!checkout || refreshRequired) return;
+  const calculateQuotes = async (snapshot: PublicCheckoutData) => {
+    const { version, reference: activeRef } = snapshot;
     setSubmitting(true);
-    const activeRef = checkoutRef || checkout.reference;
+    setErrorMessage(null);
+    setDeliveryQuotePreviews([]);
     setStorePickupReviewRequired(false);
     setDeliveryReviewRequired(false);
     try {
@@ -477,6 +473,7 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
 
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
+        if (err.code === "CHECKOUT_VERSION_CONFLICT") setRefreshRequired(true);
         if (err.code === "CHECKOUT_REVIEW_REQUIRED") {
           const pickupBlocked = ["STORE_PICKUP_INCOMPLETE", "STORE_PICKUP_UNVERIFIED"].includes(err.reason);
           setStorePickupReviewRequired(pickupBlocked);
@@ -488,17 +485,19 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
       // Consume the authoritative response before refreshing the checkout.
       // Leaving a fetch body unread can stall browser network receipts.
       const quoteResult = await res.json();
-      setDeliveryQuotePreviews(storeDeliveryQuotePreviews(checkout.storeGroups.map(group => group.storeReference), quoteResult.quotes));
+      const previews = storeDeliveryQuotePreviews(snapshot.storeGroups.map(group => group.storeReference), quoteResult.quotes);
 
       const saved = await readOwnedCheckout(activeRef).catch(error => {
         setRefreshRequired(true);
         throw error;
       });
-      if (saved.version !== version) {
+      if (saved.version !== version || saved.storeGroups.length !== previews.length ||
+          saved.storeGroups.some(group => !previews.some(quote => quote.storeReference === group.storeReference))) {
         setRefreshRequired(true);
         throw new Error("Checkout changed while quoting delivery. Refresh to check the current address and items.");
       }
-      setCheckout(retainCheckoutPresentation(saved, checkout));
+      setCheckout(retainCheckoutPresentation(saved, snapshot));
+      setDeliveryQuotePreviews(previews);
       setCurrentStep(3);
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : "Quote calculation failed.");
@@ -551,7 +550,27 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
       setErrorMessage(null);
       if (saved.status === "COMPLETED") { setOrderComplete(true); setCurrentStep(7); }
       else if (paymentStates.has(saved.status)) setCurrentStep(5);
-      else setCurrentStep(saved.contact && saved.deliveryAddress ? 3 : 1);
+      else if (saved.contact && saved.deliveryAddress) {
+        // The owner read can include a different tab's changes. Restore those
+        // fields before quoting so the address displayed matches the fee.
+        const destination = saved.deliveryAddress;
+        const matched = savedAddresses.find(address => sameCheckoutLocation(address, destination));
+        setContactName(saved.contact.recipientName);
+        setContactPhone(saved.contact.phone);
+        setContactEmail(saved.contact.email);
+        setContactMethod(saved.contact.preferredContactMethod ?? "EMAIL");
+        setSelectedSavedAddressId(matched?.id ?? "");
+        setMappedAddress(matched ? customerCheckoutAddressPrefill(matched).mapped : null);
+        setAddrLine1(destination.line1);
+        setAddrLine2(destination.line2 ?? "");
+        setAddrSuburb(destination.suburb ?? "");
+        setAddrCity(destination.city);
+        setAddrProvince(destination.province);
+        setAddrPostalCode(destination.postalCode ?? "");
+        setAddrInstructions(destination.deliveryInstructions ?? "");
+        setCurrentStep(2);
+        await calculateQuotes(retainCheckoutPresentation(saved, checkout));
+      } else setCurrentStep(saved.contact ? 2 : 1);
     } catch {
       setErrorMessage("Checkout is still unavailable. Refresh to check the order before trying again.");
     } finally { setSubmitting(false); }
@@ -559,7 +578,7 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
 
   // Step 3 Confirmation: Delivery Options -> Review
   const handleConfirmDeliveryAndReview = async () => {
-    if (!checkout || refreshRequired) return;
+    if (!checkout || submitting || refreshRequired || !estimatedQuoteTotals) return;
     setSubmitting(true);
     setErrorMessage(null);
 
@@ -586,7 +605,7 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
       }
 
       const optData = await optRes.json();
-      if (!Number.isSafeInteger(optData.checkout?.version) || optData.checkout.version < 1) throw new Error("The saved delivery selection could not be verified. Refresh before continuing.");
+      if (optData.checkout?.reference !== activeRef || optData.checkout.version !== checkout.version + 1) throw new Error("The saved delivery selection could not be verified. Refresh before continuing.");
       const currentVersionBeforeReview = optData.checkout.version;
       setCheckout(retainCheckoutPresentation(optData.checkout, checkout));
       invalidateReview();
@@ -891,8 +910,11 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
 
   const canEdit = currentStep < 5 && !submitting && !refreshRequired;
   const readyForConsent = checkout.status === "READY_FOR_REVIEW" && !needsPaymentChoice && !refreshRequired;
-  const estimatedQuoteTotals = checkout && currentStep === 3 && deliveryQuotePreviews.length === checkout.storeGroups.length
+  const estimatedQuoteTotals = currentStep === 3 && deliveryQuotePreviews.length > 0 && deliveryQuotePreviews.length === checkout.storeGroups.length
     ? storeDeliveryQuotePreviewTotals(checkout.totals, deliveryQuotePreviews) : null;
+  const summaryTotal = currentStep < 3
+    ? storeDeliveryQuotePreviewTotals(checkout.totals, []).grandTotal
+    : estimatedQuoteTotals?.grandTotal ?? checkout.totals.grandTotal;
 
   return (
     <div className={`${styles.commerceInner} ${tx.checkoutPage}`}>
@@ -1324,7 +1346,7 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
                 <button
                   type="button"
                   onClick={handleConfirmDeliveryAndReview}
-                  disabled={submitting || refreshRequired}
+                  disabled={submitting || refreshRequired || !estimatedQuoteTotals}
                   style={{
                     marginTop: "1.2rem",
                     padding: "12px 24px",
@@ -1364,7 +1386,7 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
                 <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
                   {checkout.status === "CHANGES_REQUIRED" && (!splitOnly || paymentPreference === "DEPOSIT_PLUS_COD" || !!checkout.changes?.length) &&
                     <div role="alert">Check the updated items and total, then <button type="button" className="underline"
-                      disabled={submitting} onClick={() => { invalidateReview(); setCurrentStep(3); }}>review the order again</button>.</div>}
+                      disabled={submitting} onClick={() => { invalidateReview(); setCurrentStep(2); void calculateQuotes(checkout); }}>review the order again</button>.</div>}
                   {splitOnly && (!cashEligibility?.eligible || !cashChoiceAvailable) && <p role="alert">The split is unavailable. Return to delivery options to refresh payment methods.</p>}
                   {cashChoiceAvailable && (cashEligibility?.eligible || paymentPreference === "DEPOSIT_PLUS_COD") && <fieldset className="space-y-3 rounded border p-4">
                     <legend className="font-semibold px-1">Payment preference</legend>
@@ -1531,9 +1553,9 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
             )}
 
             <div style={{ display: "flex", justifyContent: "space-between" }}>
-              <span style={{ color: "var(--kt-public-text-muted)" }}>Delivery Fees Total</span>
+              <span style={{ color: "var(--kt-public-text-muted)" }}>Delivery</span>
               <span style={{ fontWeight: 540 }}>
-                {estimatedQuoteTotals ? formatMoney(estimatedQuoteTotals.deliveryFeeTotal) : Number(checkout?.totals.deliveryFeeTotal ?? 0) > 0 ? formatMoney(checkout?.totals.deliveryFeeTotal) : "Pending address"}
+                {estimatedQuoteTotals ? formatMoney(estimatedQuoteTotals.deliveryFeeTotal) : currentStep >= 4 ? formatMoney(checkout.totals.deliveryFeeTotal) : checkout.deliveryAddress ? "Awaiting quote" : "Pending address"}
               </span>
             </div>
 
@@ -1553,10 +1575,10 @@ function CheckoutSession({ checkoutRef, eftAvailable, cashChoiceAvailable }: { c
                 color: "var(--kt-public-text-primary)",
               }}
             >
-              <span>{estimatedQuoteTotals ? "Estimated total" : "Total"}</span>
-              <span>{formatMoney(estimatedQuoteTotals?.grandTotal ?? checkout?.totals.grandTotal)}</span>
+              <span>{estimatedQuoteTotals ? "Estimated total" : currentStep < 3 ? "Subtotal" : "Total"}</span>
+              <span>{formatMoney(summaryTotal)}</span>
             </div>
-            {!estimatedQuoteTotals && <CheckoutPaymentSummary digitalRequired={checkout.totals.digitalRequired ?? checkout.totals.grandTotal} cashRequired={checkout.totals.cashRequired ?? "0.00"} />}
+            {currentStep >= 4 && <CheckoutPaymentSummary digitalRequired={checkout.totals.digitalRequired ?? checkout.totals.grandTotal} cashRequired={checkout.totals.cashRequired ?? "0.00"} />}
           </div>
 
           <div style={{ marginTop: "1.5rem", borderTop: "1px solid var(--kt-public-surface-tertiary)", paddingTop: "1rem" }}>

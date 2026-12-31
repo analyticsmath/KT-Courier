@@ -99,23 +99,29 @@ async function clickButton(name: string) {
   await act(async () => { button!.click(); await new Promise(resolve => setTimeout(resolve, 0)); });
 }
 
-async function checkoutThroughReview(scenario: "PRICE_INCREASE" | "LOST_RESPONSE" | "ANOTHER_TAB") {
+async function checkoutThroughReview(scenario: "PRICE_INCREASE" | "LOST_RESPONSE" | "ANOTHER_TAB" | "OPTION_FAILURE") {
   const contact = { recipientName: "Buyer", email: "buyer@example.test", phone: "0821234567" };
   const deliveryAddress = { line1: "1 Test Street", city: "Johannesburg", suburb: "Rosebank", province: "Gauteng", postalCode: "2196" };
   const totals = { ...checkout.totals, promotionDiscount: "50.00", deliveryFeeTotal: "10.00", grandTotal: "114.00" };
   let version = 1;
   const status = scenario === "PRICE_INCREASE" ? "CHANGES_REQUIRED" : "READY_FOR_REVIEW";
   let reservations = 0;
-  const saved = () => ({ ...checkout, contact, deliveryAddress, version, totals,
+  let optionFailed = false;
+  let quotes = 0;
+  const saved = () => ({ ...checkout, contact, deliveryAddress, version, totals: scenario === "OPTION_FAILURE" && version < 4 ? checkout.totals : totals,
     changes: scenario === "PRICE_INCREASE" ? [{ type: "PRICE_INCREASE" }] : [],
     paymentWindow: { availableUntil: "2031-11-01T10:10:10Z", remainingMs: 900_000, canCancel: false },
     reviewVersion: version >= 5 ? 2 : 1, status: version > 6 ? "RESERVED" : version >= 5 ? status : "VALIDATING" });
   fetchMock.mockImplementation(async (url: string) => {
     if (url.endsWith("/delivery-services")) return reply(200, { model: "MATRIX", services: [] });
+    if (scenario === "OPTION_FAILURE" && url.endsWith("/delivery-options") && !optionFailed) {
+      optionFailed = true;
+      return reply(503, { error: "Delivery temporarily unavailable" });
+    }
     if (url.endsWith("/contact") || url.endsWith("/delivery-address") || url.endsWith("/delivery-options")) {
       version++; return reply(200, { checkout: saved() });
     }
-    if (url.endsWith("/delivery-quotes")) return reply(200, { quotes: [{ storeReference: "store_ref_1", fee: "15.00", currency: "ZAR", publicReference: "q" }] });
+    if (url.endsWith("/delivery-quotes")) return reply(200, { quotes: [{ storeReference: "store_ref_1", fee: ++quotes === 1 ? "15.00" : "17.00", currency: "ZAR", publicReference: "q" }] });
     if (url.endsWith("/review")) {
       version++;
       return reply(200, { status, reviewVersion: 2, grandTotal: totals.grandTotal, commercialFingerprint: "fingerprint",
@@ -162,4 +168,17 @@ it("recovers a committed reservation from the owner read after a lost response w
   expect(host.textContent).toContain("with Paystack →");
   expect(host.querySelector('[aria-label="Edit contact"]')).toBeNull();
   expect(reservations()).toBe(1);
+});
+
+it("re-quotes the saved address after a failed selection and allows review without repeating contact", async () => {
+  await checkoutThroughReview("OPTION_FAILURE");
+  expect(host.textContent).toContain("Delivery temporarily unavailable");
+  await clickButton("Refresh saved checkout");
+  expect(host.textContent).not.toContain("Pending address");
+  expect(host.textContent).toMatch(/17[,.]00/);
+  expect(host.textContent).toMatch(/171[,.]00/);
+  await clickButton("Review order");
+  expect(host.textContent).toContain("Continue to payment");
+  expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/contact"))).toHaveLength(1);
+  expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/delivery-quotes"))).toHaveLength(2);
 });

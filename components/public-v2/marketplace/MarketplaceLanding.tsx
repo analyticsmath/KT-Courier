@@ -16,6 +16,7 @@ export type MarketplaceStore = {
   logoMediaReference?: string; heroMediaReference?: string; publishedOfferCount: number;
   scheduleStatus?: "TRADING_HOURS_CONFIGURED" | "HOURS_UNAVAILABLE";
   operatingHoursSummary?: string | null;
+  tradingHours?: ReturnType<typeof import("@/lib/qa-acceptance/operating-hours").storefrontHours>;
 };
 export type MarketplaceCollection = {
   reference: string; slug: string; name: string; description?: string;

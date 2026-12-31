@@ -70,9 +70,9 @@ export function marketplaceError(error: unknown): NextResponse {
       code: "EFT_UNAVAILABLE",
     }, 503);
   }
-  if (code === "CHECKOUT_PUBLIC_DISABLED" || code === MARKETPLACE_CHECKOUT_PRODUCTION_BLOCK_REASON) {
+  if ((error instanceof Error && error.name === "MarketplaceCheckoutProductionLockedError") || code === "CHECKOUT_PUBLIC_DISABLED" || code === MARKETPLACE_CHECKOUT_PRODUCTION_BLOCK_REASON) {
     return marketplaceJson({
-      error: "Online checkout is temporarily paused for scheduled maintenance.",
+      error: "Online checkout is temporarily unavailable. Please try again later.",
       code: "CHECKOUT_PUBLIC_DISABLED",
     }, 503);
   }

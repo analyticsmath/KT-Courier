@@ -6,7 +6,8 @@ import { ProtectedPageHeader } from "@/components/protected-v2/surfaces/Protecte
 import { requireAdminPagePermission } from "@/lib/auth/guards";
 import { PERMISSIONS } from "@/lib/auth/permission-keys";
 import { listMarketplaceCheckoutAdminRecords } from "@/lib/marketplace-checkout/admin-query.service";
-import { marketplaceCheckoutProductionReady } from "@/lib/marketplace-checkout/production-lock";
+import { resolvePublicCheckoutSurfaceContext } from "@/lib/runtime/commercial-release-authority.server";
+import { evaluateMarketplaceCheckoutPublicGate } from "@/lib/marketplace-checkout/production-lock";
 
 const state = (value: string) => value.replaceAll("_", " ").toLowerCase();
 const date = (value: Date | null) => value ? value.toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg" }) : "None recorded";
@@ -16,8 +17,11 @@ const rows = <T extends { publicReference: string }>(records: T[]) => records.ma
 
 export default async function MarketplaceCheckoutAdminPage() {
   await requireAdminPagePermission(PERMISSIONS.MARKETPLACE_CHECKOUT_READ, "/admin");
-  const ready = marketplaceCheckoutProductionReady();
-  const records = await listMarketplaceCheckoutAdminRecords();
+  const [{ releaseAuthorization }, records] = await Promise.all([
+    resolvePublicCheckoutSurfaceContext(null),
+    listMarketplaceCheckoutAdminRecords(),
+  ]);
+  const { enabled: ready } = evaluateMarketplaceCheckoutPublicGate(process.env, { releaseAuthorization });
   return <ProtectedPageFrame>
     <ProtectedPageHeader eyebrow="Marketplace operations" title="Marketplace checkout" description="Read-only checkout, inventory reservation, settlement and reconciliation records. Each view shows up to 100 most recent records. Times are South African Standard Time." />
     {!ready ? <ProtectedState kind="locked" title="Checkout activity is unavailable" description="Checkout configuration requires review. Existing records remain available for operational diagnosis." /> : null}
