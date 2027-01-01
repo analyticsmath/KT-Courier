@@ -1,3 +1,5 @@
+import { hasPolicyApproval } from "@/lib/auth/policy-approval";
+import { isActiveSuperAdmin } from "@/lib/auth/owner-approval.server";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/db/prisma";
@@ -41,6 +43,7 @@ export const ModuleActivationRecordSchema = z
     requestedByUserId: z.string().min(1),
     requestedAt: z.string().datetime(),
     reason: z.string().trim().min(10).max(500),
+    ownerApproved: z.boolean().optional(),
     approvedByUserId: z.string().min(1).nullable(),
     approvedAt: z.string().datetime().nullable(),
     approvalNote: z.string().trim().min(1).max(500).nullable(),
@@ -117,7 +120,7 @@ export function evaluateGovernedActivationRecord(
     recordExists: boolean,
     fields?: Partial<ModuleActivationRecord>,
     blockerCode: string = spec.lockReason,
-    summary = `${spec.label} requires independent dual-control admin approval and valid runtime configuration.`,
+    summary = `${spec.label} requires Super Admin approval or a separate reviewer and valid runtime configuration.`,
   ): GovernedModuleActivationState =>
     Object.freeze({
       moduleKey,
@@ -161,7 +164,7 @@ export function evaluateGovernedActivationRecord(
       true,
       record,
       spec.lockReason,
-      `${spec.label} activation draft is awaiting independent reviewer approval.`,
+      `${spec.label} activation draft is awaiting approval.`,
     );
   }
   if (record.status === "REVOKED") {
@@ -180,7 +183,7 @@ export function evaluateGovernedActivationRecord(
   const approvedAtMs = record.approvedAt ? Date.parse(record.approvedAt) : Number.NaN;
   const isValidApproval =
     Boolean(record.approvedByUserId) &&
-    record.approvedByUserId !== record.requestedByUserId &&
+    hasPolicyApproval(record.requestedByUserId, record.approvedByUserId, record.ownerApproved) &&
     Number.isFinite(requestedAtMs) &&
     Number.isFinite(approvedAtMs) &&
     requestedAtMs <= approvedAtMs &&
@@ -215,7 +218,7 @@ export function evaluateGovernedActivationRecord(
     reason: record.reason,
     blockerCode: active ? null : runtime.blockerCode,
     summary: active
-      ? `${spec.label} is independently approved and runtime-configured.`
+      ? `${spec.label} is approved and runtime-configured.`
       : runtime.summary,
     recordExists: true,
   });
@@ -358,7 +361,7 @@ export async function reviewModuleActivation(
         throw new ModuleActivationError(
           "MODULE_ACTIVATION_DRAFT_MISSING",
           409,
-          "Submit a valid activation request draft before independent review.",
+          "Submit a valid activation request draft before review.",
         );
       }
       const current = currentParsed.data;
@@ -378,7 +381,7 @@ export async function reviewModuleActivation(
             "Only a pending activation request draft can be approved.",
           );
         }
-        if (current.requestedByUserId === reviewerUserId) {
+        if (current.requestedByUserId === reviewerUserId && !await isActiveSuperAdmin(tx, reviewerUserId)) {
           throw new ModuleActivationError(
             "MODULE_ACTIVATION_SELF_APPROVAL_FORBIDDEN",
             403,
@@ -399,6 +402,7 @@ export async function reviewModuleActivation(
           ? {
               ...current,
               status: "APPROVED",
+              ownerApproved: current.requestedByUserId === reviewerUserId,
               approvedByUserId: reviewerUserId,
               approvedAt: nowIso,
               approvalNote: reason,

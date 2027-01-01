@@ -20,7 +20,7 @@ describe("owner-selected commission defaults on disposable PostgreSQL", () => {
     const prior = await createCommissionPlan({ actorUserId: maker.id, operationId: `${tag}:negotiated`, subjectType: "MARKETPLACE_STORE_ORDER", scopeKey: `STORE:${existing.id}`, basisType: "ORDER_SUBTOTAL", effectiveFrom: new Date().toISOString(), calculationVersion: "negotiated-store-terms", rules: [{ ruleCode: "NEGOTIATED", allocationType: "PLATFORM_COMMISSION_REVENUE", beneficiaryType: "PLATFORM", calculationMethod: "PERCENTAGE_BPS", rateBasisPoints: 1000, priority: 1 }] });
     const existingCourier = await prisma.commissionPlan.findFirst({ where: { subjectType: "COURIER_ORDER", scopeKey: "GLOBAL:COURIER_ORDER" }, include: { rules: true } });
     const result = await prepareOwnerSelectedCommissionDefaults(maker.id);
-    expect(result).toMatchObject({ status: "DRAFT", independentReviewRequired: true });
+    expect(result).toMatchObject({ status: "DRAFT", independentReviewRequired: false });
     const plans = await prisma.commissionPlan.findMany({ where: { scopeKey: `STORE:${store.id}` }, include: { rules: true, statusHistory: true } });
     expect(plans).toHaveLength(1);
     expect(plans[0]).toMatchObject({ status: "DRAFT", basisType: "ORDER_SUBTOTAL", approvedByUserId: null, submittedByUserId: null, activatedAt: null });

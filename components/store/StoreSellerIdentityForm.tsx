@@ -95,13 +95,13 @@ export function StoreSellerIdentityForm({ currentReference, existingEvidence = [
     finally { pending.current = false; setBusy(false); }
   }
   return <form onSubmit={submit} aria-label="Seller legal identity submission" className="space-y-4">
-    <p>Supply the seller details and supporting evidence for a separate administrator to review. Checkout requires an effective reviewed identity and approved commercial policies.</p>
-    <div className="rounded-lg border border-[var(--kt-border)] bg-[var(--kt-surface-muted)] p-3 text-sm space-y-1.5">
+    <p>Upload one supporting document, check your seller details and submit them to KT Couriers.</p>
+    <details className="text-sm space-y-2"><summary className="cursor-pointer font-semibold">Selling as an individual or unregistered business?</summary>
       <p>An unregistered business or individual seller can submit details for review without a company registration number. Use the legal name of the owner when selling as an individual, and put the shop name (for example, Pammy Bakes) under Trading name. Registration and VAT references are optional when not registered. Required business permits or licences still apply where relevant.</p>
       <p>Acceptable supporting documents for unregistered sole proprietors include a South African ID / passport copy, proof of bank account or municipal utility bill, or a signed informal business confirmation.</p>
-    </div>
+    </details>
     <fieldset className="space-y-3 rounded-lg border p-4" disabled={busy || uploading}>
-      <legend className="font-bold">Supporting document</legend>
+      <legend className="font-bold">1. Supporting document</legend>
       {availableEvidence.length > 0 && <div className="space-y-1">
         <label htmlFor="seller-existing-evidence">Use a previously uploaded verification document</label>
         <select id="seller-existing-evidence" className="min-h-11 w-full rounded border p-2" value={evidenceReference} onChange={event => {
@@ -116,16 +116,18 @@ export function StoreSellerIdentityForm({ currentReference, existingEvidence = [
 
       <label htmlFor="seller-evidence-file">Verification file</label>
       <FileInput ref={fileInput} id="seller-evidence-file" accept="application/pdf,image/jpeg,image/png,image/webp" onChange={event => { setDocumentFile(event.target.files?.[0] ?? null); setEvidenceReference(""); setError(""); setFieldErrors({}); setStatus(""); }} />
-      <p className="text-sm">PDF, JPEG, PNG or WebP, up to 10 MB. The system generates your internal document reference automatically upon upload.</p>
+      <p className="text-sm">PDF, JPEG, PNG or WebP, up to 10 MB. Your document is linked automatically after upload.</p>
       <Button type="button" disabled={!documentFile || uploading} onClick={uploadEvidence}>{uploading ? "Uploading document…" : "Upload supporting document"}</Button>
       {/^PMO-[a-f0-9-]{36}$/.test(evidenceReference) ? (
         <div className="rounded-md border border-emerald-300 bg-emerald-50 p-2 text-xs text-emerald-900">
-          Selected verification document (<span className="font-mono">{evidenceReference}</span>).{" "}
+          Document linked.{" "}
           <a className="underline font-semibold" href={`/api/private-media/${encodeURIComponent(evidenceReference)}`}>Download uploaded document</a>
         </div>
       ) : null}
     </fieldset>
+    <p className="text-sm">The start date defaults to today. Your document and version references are filled in automatically.</p>
     <fieldset disabled={busy} className="grid min-w-0 gap-4 sm:grid-cols-2">
+      <legend className="font-bold">2. Seller details</legend>
       <div><label htmlFor="seller-legal-name">Legal seller name</label><Input id="seller-legal-name" name="legalName" value={legalNameDraft} onChange={event => setLegalNameDraft(event.target.value)} error={fieldErrors.legalName} required maxLength={240} helpText="For an individual seller, enter the legal name of the owner, not just the shop name." /></div>
       <label>Trading name (optional)<Input name="tradingName" value={tradingNameDraft} onChange={event => setTradingNameDraft(event.target.value)} error={fieldErrors.tradingName} maxLength={160} placeholder="Pammy Bakes" /></label>
       <div><label htmlFor="seller-registration-reference">Registration reference (optional)</label><Input id="seller-registration-reference" name="registrationReference" error={fieldErrors.registrationReference} maxLength={160} helpText="Leave blank if not formally registered. Do not invent a registration number." /></div>
@@ -166,16 +168,17 @@ export function StoreSellerIdentityForm({ currentReference, existingEvidence = [
           {vatStatus === "REGISTERED" ? <option value="TAX_INVOICE">Tax invoice</option> : null}
         </select>
       </div>
+      <details className="sm:col-span-2 space-y-3" open={Boolean(fieldErrors.termsReference || fieldErrors.effectiveFrom || fieldErrors.effectiveUntil || fieldErrors.identityVersion || fieldErrors.sourceEvidenceReference)}>
+        <summary className="cursor-pointer font-semibold">Optional dates, terms and references</summary>
       <label>Terms reference (optional)<Input name="termsReference" error={fieldErrors.termsReference} maxLength={160} helpText="Leave blank if no terms reference applies." /></label>
-      <p className="sm:col-span-2">Enter effective times in UTC (defaults to now). The review window uses these exact UTC times regardless of your device time zone.</p>
+      <p className="sm:col-span-2">Dates use UTC. Leave the end date blank for an ongoing business.</p>
       <label>Effective from (UTC)<Input name="effectiveFrom" type="datetime-local" defaultValue={effectiveFromDefault} error={fieldErrors.effectiveFrom} required /></label>
       <label>Effective until (UTC, optional)<Input name="effectiveUntil" type="datetime-local" error={fieldErrors.effectiveUntil} /></label>
       <div className="sm:col-span-2">
         <label htmlFor="seller-evidence-reference">Supplied evidence reference</label>
         <Input id="seller-evidence-reference" name="sourceEvidenceReference" value={evidenceReference} onChange={event => setEvidenceReference(event.target.value)} readOnly error={fieldErrors.sourceEvidenceReference} required minLength={8} maxLength={240} placeholder="Assigned automatically after document upload" helpText="Automatically populated after uploading or selecting your supporting verification document above. Do not type your shop name here." />
       </div>
-      <details open className="sm:col-span-2 rounded-lg border border-[var(--kt-border)] p-3 text-sm">
-        <summary className="cursor-pointer font-semibold">Submission version reference (auto-generated unless specified)</summary>
+
         <div className="mt-2">
           <label>Identity version (optional reference, auto-generated if left blank)<Input name="identityVersion" value={identityVersion} onChange={event => setIdentityVersion(event.target.value)} error={fieldErrors.identityVersion} maxLength={80} pattern={String.raw`[A-Za-z0-9][A-Za-z0-9_.\-]*`} title="Use letters, numbers, underscores, periods or hyphens, without spaces. Example: PAMMY_BAKES_V1" placeholder={`Auto-generated (e.g. ${suggestedVersion})`} helpText="Leave blank to always get a new, unused version, including when correcting a previous submission. Enter a reference only if you need to specify one yourself." /></label>
         </div>

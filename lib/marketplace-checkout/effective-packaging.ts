@@ -1,3 +1,4 @@
+import { hasPolicyApproval } from "@/lib/auth/policy-approval";
 import type { TrustedPackageVersion } from "./parcel-classification";
 
 export function packagingPeriodEnded(effectiveTo: string | null, now: number): boolean {
@@ -13,7 +14,7 @@ export function pickEffectiveActivePackageVersion(
       (version) =>
         version.status === "ACTIVE" &&
         version.approvedByUserId &&
-        version.approvedByUserId !== version.createdByUserId &&
+        hasPolicyApproval(version.createdByUserId, version.approvedByUserId, version.ownerApproved) &&
         version.approvedAt &&
         new Date(version.effectiveFrom) <= now &&
         (!version.effectiveTo || new Date(version.effectiveTo) > now),

@@ -33,7 +33,7 @@ export function ModuleActivationControl({
       }
       setState(payload);
       setReason("");
-      setMessage("Activation draft submitted for independent second-admin review.");
+      setMessage("Activation request saved. A Super Admin or another authorised reviewer can approve it.");
     } catch {
       setMessage("Network error while submitting activation request.");
     } finally {
@@ -59,7 +59,7 @@ export function ModuleActivationControl({
       setReason("");
       setMessage(
         action === "APPROVE"
-          ? "Dual-control activation approved."
+          ? "Activation approved."
           : "Module activation revoked.",
       );
     } catch {
@@ -111,7 +111,7 @@ export function ModuleActivationControl({
             type="text"
             value={reason}
             onChange={(e) => setReason(e.target.value)}
-            placeholder="Describe verified configuration and dual-control decision"
+            placeholder="What did you check before making this decision?"
             className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900"
           />
         </label>
@@ -133,7 +133,7 @@ export function ModuleActivationControl({
               onClick={() => submitReview("APPROVE")}
               className="rounded-md bg-emerald-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
             >
-              Approve Activation (Second Admin)
+              Approve activation
             </button>
           )}
           {(state.status === "DRAFT_REQUESTED" || state.status === "APPROVED") && (

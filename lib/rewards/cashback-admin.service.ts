@@ -1,3 +1,5 @@
+import { isActiveSuperAdmin } from "@/lib/auth/owner-approval.server";
+import { hasPolicyApproval } from "@/lib/auth/policy-approval";
 import { createHash, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
@@ -55,16 +57,17 @@ export async function transitionCashbackOffer(reference: string, action: "APPROV
     if (action === "END" && offer.status === "ENDED") return offer;
     let patch: Prisma.CustomerCashbackOfferUpdateInput;
     if (action === "APPROVE") {
-      if (offer.status !== "DRAFT" || actorUserId === offer.createdByUserId || now >= offer.endsAt) throw new Error("A separate administrator must approve the current draft before it ends.");
-      patch = { status: "APPROVED", approvedByUserId: actorUserId, approvedAt: now };
+      const ownerApproved = actorUserId === offer.createdByUserId;
+      if (offer.status !== "DRAFT" || (ownerApproved && !await isActiveSuperAdmin(tx, actorUserId)) || now >= offer.endsAt) throw new Error("A separate administrator must approve the current draft before it ends.");
+      patch = { status: "APPROVED", ownerApproved, approvedByUserId: actorUserId, approvedAt: now };
     } else if (action === "ACTIVATE") {
-      if (offer.status !== "APPROVED" || !offer.approvedByUserId || offer.approvedByUserId === offer.createdByUserId || now >= offer.endsAt) throw new Error("Current independent approval is required.");
+      if (offer.status !== "APPROVED" || !offer.approvedByUserId || !hasPolicyApproval(offer.createdByUserId, offer.approvedByUserId, offer.ownerApproved) || now >= offer.endsAt) throw new Error("Current approval is required.");
       patch = { status: "ACTIVE", activatedAt: now };
     } else {
       patch = { status: "ENDED", endedAt: now };
     }
     const updated = await tx.customerCashbackOffer.update({ where: { id: offer.id }, data: patch });
-    await tx.adminActivityLog.create({ data: { actorUserId, action: "UPDATE", entityType: "CustomerCashbackOffer", entityId: offer.id, message: `Cashback offer ${action.toLowerCase()}`, metadata: { fromStatus: offer.status, toStatus: updated.status, publicReference: offer.publicReference } } });
+    await tx.adminActivityLog.create({ data: { actorUserId, action: "UPDATE", entityType: "CustomerCashbackOffer", entityId: offer.id, message: `Cashback offer ${action.toLowerCase()}`, metadata: { ownerApproved: updated.ownerApproved, fromStatus: offer.status, toStatus: updated.status, publicReference: offer.publicReference } } });
     return updated;
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }));
 }

@@ -32,7 +32,7 @@ it("only offers approval for the real-source proof, not manual evidence", async 
       storeId: "store", initial: { ...initial, evidenceType: "CONFIGURATION_CAPABILITY_PREFLIGHT" },
     })));
     expect(host.textContent).toContain("This evidence cannot be approved for a live storefront");
-    expect(host.textContent).not.toContain("Approve independently reviewed checkout proof");
+    expect(host.textContent).not.toContain("Approve checkout");
   } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
 });
 
@@ -50,7 +50,7 @@ it("provides the real-source preparation flow without legacy hashes and prevents
     expect(form?.querySelector("#cert-route-ref")).toBeNull();
     await act(async () => form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     expect(response).toHaveBeenCalledWith("/api/admin/stores/store/checkout-certification", expect.objectContaining({ method: "POST", body: JSON.stringify({ mode: "PREFLIGHT" }) }));
-    const approval = [...host.querySelectorAll("button")].find(button => button.textContent?.includes("Approve independently reviewed checkout proof"));
+    const approval = [...host.querySelectorAll("button")].find(button => button.textContent?.includes("Approve checkout"));
     expect(approval?.disabled).toBe(true);
     expect(host.querySelector("#cert-route-ref")).toBeNull();
     expect(host.textContent).toContain("Dual-control requires a different administrator");
@@ -66,7 +66,28 @@ it("shows the approved outcome from persisted state after a route refresh, not o
       preparedByUserId: "one", approvedByUserId: "two", routeEvidenceReference: "route-reference", routeEvidenceDigest: "a".repeat(64), checkoutEvidenceReference: "checkout-reference", checkoutEvidenceDigest: "b".repeat(64),
       evidenceType: "REAL_STORE_CATALOG_CHECKOUT_CAPABILITY_PROOF",
     } })));
-    expect(host.textContent).toContain("Independent certification approved. Store activation remains a separate authorized action.");
-    expect(host.textContent).not.toContain("Approve independently reviewed checkout proof");
+    expect(host.textContent).toContain("Checkout approved. Check the store’s public status above.");
+    expect(host.textContent).not.toContain("Approve checkout");
+  } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
+});
+
+it("runs the checkout engine and signs only the returned revision for the Super Admin", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const send = vi.fn()
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ status: "PENDING_REVIEW", revision: 17,
+      evidenceType: "REAL_STORE_CATALOG_CHECKOUT_CAPABILITY_PROOF", engineProof: { stageResults: [] } }) })
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ status: "APPROVED", revision: 18 }) });
+  vi.stubGlobal("fetch", send);
+  const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
+  try {
+    await act(async () => root.render(React.createElement(StoreCheckoutCertificationPanel, {
+      storeId: "store", initial: null, currentAdminUserId: "owner", isSuperAdmin: true,
+    })));
+    const sign = [...host.querySelectorAll("button")].find(button => button.textContent === "Check and approve checkout");
+    expect(sign).toBeDefined();
+    await act(async () => sign!.click());
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[1][1]).toMatchObject({ method: "PATCH", body: JSON.stringify({ expectedRevision: 17 }) });
+    expect(host.textContent).toContain("Checkout approved.");
   } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
 });

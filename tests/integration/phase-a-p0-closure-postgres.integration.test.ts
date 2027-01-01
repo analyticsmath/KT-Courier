@@ -600,7 +600,7 @@ describe("Phase A P0 closure contracts (F01-F04 / CR-064..075, CR-082..095)", { 
           phone: "+27820001234",
         },
       });
-      const admin1 = await prisma.user.create({ data: { email: `f03-adm1-${label}@example.test`, role: "SUPER_ADMIN", status: "ACTIVE", emailVerifiedAt: new Date() } });
+      const admin1 = await prisma.user.create({ data: { email: `f03-adm1-${label}@example.test`, role: "ADMIN", status: "ACTIVE", emailVerifiedAt: new Date() } });
       const admin2 = await prisma.user.create({ data: { email: `f03-adm2-${label}@example.test`, role: "SUPER_ADMIN", status: "ACTIVE", emailVerifiedAt: new Date() } });
       const store = await prisma.store.create({
         data: {

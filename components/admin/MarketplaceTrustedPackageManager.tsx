@@ -11,7 +11,7 @@ import type { PackagingDeclaration } from "@/lib/services/catalog-packaging.serv
 import { MeasuredConsignmentDraft } from "./MeasuredConsignmentDraft";
 
 type Version = TrustedPackageVersion & { updatedAt: string };
-export function MarketplaceTrustedPackageManager({ initial, actorId, canManage }: { initial: Version[]; actorId: string; canManage: boolean }) {
+export function MarketplaceTrustedPackageManager({ initial, actorId, canManage, isSuperAdmin = false }: { isSuperAdmin?: boolean; initial: Version[]; actorId: string; canManage: boolean }) {
   const [viewedAt, setViewedAt] = useState<number | null>(null);
   useEffect(() => {
     const updateTime = () => setViewedAt(Date.now());
@@ -51,7 +51,7 @@ export function MarketplaceTrustedPackageManager({ initial, actorId, canManage }
     setBusy(true); try {
       const response = await fetch("/api/admin/catalog-packaging-declarations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ offerReference: declaration.offerReference, revision: declaration.revision, expectedVersion: Math.max(0, ...versions.map(version => version.version)), reason: "Prepare vendor measured package for independent operational approval." }) });
       const body = await response.json(); if (!response.ok) throw new Error(body.error ?? "Could not prepare review.");
-      const current = await fetch("/api/admin/marketplace-trusted-packages"); if (!current.ok) throw new Error("Draft saved. Reload to continue its review."); setVersions(await current.json()); setMessage("Packaging draft prepared. A different authorized administrator must review and approve it before activation.");
+      const current = await fetch("/api/admin/marketplace-trusted-packages"); if (!current.ok) throw new Error("Draft saved. Reload to continue its review."); setVersions(await current.json()); setMessage("Packaging draft saved. Review the measurements below to approve and activate it.");
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not prepare review."); } finally { setBusy(false); }
   }
   function draft(event: React.FormEvent<HTMLFormElement>) {
@@ -75,14 +75,14 @@ export function MarketplaceTrustedPackageManager({ initial, actorId, canManage }
     const bundles = (current?.bundles ?? []).filter(prior => prior.storeId !== bundle.storeId || fingerprint(prior.lines) !== fingerprint(bundle.lines));
     void request("POST", { expectedVersion:latest?.version ?? 0, ...schedule, packages:current?.packages ?? [], bundles:[...bundles,bundle] });
   }
-  return <div className="space-y-4"><p>Supply measured packaged dimensions and weight, with the source authority reference. Single units and measured multi-item sealed consignments require independent approval. Unmeasured aggregates are refused unless a separate all-size tariff is explicitly approved.</p><p role="status" aria-live="polite">{message}</p>
+  return <div className="space-y-4"><p>Start with a vendor submission. Check the packed weight and dimensions, then approve the version below. Use manual entry only for measurements missing from the submission.</p><p role="status" aria-live="polite">{message}</p>
     <section className="space-y-3"><h3>Vendor package submissions</h3><Button type="button" disabled={busy} onClick={() => loadDeclarations()}>Load vendor package submissions</Button>{declarations.map(declaration => <article key={declaration.offerReference} className="rounded border p-3 space-y-2"><p className="break-all">Offer: {declaration.offerReference}</p><p>{declaration.lengthCm} × {declaration.widthCm} × {declaration.heightCm} cm · {declaration.weightKg} kg</p><p>{declaration.description}</p><p>Submitted {declaration.submittedAt}</p>{canManage ? <Button type="button" disabled={busy} onClick={() => prepareDeclaration(declaration)}>Prepare packaging review</Button> : null}</article>)}{declarationCursor ? <Button type="button" disabled={busy} onClick={() => loadDeclarations(declarationCursor)}>Load more vendor submissions</Button> : null}</section>
-    {canManage ? <form onSubmit={draft} className="grid gap-3 sm:grid-cols-2"><h3 className="sm:col-span-2">Create measured packaging draft</h3>
+    {canManage ? <details className="space-y-3"><summary className="cursor-pointer font-semibold">Enter package measurements manually</summary><form onSubmit={draft} className="grid gap-3 sm:grid-cols-2"><h3 className="sm:col-span-2">Create measured packaging draft</h3>
       {([['storeId', 'Packaging store ID'], ['offerReference', 'Packaging offer reference'], ['variantReference', 'Packaging variant reference'], ['publicationVersion', 'Packaging publication version'], ['authorityReference', 'Measurement authority reference'], ['reason', 'Packaging audit reason']] as const).map(([key, label]) => <div key={key}><Label htmlFor={`package-${key}`}>{label}</Label><Input id={`package-${key}`} name={key} required minLength={key === "reason" || key === "authorityReference" ? 10 : 1} /></div>)}
       {([['lengthCm', 'Packaged length (cm)'], ['widthCm', 'Packaged width (cm)'], ['heightCm', 'Packaged height (cm)'], ['weightKg', 'Packaged weight (kg)']] as const).map(([key, label]) => <div key={key}><Label htmlFor={`package-${key}`}>{label}</Label><Input id={`package-${key}`} name={key} type="number" min="0.0001" max={key === "weightKg" ? "10000" : "1000"} step="0.0001" required /></div>)}
       <div><Label htmlFor="package-modifiers">Exact modifier selections (JSON)</Label><Input id="package-modifiers" name="modifiers" defaultValue="[]" required /><p className="text-sm">Use an empty array for no modifiers, or optionReference and quantity for each selected option.</p></div>
       <div><Label htmlFor="package-from">Packaging effective from (UTC)</Label><Input id="package-from" name="effectiveFrom" type="datetime-local" required /></div><div><Label htmlFor="package-to">Packaging effective until (UTC, optional)</Label><Input id="package-to" name="effectiveTo" type="datetime-local" /></div><div className="sm:col-span-2"><Button type="submit" disabled={busy}>Save packaging draft</Button></div>
-    </form> : null}
+    </form></details> : null}
     {canManage ? <MeasuredConsignmentDraft disabled={busy} onSave={saveBundle} /> : null}
     {versions.length ? versions.map((version) => {
       const ended = viewedAt !== null && packagingPeriodEnded(version.effectiveTo, viewedAt);
@@ -90,7 +90,7 @@ export function MarketplaceTrustedPackageManager({ initial, actorId, canManage }
       return <section id={`packaging-v${version.version}`} className="space-y-3 rounded border p-4" key={version.version}><h3>Packaging version {version.version} · {version.status}</h3><p>{version.packages.length} single packages · {(version.bundles ?? []).length} reviewed consignments · {version.effectiveFrom} to {version.effectiveTo ?? "open ended"}</p>
       <ul className="space-y-2 text-sm">{version.packages.map(entry => <li key={`${entry.storeId}:${entry.offerReference}:${entry.variantReference}:${JSON.stringify(entry.modifiers)}`} className="break-words"><p>Store {entry.storeId} · {entry.offerReference} · {entry.variantReference} · offer revision {entry.publicationVersion}</p><p>{entry.lengthCm} × {entry.widthCm} × {entry.heightCm} cm · {entry.weightKg} kg</p><p>Evidence: {entry.authorityReference}</p></li>)}</ul>
       {(version.bundles ?? []).map((bundle, index) => <article className="space-y-1 rounded-lg border p-3 text-sm" key={`${bundle.storeId}:${index}`}><h4 className="font-medium">Sealed consignment · store {bundle.storeId}</h4><p>{bundle.lines.length} offer lines · {bundle.lengthCm} × {bundle.widthCm} × {bundle.heightCm} cm · {bundle.weightKg} kg</p><p>Evidence: {bundle.authorityReference}</p><ul>{bundle.lines.map((line, i) => <li className="break-words" key={`${line.offerReference}:${i}`}>{line.quantity} × {line.offerReference} · {line.variantReference} · revision {line.publicationVersion}</li>)}</ul></article>)}
-      {canProgress && version.status === "DRAFT" && version.createdByUserId === actorId ? (
+      {canProgress && version.status === "DRAFT" && !isSuperAdmin && version.createdByUserId === actorId ? (
         <p className="text-sm font-medium">You created this draft. A different administrator with Manage commercial configuration permission must review it.</p>
       ) : null}
       {!canManage && version.status !== "RETIRED" ? (
@@ -112,7 +112,7 @@ export function MarketplaceTrustedPackageManager({ initial, actorId, canManage }
           </div>
           <select name="action" aria-label={`Packaging action for version ${version.version}`} className="border p-3" defaultValue="" required>
             <option value="" disabled>Choose an action</option>
-            {canProgress && version.status === "DRAFT" && version.createdByUserId !== actorId ? <option value="APPROVE">Approve independently</option> : null}
+            {canProgress && version.status === "DRAFT" && (isSuperAdmin || version.createdByUserId !== actorId) ? <>{isSuperAdmin && <option value="APPROVE_AND_ACTIVATE">Approve and activate</option>}<option value="APPROVE">{isSuperAdmin ? "Approve only" : "Approve independently"}</option></> : null}
             {canProgress && version.status === "APPROVED" ? <option value="ACTIVATE">Activate reviewed packaging</option> : null}
             <option value="RETIRE">Retire packaging version</option>
           </select>

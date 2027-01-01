@@ -1,3 +1,4 @@
+import { hasPolicyApproval } from "@/lib/auth/policy-approval";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
@@ -93,7 +94,7 @@ async function selectPlanWithinTransaction(
       plan.currency !== "ZAR" ||
       !plan.approvedAt ||
       !plan.approvedByUserId ||
-      plan.approvedByUserId === plan.createdByUserId ||
+      !hasPolicyApproval(plan.createdByUserId, plan.approvedByUserId, plan.ownerApproved) ||
       (plan.effectiveUntil && plan.effectiveUntil <= new Date()) ||
       (command.planVersionNumber !== undefined && plan.versionNumber !== command.planVersionNumber)
     ) {

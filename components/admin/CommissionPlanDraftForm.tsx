@@ -115,7 +115,7 @@ export function CommissionPlanDraftForm({ stores = [], selectedStoreId, moduleRa
     </fieldset>
     </details>
     <div className="cp-footer">
-      {!message && !created && <p>A second administrator must approve the draft before activation.</p>}
+      {!message && !created && <p>After saving, open the draft to approve and activate it. Super Admins can complete both steps.</p>}
       {message && <p role="alert">{message}</p>}
       {created ? <><p role="status">Draft {created.publicReference} created.</p>
         <Link href={`/admin/commission-plans/${created.id}`}>Review draft →</Link>

@@ -1,3 +1,4 @@
+import { isActiveSuperAdmin } from "@/lib/auth/owner-approval.server";
 import { activeMarketplaceDeliveryMatrix } from "@/lib/marketplace-checkout/delivery-policy";
 import { listDeliveryMatrices } from "@/lib/marketplace-checkout/delivery-policy-configuration";
 import { validCodDepositShare } from "@/lib/payments/cod-deposit-share";
@@ -336,7 +337,8 @@ async function saveReviewedPaymentConfiguration(
           input.mode === "DEPOSIT_PLUS_COD" &&
           validCodDepositShare(input.depositPercent) &&
           (!input.storeId ? scope.orderType === "PARCEL_DOCUMENT" : true);
-        if (review.authorId === u.id || !validCash || !input.deliveryServiceId || (!input.regionId && !input.provinces?.length)) throw new PlatformError("COD_APPROVAL_INVALID", "Independent approval requires a valid online deposit share, an explicit service, area and remittance controls.", 422);
+        const ownerReview = u.role === "SUPER_ADMIN" && await isActiveSuperAdmin(tx, u.id);
+        if ((review.authorId === u.id && !ownerReview) || !validCash || !input.deliveryServiceId || (!input.regionId && !input.provinces?.length)) throw new PlatformError("COD_APPROVAL_INVALID", "Approval requires a valid online deposit share, an explicit service, area and remittance controls.", 422);
         const source = existing.find((p) => p.id === review.policyId && p.versionNumber === input.expectedVersion && p.status === "INACTIVE");
         if (!source || source.createdByUserId !== review.authorId ||
             ((source.policyEvidence as { payInFullWhenCashEligible?: boolean } | null)?.payInFullWhenCashEligible !== false) !== (input.payInFullWhenCashEligible !== false)) throw new PlatformError("COD_APPROVAL_CONFLICT", "Review the latest inactive draft for this scope.", 409);
@@ -344,7 +346,7 @@ async function saveReviewedPaymentConfiguration(
         const bank = await tx.systemSetting.findUnique({ where: { key: "client_cash_deposit_bank" } });
         const bankAuthor = await tx.adminActivityLog.findFirst({ where: { entityType: "SystemSetting", entityId: "client_cash_deposit_bank" }, orderBy: { createdAt: "desc" }, select: { actorUserId: true } });
         if (!bank || !BankInstructionsSchema.safeParse(bank.value).success || !bankAuthor || bankAuthor.actorUserId === u.id) throw new PlatformError("COD_REMITTANCE_REVIEW_REQUIRED", "Review valid secure remittance instructions authored by a different administrator.", 409);
-        approvalEvidence = { approvedByUserId: u.id, approvedAt: now.toISOString(), remittanceApproved: true, remittanceUpdatedAt: bank.updatedAt.toISOString(), settlementTiming: review.settlementTiming, sourceDraftId: review.policyId, approvedDepositPercent: new Prisma.Decimal(input.depositPercent!).toString() };
+        approvalEvidence = { ownerApproved: ownerReview && review.authorId === u.id, approvedByUserId: u.id, approvedAt: now.toISOString(), remittanceApproved: true, remittanceUpdatedAt: bank.updatedAt.toISOString(), settlementTiming: review.settlementTiming, sourceDraftId: review.policyId, approvedDepositPercent: new Prisma.Decimal(input.depositPercent!).toString() };
       }
       if (activate || !input.active) {
         const cutoff = activate && effectiveFrom > now ? effectiveFrom : now;
@@ -555,7 +557,7 @@ export async function approvePaymentConfiguration(u: AuthenticatedUser, input: z
       (data.approvedDepositPercent === undefined ? !draft.depositPercent?.eq("0.5") : !draft.depositPercent?.eq(data.approvedDepositPercent)))) {
     throw new PlatformError("COD_DEPOSIT_REVIEW_REQUIRED", "Independently confirm the exact online deposit share of this draft.", 422);
   }
-  if (draft.createdByUserId === u.id) throw new PlatformError("COD_INDEPENDENT_REVIEW_REQUIRED", "A different authorized administrator must approve this policy.", 403);
+  if (draft.createdByUserId === u.id && u.role !== "SUPER_ADMIN") throw new PlatformError("COD_INDEPENDENT_REVIEW_REQUIRED", "A different authorized administrator must approve this policy.", 403);
   if (draft.mode === "DEPOSIT_PLUS_COD" && data.settlementTiming !== DRIVER_CASH_SETTLEMENT_TIMING) {
     throw new PlatformError("COD_SETTLEMENT_TIMING_MISMATCH", "Review the collection-day midnight SAST deadline before approval.", 422);
   }

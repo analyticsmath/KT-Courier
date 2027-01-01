@@ -141,7 +141,7 @@ const approvedCheckoutEvidence = Prisma.sql`
   AND cert."approvedAt" IS NOT NULL
   AND cert."approvedAt" <= CURRENT_TIMESTAMP
   AND cert."approvedByUserId" IS NOT NULL
-  AND cert."approvedByUserId" <> cert."preparedByUserId"
+  AND (cert."approvedByUserId" <> cert."preparedByUserId" OR cert."ownerApproved" = TRUE)
   AND cert."routeEvidenceDigest" ~ '^[a-f0-9]{64}$'
   AND cert."checkoutEvidenceDigest" ~ '^[a-f0-9]{64}$'
   AND cert."evidenceType" = 'REAL_STORE_CATALOG_CHECKOUT_CAPABILITY_PROOF'
@@ -168,7 +168,7 @@ const approvedCheckoutEvidence = Prisma.sql`
       AND plan."approvedAt" IS NOT NULL
       AND plan."approvedAt" <= CURRENT_TIMESTAMP
       AND plan."approvedByUserId" IS NOT NULL
-      AND plan."approvedByUserId" <> plan."createdByUserId"
+      AND (plan."approvedByUserId" <> plan."createdByUserId" OR plan."ownerApproved" = TRUE)
       AND BTRIM(plan."calculationVersion") <> ''
       AND EXISTS (SELECT 1 FROM "CommissionPolicyRule" rule WHERE rule."planId" = plan."id")
       AND plan."effectiveFrom" <= CURRENT_TIMESTAMP
@@ -268,7 +268,7 @@ const negotiatedPublicCommissionSql = Prisma.sql`
       AND plan."approvedAt" IS NOT NULL
       AND plan."approvedAt" <= CURRENT_TIMESTAMP
       AND plan."approvedByUserId" IS NOT NULL
-      AND plan."approvedByUserId" <> plan."createdByUserId"
+      AND (plan."approvedByUserId" <> plan."createdByUserId" OR plan."ownerApproved" = TRUE)
       AND BTRIM(plan."calculationVersion") <> ''
       AND plan."effectiveFrom" <= CURRENT_TIMESTAMP
       AND (plan."effectiveUntil" IS NULL OR plan."effectiveUntil" > CURRENT_TIMESTAMP)

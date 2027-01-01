@@ -45,7 +45,7 @@ export function MeasuredConsignmentDraft({ disabled, onSave }: {
   }
   return <section className="space-y-4 rounded-xl border border-[var(--kt-border)] p-4 sm:p-6" aria-labelledby="consignment-draft-title">
     <h3 id="consignment-draft-title" className="text-lg font-semibold">Measured multi-item consignment</h3>
-    <p className="max-w-3xl text-sm leading-6">Use actual dimensions and weight measured after these exact products were packed and sealed together. A different authorized administrator must approve the version before any delivery tariff can use it. Product weights are never automatically added.</p>
+    <p className="max-w-3xl text-sm leading-6">Use actual dimensions and weight measured after these exact products were packed and sealed together. Approve and activate the version before using it for delivery pricing. Product weights are never automatically added.</p>
     {error ? <p role="alert" className="text-sm">{error}</p> : null}
     <form onSubmit={submit} className="space-y-5">
       <div className="max-w-xl"><Label htmlFor="bundle-store">Store ID for the sealed package</Label><Input id="bundle-store" name="storeId" required /></div>

@@ -1,3 +1,4 @@
+import { hasPolicyApproval } from "@/lib/auth/policy-approval";
 /** Common review facts for readiness diagnostics and commission scope.
  * This is not a substitute for the full public checkout predicate: address,
  * seller identity, pricing and proof fingerprints are enforced at publication.
@@ -5,6 +6,7 @@
 export type StoreCertificationReview = Readonly<{
   status: string;
   preparedByUserId: string;
+  ownerApproved?: boolean;
   approvedByUserId: string | null;
   approvedAt: Date | null;
   expiresAt: Date;
@@ -13,6 +15,7 @@ export type StoreCertificationReview = Readonly<{
 export const storeCertificationReviewSelect = {
   status: true,
   preparedByUserId: true,
+  ownerApproved: true,
   approvedByUserId: true,
   approvedAt: true,
   expiresAt: true,
@@ -25,7 +28,7 @@ export function inspectStoreCertificationReview(cert: StoreCertificationReview, 
     approved: cert.status === "APPROVED" && approvedAt !== undefined &&
       Number.isFinite(approvedAt) && approvedAt <= now.getTime(),
     independent: Boolean(cert.preparedByUserId && cert.approvedByUserId &&
-      cert.preparedByUserId !== cert.approvedByUserId),
+      hasPolicyApproval(cert.preparedByUserId, cert.approvedByUserId, cert.ownerApproved)),
     current: expiresAt !== undefined && Number.isFinite(expiresAt) && expiresAt > now.getTime(),
   };
 }

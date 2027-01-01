@@ -1,3 +1,4 @@
+import { hasPolicyApproval } from "@/lib/auth/policy-approval";
 import { sameModifierSelection } from "./modifier-snapshot";
 import { resolveMarketplaceModule } from "@/lib/commercial/module-authority";
 import { assertStoreTerritoryAllows } from "@/lib/services/serviceability.service";
@@ -28,7 +29,7 @@ export async function assertAcceptedCheckoutEvidence(checkoutId: string, at = ne
   if (!checkout.customerUserId && !await db.marketplaceGuestContactVerification.findFirst({ where: { checkoutId, contactSnapshotId: checkout.contactSnapshotId!, verifiedAt: { not: null } } })) {
     throw new MarketplaceCheckoutError("CHECKOUT_REVIEW_REQUIRED", "Verify your email in the Contact section before continuing to payment.");
   }
-  const activeMatrices = (await listDeliveryMatrices()).filter((v: any) => v.status === "ACTIVE" && v.approvedAt && v.approvedByUserId && v.approvedByUserId !== v.createdByUserId && new Date(v.effectiveFrom) <= at && (!v.effectiveTo || new Date(v.effectiveTo) > at));
+  const activeMatrices = (await listDeliveryMatrices()).filter((v: any) => v.status === "ACTIVE" && v.approvedAt && v.approvedByUserId && hasPolicyApproval(v.createdByUserId, v.approvedByUserId, v.ownerApproved) && new Date(v.effectiveFrom) <= at && (!v.effectiveTo || new Date(v.effectiveTo) > at));
   const currentMatrixVersion = Math.max(0, ...activeMatrices.map((v: any) => v.version));
   assertMarketplacePaymentPlanTotals({ grandTotal: checkout.grandTotal.toFixed(2), digitalRequired: checkout.digitalRequired?.toFixed(2), cashRequired: checkout.cashRequired.toFixed(2), groups: checkout.storeGroups.map((g: any) => ({ ...g, groupTotal: g.groupTotal.toFixed(2) })) });
 

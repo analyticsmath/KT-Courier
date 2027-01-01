@@ -9,13 +9,14 @@ type ModuleAction = "REQUEST_MODULE" | "APPROVE" | "REVOKE";
 
 /** Uses the existing server-side dual-control authority; this is not a checkout override. */
 export function OptionalCommercialModuleControls({
-  moduleKey, title, initialState, canManage, actorUserId,
+  moduleKey, title, initialState, canManage, actorUserId, isSuperAdmin = false,
 }: {
   moduleKey: OptionalCommercialCapabilityKey;
   title: string;
   initialState: GovernedModuleActivationState;
   canManage: boolean;
   actorUserId: string;
+  isSuperAdmin?: boolean;
 }) {
   const router = useRouter();
   const [state, setState] = useState(initialState);
@@ -24,7 +25,7 @@ export function OptionalCommercialModuleControls({
   const [message, setMessage] = useState("");
   const pending = state.status === "DRAFT_REQUESTED";
   const canRequest = state.runtimeConfigured && (state.status === "UNREQUESTED" || state.status === "REVOKED");
-  const canApprove = state.runtimeConfigured && pending && state.requestedByUserId !== actorUserId;
+  const canApprove = state.runtimeConfigured && pending && (isSuperAdmin || state.requestedByUserId !== actorUserId);
   const canRevoke = pending || state.status === "APPROVED";
   const validReason = reason.trim().length >= 10 && reason.trim().length <= 500;
 
@@ -47,7 +48,7 @@ export function OptionalCommercialModuleControls({
       setState(result.module);
       setReason("");
       setMessage(action === "REQUEST_MODULE"
-        ? "Draft saved. A different authorised administrator must approve it."
+        ? "Draft saved. A Super Admin or another authorised reviewer can approve it."
         : action === "APPROVE"
           ? "Module approval recorded. Commercial scope, signed release authorisation and business policies still apply."
           : "Module activation revoked.");
@@ -66,7 +67,7 @@ export function OptionalCommercialModuleControls({
     <p className="text-sm text-[var(--kt-text-soft)]">{state.summary}</p>
     {state.reason && <p className="break-words text-sm">Request reason: {state.reason}</p>}
     {!state.runtimeConfigured && <p className="text-sm">Production configuration must be completed by the release operator before requesting or approving this module.</p>}
-    {pending && state.requestedByUserId === actorUserId && <p className="text-sm">A different authorised administrator must approve this request.</p>}
+    {pending && !isSuperAdmin && state.requestedByUserId === actorUserId && <p className="text-sm">A different authorised administrator must approve this request.</p>}
     {canManage && (canRequest || canApprove || canRevoke) && <fieldset disabled={busy} className="space-y-2">
       <legend className="sr-only">{title} activation actions</legend>
       <label htmlFor={fieldId} className="block text-sm font-medium">Request or review reason</label>
@@ -77,7 +78,7 @@ export function OptionalCommercialModuleControls({
         {canRevoke && <button type="button" disabled={!validReason} onClick={() => void submit("REVOKE")} className="min-h-11 rounded-lg border border-[var(--kt-border)] px-3 text-sm font-semibold disabled:opacity-50">Revoke activation</button>}
       </div>
     </fieldset>}
-    {!canManage && <p className="text-sm">A readiness manager can request or independently review activation.</p>}
+    {!canManage && <p className="text-sm">A readiness manager can request or review activation.</p>}
     {message && <p role="status" className="text-sm font-medium">{message}</p>}
   </section>;
 }

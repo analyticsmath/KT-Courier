@@ -1,3 +1,4 @@
+import { hasPolicyApproval } from "@/lib/auth/policy-approval";
 import { hasCompleteStoreBusinessContact } from "@/lib/storefront/store-business-contact";
 import { createHash } from "node:crypto";
 import { computeStorePickupFingerprint } from "./store-pickup-fingerprint";
@@ -57,6 +58,7 @@ export async function getStorePickupOperationalPreflight(
           status: true,
           expiresAt: true,
           approvedAt: true,
+          ownerApproved: true,
           approvedByUserId: true,
           preparedByUserId: true,
           pickupAddressId: true,
@@ -129,7 +131,7 @@ export async function getStorePickupOperationalPreflight(
       cert.status === "APPROVED" &&
       cert.approvedAt && cert.approvedAt <= now &&
       cert.approvedByUserId &&
-      cert.approvedByUserId !== cert.preparedByUserId &&
+      hasPolicyApproval(cert.preparedByUserId, cert.approvedByUserId, cert.ownerApproved) &&
       cert.expiresAt > now &&
       pickup?.id && pickupFingerprint && cert.pickupAddressId === pickup.id && cert.pickupFingerprint === pickupFingerprint &&
       pickupRegionId && cert.coverageRegionId === pickupRegionId && serviceSignature && cert.serviceSignature === serviceSignature &&
@@ -178,8 +180,8 @@ export async function getStorePickupSaveFeedback(storeId: string) {
         checkedAt: readiness.routeFeasibility?.checkedAt ?? null,
         message: readiness.routeVerified
           ? readiness.checkoutCertified
-            ? "Current representative courier route verified and independent checkout evidence is current."
-            : "Current representative courier route verified. Independent checkout approval is still required for publication."
+            ? "Current representative courier route verified and checkout evidence is current."
+            : "Current representative courier route verified. Checkout approval is still required for publication."
           : readiness.routeFeasibility
             ? "The current representative courier route could not be verified. Recheck pickup readiness before requesting checkout approval."
             : "The route was not checked. Complete the collection address, covered area and active courier service in pickup readiness.",

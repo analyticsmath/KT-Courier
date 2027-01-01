@@ -71,7 +71,7 @@ export function classifyStoreCommissionReadiness(
 }
 
 const commissionReadinessPlanSelect = { id: true, publicReference: true, versionNumber: true, status: true,
-        subjectType: true, scopeKey: true, currency: true, basisType: true, calculationVersion: true, createdByUserId: true, approvedByUserId: true,
+        subjectType: true, scopeKey: true, currency: true, basisType: true, calculationVersion: true, createdByUserId: true, ownerApproved: true, approvedByUserId: true,
         approvedAt: true, effectiveFrom: true, effectiveUntil: true, rules: { select: { id: true, ruleCode: true, allocationType: true, beneficiaryType: true, calculationMethod: true, rateBasisPoints: true, fixedAmount: true, minimumAmount: true, maximumAmount: true, priority: true } } } satisfies Prisma.CommissionPlanSelect;
 
 function entitlementRestriction(grant: { benefitDefinition: { eligibilityConditions: unknown } } | null): EntitlementRestriction {

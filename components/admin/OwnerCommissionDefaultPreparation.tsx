@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 
-type PreparationResult = Readonly<{ prepared: number; preserved: number; status: "DRAFT"; independentReviewRequired: true }>;
+type PreparationResult = Readonly<{ prepared: number; preserved: number; status: "DRAFT"; independentReviewRequired: boolean }>;
 
 export function OwnerCommissionDefaultPreparation() {
   const router = useRouter();

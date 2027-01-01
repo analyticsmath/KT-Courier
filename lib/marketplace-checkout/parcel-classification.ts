@@ -1,3 +1,4 @@
+import { hasPolicyApproval } from "@/lib/auth/policy-approval";
 import { z } from "zod";
 
 const fourDecimals = (value: number) => Math.abs(value * 10000 - Math.round(value * 10000)) < 0.00000001;
@@ -45,7 +46,7 @@ export const TrustedConsignmentSchema = z.object({
 export const TrustedPackageVersionSchema = z.object({
   version: z.number().int().positive(), status: z.enum(["DRAFT", "APPROVED", "ACTIVE", "RETIRED"]),
   effectiveFrom: z.iso.datetime(), effectiveTo: z.iso.datetime().nullable(),
-  createdByUserId: z.string().min(1), approvedByUserId: z.string().min(1).nullable(), approvedAt: z.iso.datetime().nullable(),
+  createdByUserId: z.string().min(1), ownerApproved: z.boolean().optional(), approvedByUserId: z.string().min(1).nullable(), approvedAt: z.iso.datetime().nullable(),
   packages: z.array(TrustedPackageSchema).max(500),
   bundles: z.array(TrustedConsignmentSchema).max(100).optional(),
 }).strict().refine((value) => !value.effectiveTo || value.effectiveTo > value.effectiveFrom, "Effective end must follow start.")
@@ -105,7 +106,7 @@ export function classifyTrustedMarketplaceParcel(input: { storeId: string; store
   const isAggregate = input.lines.length !== 1 || input.lines[0].quantity !== 1;
   if (!input.lines.length) return unknown("AGGREGATE_PACKING_APPROVAL_REQUIRED");
   const now = input.now ?? new Date();
-  const active = input.versions.filter((version) => version.status === "ACTIVE" && version.approvedByUserId && version.approvedByUserId !== version.createdByUserId && version.approvedAt && new Date(version.effectiveFrom) <= now && (!version.effectiveTo || new Date(version.effectiveTo) > now)).sort((a, b) => b.version - a.version);
+  const active = input.versions.filter((version) => version.status === "ACTIVE" && version.approvedByUserId && hasPolicyApproval(version.createdByUserId, version.approvedByUserId, version.ownerApproved) && version.approvedAt && new Date(version.effectiveFrom) <= now && (!version.effectiveTo || new Date(version.effectiveTo) > now)).sort((a, b) => b.version - a.version);
   const version = active[0];
   if (!version || active[1]?.version === version.version) return unknown("TRUSTED_PACKAGING_APPROVAL_REQUIRED");
   const line = input.lines[0];

@@ -136,7 +136,7 @@ export function evaluateCodPolicyReadiness<T extends CodPolicyRowCandidate>(
     }
 
     const evidence = r.policyEvidence as {
-      approvedByUserId?: string;
+      ownerApproved?: boolean; approvedByUserId?: string;
       approvedAt?: string;
       remittanceApproved?: boolean;
       remittanceUpdatedAt?: string;
@@ -149,7 +149,7 @@ export function evaluateCodPolicyReadiness<T extends CodPolicyRowCandidate>(
     if (
       !context.bank.valid ||
       !evidence?.approvedByUserId ||
-      evidence.approvedByUserId === r.createdByUserId ||
+      (evidence.approvedByUserId === r.createdByUserId && evidence.ownerApproved !== true) ||
       (context.bank.updatedByUserId && evidence.approvedByUserId === context.bank.updatedByUserId) ||
       !Number.isFinite(approvedAtMs) ||
       approvedAtMs > nowMs ||

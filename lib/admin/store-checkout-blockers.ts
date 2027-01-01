@@ -1,3 +1,4 @@
+import { hasPolicyApproval } from "@/lib/auth/policy-approval";
 import type { StoreOfferCounts } from "@/lib/storefront/sql-store-publication";
 import { pickupCertificationFingerprint } from "@/lib/admin/store-checkout-certification.service";
 import { REAL_CHECKOUT_PROOF_EVIDENCE_TYPE } from "@/lib/admin/store-checkout-proof-constants";
@@ -59,15 +60,15 @@ export function describeStoreCheckoutBlockers(input: AdminStoreCheckoutFacts): s
   const cert = input.certification;
   const now = input.now ?? new Date();
   if (!cert) {
-    blockers.push("Independent route and checkout certification missing");
+    blockers.push("Run the checkout and delivery check");
   } else {
     if (cert.status !== "APPROVED" || !cert.preparedByUserId || !cert.approvedByUserId ||
       !(cert.approvedAt instanceof Date) || !Number.isFinite(cert.approvedAt.getTime()) ||
       cert.approvedAt.getTime() > now.getTime() ||
-      cert.approvedByUserId === cert.preparedByUserId ||
+      !hasPolicyApproval(cert.preparedByUserId, cert.approvedByUserId, cert.ownerApproved) ||
       !/^[a-f0-9]{64}$/.test(cert.routeEvidenceDigest ?? "") ||
       !/^[a-f0-9]{64}$/.test(cert.checkoutEvidenceDigest ?? "")) {
-      blockers.push("Independent route and paid-checkout review incomplete");
+      blockers.push("Review and approve the checkout result");
     }
     if (cert.evidenceType !== REAL_CHECKOUT_PROOF_EVIDENCE_TYPE) {
       blockers.push("Real sellable-offer checkout proof required");

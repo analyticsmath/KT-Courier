@@ -4,14 +4,14 @@ import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 type Action = "submit" | "approve" | "activate" | "reject" | "retire";
-type Props = Readonly<{ id: string; status: string; canReview: boolean; canApprove: boolean; expired?: boolean }>;
+type Props = Readonly<{ id: string; status: string; canReview: boolean; canApprove: boolean; ownerVersion?: number; expired?: boolean }>;
 
-export function CommissionPlanActions({ id, status, canReview, canApprove, expired = false }: Props) {
+export function CommissionPlanActions({ id, status, canReview, canApprove, ownerVersion, expired = false }: Props) {
   const router = useRouter();
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const action = async (name: Action) => {
+  const action = async (name: Action, approveVersion?: number) => {
     if (pending.current) return;
     pending.current = true;
     setBusy(true);
@@ -19,7 +19,7 @@ export function CommissionPlanActions({ id, status, canReview, canApprove, expir
     try {
       const response = await fetch(`/api/admin/commission-plans/${id}/${name}`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ operationId: crypto.randomUUID() }),
+        body: JSON.stringify({ operationId: crypto.randomUUID(), approveVersion }),
       });
       const data = await response.json() as { error?: string; plan?: { id: string; status: string } };
       if (!response.ok) {
@@ -41,6 +41,8 @@ export function CommissionPlanActions({ id, status, canReview, canApprove, expir
   return <section aria-label="commission-plan-actions">
     <h2 className="font-semibold">Lifecycle actions</h2>
     <div className="mt-3 flex flex-wrap gap-2">
+      {!expired && canReview && canApprove && ownerVersion !== undefined && ["DRAFT", "UNDER_REVIEW"].includes(status) &&
+        <button type="button" disabled={busy} onClick={() => void action("activate", ownerVersion)}>Approve and activate</button>}
       {!expired && status === "DRAFT" && canReview && <button type="button" disabled={busy} onClick={() => void action("submit")}>Submit for review</button>}
       {!expired && status === "UNDER_REVIEW" && canApprove && <button type="button" disabled={busy} onClick={() => void action("approve")}>Approve</button>}
       {status === "UNDER_REVIEW" && canReview && <button type="button" disabled={busy} onClick={() => void action("reject")}>Reject</button>}

@@ -1,3 +1,5 @@
+import { hasPolicyApproval } from "@/lib/auth/policy-approval";
+import { isActiveSuperAdmin } from "@/lib/auth/owner-approval.server";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/db/prisma";
@@ -6,7 +8,7 @@ import { MarketplaceDeliveryMatrixSchema, DeliveryPolicyVersionSchema, type Deli
 
 const prefix = "production_marketplace_delivery_matrix_v";
 export const DeliveryMatrixDraftSchema = MarketplaceDeliveryMatrixSchema.safeExtend({ expectedVersion: z.number().int().nonnegative(), reason: z.string().trim().min(10).max(500) });
-export const DeliveryMatrixActionSchema = z.object({ version: z.number().int().positive(), expectedUpdatedAt: z.iso.datetime(), action: z.enum(["APPROVE", "ACTIVATE", "RETIRE"]), reason: z.string().trim().min(10).max(500) }).strict();
+export const DeliveryMatrixActionSchema = z.object({ version: z.number().int().positive(), expectedUpdatedAt: z.iso.datetime(), action: z.enum(["APPROVE", "APPROVE_AND_ACTIVATE", "ACTIVATE", "RETIRE"]), reason: z.string().trim().min(10).max(500) }).strict();
 
 export async function listDeliveryMatrices(db: Pick<Prisma.TransactionClient, "systemSetting"> = prisma) {
   const rows = await db.systemSetting.findMany({ where: { key: { startsWith: prefix } }, orderBy: { createdAt: "desc" } });
@@ -34,15 +36,18 @@ export async function actOnDeliveryMatrix(actorId: string, input: z.infer<typeof
     if (!row || row.updatedAt.toISOString() !== data.expectedUpdatedAt) throw new PlatformError("VERSION_CONFLICT", "Matrix changed. Refresh before reviewing.", 409);
     const prior = DeliveryPolicyVersionSchema.parse(row.value);
     const next = { ...prior };
-    if (data.action === "APPROVE") {
-      if (prior.status !== "DRAFT" || prior.createdByUserId === actorId) throw new PlatformError("INDEPENDENT_REVIEW_REQUIRED", "A different authorized administrator must review this draft.", 403);
-      next.status = "APPROVED"; next.approvedByUserId = actorId; next.approvedAt = new Date().toISOString();
+    const publish = data.action === "APPROVE_AND_ACTIVATE";
+    if (data.action === "APPROVE" || publish) {
+      const own = prior.createdByUserId === actorId;
+      if (prior.status !== "DRAFT" || ((own || publish) && !await isActiveSuperAdmin(tx, actorId))) throw new PlatformError("INDEPENDENT_REVIEW_REQUIRED", "A different authorized administrator must review this draft.", 403);
+      if (own) next.ownerApproved = true;
+      next.status = publish ? "ACTIVE" : "APPROVED"; next.approvedByUserId = actorId; next.approvedAt = new Date().toISOString();
     } else if (data.action === "ACTIVATE") {
-      if (prior.status !== "APPROVED" || !prior.approvedByUserId || !prior.approvedAt) throw new PlatformError("APPROVAL_REQUIRED", "Approve this version before activation.", 409);
+      if (prior.status !== "APPROVED" || !hasPolicyApproval(prior.createdByUserId, prior.approvedByUserId, prior.ownerApproved) || !prior.approvedAt) throw new PlatformError("APPROVAL_REQUIRED", "Approve this version before activation.", 409);
       next.status = "ACTIVE";
     } else { next.status = "RETIRED"; }
     await tx.systemSetting.update({ where: { id: row.id, updatedAt: row.updatedAt }, data: { value: next as unknown as Prisma.InputJsonValue } });
-    await tx.adminActivityLog.create({ data: { actorUserId: actorId, action: "UPDATE", entityType: "MarketplaceDeliveryMatrix", entityId: row.id, message: data.reason, metadata: { version: prior.version, beforeStatus: prior.status, afterStatus: next.status } } });
+    await tx.adminActivityLog.create({ data: { actorUserId: actorId, action: "UPDATE", entityType: "MarketplaceDeliveryMatrix", entityId: row.id, message: data.reason, metadata: { ownerApproved: next.ownerApproved === true, version: prior.version, beforeStatus: prior.status, afterStatus: next.status } } });
     return next;
   });
 }

@@ -16,7 +16,7 @@ export default async function CashbackAdminPage() {
     prisma.customerCashbackEvaluation.findMany({ where: { status: "RECOVERY_REQUIRED" }, select: { paymentId: true, paymentReference: true, recoveryRequired: true, updatedAt: true, offer: { select: { name: true } } }, orderBy: [{ updatedAt: "asc" }, { paymentId: "asc" }], take: 100 }),
   ]);
   return <ProtectedPageFrame>
-    <ProtectedPageHeader title="Cashback offers" description="Prospective, independently approved offers credited only after qualifying completed orders." breadcrumbs={[{ label: "Promotions", href: "/admin/promotions" }, { label: "Cashback" }]} />
+    <ProtectedPageHeader title="Cashback offers" description="Approved offers credited only after qualifying completed orders." breadcrumbs={[{ label: "Promotions", href: "/admin/promotions" }, { label: "Cashback" }]} />
     {canManage && <OperationalPanel title="Create offer"><CashbackDraftForm canTarget={canTarget} /></OperationalPanel>}
     <OperationalPanel title="Cashback offers and budget use">
       <EditorialTable caption="Cashback offers" mobileMode="stack" rows={records.map(row => ({ ...row, id: row.reference }))} emptyState={<p>No cashback offers have been created.</p>} columns={[

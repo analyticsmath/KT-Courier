@@ -1,3 +1,4 @@
+import { isActiveSuperAdmin } from "@/lib/auth/owner-approval.server";
 /* eslint-disable @typescript-eslint/no-explicit-any -- Phase 27 is intentionally insulated from deferred Prisma generation. */
 import { createHash } from "node:crypto";
 import { readCompanyContact } from "@/lib/public-site/company-contact.server";
@@ -104,7 +105,7 @@ export class NotificationTemplateService {
     const version = await this.db.notificationTemplateVersion.findUnique({ where: { publicReference: referenceValue } });
     if (!version) throw new NotificationPolicyError("NOTIFICATION_TEMPLATE_VERSION_NOT_FOUND");
     if (version.status !== "APPROVED") throw new NotificationPolicyError("INVALID_NOTIFICATION_TEMPLATE_TRANSITION");
-    if (version.approvedByUserId === actorUserId) throw new NotificationPolicyError("TEMPLATE_APPROVAL_SEPARATION_REQUIRED");
+    if (version.approvedByUserId === actorUserId && !await isActiveSuperAdmin(this.db, actorUserId)) throw new NotificationPolicyError("TEMPLATE_APPROVAL_SEPARATION_REQUIRED");
     return this.db.notificationTemplateVersion.update({ where: { id: version.id }, data: { status: "PUBLISHED", publishedAt: now(), publicationEvidence: { approvedByUserId: version.approvedByUserId, publisherUserId: actorUserId } } });
   }
   async retire(referenceValue: string) {
@@ -169,7 +170,7 @@ export class NotificationRouteService {
   async activate(referenceValue: string, actorUserId: string) {
     const version = await this.db.notificationEventRouteVersion.findUnique({ where: { publicReference: referenceValue } });
     if (!version || version.status !== "APPROVED") throw new NotificationPolicyError("INVALID_NOTIFICATION_ROUTE_TRANSITION");
-    if (version.approvedByUserId === actorUserId) throw new NotificationPolicyError("ROUTE_APPROVAL_SEPARATION_REQUIRED");
+    if (version.approvedByUserId === actorUserId && !await isActiveSuperAdmin(this.db, actorUserId)) throw new NotificationPolicyError("ROUTE_APPROVAL_SEPARATION_REQUIRED");
     const active = await this.db.notificationEventRouteVersion.findFirst({ where: { routeId: version.routeId, status: "ACTIVE" } });
     if (active) await this.db.notificationEventRouteVersion.update({ where: { id: active.id }, data: { status: "RETIRED", retiredAt: now() } });
     return this.db.notificationEventRouteVersion.update({ where: { id: version.id }, data: { status: "ACTIVE", activatedAt: now() } });

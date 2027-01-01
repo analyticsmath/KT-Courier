@@ -1,3 +1,5 @@
+import { isActiveSuperAdmin } from "@/lib/auth/owner-approval.server";
+import { hasPolicyApproval } from "@/lib/auth/policy-approval";
 import { ModuleCommercialPolicySchema } from "@/lib/commercial/module-price-policy";
 import { isActualProductionInstance } from "@/lib/promotions/production-lock";
 import { randomUUID } from "node:crypto";
@@ -162,17 +164,48 @@ export async function updateDraftCommissionPlan(planId: string, input: PlanDraft
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 }
 
-async function transitionPlan(planId: string, actorUserId: string, operationId: string, to: "UNDER_REVIEW" | "APPROVED" | "REJECTED" | "ACTIVE" | "RETIRED", options?: Readonly<{ allowTestOnlyBypass?: boolean }>) {
+async function transitionPlan(planId: string, actorUserId: string, operationId: string, to: "UNDER_REVIEW" | "APPROVED" | "REJECTED" | "ACTIVE" | "RETIRED", options?: Readonly<{ allowTestOnlyBypass?: boolean; approveVersion?: number }>) {
   if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{7,119}$/.test(operationId)) throw new CommissionError("COMMISSION_INVALID_COMMAND", "A valid commission plan operation ID is required.");
   return prisma.$transaction(async (tx) => {
     const prior = await tx.commissionPlanStatusHistory.findUnique({ where: { planId_operationId: { planId, operationId } } });
     if (prior) {
-      if (prior.toStatus !== to) throw new CommissionError("COMMISSION_IDEMPOTENCY_CONFLICT", "The operation ID is associated with a different commission plan transition.");
+      if (prior.toStatus !== to || prior.actorUserId !== actorUserId) throw new CommissionError("COMMISSION_IDEMPOTENCY_CONFLICT", "The operation ID is associated with a different commission plan transition.");
       const receipt = await tx.commissionPlan.findUnique({ where: { id: planId }, include: planInclude });
       if (receipt) return receipt;
     }
-    const plan = await tx.commissionPlan.findUnique({ where: { id: planId }, include: { rules: { orderBy: { priority: "asc" } } } });
+    let plan = await tx.commissionPlan.findUnique({ where: { id: planId }, include: { rules: { orderBy: { priority: "asc" } } } });
     if (!plan) throw new CommissionError("COMMISSION_PLAN_NOT_FOUND", "Commission plan was not found.");
+    const requiresSeparateReview = plan.scopeKey.startsWith("PROMOTER:") || plan.scopeKey.startsWith("QA:") ||
+      plan.rules.some(rule => rule.beneficiaryType === "PROMOTER");
+    // One owner decision, all three history entries, one commit. The active
+    // agreement and the draft both survive unchanged if any check fails.
+    if (options?.approveVersion !== undefined) {
+      if (requiresSeparateReview || to !== "ACTIVE" || !await isActiveSuperAdmin(tx, actorUserId)) {
+        throw new CommissionError("COMMISSION_MAKER_CHECKER_REQUIRED", "Only a Super Admin can sign and activate together.");
+      }
+      if (plan.version !== options.approveVersion || !["DRAFT", "UNDER_REVIEW"].includes(plan.status)) {
+        throw new CommissionError("COMMISSION_INVALID_STATE", "Reload the current plan before approving it.");
+      }
+      const now = new Date();
+      for (const next of ["UNDER_REVIEW", "APPROVED"] as const) {
+        if (plan.status === next) continue;
+        assertCommissionPlanTransition(plan.status, next);
+        plan = await tx.commissionPlan.update({
+          where: { id: plan.id, version: plan.version },
+          data: {
+            status: next, version: { increment: 1 },
+            ...(next === "UNDER_REVIEW"
+              ? { submittedByUserId: actorUserId, submittedAt: now }
+              : { approvedByUserId: actorUserId, approvedAt: now, ownerApproved: plan.createdByUserId === actorUserId }),
+            statusHistory: { create: {
+              fromStatus: plan.status, toStatus: next, actorUserId,
+              operationId: crypto.randomUUID(), reasonCode: `PLAN_${next}`,
+            } },
+          },
+          include: { rules: { orderBy: { priority: "asc" } } },
+        });
+      }
+    }
     assertCommissionPlanTransition(plan.status, to);
     // A stale dashboard must not activate a spent window and invalidate a
     // working store certification. Replays above, rejection and retirement
@@ -182,19 +215,20 @@ async function transitionPlan(planId: string, actorUserId: string, operationId: 
       throw new CommissionError("COMMISSION_PLAN_EXPIRED", "This store agreement has ended.");
     }
     if (to === "UNDER_REVIEW" || to === "APPROVED" || to === "ACTIVE") normalizedDraft({ subjectType: plan.subjectType, scopeKey: plan.scopeKey, basisType: plan.basisType, calculationVersion: plan.calculationVersion, effectiveFrom: plan.effectiveFrom.toISOString(), effectiveUntil: plan.effectiveUntil?.toISOString(), rules: plan.rules.map((rule) => ({ ...rule, fixedAmount: rule.fixedAmount?.toFixed(2), minimumAmount: rule.minimumAmount?.toFixed(2), maximumAmount: rule.maximumAmount?.toFixed(2), rateBasisPoints: rule.rateBasisPoints ?? undefined })) });
-    if (to === "APPROVED" && plan.createdByUserId === actorUserId) throw new CommissionError("COMMISSION_MAKER_CHECKER_REQUIRED", "The plan creator cannot approve the same policy version.");
+    const ownerApproved = to === "APPROVED" && plan.createdByUserId === actorUserId;
+    if (ownerApproved && (requiresSeparateReview || !await isActiveSuperAdmin(tx, actorUserId))) throw new CommissionError("COMMISSION_MAKER_CHECKER_REQUIRED", "The plan creator cannot approve the same policy version.");
     if (to === "ACTIVE") {
       assertCommissionProductionReady(options);
       if (plan.subjectType === "MARKETPLACE_STORE_ORDER") {
         const store = await tx.store.findUnique({ where: { id: plan.scopeKey.slice("STORE:".length) }, select: { status: true } });
         if (!store || !["PENDING", "ACTIVE"].includes(store.status)) throw new CommissionError("COMMISSION_INVALID_PLAN", "Store settlement policy requires a pending or active canonical store.");
       }
-      if (!plan.approvedByUserId || plan.approvedByUserId === plan.createdByUserId || plan.rules.length === 0) throw new CommissionError("COMMISSION_MAKER_CHECKER_REQUIRED", "Activation requires an independently approved plan with rules.");
+      if (!plan.approvedByUserId || !hasPolicyApproval(plan.createdByUserId, plan.approvedByUserId, plan.ownerApproved) || plan.rules.length === 0) throw new CommissionError("COMMISSION_MAKER_CHECKER_REQUIRED", "Activation requires an approved plan with rules.");
       const overlap = await tx.commissionPlan.findFirst({ where: { id: { not: plan.id }, subjectType: plan.subjectType, scopeKey: plan.scopeKey, currency: plan.currency, status: "ACTIVE", effectiveFrom: { lt: plan.effectiveUntil ?? new Date("9999-12-31T00:00:00.000Z") }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: plan.effectiveFrom } }] }, select: { id: true } });
       if (overlap) throw new CommissionError("COMMISSION_POLICY_OVERLAP", "An active commission policy already covers this effective period.");
     }
     const now = new Date();
-    const updatedPlan = await tx.commissionPlan.update({ where: { id: plan.id }, data: { status: to, version: { increment: 1 }, ...(to === "UNDER_REVIEW" ? { submittedByUserId: actorUserId, submittedAt: now } : {}), ...(to === "APPROVED" ? { approvedByUserId: actorUserId, approvedAt: now } : {}), ...(to === "ACTIVE" ? { activatedAt: now } : {}), ...(to === "RETIRED" ? { retiredByUserId: actorUserId, retiredAt: now } : {}), statusHistory: { create: { fromStatus: plan.status, toStatus: to, actorUserId, operationId, reasonCode: `PLAN_${to}` } } }, include: planInclude });
+    const updatedPlan = await tx.commissionPlan.update({ where: { id: plan.id }, data: { status: to, version: { increment: 1 }, ...(to === "UNDER_REVIEW" ? { submittedByUserId: actorUserId, submittedAt: now } : {}), ...(to === "APPROVED" ? { approvedByUserId: actorUserId, approvedAt: now, ownerApproved } : {}), ...(to === "ACTIVE" ? { activatedAt: now } : {}), ...(to === "RETIRED" ? { retiredByUserId: actorUserId, retiredAt: now } : {}), statusHistory: { create: { fromStatus: plan.status, toStatus: to, actorUserId, operationId, reasonCode: `PLAN_${to}` } } }, include: planInclude });
     if (to === "ACTIVE" || to === "RETIRED") {
       if (plan.subjectType === "MARKETPLACE_STORE_ORDER" && plan.scopeKey.startsWith("STORE:")) {
         const storeId = plan.scopeKey.slice("STORE:".length);
@@ -214,5 +248,5 @@ async function transitionPlan(planId: string, actorUserId: string, operationId: 
 export const submitCommissionPlan = (planId: string, actorUserId: string, operationId: string) => transitionPlan(planId, actorUserId, operationId, "UNDER_REVIEW");
 export const approveCommissionPlan = (planId: string, actorUserId: string, operationId: string) => transitionPlan(planId, actorUserId, operationId, "APPROVED");
 export const rejectCommissionPlan = (planId: string, actorUserId: string, operationId: string) => transitionPlan(planId, actorUserId, operationId, "REJECTED");
-export const activateCommissionPlan = (planId: string, actorUserId: string, operationId: string, options?: Readonly<{ allowTestOnlyBypass?: boolean }>) => transitionPlan(planId, actorUserId, operationId, "ACTIVE", options);
+export const activateCommissionPlan = (planId: string, actorUserId: string, operationId: string, options?: Readonly<{ allowTestOnlyBypass?: boolean; approveVersion?: number }>) => transitionPlan(planId, actorUserId, operationId, "ACTIVE", options);
 export const retireCommissionPlan = (planId: string, actorUserId: string, operationId: string) => transitionPlan(planId, actorUserId, operationId, "RETIRED");

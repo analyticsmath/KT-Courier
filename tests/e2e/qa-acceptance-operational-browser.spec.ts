@@ -51,8 +51,7 @@ import { login, logout } from "./fixtures/auth";
 
 const REAL_CERT_RUN_URL = "https://github.com/analyticsmath/KT-Courier/actions/runs/45984912077";
 const REAL_CERT_SHA = "29480f652095ab6ce6d3ba5094dcffb7a8f30810";
-const QA_PAYSTACK_SECRET =
-  process.env.PAYSTACK_ACCEPTANCE_SANDBOX_SECRET_KEY ?? "sk_test_e2e_qa_sandbox_local_1234";
+const QA_PAYSTACK_SECRET = process.env.PAYSTACK_ACCEPTANCE_SANDBOX_SECRET_KEY;
 
 function buildPaystackStubServer(expectedPort: number): Promise<Server> {
   const txRecords = new Map<string, { amount: number; email: string }>();
@@ -1359,14 +1358,14 @@ test.describe("Operational Browser Acceptance: E01-E07 & Reconciliation Security
     await page.goto(`/admin/stores/${qaStoreId}#checkout-certification`);
     await expect(page.locator("#checkout-certification")).toBeVisible();
     await page
-      .getByRole("button", { name: /Run real-source checkout capability proof & submit for review/i })
+      .getByRole("button", { name: /Run check only/i })
       .click();
-    await expect(page.getByText(/Dual-control requires a different administrator/i)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Approve checkout", exact: true })).toBeEnabled();
 
     await login(page, admin2Email);
     await page.goto(`/admin/stores/${qaStoreId}#checkout-certification`);
-    await page.getByRole("button", { name: "Approve independently reviewed checkout proof", exact: true }).click();
-    await expect(page.getByText(/Independent certification approved/i)).toBeVisible();
+    await page.getByRole("button", { name: "Approve checkout", exact: true }).click();
+    await expect(page.getByText(/Checkout approved/i)).toBeVisible();
 
     // ─── 5. Private QA Storefront Visibility & Negative Commercial Isolation ───
     await login(page, commCustomerEmail);
@@ -1450,6 +1449,7 @@ test.describe("Operational Browser Acceptance: E01-E07 & Reconciliation Security
         currency: "ZAR",
       },
     });
+    if (!QA_PAYSTACK_SECRET) throw new Error("Run the isolated QA harness to provide the sandbox signing key.");
     const webhookRes = await page.request.post("/api/payments/paystack/sandbox-webhook", {
       data: rawWebhook,
       headers: {

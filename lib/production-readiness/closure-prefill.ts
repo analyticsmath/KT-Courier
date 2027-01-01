@@ -265,7 +265,7 @@ export function buildExecutableClosurePlan(input: Readonly<{
         owner: "ADMIN_REVIEW", blockerCode: b.reasonCode, actionKind: "INDEPENDENT_REVIEW",
         canPrefillDraft: false, targetRoute: PRODUCTION_READINESS_CAPABILITY_ROUTES.notification_routes.href,
         summary: (events.length ? "Affected events include " + events.slice(0, 4).join(", ") + ". " : "")
-          + "Check each recipient policy. Have a different administrator review the templates, publish them, then approve and activate the matching routes.",
+          + "Check each recipient policy. Have a Super Admin or another administrator review the templates, publish them, then approve and activate the matching routes.",
       });
       continue;
     }

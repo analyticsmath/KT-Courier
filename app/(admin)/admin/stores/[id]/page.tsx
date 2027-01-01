@@ -75,7 +75,7 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
     prisma.storeCheckoutCertification.findUnique({
       where: { storeId: id }, select: {
         status: true, revision: true, preparedAt: true, approvedAt: true, expiresAt: true,
-        preparedByUserId: true, approvedByUserId: true,
+        preparedByUserId: true, ownerApproved: true, approvedByUserId: true,
         pickupAddressId: true, pickupFingerprint: true,
         routeEvidenceReference: true, routeEvidenceDigest: true,
         checkoutEvidenceReference: true, checkoutEvidenceDigest: true,
@@ -207,13 +207,13 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
     {
       key: "certification",
       category: "CERTIFICATION",
-      title: "Independent Certification",
+      title: "Checkout approval",
       ready: certificationReady,
       explanation: !isCertifiableStatus
         ? `Unavailable while store status is ${store.status}.`
         : certificationReady
-          ? "Independent certification matches the current collection fingerprint, approved evidence and policy revisions."
-          : "Current certification is incomplete, stale, expired or mismatched. Inspect the recorded evidence and request fresh review.",
+          ? "Checkout approval matches the current pickup, offer and policies."
+          : "Run the checkout check and approve the result once the store details are correct.",
       actionHref: "#checkout-certification",
       actionLabel: !canOperateCertification || !isCertifiableStatus ? "Inspect Certification" : "Certify Checkout",
     },
@@ -271,7 +271,7 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
               : commissionReadiness?.status === "ENTITLEMENT_MISMATCH" ? "Subscription entitlement does not match an effective approved plan"
               : commissionReadiness?.status === "AMBIGUOUS" ? "Multiple active plans overlap. Finance must resolve the competing agreements."
               : commissionReadiness?.status === "AGREEMENT_INVALID" ? "The active agreement does not meet the independently approved 8–10% subtotal policy."
-              : "Commission plan pending independent review or activation"}
+              : "Open the commission plan to approve or activate it"}
           </p>
           {commissionReadiness?.planReference ? <p className="text-sm">Policy reference: {commissionReadiness.planReference}</p> : null}
           {!commissionReadiness?.ready && publishedOfferCount > 0
@@ -286,7 +286,7 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
             )}
             <Link className="underline underline-offset-4" href="/admin/commission-plans">View commission policies</Link>
           </div>
-          <p className="text-xs text-[var(--kt-text-muted)]">Draft creation, independent approval, activation, and any subscription restrictions remain server-authoritative.</p>
+          <p className="text-xs text-[var(--kt-text-muted)]">Check the agreed rate and dates before activating the plan.</p>
         </div>}
     </OperationalPanel>
     <OperationalPanel title="Collection and courier preflight" description="Check this store's saved courier pickup against active operating coverage. This does not certify an end-to-end destination route or marketplace payment.">
@@ -312,9 +312,8 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
     </OperationalPanel>
     </div>
     <div id="checkout-certification">
-      <OperationalPanel title="Independent checkout and route certification"
-        description="Store certification requires two authorized reviewers (both holding stores.approve and orders.read) and evidence matching the mapped collection address, coverage region and active service versions.">
-        {admin.role === "SUPER_ADMIN" && <Link className="mb-3 inline-block underline" href="/admin/employees#checkout-reviewer">Check or assign access for the second store reviewer</Link>}
+      <OperationalPanel title="Checkout and delivery"
+        description="Check the current pickup, route and a published product before opening checkout.">
         {!isCertifiableStatus ? (
           <div className="space-y-2 text-sm">
             <p className="font-semibold text-amber-800">
@@ -351,6 +350,7 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
             storeId={store.id}
             initial={certification}
             currentAdminUserId={admin.id}
+            isSuperAdmin={admin.role === "SUPER_ADMIN"}
             initialNeedsRenewal={certification?.status === "APPROVED" && !certificationReady}
           />
         )}

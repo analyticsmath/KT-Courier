@@ -46,7 +46,7 @@ export function CommissionPlanEditor({ plan }: { plan: Plan }) {
       });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error ?? "Draft could not be saved.");
-      setMessage("Draft saved. Independent approval is still required.");
+      setMessage("Draft saved. Submit it for approval when the terms are correct.");
       router.refresh();
     } catch (error) { setMessage(error instanceof Error ? error.message : "Draft could not be saved."); }
     finally { setBusy(false); }

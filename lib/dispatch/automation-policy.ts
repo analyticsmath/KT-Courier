@@ -1,3 +1,4 @@
+import { hasPolicyApproval } from "@/lib/auth/policy-approval";
 /**
  * Automatic marketplace dispatch is fail-closed. Offers may be created by the production
  * worker only when BOTH are true:
@@ -63,7 +64,7 @@ export function evaluateDispatchAutomationPolicy(row: unknown, now: Date): Dispa
     !nonEmpty(policy.activatedByUserId) ||
     !approvedAt ||
     !activatedAt ||
-    policy.approvedByUserId === policy.createdByUserId
+    !hasPolicyApproval(policy.createdByUserId, policy.approvedByUserId, policy.ownerApproved)
   ) {
     return { allowed: false, reason: "POLICY_EVIDENCE_INCOMPLETE" };
   }

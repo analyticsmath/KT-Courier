@@ -670,6 +670,7 @@ model StoreCheckoutCertification {
   stageResults               Json?
   preparedByUserId           String
   approvedByUserId           String?
+  ownerApproved              Boolean @default(false)
   status                     String    @default("PENDING_REVIEW")
   reviewNote                 String?
   preparedAt                 DateTime  @default(now())
@@ -1908,6 +1909,7 @@ model DispatchAutomationPolicy {
   effectiveUntil     DateTime?
   createdByUserId    String
   approvedByUserId   String?
+  ownerApproved      Boolean @default(false)
   approvedAt         DateTime?
   activatedByUserId  String?
   activatedAt        DateTime?
@@ -4032,6 +4034,7 @@ model CommissionPlan {
   submittedByUserId  String?
   submittedAt        DateTime?
   approvedByUserId   String?
+  ownerApproved      Boolean @default(false)
   approvedAt         DateTime?
   activatedAt        DateTime?
   retiredByUserId    String?
@@ -6163,6 +6166,7 @@ model PromotionCampaignVersion {
   submittedAt                   DateTime?
   submittedByUserId             String?
   approvedAt                    DateTime?
+  ownerApproved                 Boolean @default(false)
   approvedByUserId              String?
   rejectedAt                    DateTime?
   rejectedByUserId              String?
@@ -15362,6 +15366,7 @@ model CustomerCashbackOffer {
   status               CustomerCashbackOfferStatus @default(DRAFT)
   createdByUserId      String
   approvedByUserId     String?
+  ownerApproved        Boolean @default(false)
   approvedAt           DateTime?
   activatedAt          DateTime?
   endedAt              DateTime?

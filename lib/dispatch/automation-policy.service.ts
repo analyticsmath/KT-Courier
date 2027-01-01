@@ -1,3 +1,4 @@
+import { isActiveSuperAdmin } from "@/lib/auth/owner-approval.server";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
@@ -124,13 +125,16 @@ async function transition(
   toStatus: string,
   data: Prisma.DispatchAutomationPolicyUpdateManyMutationInput,
   message: (policy: { id: string; versionNumber: number; publicReference: string }) => string,
-  guard?: (policy: { createdByUserId: string; publicReference: string; id: string; versionNumber: number }) => void,
+
 ) {
   return prisma.$transaction(async (tx) => {
     await assertActiveAdminActor(tx, actorUserId);
     const policy = await tx.dispatchAutomationPolicy.findUnique({ where: { publicReference } });
     assertPolicy(policy && from.includes(policy.status), "DISPATCH_POLICY_INVALID_STATE", `Policy must be ${from.join(" or ")} for this action.`);
-    guard?.(policy!);
+    if (toStatus === "APPROVED" && policy!.createdByUserId === actorUserId) {
+      assertPolicy(await isActiveSuperAdmin(tx, actorUserId), "DISPATCH_POLICY_SELF_APPROVAL", "Only a Super Admin may approve a policy they authored.");
+      data = { ...data, ownerApproved: true };
+    }
     const changed = await tx.dispatchAutomationPolicy.updateMany({ where: { id: policy!.id, status: policy!.status }, data });
     assertPolicy(changed.count === 1, "DISPATCH_POLICY_INVALID_STATE", "Policy changed concurrently.");
 
@@ -169,7 +173,7 @@ export async function submitDispatchAutomationPolicy(
   );
 }
 
-/** The approver must differ from the author; the database enforces this as well. */
+/** Only an active Super Admin can sign their own policy. */
 export async function approveDispatchAutomationPolicy(input: Readonly<{ publicReference: string; approvedByUserId: string }>) {
   return transition(
     input.publicReference,
@@ -178,7 +182,7 @@ export async function approveDispatchAutomationPolicy(input: Readonly<{ publicRe
     "APPROVED",
     { status: "APPROVED", approvedByUserId: input.approvedByUserId, approvedAt: new Date() },
     (p) => `Approved dispatch automation policy version ${p.versionNumber} (${p.publicReference}).`,
-    (policy) => assertPolicy(policy.createdByUserId !== input.approvedByUserId, "DISPATCH_POLICY_SELF_APPROVAL", "A policy cannot be approved by its author.")
+
   );
 }
 

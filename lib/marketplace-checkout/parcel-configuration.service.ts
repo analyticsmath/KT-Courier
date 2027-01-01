@@ -1,3 +1,5 @@
+import { isActiveSuperAdmin } from "@/lib/auth/owner-approval.server";
+import { hasPolicyApproval } from "@/lib/auth/policy-approval";
 import { packagingPeriodEnded, pickEffectiveActivePackageVersion } from "./effective-packaging";
 export { pickEffectiveActivePackageVersion } from "./effective-packaging";
 import { validateQaPackageReview } from "@/lib/qa-acceptance/package-review";
@@ -25,7 +27,7 @@ export const TrustedPackageDraftSchema = z.object({ packages: TrustedPackageVers
     if (!version.success) for (const issue of version.error.issues)
       ctx.addIssue({ code: "custom", path: issue.path, message: issue.message });
   });
-export const TrustedPackageActionSchema = z.object({ version: z.number().int().positive(), expectedUpdatedAt: z.iso.datetime(), action: z.enum(["APPROVE", "ACTIVATE", "RETIRE"]), reason: z.string().trim().min(10).max(500) }).strict();
+export const TrustedPackageActionSchema = z.object({ version: z.number().int().positive(), expectedUpdatedAt: z.iso.datetime(), action: z.enum(["APPROVE", "APPROVE_AND_ACTIVATE", "ACTIVATE", "RETIRE"]), reason: z.string().trim().min(10).max(500) }).strict();
 
 export type TrustedPackageVersionRecord = TrustedPackageVersion & { updatedAt: string };
 
@@ -130,11 +132,14 @@ export async function actOnTrustedPackageVersion(
     if (data.action !== "RETIRE" && packagingPeriodEnded(prior.effectiveTo, Date.now())) {
       throw new PlatformError("PACKAGE_PERIOD_ENDED", "This packaging period has ended. Check the current measurements and prepare a new version.", 409);
     }
-    if (data.action === "APPROVE") {
-      if (prior.status !== "DRAFT" || prior.createdByUserId === actorId) throw new PlatformError("INDEPENDENT_REVIEW_REQUIRED", "A different authorized administrator must review the measured package evidence.", 403);
-      next.status = "APPROVED"; next.approvedByUserId = actorId; next.approvedAt = new Date().toISOString();
+    const publish = data.action === "APPROVE_AND_ACTIVATE";
+    if (data.action === "APPROVE" || publish) {
+      const own = prior.createdByUserId === actorId;
+      if (prior.status !== "DRAFT" || ((own || publish) && !await isActiveSuperAdmin(tx, actorId))) throw new PlatformError("INDEPENDENT_REVIEW_REQUIRED", "A different authorized administrator must review the measured package evidence.", 403);
+      if (own) next.ownerApproved = true;
+      next.status = publish ? "ACTIVE" : "APPROVED"; next.approvedByUserId = actorId; next.approvedAt = new Date().toISOString();
     } else if (data.action === "ACTIVATE") {
-      if (prior.status !== "APPROVED" || !prior.approvedAt || !prior.approvedByUserId || prior.approvedByUserId === prior.createdByUserId) throw new PlatformError("APPROVAL_REQUIRED", "Independent packaging approval is required before activation.", 409);
+      if (prior.status !== "APPROVED" || !prior.approvedAt || !prior.approvedByUserId || !hasPolicyApproval(prior.createdByUserId, prior.approvedByUserId, prior.ownerApproved)) throw new PlatformError("APPROVAL_REQUIRED", "Packaging approval is required before activation.", 409);
       next.status = "ACTIVE";
     } else next.status = "RETIRED";
     const beforeRows = await tx.systemSetting.findMany({ where: { key: { startsWith: prefix } } });
@@ -146,8 +151,8 @@ export async function actOnTrustedPackageVersion(
       await validateQaPackageReview(tx, prior, pickEffectiveActivePackageVersion(beforeVersions, new Date()), reviewScope === "QA_ONLY");
     }
     await tx.systemSetting.update({ where: { id: row.id, updatedAt: row.updatedAt }, data: { value: next as unknown as Prisma.InputJsonValue } });
-    await tx.adminActivityLog.create({ data: { actorUserId: actorId, action: "UPDATE", entityType: "MarketplaceTrustedPackaging", entityId: row.id, message: data.reason, metadata: { version: next.version, beforeStatus: prior.status, afterStatus: next.status } } });
-    if (data.action === "ACTIVATE" || data.action === "RETIRE") {
+    await tx.adminActivityLog.create({ data: { actorUserId: actorId, action: "UPDATE", entityType: "MarketplaceTrustedPackaging", entityId: row.id, message: data.reason, metadata: { ownerApproved: next.ownerApproved === true, version: next.version, beforeStatus: prior.status, afterStatus: next.status } } });
+    if (publish || data.action === "ACTIVATE" || data.action === "RETIRE") {
       // Only invalidate stores whose certified proof offer packaging actually changed or was removed;
       // activating a new version to add packaging for another product must not delist live stores.
       const now = new Date();

@@ -1,3 +1,4 @@
+import { hasPolicyApproval } from "@/lib/auth/policy-approval";
 import { createHash, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
@@ -320,7 +321,7 @@ async function resolveRealProofDeliveryQuote(
       v.status === "ACTIVE" &&
       v.approvedAt &&
       v.approvedByUserId &&
-      v.approvedByUserId !== v.createdByUserId &&
+      hasPolicyApproval(v.createdByUserId, v.approvedByUserId, v.ownerApproved) &&
       new Date(v.effectiveFrom) <= input.now &&
       (!v.effectiveTo || new Date(v.effectiveTo) > input.now),
   );

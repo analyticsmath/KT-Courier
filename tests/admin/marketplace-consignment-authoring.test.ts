@@ -16,7 +16,7 @@ describe("trusted multi-item packaging administration", () => {
       expect(html).toContain(`for="${id}"`);
       expect(html).toContain(`id="${id}"`);
     }
-    expect(html).toContain("different authorized administrator must approve");
+    expect(html).toContain("Approve and activate the version before using it for delivery pricing");
   });
   it("validates exact sealed contents before submitting, with actionable duplicate guidance", () => {
     const one = { offerReference: "offer", variantReference: "variant", publicationVersion: "5", quantity: 2, modifiers: [] };

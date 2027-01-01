@@ -32,12 +32,12 @@ export default async function ProductionReadinessPage() {
       <CustomerCheckoutControls panel={panel} canManage={canManage} owner={user.role === "SUPER_ADMIN"} />
     </OperationalPanel>
     <Suspense fallback={<p role="status">Loading service settings and diagnostics…</p>}>
-      <ServiceDetails userId={user.id} canManage={canManage} />
+      <ServiceDetails isSuperAdmin={user.role === "SUPER_ADMIN"} userId={user.id} canManage={canManage} />
     </Suspense>
   </ProtectedPageFrame>;
 }
 
-async function ServiceDetails({ userId, canManage }: { userId: string; canManage: boolean }) {
+async function ServiceDetails({ userId, canManage, isSuperAdmin }: { isSuperAdmin: boolean; userId: string; canManage: boolean }) {
   const result = await Promise.all([
     listAcceptanceEvidence(),
     listQaFunctionalAcceptanceEvidence(),
@@ -74,7 +74,7 @@ async function ServiceDetails({ userId, canManage }: { userId: string; canManage
       </details>
       <details>
         <summary className="cursor-pointer py-3 font-semibold">Service settings · {commercialLaunchScopeLabel(matrix.commercialLaunchScope.mode)}</summary>
-      <CommercialLaunchScopeControls scope={matrix.commercialLaunchScope} canManage={canManage} actorUserId={userId} />
+      <CommercialLaunchScopeControls scope={matrix.commercialLaunchScope} canManage={canManage} actorUserId={userId} isSuperAdmin={isSuperAdmin} />
       {canManage && matrix.moduleActivations.developerApi && (
         <ModuleActivationControl
           key={matrix.moduleActivations.developerApi.version}
@@ -92,7 +92,7 @@ async function ServiceDetails({ userId, canManage }: { userId: string; canManage
             ["PROMOTERS", "Promoters / KT50", matrix.moduleActivations.promoters],
             ["ADVERTISING", "Advertising & Marketing", matrix.moduleActivations.advertising],
           ] as const).map(([moduleKey, title, state]) => state
-            ? <OptionalCommercialModuleControls key={moduleKey + ":" + state.version + ":" + state.runtimeConfigured} moduleKey={moduleKey} title={title} initialState={state} canManage={canManage} actorUserId={userId} />
+            ? <OptionalCommercialModuleControls key={moduleKey + ":" + state.version + ":" + state.runtimeConfigured} moduleKey={moduleKey} title={title} initialState={state} canManage={canManage} actorUserId={userId} isSuperAdmin={isSuperAdmin} />
             : <p key={moduleKey} role="status" className="text-sm">{title}: activation state unavailable. Reload before making changes.</p>
           )}
         </div>

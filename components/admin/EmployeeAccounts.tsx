@@ -169,7 +169,7 @@ export function EmployeePermissions({ employees, choices }: { employees: Employe
   }
 
   return <form aria-label="Administrator permissions" className="space-y-3 text-sm" onSubmit={update}>
-    <p>Store checkout needs two different administrators. Each needs store and order read access plus store approval. Store approval also permits changes to store account status.</p>
+    <p>Super Admins can check and approve checkout themselves. For delegated review, each administrator needs store and order read access plus store approval. Store approval also permits changes to store account status.</p>
     <label className="block">Active administrator<select className={field} required disabled={busy} value={id} onChange={event => selectEmployee(event.target.value)}>
       <option value="">Select an administrator</option>
       {employees.filter(item => item.status === "ACTIVE").map(item => <option key={item.id} value={item.id}>{item.email}</option>)}

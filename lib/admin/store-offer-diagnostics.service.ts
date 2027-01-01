@@ -408,9 +408,9 @@ export async function diagnoseStoreOffersSellability(
         passed: trustedPackageMatched,
         detail: trustedPackageMatched
           ? `Classified via trusted packaging v${trustedPackageVersion} (${classification.reason}).`
-          : expired ? `Packaging v${expired.version} for offer revision ${offer.version} expired at ${expired.effectiveTo}. Verify the current measurements and prepare a new version for independent review.`
+          : expired ? `Packaging v${expired.version} for offer revision ${offer.version} expired at ${expired.effectiveTo}. Verify the current measurements and prepare a new version for review.`
           : scheduled ? `Packaging v${scheduled.version} starts at ${scheduled.effectiveFrom}.`
-          : pending ? `Packaging v${pending.version} for offer revision ${offer.version} awaits ${pending.status === "DRAFT" ? "independent approval" : "activation"}.`
+          : pending ? `Packaging v${pending.version} for offer revision ${offer.version} awaits ${pending.status === "DRAFT" ? "approval" : "activation"}.`
           : changedMeasurements ? "The package measurements have changed. Review the latest vendor submission."
           : stale ? `Approved trusted packaging exists but binds to offer revision ${stale.publicationVersion} while offer is now version ${offer.version}. (${classification.reason})`
               : decl

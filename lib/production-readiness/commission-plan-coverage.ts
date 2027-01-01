@@ -1,3 +1,4 @@
+import { hasPolicyApproval } from "@/lib/auth/policy-approval";
 import { hasCurrentIndependentStoreReview, storeCertificationReviewSelect, type StoreCertificationReview } from "./store-certification-review";
 
 type CommissionDecimalLike = { toString(): string } | string | number;
@@ -25,6 +26,7 @@ type CommissionPlanCandidate = Readonly<{
   effectiveUntil: Date | string | null;
   calculationVersion: string;
   createdByUserId: string;
+  ownerApproved?: boolean;
   approvedByUserId: string | null;
   approvedAt: Date | string | null;
   rules: readonly (CommissionRuleCandidate | unknown)[];
@@ -133,7 +135,7 @@ export function isCurrentIndependentlyApprovedPlan(plan: CommissionPlanCandidate
     Number.isFinite(approvedAt) &&
     approvedAt <= now.getTime() &&
     !!plan.approvedByUserId &&
-    plan.approvedByUserId !== plan.createdByUserId &&
+    hasPolicyApproval(plan.createdByUserId, plan.approvedByUserId, plan.ownerApproved) &&
     !!plan.calculationVersion.trim() &&
     rulesHaveValidBounds(plan.rules, plan.subjectType)
   );

@@ -97,7 +97,7 @@ export default async function AdminCatalogProductDetailPage({ params }: { params
               <p>{tiers.length ? tiers.map(tier => `${tier.minQuantity}+ units at R ${tier.unitPrice} each`).join(" · ") : "No volume discounts"}</p>
             </div>;
           })}
-          {replacement && price?.createdByUserId === user.id ? <p>A different administrator must publish your price proposal.</p> :
+          {replacement && user.role !== "SUPER_ADMIN" && price?.createdByUserId === user.id ? <p>A different administrator must publish your price proposal.</p> :
             <CatalogOfferPublicationActions key={`${offer.id}:${offer.version}:${price?.publicReference}`} offerId={offer.id} version={offer.version}
               productVersion={product.version} reviewed={Boolean(offer.approvedByUserId)} canApprove={canApprove}
               canPublish={canApprove && canPrice && ["APPROVED", "ACTIVE"].includes(product.status)}

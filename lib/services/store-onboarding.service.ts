@@ -675,7 +675,7 @@ export function deriveStoreOnboardingProjection(
           detail: storeCertifiedForCheckout
             ? `Certified (${facts.certification?.proofOfferReference ?? "verified offer"})`
             : facts.certification?.status === "PENDING_REVIEW"
-              ? "Prepared — awaiting second admin approval"
+              ? "Checkout checked — awaiting KT Couriers approval"
               : "Awaiting route & sellable-offer verification",
         },
       ],
@@ -955,6 +955,7 @@ export async function getStoreOnboardingByStoreId(
         pickupAddressId: true,
         pickupFingerprint: true,
         preparedByUserId: true,
+        ownerApproved: true,
         approvedByUserId: true,
         approvedAt: true,
         expiresAt: true,

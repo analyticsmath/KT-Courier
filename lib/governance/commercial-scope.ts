@@ -1,3 +1,5 @@
+import { hasPolicyApproval } from "@/lib/auth/policy-approval";
+import { isActiveSuperAdmin } from "@/lib/auth/owner-approval.server";
 import { digitalCheckoutConfig, supportsDigitalScope, supportsPersonalCod } from "@/lib/runtime/digital-checkout";
 import { subscriptionAuthorizationVaultConfigured } from "@/lib/subscriptions/providers/paystack-authorization-vault";
 import { Prisma } from "@prisma/client";
@@ -69,6 +71,7 @@ export const CommercialLaunchScopeRecordSchema = z
     requestedByUserId: z.string().min(1),
     requestedAt: z.string().datetime(),
     reason: z.string().min(10).max(500),
+    ownerApproved: z.boolean().optional(),
     approvedByUserId: z.string().min(1).nullable(),
     approvedAt: z.string().datetime().nullable(),
     approvalNote: z.string().min(1).max(500).nullable(),
@@ -225,7 +228,7 @@ function evaluateOptionalRecord(
     recordExists: boolean,
     fields?: Partial<ModuleActivationRecord>,
     blockerCode = spec.lockReason,
-    summary = `${spec.label} requires independent dual-control admin approval.`,
+    summary = `${spec.label} requires Super Admin approval or a separate reviewer.`,
   ): GovernedModuleActivationState =>
     Object.freeze({
       moduleKey: moduleKey as unknown as GovernedModuleActivationState["moduleKey"],
@@ -260,7 +263,7 @@ function evaluateOptionalRecord(
       true,
       record,
       spec.lockReason,
-      `${spec.label} activation draft is awaiting independent reviewer approval.`,
+      `${spec.label} activation draft is awaiting approval.`,
     );
   }
   if (record.status === "REVOKED") {
@@ -278,7 +281,7 @@ function evaluateOptionalRecord(
   const appMs = record.approvedAt ? Date.parse(record.approvedAt) : Number.NaN;
   const valid =
     Boolean(record.approvedByUserId) &&
-    record.approvedByUserId !== record.requestedByUserId &&
+    hasPolicyApproval(record.requestedByUserId, record.approvedByUserId, record.ownerApproved) &&
     Number.isFinite(reqMs) &&
     Number.isFinite(appMs) &&
     reqMs <= appMs &&
@@ -304,7 +307,7 @@ function evaluateOptionalRecord(
     reason: record.reason,
     blockerCode: active ? null : runtime.blockerCode,
     summary: active
-      ? `${spec.label} is independently approved and runtime-configured.`
+      ? `${spec.label} is approved and runtime-configured.`
       : runtime.summary,
     recordExists: true,
   });
@@ -476,7 +479,7 @@ export async function reviewOptionalModuleActivation(
         throw new ModuleActivationError(
           "MODULE_ACTIVATION_DRAFT_MISSING",
           409,
-          "Submit an activation request draft before independent review.",
+          "Submit an activation request draft before review.",
         );
       }
       const current = parsed.data;
@@ -495,7 +498,7 @@ export async function reviewOptionalModuleActivation(
             "Only a pending activation request draft can be approved.",
           );
         }
-        if (current.requestedByUserId === reviewerUserId) {
+        if (current.requestedByUserId === reviewerUserId && !await isActiveSuperAdmin(tx, reviewerUserId)) {
           throw new ModuleActivationError(
             "MODULE_ACTIVATION_SELF_APPROVAL_FORBIDDEN",
             403,
@@ -515,6 +518,7 @@ export async function reviewOptionalModuleActivation(
           ? {
               ...current,
               status: "APPROVED",
+              ownerApproved: current.requestedByUserId === reviewerUserId,
               approvedByUserId: reviewerUserId,
               approvedAt: nowIso,
               approvalNote: input.reason.trim(),
@@ -612,7 +616,7 @@ export function evaluateGovernedCommercialLaunchScope(
   const appMs = record.approvedAt ? Date.parse(record.approvedAt) : Number.NaN;
   const validApproval =
     Boolean(record.approvedByUserId) &&
-    record.approvedByUserId !== record.requestedByUserId &&
+    hasPolicyApproval(record.requestedByUserId, record.approvedByUserId, record.ownerApproved) &&
     Number.isFinite(reqMs) &&
     Number.isFinite(appMs) &&
     reqMs <= appMs &&
@@ -819,7 +823,7 @@ export async function reviewCommercialLaunchScope(
         throw new ModuleActivationError(
           "COMMERCIAL_SCOPE_DRAFT_MISSING",
           409,
-          "Submit a commercial launch scope draft before independent review.",
+          "Submit a commercial launch scope draft before review.",
         );
       }
       const current = parsed.data;
@@ -838,7 +842,7 @@ export async function reviewCommercialLaunchScope(
             "Only a pending scope draft can be approved.",
           );
         }
-        if (current.requestedByUserId === reviewerUserId) {
+        if (current.requestedByUserId === reviewerUserId && !await isActiveSuperAdmin(tx, reviewerUserId)) {
           throw new ModuleActivationError(
             "COMMERCIAL_SCOPE_SELF_APPROVAL_FORBIDDEN",
             403,
@@ -852,6 +856,7 @@ export async function reviewCommercialLaunchScope(
           ? {
               ...current,
               status: "APPROVED",
+              ownerApproved: current.requestedByUserId === reviewerUserId,
               approvedByUserId: reviewerUserId,
               approvedAt: nowIso,
               approvalNote: input.reason.trim(),

@@ -254,11 +254,11 @@ export async function resolvePaymentBreakdown(
       }
     }
     if (production) {
-      const evidence = p.policyEvidence as { approvedByUserId?: string; approvedAt?: string; remittanceApproved?: boolean; remittanceUpdatedAt?: string; settlementTiming?: string } | null;
+      const evidence = p.policyEvidence as { ownerApproved?: boolean; approvedByUserId?: string; approvedAt?: string; remittanceApproved?: boolean; remittanceUpdatedAt?: string; settlementTiming?: string } | null;
       const approvedCashMode = mode === "DEPOSIT_PLUS_COD"
         ? reviewedCodDepositShare(p.depositPercent, p.policyEvidence) && (!p.storeId ? input.orderType === "PARCEL_DOCUMENT" && p.orderType === "PARCEL_DOCUMENT" : true)
         : mode === "FULL_COD" && input.orderType === "PARCEL_DOCUMENT" && p.orderType === "PARCEL_DOCUMENT" && !p.depositPercent && !p.depositAmount;
-      if (!p.deliveryServiceId || (!p.regionId && (!Array.isArray(p.provinceScope) || !p.provinceScope.length)) || !approvedCashMode || !evidence?.approvedByUserId || evidence.approvedByUserId === p.createdByUserId || !evidence.approvedAt || !evidence.remittanceApproved) {
+      if (!p.deliveryServiceId || (!p.regionId && (!Array.isArray(p.provinceScope) || !p.provinceScope.length)) || !approvedCashMode || !evidence?.approvedByUserId || (evidence.approvedByUserId === p.createdByUserId && evidence.ownerApproved !== true) || !evidence.approvedAt || !evidence.remittanceApproved) {
         throw new PaymentPolicyError("COD_PRODUCTION_APPROVAL_REQUIRED", "Cash requires an independently approved deposit policy with specific service, area and remittance controls.");
       }
       const bank = await db.systemSetting?.findUnique({ where: { key: "client_cash_deposit_bank" }, select: { value: true, updatedAt: true } });

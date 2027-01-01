@@ -1,3 +1,4 @@
+import { hasPolicyApproval } from "@/lib/auth/policy-approval";
 import { evaluateRetentionPolicyCoverage, RETENTION_POLICY_OPTIONS } from "@/lib/retention/retention-policy-coverage";
 import { isScopedDigitalProfile } from "@/services/release-authority/src/launch-profiles.mjs";
 import { prisma } from "@/lib/db/prisma";
@@ -117,8 +118,8 @@ export async function getProductionReadiness() {
       matched ? "READY" : digitalScopeApproved ? "BLOCKED_CONFIGURATION" : "BLOCKED_HUMAN_APPROVAL",
       matched ? (marketplaceScopeApproved ? "MARKETPLACE_DIGITAL_SCOPE_APPROVED" : "PARCEL_DIGITAL_SCOPE_APPROVED") : digitalScopeApproved ? "RELEASE_AUTHORIZATION_SCOPE_MISMATCH" : runtimeProfile === "MARKETPLACE_DIGITAL_V1" || commercialLaunchScope.mode === "MARKETPLACE_DIGITAL_V1" ? "MARKETPLACE_SCOPE_INDEPENDENT_APPROVAL_REQUIRED" : "PARCEL_SCOPE_INDEPENDENT_APPROVAL_REQUIRED",
       matched
-        ? "Digital launch scope is independently approved. A matching signed operating grant and all in-scope evidence remain required."
-        : "The configured launch profile and independently approved commercial scope must agree. No scope approval or operating grant is created automatically.",
+        ? "Digital launch scope is approved. A matching signed operating grant and all in-scope evidence remain required."
+        : "The configured launch profile and approved commercial scope must agree. No scope approval or operating grant is created automatically.",
       "ADMIN_REVIEW",
       { runtimeProfile, scopeVersion: commercialLaunchScope.version, approved: commercialLaunchScope.approved },
     ));
@@ -190,6 +191,7 @@ export async function getProductionReadiness() {
     effectiveUntil: true,
     calculationVersion: true,
     createdByUserId: true,
+    ownerApproved: true,
     approvedByUserId: true,
     approvedAt: true,
     rules: {
@@ -309,7 +311,7 @@ export async function getProductionReadiness() {
           key,
           "BLOCKED_HUMAN_APPROVAL",
           modActivation.blockerCode ?? `${capabilityKey}_APPROVAL_REQUIRED`,
-          `${programLabel} is included in the governed commercial launch scope and requires independent dual-control module approval.`,
+          `${programLabel} is included in the governed commercial launch scope and requires module approval.`,
           "CLIENT",
           { approvedEffectiveCount: count, launchScope: commercialLaunchScope.scopeLabel, activationStatus: modActivation.status },
         );
@@ -328,7 +330,7 @@ export async function getProductionReadiness() {
         key,
         "READY",
         "COMMERCIAL_PROGRAM_ACTIVE",
-        `${programLabel} is included in governed launch scope, independently approved, and active.`,
+        `${programLabel} is included in governed launch scope, approved, and active.`,
         "CLIENT",
         { approvedEffectiveCount: count, launchScope: commercialLaunchScope.scopeLabel },
       );
@@ -442,7 +444,7 @@ export async function getProductionReadiness() {
       return capability("marketplace_delivery_fee_matrix", service ? "READY" : "BLOCKED_CONFIGURATION", service ? "APPROVED_MARKETPLACE_COURIER_TARIFFS" : "MARKETPLACE_COURIER_SERVICE_UNAVAILABLE", "Marketplace uses the configured existing courier tariffs; a separate fee matrix is not required for this pricing model.", "OPERATIONS", { pricingModel: "COURIER_TARIFFS", serviceKey: courierPolicy.defaultServiceKey });
     }
     const matrices = await listDeliveryMatrices();
-    const current = matrices.find((m) => m.status === "ACTIVE" && m.approvedByUserId && m.approvedByUserId !== m.createdByUserId && m.approvedAt && new Date(m.effectiveFrom) <= now && (!m.effectiveTo || new Date(m.effectiveTo) > now));
+    const current = matrices.find((m) => m.status === "ACTIVE" && m.approvedByUserId && hasPolicyApproval(m.createdByUserId, m.approvedByUserId, m.ownerApproved) && m.approvedAt && new Date(m.effectiveFrom) <= now && (!m.effectiveTo || new Date(m.effectiveTo) > now));
     return capability("marketplace_delivery_fee_matrix", current ? "READY" : "BLOCKED_EXTERNAL_INPUT", current ? "APPROVED_MARKETPLACE_MATRIX" : "APPROVED_MARKETPLACE_MATRIX_REQUIRED", "Marketplace delivery uses explicit approved tariff bands. Missing parcel classification permits only an explicitly authored ANY-size rule.", "CLIENT", { activeVersion: current?.version ?? null });
   });
   const releaseSha = process.env.RAILWAY_GIT_COMMIT_SHA ?? process.env.VERCEL_GIT_COMMIT_SHA;

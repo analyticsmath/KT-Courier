@@ -63,7 +63,7 @@ export function AdminPromotionDraftForm({ initial, selectedTargets = [], canTarg
     finally { pending.current = false; setBusy(false); }
   }
   return <form onSubmit={submit} className="space-y-4">
-    <p className="text-sm">Create a marketplace coupon or automatic discount. Saving a draft does not issue money or activate checkout. Platform coupons require independent review and a separate approved budget.</p>
+    <p className="text-sm">Create a marketplace coupon or automatic discount. Saving a draft does not issue money or activate checkout. Approve the campaign rules and budget before activation.</p>
     <div className="grid gap-3 sm:grid-cols-2">
       <label>Campaign name<input name="name" className={inputClass} defaultValue={initial?.name} minLength={3} maxLength={120} required /></label>
       <label>Discount type<select name="mechanism" className={inputClass} defaultValue={initial?.mechanism ?? "PERCENTAGE"}><option value="PERCENTAGE">Percentage</option><option value="FIXED_AMOUNT">Fixed amount (R)</option></select></label>
@@ -108,7 +108,7 @@ export function AdminPromotionActions({ reference, actions, proposedBudget }: { 
   const pending = useRef(false);
   async function act(action: Action) {
     if (pending.current) return;
-    if (action.endpoint === "approve-initial-budget" && !window.confirm(`Approve the independently reviewed R ${proposedBudget} maximum budget?`)) return;
+    if (action.endpoint === "approve-initial-budget" && !window.confirm(`Approve the proposed R ${proposedBudget} maximum budget?`)) return;
     if (action.endpoint === "end" && !window.confirm("End this campaign? New redemptions will stop.")) return;
     if (action.endpoint === "reject" && reason.trim().length < 10) { setError("Enter a review reason of at least 10 characters."); return; }
     pending.current = true; setBusy(true); setError("");

@@ -1,3 +1,5 @@
+import { isActiveSuperAdmin } from "@/lib/auth/owner-approval.server";
+import { hasPolicyApproval } from "@/lib/auth/policy-approval";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
@@ -10,7 +12,7 @@ export const BannerDraftSchema=z.object({
   startsAt:z.iso.datetime(),endsAt:z.iso.datetime(),expectedVersion:z.number().int().min(0),
 }).strict().refine(x=>new Date(x.startsAt)<new Date(x.endsAt)&&new Date(x.endsAt).getTime()-new Date(x.startsAt).getTime()<=180*24*60*60*1000,{message:"Banner schedule must have a positive duration of at most 180 days."});
 export type BannerDraft=z.infer<typeof BannerDraftSchema>;
-export type BannerApproved=Omit<BannerDraft,"expectedVersion">&{createdByUserId:string;approvedByUserId:string;createdAt:string;approvedAt:string};
+export type BannerApproved=Omit<BannerDraft,"expectedVersion">&{createdByUserId:string;ownerApproved?:boolean;approvedByUserId:string;createdAt:string;approvedAt:string};
 export type PublicHomeBanner=Pick<BannerApproved,"title"|"description"|"imageUrl"|"altText"|"href">;
 type Candidate=Omit<BannerDraft,"expectedVersion">&{createdByUserId:string;createdAt:string};
 type BannerState={version:number;draft:Candidate|null;active:BannerApproved|null};
@@ -21,7 +23,7 @@ function parseState(value:unknown):BannerState {
   return {version:typeof v.version==="number"?v.version:0,draft:v.draft??null,active:v.active??null};
 }
 export function eligibleHomeBanner(banner:BannerApproved|null,at=new Date()):BannerApproved|null {
-  if(!banner||!banner.approvedByUserId||banner.approvedByUserId===banner.createdByUserId)return null;
+  if(!banner||!banner.approvedByUserId||!hasPolicyApproval(banner.createdByUserId, banner.approvedByUserId, banner.ownerApproved))return null;
   const { title,description,imageUrl,altText,href,startsAt,endsAt }=banner;
   const parsed=BannerDraftSchema.safeParse({title,description,imageUrl,altText,href,startsAt,endsAt,expectedVersion:0});
   if(!parsed.success||at<new Date(banner.startsAt)||at>=new Date(banner.endsAt))return null;
@@ -62,9 +64,10 @@ export async function mutateHomeBanner(actorUserId:string,command:"DRAFT"|"APPRO
       state.draft={title,description,imageUrl,altText,href,startsAt,endsAt,createdByUserId:actorUserId,createdAt:new Date().toISOString()};
     }else if(command==="APPROVE"){
       if(!current.draft)throw new HomeBannerError("BANNER_DRAFT_MISSING","No banner draft is awaiting approval.",409);
-      if(current.draft.createdByUserId===actorUserId)throw new HomeBannerError("BANNER_REVIEWER_REQUIRED","A different Super Admin must approve this banner.",403);
+      const ownerApproved = current.draft.createdByUserId === actorUserId;
+      if(ownerApproved && !await isActiveSuperAdmin(tx,actorUserId))throw new HomeBannerError("BANNER_REVIEWER_REQUIRED","A different Super Admin must approve this banner.",403);
       assertCloudinaryUrl(current.draft.imageUrl);
-      state.active={...current.draft,approvedByUserId:actorUserId,approvedAt:new Date().toISOString()};
+      state.active={...current.draft,ownerApproved,approvedByUserId:actorUserId,approvedAt:new Date().toISOString()};
       state.draft=null;
     }else if(command==="DISABLE"){
       state.active=null;

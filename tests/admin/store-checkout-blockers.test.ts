@@ -69,10 +69,10 @@ describe("superuser store checkout-blocked inventory", () => {
     expect(blockers).toContain("Map coordinates missing");
   });
   it("includes stores with valid pickup but missing, expired or self-approved checkout authority", () => {
-    expect(describeStoreCheckoutBlockers({ ...base, certification: null })).toContain("Independent route and checkout certification missing");
+    expect(describeStoreCheckoutBlockers({ ...base, certification: null })).toContain("Run the checkout and delivery check");
     expect(describeStoreCheckoutBlockers({ ...base, now: new Date("2026-11-10T09:00:00.000Z") })).toContain("Checkout certification expired");
     expect(describeStoreCheckoutBlockers({ ...base, certification: { ...cert, approvedByUserId: "admin-maker" } }))
-      .toContain("Independent route and paid-checkout review incomplete");
+      .toContain("Review and approve the checkout result");
   });
   it("does not declare an unlisted store ready when it has zero published products or a pending account", () => {
     expect(describeStoreCheckoutBlockers({ ...base, publishedOfferCount: 0 })).toContain("No published products available");
@@ -87,7 +87,7 @@ describe("superuser store checkout-blocked inventory", () => {
   it("does not attribute missing review evidence or invalid policy revisions to an address change", () => {
     for (const changes of [{ preparedByUserId: "" }, { approvedAt: new Date("2026-11-09T13:00:00Z") }]) {
       expect(describeStoreCheckoutBlockers({ ...base, certification: { ...cert, ...changes } }))
-        .toEqual(["Independent route and paid-checkout review incomplete"]);
+        .toEqual(["Review and approve the checkout result"]);
     }
     expect(describeStoreCheckoutBlockers({ ...base, currentGlobalPolicyRevision: 0,
       certification: { ...cert, globalPolicyRevision: 0 } }))

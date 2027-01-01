@@ -1,3 +1,4 @@
+import { isActiveSuperAdmin } from "@/lib/auth/owner-approval.server";
 /* eslint-disable @typescript-eslint/no-explicit-any -- Phase 22 Prisma client generation is deferred. */
 import { Prisma } from "@prisma/client";
 import { SubscriptionError } from "./errors";
@@ -16,7 +17,7 @@ export function createPrismaSubscriptionPlanLifecycleRepository(database: any = 
         if (to === "APPROVED") {
           const submission = await tx.subscriptionPlanVersionStatusHistory.findFirst({ where: { planVersionId: id, toStatus: "UNDER_REVIEW" }, orderBy: { createdAt: "desc" } });
           const creation = await tx.subscriptionPlanVersionStatusHistory.findFirst({ where: { planVersionId: id, toStatus: "DRAFT" } });
-          if (!submission?.actorUserId || submission.actorUserId === actorUserId || creation?.actorUserId === actorUserId) throw new SubscriptionError("SUBSCRIPTION_ACCESS_DENIED", "A different authorized administrator must review the submitted plan.");
+          if (!submission?.actorUserId || ((submission.actorUserId === actorUserId || creation?.actorUserId === actorUserId) && !await isActiveSuperAdmin(tx, actorUserId))) throw new SubscriptionError("SUBSCRIPTION_ACCESS_DENIED", "A different authorized administrator must review the submitted plan.");
         }
         if (to === "ACTIVE") {
           if (!plan.approvedByUserId || !plan.approvedAt || plan.program.status === "RETIRED") throw new SubscriptionError("SUBSCRIPTION_PLAN_TRANSITION_INVALID", "The plan requires a recorded approval and an available programme.");

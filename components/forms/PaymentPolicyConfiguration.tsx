@@ -74,7 +74,7 @@ export function PaymentPolicyConfiguration({ data }: { data: Data }) {
   return (
     <div className="space-y-8">
       <p className="text-sm">
-        The initial split is 50% online and 50% driver cash. Future versions may change the percentage only after independent approval. An independent administrator must approve the service, area, cash limit and remittance instructions. Choose a marketplace or parcel scope, or leave the business field empty for personal parcel cash. Existing paid bookings and marketplace orders retain their committed terms.
+        The initial split is 50% online and 50% driver cash. Super Admins can approve their own policy drafts. Someone other than the author of the bank instructions must verify those details. Check the service, area and cash limit before activation. Choose a marketplace or parcel scope, or leave the business field empty for personal parcel cash. Existing paid bookings and marketplace orders retain their committed terms.
       </p>
       <form
         key={editing?.id ?? "new"}
@@ -254,7 +254,7 @@ export function PaymentPolicyConfiguration({ data }: { data: Data }) {
             type="checkbox"
             defaultChecked={editing?.active || editing?.scheduled || false}
           />
-          Request activation (cash requires independent review)
+          Request activation (cash requires approval)
         </label>
         <div>
           <Label htmlFor="policy-effective-from">Effective from (your local time)</Label>
@@ -322,7 +322,7 @@ export function PaymentPolicyConfiguration({ data }: { data: Data }) {
                 </p>}
                 {p.orderId && <p className="text-sm">Delivery: {p.orderId}</p>}
                 {p.mode === "DEPOSIT_PLUS_COD" && <p className="text-sm">Full online payment alongside the eligible split is {p.payInFullWhenCashEligible ? "enabled" : "disabled"}.</p>}
-                <p className="text-sm">Effective {p.effectiveFrom}{p.effectiveTo ? ` until ${p.effectiveTo}` : " with no end date"}. Independent approval retains this window.</p>
+                <p className="text-sm">Effective {p.effectiveFrom}{p.effectiveTo ? ` until ${p.effectiveTo}` : " with no end date"}. Approval keeps these dates.</p>
               </div>
               {p.editable && (
                 <Button

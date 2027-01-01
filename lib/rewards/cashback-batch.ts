@@ -49,7 +49,7 @@ export async function listCashbackCandidates(limit: number) {
     WHERE (s."evaluated" IS NULL AND s."fulfilled" AND s."userStatus"='ACTIVE'
       AND NOT EXISTS (SELECT 1 FROM "PaymentDispute" d WHERE d."paymentId"=s."paymentId" AND d."status"='LOST')
       AND EXISTS (SELECT 1 FROM "CustomerCashbackOffer" c WHERE c."status" IN ('ACTIVE','ENDED')
-        AND c."approvedByUserId" IS NOT NULL AND c."approvedByUserId"<>c."createdByUserId"
+        AND c."approvedByUserId" IS NOT NULL AND (c."approvedByUserId"<>c."createdByUserId" OR c."ownerApproved" = TRUE)
         AND c."activatedAt"<=s."paidAt" AND c."startsAt"<=s."paidAt" AND c."endsAt">s."paidAt"
         AND (c."endedAt" IS NULL OR c."endedAt">s."paidAt")
         AND (cardinality(c."customerIds")=0 OR s."customerId"=ANY(c."customerIds"))))

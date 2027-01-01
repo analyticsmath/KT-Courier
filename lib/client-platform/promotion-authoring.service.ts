@@ -1,3 +1,4 @@
+import { isActiveSuperAdmin } from "@/lib/auth/owner-approval.server";
 import { createHash, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
@@ -673,7 +674,7 @@ export async function reviewBusinessPromotion(
         "An expired promotion cannot be approved.",
         422,
       );
-    if (v.submittedByUserId === user.id)
+    if (v.submittedByUserId === user.id && !await isActiveSuperAdmin(tx, user.id))
       throw new PlatformError(
         "PROMOTION_SELF_REVIEW",
         "A different administrator must review this submission.",
@@ -689,7 +690,7 @@ export async function reviewBusinessPromotion(
         status,
         clientDraftRevision: { increment: 1 },
         ...(status === "APPROVED"
-          ? { approvedAt: new Date(), approvedByUserId: user.id }
+          ? { approvedAt: new Date(), approvedByUserId: user.id, ownerApproved: v.submittedByUserId === user.id }
           : {
               rejectedAt: new Date(),
               rejectedByUserId: user.id,

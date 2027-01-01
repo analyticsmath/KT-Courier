@@ -49,7 +49,7 @@ export async function rebuildStorefrontStoreDocument(storeId: string, transactio
         where: { storeId },
         select: {
           status: true, evidenceType: true, pickupAddressId: true, pickupFingerprint: true,
-          preparedByUserId: true, approvedByUserId: true, approvedAt: true,
+          preparedByUserId: true, ownerApproved: true, approvedByUserId: true, approvedAt: true,
           expiresAt: true, routeEvidenceDigest: true, checkoutEvidenceDigest: true,
           engineProofDigest: true, proofOfferReference: true, proofPriceVersionReference: true,
           proofMetadata: true, sourceCommerceReadinessRevision: true, globalPolicyRevision: true,

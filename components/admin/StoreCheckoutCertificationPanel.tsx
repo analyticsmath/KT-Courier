@@ -50,8 +50,8 @@ function normalizeStages(value: unknown): StageResult[] {
 }
 
 export function StoreCheckoutCertificationPanel({
-  storeId, initial, initialNeedsRenewal = false, currentAdminUserId,
-}: { storeId: string; initial: Certification; initialNeedsRenewal?: boolean; currentAdminUserId?: string }) {
+  storeId, initial, initialNeedsRenewal = false, currentAdminUserId, isSuperAdmin = false,
+}: { storeId: string; initial: Certification; initialNeedsRenewal?: boolean; isSuperAdmin?: boolean; currentAdminUserId?: string }) {
   const router = useRouter();
   const [status, setStatus] = useState(initialNeedsRenewal ? "RENEWAL_REQUIRED" : initial?.status ?? "NOT_SUBMITTED");
   const [revision, setRevision] = useState(initial?.revision ?? 0);
@@ -76,7 +76,7 @@ export function StoreCheckoutCertificationPanel({
   });
   const endpoint = "/api/admin/stores/" + encodeURIComponent(storeId) + "/checkout-certification";
 
-  async function submit(action: "prepare" | "prepare_preflight" | "approve") {
+  async function submit(action: "prepare" | "prepare_preflight" | "approve", approveAfterCheck = false) {
     if (busy) return;
     const note = preflightNote.trim();
     if (action === "prepare_preflight" && note && note.length < 24) {
@@ -119,10 +119,25 @@ export function StoreCheckoutCertificationPanel({
         setProofPriceRef(null);
         setStages([]);
       }
+      if (approveAfterCheck && isSuperAdmin && action === "prepare_preflight" &&
+          payload.status === "PENDING_REVIEW" && payload.engineProof && Number.isInteger(payload.revision)) {
+        // Use only the exact revision returned by the real checkout run. On
+        // failure the pending version remains available for explicit review.
+        const decision = await fetch(endpoint, {
+          method: "PATCH", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ expectedRevision: payload.revision }),
+        });
+        const result = await decision.json();
+        if (!decision.ok || result.status !== "APPROVED") {
+          throw Error(result.error ?? "Check saved. Review the latest result before approving.");
+        }
+        setRevision(result.revision);
+        setStatus(result.status);
+      }
       setNotice(action === "prepare"
         ? "Manual evidence recorded for reference only. Run the real-source checkout capability proof before requesting approval."
         : action === "prepare_preflight"
-          ? "Capability proof recorded. A different authorized administrator must independently inspect and approve it."
+          ? "Checkout check saved. Review the result before approval."
           : "");
       router.refresh();
     } catch (cause) {
@@ -135,17 +150,13 @@ export function StoreCheckoutCertificationPanel({
   return (
     <div className="space-y-5">
       <p className="text-sm leading-6">
-        Once the store is ready, run the real-source checkout capability proof below. It checks
-        the store’s current configuration and eligible offer without retaining a test order.
-        A different authorized administrator then reviews and approves the proof. This capability
-        check is not a real payment or a completed delivery.
+        This checks the pickup, route, stock and price without charging a customer.
+        {isSuperAdmin ? " You can approve the result yourself. Eligible active stores can become public immediately." : " Another authorised administrator reviews your result."}
       </p>
-      <p className="text-sm leading-6">
-        No receipt references or hashes need to be entered for the real-source proof. If a step fails,
-        correct the reported store setup problem and retry. No real-money charge is needed.
-      </p>
-      <dl className="grid gap-3 sm:grid-cols-2 text-sm">
-        <div><dt>Certification status</dt><dd className="font-bold">{status.replaceAll("_", " ")}</dd></div>
+      <p className="text-sm font-semibold">Checkout status · {status.replaceAll("_", " ")}</p>
+      <details>
+        <summary className="cursor-pointer text-sm">Check details and receipts</summary>
+        <dl className="mt-3 grid gap-3 sm:grid-cols-2 text-sm">
         <div><dt>Revision</dt><dd>{revision}</dd></div>
         {evidenceType ? <div><dt>Trusted provenance</dt><dd className="font-semibold">{evidenceType.replaceAll("_", " ")}</dd></div> : null}
         {engineProofRef ? (
@@ -162,7 +173,8 @@ export function StoreCheckoutCertificationPanel({
         {initial?.checkoutEvidenceReference ? <div><dt>Checkout receipt</dt><dd className="break-all">{initial.checkoutEvidenceReference}</dd>
           <dd className="break-all text-xs">SHA-256: {initial.checkoutEvidenceDigest ?? "Legacy receipt without retained digest"}</dd></div> : null}
         {initial?.expiresAt ? <div><dt>Valid until</dt><dd>{new Date(initial.expiresAt).toLocaleDateString("en-ZA")}</dd></div> : null}
-      </dl>
+        </dl>
+      </details>
       {stages.length > 0 ? (
         <div className="rounded-lg border border-slate-200 p-3 text-xs space-y-1.5" data-testid="engine-proof-stages">
           <p className="font-semibold text-sm">Disposable Checkout Engine Proof Stages</p>
@@ -183,14 +195,15 @@ export function StoreCheckoutCertificationPanel({
       ) : null}
       {status !== "APPROVED" ? (
         <div className="space-y-4">
-          <form className="grid gap-3" onSubmit={e => { e.preventDefault(); void submit("prepare_preflight"); }}>
+          <form className="grid gap-3" onSubmit={e => { e.preventDefault(); void submit("prepare_preflight", isSuperAdmin && (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "sign"); }}>
             <div>
               <Label htmlFor="cert-preflight-note">Optional review note (leave blank to use the generated note)</Label>
               <textarea id="cert-preflight-note" value={preflightNote} minLength={24} maxLength={2000}
                 onChange={e => setPreflightNote(e.target.value)} className="min-h-20 w-full rounded-xl border border-[var(--kt-border)] p-3 text-sm" />
             </div>
-            <Button type="submit" disabled={busy} loading={busy}>
-              Run real-source checkout capability proof &amp; submit for review
+            {isSuperAdmin && status !== "PENDING_REVIEW" && <Button type="submit" value="sign" disabled={busy} loading={busy}>Check and approve checkout</Button>}
+            <Button type="submit" variant="secondary" disabled={busy}>
+              {isSuperAdmin ? (status === "PENDING_REVIEW" ? "Run a fresh check" : "Run check only") : "Run checkout check and submit for review"}
             </Button>
           </form>
           {!(status === "PENDING_REVIEW" && evidenceType === "REAL_STORE_CATALOG_CHECKOUT_CAPABILITY_PROOF") ? (
@@ -235,7 +248,7 @@ export function StoreCheckoutCertificationPanel({
       ) : null}
       {status === "PENDING_REVIEW" && evidenceType === "REAL_STORE_CATALOG_CHECKOUT_CAPABILITY_PROOF" ? (
         <div className="space-y-2">
-          {currentAdminUserId && preparedByUserId === currentAdminUserId ? (
+          {!isSuperAdmin && currentAdminUserId && preparedByUserId === currentAdminUserId ? (
             <p role="status" className="text-sm font-medium text-amber-800">
               You prepared this capability proof. Dual-control requires a different administrator (holding <code className="font-mono">stores.approve</code> and <code className="font-mono">orders.read</code>) to independently approve it.
             </p>
@@ -243,20 +256,20 @@ export function StoreCheckoutCertificationPanel({
           <Button
             type="button"
             variant="secondary"
-            disabled={busy || Boolean(currentAdminUserId && preparedByUserId === currentAdminUserId)}
+            disabled={busy || Boolean(!isSuperAdmin && currentAdminUserId && preparedByUserId === currentAdminUserId)}
             loading={busy}
             onClick={() => void submit("approve")}
           >
-            Approve independently reviewed checkout proof
+            Approve checkout
           </Button>
         </div>
       ) : null}
       {error && <p role="alert" className="text-sm font-semibold text-[var(--kt-red)]">{error}</p>}
       {status === "APPROVED" && (
-        <p role="status" className="text-sm">Independent certification approved. Store activation remains a separate authorized action.</p>
+        <p role="status" className="text-sm">Checkout approved. Check the store’s public status above.</p>
       )}
       {status === "PENDING_REVIEW" && evidenceType === "REAL_STORE_CATALOG_CHECKOUT_CAPABILITY_PROOF" && (
-        <p role="status" className="text-sm">Capability proof recorded. A different authorized administrator must independently inspect and approve it.</p>
+        <p role="status" className="text-sm">Checkout check saved. Review the result before approval.</p>
       )}
       {notice && status !== "APPROVED" && !(status === "PENDING_REVIEW" && evidenceType === "REAL_STORE_CATALOG_CHECKOUT_CAPABILITY_PROOF") && <p role="status" className="text-sm">{notice}</p>}
     </div>

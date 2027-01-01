@@ -16,7 +16,7 @@ const createStore = (id: string, overrides: Partial<Store> = {}) => ({
 describe("fleet-wide store readiness census", () => {
   it("distinguishes legacy-only collection from missing certification and never returns contact details", () => {
     const row = classifyCensusStore(createStore("s1"), facts);
-    expect(row.blockers).toEqual(expect.arrayContaining(["Saved collection address missing", "Legacy business address only; select and confirm a collection address", "Independent route and checkout certification missing", "Public storefront projection missing"]));
+    expect(row.blockers).toEqual(expect.arrayContaining(["Saved collection address missing", "Legacy business address only; select and confirm a collection address", "Run the checkout and delivery check", "Public storefront projection missing"]));
     expect(row.contactStatus).toBe("OWNER_EMAIL_VERIFIED");
     expect(row.repairHref).toBe("/admin/stores/s1");
     expect(JSON.stringify(row)).not.toContain("private-fixture");

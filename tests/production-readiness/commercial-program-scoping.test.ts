@@ -288,7 +288,7 @@ describe("Commission coverage scoping across active business accounts vs commerc
   });
 
   it("blocks only marketplace commission coverage when a commercially eligible non-QA seller lacks an active STORE subtotal plan", async () => {
-    db.store.findMany.mockResolvedValue([{ id: "eligible-seller-1", checkoutCertification: { status: "APPROVED", preparedByUserId: "maker", approvedByUserId: "reviewer", approvedAt: new Date("2026-11-02T00:00:00Z"), expiresAt: new Date("2027-01-01T00:00:00Z") } }]);
+    db.store.findMany.mockResolvedValue([{ id: "eligible-seller-1", checkoutCertification: { status: "APPROVED", preparedByUserId: "maker", approvedByUserId: "reviewer", approvedAt: new Date(Date.now() - 60_000), expiresAt: new Date(Date.now() + 86_400_000) } }]);
     db.commissionPlan.findMany.mockResolvedValue([
       {
         subjectType: "COURIER_ORDER",

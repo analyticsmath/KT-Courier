@@ -10,7 +10,7 @@ describe("commission policy persistence and independent review on disposable Pos
   beforeAll(async () => {
     const url = new URL(process.env.DATABASE_URL ?? "postgres://localhost/absent");
     if (process.env.KT_ALLOW_ISOLATED_POSTGRES_TESTS !== "1" || !["localhost", "127.0.0.1"].includes(url.hostname) || url.pathname !== "/kt_launch_test") throw new Error("Disposable closure database required; no skipped proof.");
-    maker = (await createUser(`${tag}-maker`, "SUPER_ADMIN")).id; checker = (await createUser(`${tag}-checker`, "SUPER_ADMIN")).id;
+    maker = (await createUser(`${tag}-maker`, "ADMIN")).id; checker = (await createUser(`${tag}-checker`, "SUPER_ADMIN")).id;
   });
   afterAll(async () => { await prisma.$disconnect(); });
   it("persists lifecycle evidence, denies self-approval, checks activation and overlap, and fails closed without an active plan", async () => {

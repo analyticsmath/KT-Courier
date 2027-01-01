@@ -171,7 +171,7 @@ async function createEligibleStoreBase(options: {
   const admin1 = await prisma.user.create({
     data: {
       email: `cp-adm1-${shortTag}@example.test`,
-      role: "SUPER_ADMIN",
+      role: "ADMIN",
       status: "ACTIVE",
       emailVerifiedAt: new Date(),
     },

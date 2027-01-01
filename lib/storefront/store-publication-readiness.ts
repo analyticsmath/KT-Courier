@@ -1,3 +1,4 @@
+import { hasPolicyApproval } from "@/lib/auth/policy-approval";
 import { pickupCertificationFingerprint } from "@/lib/admin/store-checkout-certification.service";
 import { REAL_CHECKOUT_PROOF_EVIDENCE_TYPE } from "@/lib/admin/store-checkout-proof-constants";
 import {
@@ -11,6 +12,7 @@ export type PublicStoreCheckoutCertificate = Readonly<{
   pickupAddressId: string;
   pickupFingerprint: string;
   preparedByUserId: string;
+  ownerApproved?: boolean;
   approvedByUserId: string | null;
   approvedAt: Date | null;
   expiresAt: Date;
@@ -145,7 +147,7 @@ export function isStoreCheckoutCertificationCurrent(input: CheckoutCertification
   if (certification.status !== "APPROVED" ||
       certification.evidenceType !== REAL_CHECKOUT_PROOF_EVIDENCE_TYPE ||
       !certification.approvedByUserId || !certification.preparedByUserId ||
-      certification.approvedByUserId === certification.preparedByUserId ||
+      !hasPolicyApproval(certification.preparedByUserId, certification.approvedByUserId, certification.ownerApproved) ||
       !(certification.approvedAt instanceof Date) ||
       !Number.isFinite(certification.approvedAt.getTime()) ||
       certification.approvedAt.getTime() > now.getTime() ||

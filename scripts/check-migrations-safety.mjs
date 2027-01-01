@@ -31,6 +31,20 @@ const dangerousPatterns = [
 ];
 const approvedDestructiveOperations = [
   {
+    migration: "20270101010000_owner_policy_approval",
+    label: "DROP CONSTRAINT",
+    statement: /^\s*ALTER\s+TABLE\s+"CustomerCashbackOffer"\s+DROP\s+CONSTRAINT\s+"CustomerCashbackOffer_valid_policy"\s*;\s*$/i,
+    sha256: "057fea9e27696ab79bed58f4add7a7927689886d89ad61a5fad61dd4c1e93be9",
+    reason: "Replace this check in the same transaction, preserving all bounds and adding a database-verified Super Admin signature.",
+  },
+  {
+    migration: "20270101010000_owner_policy_approval",
+    label: "DROP CONSTRAINT",
+    statement: /^\s*ALTER\s+TABLE\s+"DispatchAutomationPolicy"\s+DROP\s+CONSTRAINT\s+"DispatchAutomationPolicy_maker_checker_check"\s*;\s*$/i,
+    sha256: "057fea9e27696ab79bed58f4add7a7927689886d89ad61a5fad61dd4c1e93be9",
+    reason: "Replace this check in the same transaction, preserving all bounds and adding a database-verified Super Admin signature.",
+  },
+  {
     migration: "20261222020000_kt50_recurring_commissions",
     label: "DROP CONSTRAINT",
     statement: /^\s*ALTER\s+TABLE\s+"PromoterEarning"\s+DROP\s+CONSTRAINT\s+"PromoterEarning_source_shape_check"\s*;\s*$/i,

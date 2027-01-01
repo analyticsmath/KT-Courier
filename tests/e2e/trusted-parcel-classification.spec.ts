@@ -46,6 +46,7 @@ for (const width of [1440, 390, 320]) test(`independent measured packaging gover
   try {
     await control("tariff-size", tag); await login(page, f.makerEmail); await page.goto("/admin/marketplace-delivery-policy");
     await expect(page.getByRole("heading", { name: "Trusted measured packaging", exact: true })).toBeVisible();
+    await page.getByText("Enter package measurements manually", { exact: true }).click();
     const entry = f.entries[0];
     for (const [label, value] of [["Packaging store ID", entry.storeId], ["Packaging offer reference", entry.offerReference], ["Packaging variant reference", entry.variantReference], ["Packaging publication version", entry.publicationVersion], ["Measurement authority reference", entry.authorityReference], ["Packaging audit reason", "Disposable UI measured package; no production approval."], ["Packaged length (cm)", String(entry.lengthCm)], ["Packaged width (cm)", String(entry.widthCm)], ["Packaged height (cm)", String(entry.heightCm)], ["Packaged weight (kg)", String(entry.weightKg)], ["Packaging effective from (UTC)", "2026-01-01T00:00"]]) await page.getByLabel(label, { exact: true }).fill(value);
     await page.getByRole("button", { name: "Save packaging draft", exact: true }).focus();
@@ -56,8 +57,8 @@ for (const width of [1440, 390, 320]) test(`independent measured packaging gover
     const first = (await versions(page)).find(version => version.createdByUserId === f.makerId)!;
     expect(first).toMatchObject({ status: "DRAFT", approvedByUserId: null, packages: [entry] });
     const headers = { origin: new URL(page.url()).origin };
-    const self = await page.request.patch("/api/admin/marketplace-trusted-packages", { headers, data: { version: first.version, expectedUpdatedAt: first.updatedAt, action: "APPROVE", reason: "Disposable prohibited maker self review." } }); expect(self.status()).toBe(403);
-    expect((await versions(page)).find(v => v.version === first.version)).toEqual(first);
+    const self = await page.request.patch("/api/admin/marketplace-trusted-packages", { headers, data: { version: first.version, expectedUpdatedAt: first.updatedAt, action: "APPROVE", reason: "Disposable Super Admin packaging review." } }); expect(self.status()).toBe(200);
+    expect((await versions(page)).find(v => v.version === first.version)).toMatchObject({ status: "APPROVED", ownerApproved: true, approvedByUserId: f.makerId });
     const draft = { expectedVersion: first.version, effectiveFrom: "2026-01-01T00:00:00.000Z", effectiveTo: null, reason: "Disposable measured complete package snapshot.", packages: [...(f.preservedPackages ?? []), ...f.entries] };
     const foreign = await page.request.post("/api/admin/marketplace-trusted-packages", { headers, data: { ...draft, packages: [{ ...entry, storeId: "foreign-store" }] } }); expect(foreign.status()).toBe(422);
     const valid = await page.request.post("/api/admin/marketplace-trusted-packages", { headers, data: draft }); expect(valid.status(), await valid.text()).toBe(201); const full = await valid.json() as TrustedPackageVersion;
@@ -93,7 +94,7 @@ for (const width of [1440, 390, 320]) test(`independent measured packaging gover
     const staleDenied = await calculate(page, stale); expect(staleDenied.status(), await staleDenied.text()).toBe(422); expect((await staleDenied.json()).code).toBe("CHECKOUT_REVIEW_REQUIRED"); const staleReceipt = await control<Snapshot>("snapshot", tag, stale); expect(staleReceipt.classification).toMatchObject({ status: "UNKNOWN", reason: "PACKAGE_SOURCE_REVISION_STALE" }); expect(staleReceipt.quotes).toHaveLength(0); receipts.push(staleReceipt);
     await login(page, f.email); expect((await page.request.get("/api/admin/marketplace-trusted-packages")).status()).toBe(403);
     expect((await page.request.post("/api/admin/marketplace-trusted-packages", { headers, data: draft })).status()).toBe(403);
-    expect(receipts[0].audit.filter(row => row.metadata.afterStatus === "APPROVED")).toEqual([expect.objectContaining({ actorUserId: f.reviewerId })]);
+    expect(receipts[0].audit.filter(row => row.metadata.afterStatus === "APPROVED")).toEqual(expect.arrayContaining([expect.objectContaining({ actorUserId: f.makerId }), expect.objectContaining({ actorUserId: f.reviewerId })]));
     await login(page, f.reviewerEmail);
     const original = await page.request.get("/api/admin/marketplace-courier-tariffs"); expect(original.status()).toBe(200); originalCourierPolicy = await original.json();
     await page.goto("/admin/marketplace-delivery-policy");

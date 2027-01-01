@@ -115,6 +115,7 @@ test("new vendor verifies, creates five products with ten images, publishes, sel
   expect(persistedDoc.purpose).toBe("STORE_VERIFICATION_DOCUMENT");
   expect(persistedDoc.status).toBe("READY");
   expect((await page.request.get(`/api/private-media/${encodeURIComponent(uploadedEvidenceRef)}`)).status()).toBe(200);
+  await seller.getByText("Optional dates, terms and references", { exact: true }).click();
   const evidenceInput = seller.getByLabel("Supplied evidence reference", { exact: true });
   await expect(evidenceInput).toHaveAttribute("readonly", "");
   await expect(evidenceInput).toHaveValue(uploadedEvidenceRef);
@@ -389,7 +390,7 @@ test("new vendor verifies, creates five products with ten images, publishes, sel
   expect(certified.status).toBe("APPROVED");
   await expect.poll(async () => (await prisma.storefrontStoreDocument.findUnique({ where: { storeId: store.id } }))?.publicStatus).toBe("ACTIVE");
   await page.goto(`/admin/stores/${store.id}`);
-  await expect(page.getByText("Independent certification matches the current collection fingerprint, approved evidence and policy revisions.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Checkout approval matches the current pickup, offer and policies.", { exact: true })).toBeVisible();
   await expect(page.getByText("Reconfirm the saved pickup against current approved checkout evidence")).toHaveCount(0);
   await login(page, "e2e-paystack-vendor-five-products@ktcouriers.local");
   for (const width of [320, 390, 768, 1440]) {

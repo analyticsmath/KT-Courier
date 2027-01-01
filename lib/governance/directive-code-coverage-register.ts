@@ -1338,7 +1338,7 @@ const CR_SCENARIO_ENTRIES: readonly DirectiveRequirementCoverageEntry[] = freeze
   {
     id: "CR-094",
     section: "§9",
-    title: "Independent second-admin approver required on store checkout certification with SHA & policy fingerprint",
+    title: "Store checkout requires Super Admin sign-off or independent review with SHA and policy fingerprint",
     status: "IMPLEMENTED",
     canonicalSymbol: "lib/admin/store-checkout-certification.service.ts#approveStoreCheckoutCertification",
     uiOrApiRoute: "app/api/admin/stores/[id]/checkout-certification/route.ts",

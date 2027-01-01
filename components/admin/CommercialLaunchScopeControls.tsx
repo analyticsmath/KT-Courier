@@ -8,11 +8,12 @@ import type { GovernedCommercialLaunchScopeState } from "@/lib/governance/commer
 type SelectableProfile = "PARCEL_DIGITAL_V1" | "MARKETPLACE_DIGITAL_V1" | "CORE_LAUNCH_V1" | "FULL_COMMERCIAL_SCOPE";
 
 export function CommercialLaunchScopeControls({
-  scope, canManage, actorUserId,
+  scope, canManage, actorUserId, isSuperAdmin = false,
 }: {
   scope: GovernedCommercialLaunchScopeState;
   canManage: boolean;
   actorUserId: string;
+  isSuperAdmin?: boolean;
 }) {
   const router = useRouter();
   const [mode, setMode] = useState<SelectableProfile>(
@@ -38,7 +39,7 @@ export function CommercialLaunchScopeControls({
       const result = await response.json();
       if (!response.ok) throw new Error(result.error ?? "The scope could not be updated.");
       setMessage(action === "REQUEST_SCOPE"
-        ? "Scope draft saved. A different authorised administrator must review it."
+        ? "Scope draft saved. A Super Admin or another authorised reviewer can approve it."
         : action === "APPROVE"
           ? "Scope approval recorded. Check Customer checkout above for current availability."
           : "Scope revoked. Fresh admission under that scope is closed.");
@@ -50,7 +51,7 @@ export function CommercialLaunchScopeControls({
     }
   }
 
-  const canApprove = scope.status === "DRAFT_REQUESTED" && scope.requestedByUserId !== actorUserId;
+  const canApprove = scope.status === "DRAFT_REQUESTED" && (isSuperAdmin || scope.requestedByUserId !== actorUserId);
   return <section aria-labelledby="commercial-scope-heading" className="mb-7 space-y-4 rounded-xl border border-[var(--kt-border)] bg-white p-5">
     <div>
       <h2 id="commercial-scope-heading" className="font-semibold text-[var(--kt-brand-navy)]">Commercial launch scope</h2>
@@ -74,7 +75,7 @@ export function CommercialLaunchScopeControls({
       <ul className="mt-2 list-inside list-disc">{scope.excludedCapabilities.map(key => <li key={key}>{key.replaceAll("_", " ")}</li>)}</ul>
     </details>}
     {canManage ? <fieldset disabled={busy} className="space-y-3">
-      <legend className="sr-only">Request or independently review a launch scope</legend>
+      <legend className="sr-only">Request or review a launch scope</legend>
       <label className="block text-sm font-medium" htmlFor="commercial-scope-profile">Proposed launch scope</label>
       <select id="commercial-scope-profile" value={mode} onChange={event => setMode(event.target.value as SelectableProfile)} className="min-h-11 w-full rounded-lg border border-[var(--kt-border)] bg-white px-3 text-sm">
         <option value="PARCEL_DIGITAL_V1">Parcel delivery — card and wallet</option>

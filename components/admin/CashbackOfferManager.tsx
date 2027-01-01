@@ -55,7 +55,7 @@ export function CashbackDraftForm({ canTarget }: { canTarget: boolean }) {
     finally { pending.current = false; setBusy(false); }
   }
   return <form onSubmit={submit} className="space-y-4">
-    <p className="text-sm text-[var(--kt-text-soft)]">Choose campaign terms and a budget. A separate administrator must approve this draft; activation requires current commercial authorization. Eligible net verified external spend excludes VAT, refunds and wallet-funded amounts.</p>
+    <p className="text-sm text-[var(--kt-text-soft)]">Choose campaign terms and a budget. Super Admins can approve their own terms. Activation requires current commercial authorisation. Eligible net verified external spend excludes VAT, refunds and wallet-funded amounts.</p>
     <div className="grid gap-3 sm:grid-cols-2">
       <label>Offer name<input className={fieldClass} name="name" required minLength={3} maxLength={120} /></label>
       <label>Reward type<select className={fieldClass} name="mechanism"><option value="PERCENTAGE">Percentage</option><option value="FIXED_AMOUNT">Fixed amount (ZAR)</option></select></label>

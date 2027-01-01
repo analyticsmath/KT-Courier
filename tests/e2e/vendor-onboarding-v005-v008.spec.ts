@@ -260,6 +260,7 @@ test.describe("Vendor onboarding cockpit, VAT display, validation UX & increment
     const uploadedDocRef = String((await docUploadRes.json()).document?.publicReference ?? "");
     expect(uploadedDocRef).toMatch(/^PMO-/i);
 
+    await sellerForm.getByText("Optional dates, terms and references", { exact: true }).click();
     await sellerForm.locator('input[name="identityVersion"]').fill(`v005-sole-${tag}`);
     await sellerForm.getByLabel("Legal seller name", { exact: true }).fill(`V005 Owner ${tag}`);
     await sellerForm.getByRole("combobox", { name: "VAT registration status", exact: true }).selectOption("NOT_REGISTERED");

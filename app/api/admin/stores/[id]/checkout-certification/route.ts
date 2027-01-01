@@ -60,7 +60,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
         routeEvidenceReference: true, routeEvidenceDigest: true,
         checkoutEvidenceReference: true, checkoutEvidenceDigest: true,
         pickupAddressId: true, coverageRegionId: true, reviewNote: true,
-        preparedByUserId: true, approvedByUserId: true,
+        preparedByUserId: true, ownerApproved: true, approvedByUserId: true,
         evidenceType: true, engineProofReference: true, engineProofDigest: true,
         engineProofSuiteSha: true, policyFingerprint: true, stageResults: true,
         sourceCommerceReadinessRevision: true, globalPolicyRevision: true,

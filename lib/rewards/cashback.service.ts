@@ -1,3 +1,4 @@
+import { hasPolicyApproval } from "@/lib/auth/policy-approval";
 import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
@@ -140,7 +141,7 @@ export async function reconcileCustomerCashback(customerId: string, paymentId: s
       await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "CustomerCashbackOffer" WHERE "id" IN (${Prisma.join(offers.map(offer => offer.id))}) ORDER BY "id" FOR UPDATE`);
     }
     const eligible = offers
-      .filter(offer => offer.approvedAt && offer.approvedByUserId && offer.approvedByUserId !== offer.createdByUserId && cashbackPolicyApplies(offer, customerId, paidAt))
+      .filter(offer => offer.approvedAt && offer.approvedByUserId && hasPolicyApproval(offer.createdByUserId, offer.approvedByUserId, offer.ownerApproved) && cashbackPolicyApplies(offer, customerId, paidAt))
       .map(offer => ({ offer, amount: cashbackAward(offer, basis) }))
       .filter(option => option.amount.gt(0))
       .sort((a, b) => b.amount.cmp(a.amount) || a.offer.id.localeCompare(b.offer.id));

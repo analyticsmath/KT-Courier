@@ -171,6 +171,7 @@ export async function applyReleaseAndParityGuardsToEntries(
         effectiveUntil: true,
         calculationVersion: true,
         createdByUserId: true,
+        ownerApproved: true,
         approvedByUserId: true,
         approvedAt: true,
         rules: {

@@ -1,3 +1,5 @@
+import { hasPolicyApproval } from "@/lib/auth/policy-approval";
+import { isActiveSuperAdmin } from "@/lib/auth/owner-approval.server";
 import { assertPromotionsProductionReady } from "./production-lock";
 import { db } from "@/lib/db";
 import { Prisma, PromotionReconciliationStatus } from "@prisma/client";
@@ -168,7 +170,7 @@ async function transitionActiveCampaign(reference: string, actorUserId: string, 
     const now = new Date();
     if (target === "ACTIVE") {
       const budget = version.budget;
-      if (!version.approvedByUserId || !version.approvedAt || (activation && version.approvedByUserId === actorUserId) || version.startsAt > now || version.endsAt <= now || !budget || budget.status !== "ACTIVE" || budget.currency !== version.currency || budget.approvedAmount.minus(budget.reservedAmount).minus(budget.committedAmount).plus(budget.releasedAmount).plus(budget.reversedAmount).lessThan("0.01")) throw new Error("Campaign approval, period or budget does not permit activation.");
+      if (!version.approvedByUserId || !version.approvedAt || (activation && version.approvedByUserId === actorUserId && !await isActiveSuperAdmin(tx, actorUserId)) || version.startsAt > now || version.endsAt <= now || !budget || budget.status !== "ACTIVE" || budget.currency !== version.currency || budget.approvedAmount.minus(budget.reservedAmount).minus(budget.committedAmount).plus(budget.releasedAmount).plus(budget.reversedAmount).lessThan("0.01")) throw new Error("Campaign approval, period or budget does not permit activation.");
       if (version.applicationMethod === "COUPON_CODE" && !await tx.promotionCode.count({ where: { campaignVersionId: version.id, status: { in: ["DRAFT", "ACTIVE"] } } })) throw new Error("Coupon campaigns require an eligible code.");
     }
     const changed = await tx.promotionCampaignVersion.updateMany({ where: { id: version.id, status: version.status }, data: target === "ACTIVE" ? { status: target, pausedAt: null, ...(activation ? { activatedAt: now } : {}) } : target === "PAUSED" ? { status: target, pausedAt: now } : { status: target, endedAt: now } });
@@ -198,9 +200,9 @@ async function transitionReviewCampaign(reference: string, actorUserId: string, 
     const expected = target === "UNDER_REVIEW" ? "DRAFT" : "UNDER_REVIEW";
     if (!campaign || !version || campaign.status !== expected || version.status !== expected) throw new Error("Campaign is not in an actionable state.");
     if (target !== "REJECTED" && version.endsAt <= new Date()) throw new Error("An expired campaign cannot be submitted or approved.");
-    if (target !== "UNDER_REVIEW" && (!version.submittedByUserId || version.submittedByUserId === actorUserId)) throw new Error("A different administrator must review this campaign.");
+    if (target !== "UNDER_REVIEW" && (!version.submittedByUserId || (version.submittedByUserId === actorUserId && !await isActiveSuperAdmin(tx, actorUserId)))) throw new Error("A different administrator must review this campaign.");
     const now = new Date();
-    const changes = target === "UNDER_REVIEW" ? { submittedAt: now, submittedByUserId: actorUserId, rejectionReason: null, rejectedAt: null, rejectedByUserId: null } : target === "APPROVED" ? { approvedAt: now, approvedByUserId: actorUserId } : { rejectedAt: now, rejectedByUserId: actorUserId, rejectionReason: reason };
+    const changes = target === "UNDER_REVIEW" ? { submittedAt: now, submittedByUserId: actorUserId, rejectionReason: null, rejectedAt: null, rejectedByUserId: null } : target === "APPROVED" ? { approvedAt: now, approvedByUserId: actorUserId, ownerApproved: version.submittedByUserId === actorUserId } : { rejectedAt: now, rejectedByUserId: actorUserId, rejectionReason: reason };
     const updated = await tx.promotionCampaignVersion.updateMany({ where: { id: version.id, status: expected, clientDraftRevision: version.clientDraftRevision }, data: { ...changes, status: target, clientDraftRevision: { increment: 1 } } });
     if (updated.count !== 1) throw new Error("Campaign changed; reload before acting.");
     const parent = await tx.promotionCampaign.updateMany({ where: { id: campaign.id, status: expected }, data: { status: target } });
@@ -225,7 +227,8 @@ export async function approveInitialAdminCampaignBudget(reference: string, actor
     await tx.$queryRaw`SELECT "id" FROM "PromotionCampaignVersion" WHERE "id"=${version.id} FOR UPDATE`;
     const current = await tx.promotionCampaignVersion.findUniqueOrThrow({ where: { id: version.id }, include: { campaign: true, budget: true } });
     if (current.status !== "APPROVED" || current.campaign.status !== "APPROVED" || !current.approvedAt || !current.approvedByUserId || !current.submittedByUserId ||
-        current.approvedByUserId === current.submittedByUserId || actorUserId === current.submittedByUserId ||
+        !hasPolicyApproval(current.submittedByUserId, current.approvedByUserId, current.ownerApproved) ||
+        (actorUserId === current.submittedByUserId && !await isActiveSuperAdmin(tx, actorUserId)) ||
         !current.proposedBudgetAmount?.gt(0) || current.currency !== "ZAR" || current.endsAt <= new Date()) throw new Error("Independent current approval and a positive proposed budget are required.");
     const amount = current.proposedBudgetAmount;
     const operationId = `promotion-initial-budget:${current.id}`;

@@ -29,7 +29,7 @@ for (const [status, label, transition] of [
 it("keeps history and retirement available", async () => {
   expect(render("UNDER_REVIEW", true)).toContain(">Reject<");
   expect(render("ACTIVE", true)).toContain(">Retire<");
-  db.commissionPlanStatusHistory.findUnique.mockResolvedValueOnce({ toStatus: "APPROVED" });
+  db.commissionPlanStatusHistory.findUnique.mockResolvedValueOnce({ toStatus: "APPROVED", actorUserId: "reviewer" });
   db.commissionPlan.findUnique.mockResolvedValueOnce(expired);
   await expect(approveCommissionPlan("plan", "reviewer", "original-request")).resolves.toMatchObject(expired);
   expect(db.commissionPlan.update).not.toHaveBeenCalled();

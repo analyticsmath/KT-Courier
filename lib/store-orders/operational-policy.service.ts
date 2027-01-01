@@ -1,3 +1,4 @@
+import { isActiveSuperAdmin } from "@/lib/auth/owner-approval.server";
 import { assertDistinctStoreOrderPolicyActivator } from "@/lib/store-orders/operational-policy-approval";
 /* eslint-disable @typescript-eslint/no-explicit-any -- Phase 21 delegates remain dynamic until Phase 26.5 Prisma generation. */
 import { randomUUID } from "node:crypto";
@@ -69,7 +70,9 @@ export async function activateStoreOrderOperationalPolicy(input: Readonly<{ publ
     const tx = rawTx as unknown as Db; const policies = delegate(tx);
     const candidate = await policies.findUnique({ where: { publicReference: input.publicReference } });
     assertStoreOrder(candidate?.status === "APPROVED", "STORE_ORDER_POLICY_INVALID_STATE", "Only an approved policy may be activated.");
-    assertDistinctStoreOrderPolicyActivator(candidate.approvedByUserId, input.activatedByUserId);
+    if (candidate.approvedByUserId !== input.activatedByUserId || !await isActiveSuperAdmin(rawTx, input.activatedByUserId)) {
+      assertDistinctStoreOrderPolicyActivator(candidate.approvedByUserId, input.activatedByUserId);
+    }
     const active = await policies.findFirst({ where: { status: "ACTIVE" } });
     if (active) await policies.update({ where: { id: active.id }, data: { status: "RETIRED", retiredAt: new Date() } });
     const activated = await policies.update({ where: { id: candidate.id }, data: { status: "ACTIVE", activatedAt: new Date() } });

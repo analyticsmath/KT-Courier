@@ -228,19 +228,30 @@ async function seedRealPublishedOfferForProof(params: {
   });
   const pkgKey = `production_marketplace_trusted_packages_v${savedPkg.version}`;
   const pkgRow = await prisma.systemSetting.findUniqueOrThrow({ where: { key: pkgKey } });
-  const approvedPkg = await actOnTrustedPackageVersion(admin2Id, {
-    version: savedPkg.version,
-    expectedUpdatedAt: pkgRow.updatedAt.toISOString(),
-    action: "APPROVE",
-    reason: "Independent packaging approval",
-  });
-  const pkgRow2 = await prisma.systemSetting.findUniqueOrThrow({ where: { key: pkgKey } });
-  await actOnTrustedPackageVersion(admin2Id, {
-    version: savedPkg.version,
-    expectedUpdatedAt: pkgRow2.updatedAt.toISOString(),
-    action: "ACTIVATE",
-    reason: `Activate packaging v${approvedPkg.version}`,
-  });
+  const publish = {
+    version: savedPkg.version, expectedUpdatedAt: pkgRow.updatedAt.toISOString(),
+    action: "APPROVE_AND_ACTIVATE" as const, reason: "Approve and activate checked measurements",
+  };
+  if (admin1Id === admin2Id) {
+    const signed = await actOnTrustedPackageVersion(admin1Id, publish);
+    expect(signed).toMatchObject({ status: "ACTIVE", ownerApproved: true, approvedByUserId: admin1Id });
+    await expect(actOnTrustedPackageVersion(admin1Id, publish)).rejects.toMatchObject({ code: "VERSION_CONFLICT" });
+  } else {
+    await expect(actOnTrustedPackageVersion(admin1Id, publish)).rejects.toMatchObject({ code: "INDEPENDENT_REVIEW_REQUIRED" });
+    const approvedPkg = await actOnTrustedPackageVersion(admin2Id, {
+      version: savedPkg.version,
+      expectedUpdatedAt: pkgRow.updatedAt.toISOString(),
+      action: "APPROVE",
+      reason: "Independent packaging approval",
+    });
+    const pkgRow2 = await prisma.systemSetting.findUniqueOrThrow({ where: { key: pkgKey } });
+    await actOnTrustedPackageVersion(admin2Id, {
+      version: savedPkg.version,
+      expectedUpdatedAt: pkgRow2.updatedAt.toISOString(),
+      action: "ACTIVATE",
+      reason: `Activate packaging v${approvedPkg.version}`,
+    });
+  }
 
   return {
     offerRef,
@@ -326,6 +337,18 @@ async function ensureActiveStoreCommissionPlan(storeId: string, makerId: string,
     operationId: randomUUID(),
   });
   ids.plans.push(plan.id);
+  if (approverId === makerId) {
+    await expect(activateCommissionPlan(plan.id, makerId, randomUUID(), { approveVersion: plan.version + 1 }))
+      .rejects.toMatchObject({ code: "COMMISSION_INVALID_STATE" });
+    const active = await activateCommissionPlan(plan.id, makerId, randomUUID(), { approveVersion: plan.version });
+    expect(active).toMatchObject({ status: "ACTIVE", approvedByUserId: makerId, ownerApproved: true });
+    return plan.id;
+  }
+  await expect(prisma.commissionPlan.update({
+    where: { id: plan.id }, data: { approvedByUserId: makerId, ownerApproved: true, approvedAt: new Date() },
+  })).rejects.toThrow(/active Super Admin/);
+  await expect(activateCommissionPlan(plan.id, makerId, randomUUID(), { approveVersion: plan.version }))
+    .rejects.toMatchObject({ code: "COMMISSION_MAKER_CHECKER_REQUIRED" });
   await submitCommissionPlan(plan.id, makerId, randomUUID());
   await approveCommissionPlan(plan.id, approverId, randomUUID());
   await activateCommissionPlan(plan.id, approverId, randomUUID());
@@ -363,7 +386,7 @@ describe("locked two-person store certification and activation (isolated Postgre
       const admin = await prisma.user.create({
         data: {
           email: "cert-admin-" + i + "-" + label + "@example.test",
-          role: "SUPER_ADMIN",
+          role: i === 1 ? "ADMIN" : "SUPER_ADMIN",
           status: "ACTIVE",
           emailVerifiedAt: new Date(),
         },
@@ -569,7 +592,7 @@ describe("locked two-person store certification and activation (isolated Postgre
     expect((await prisma.store.findUniqueOrThrow({ where: { id: store.id } })).status).toBe("ACTIVE");
   });
 
-  it("evaluates non-mutating CheckoutCapabilityPreflight, prepares deterministic certification without live charges, enforces distinct approval, and invalidates stale certification on pickup/policy change", async () => {
+  it("evaluates non-mutating CheckoutCapabilityPreflight, prepares deterministic certification without live charges, allows a single active Super Admin to sign, and invalidates stale certification on pickup/policy change", async () => {
     const label = randomUUID();
     const owner = await prisma.user.create({
       data: {
@@ -639,12 +662,6 @@ describe("locked two-person store certification and activation (isolated Postgre
             estimatedDaysMax: 2,
           },
         ],
-        commissionChecker: async () => ({
-          ready: true,
-          status: "READY" as const,
-          planId: "plan-1",
-          planReference: "CPL-PREFLIGHT-1",
-        }),
         paymentProviderReadiness: [
           {
             code: "PAYSTACK",
@@ -740,14 +757,14 @@ describe("locked two-person store certification and activation (isolated Postgre
         });
       }
       await ensureAllParcelProfiles(admin1.id);
-      await ensureActiveStoreCommissionPlan(store.id, admin1.id, admin2.id);
+      await ensureActiveStoreCommissionPlan(store.id, admin1.id, admin1.id);
 
       // Seed one real published sellable courier-packaged offer so V-003 preflight passes.
       const seededOffer = await seedRealPublishedOfferForProof({
         storeId: store.id,
         ownerId: owner.id,
         admin1Id: admin1.id,
-        admin2Id: admin2.id,
+        admin2Id: admin1.id,
         label: `t2-${label}`,
       });
       cleanupOffer = seededOffer.cleanup;
@@ -775,19 +792,13 @@ describe("locked two-person store certification and activation (isolated Postgre
       expect(prepared.status).toBe("PENDING_REVIEW");
       expect(prepared.evidenceType).toBe("REAL_STORE_CATALOG_CHECKOUT_CAPABILITY_PROOF");
 
-      // Self-approval blocked
-      await expect(
-        approveStoreCheckoutCertification(store.id, admin1.id, prepared.revision, preflightOpts),
-      ).rejects.toMatchObject({ code: "INDEPENDENT_REVIEWER_REQUIRED" });
-
-      // Distinct reviewer approves
       const approved = await approveStoreCheckoutCertification(
-        store.id,
-        admin2.id,
-        prepared.revision,
-        preflightOpts,
+        store.id, admin1.id, prepared.revision, preflightOpts,
       );
       expect(approved.status).toBe("APPROVED");
+      const signed = await prisma.storeCheckoutCertification.findUniqueOrThrow({ where: { storeId: store.id } });
+      expect(signed).toMatchObject({ ownerApproved: true, preparedByUserId: admin1.id, approvedByUserId: admin1.id });
+      expect((await evaluateStoreCheckoutCapabilityPreflight(store.id, preflightOpts))?.independentReviewerStatus).toBe("APPROVED_CURRENT");
 
       // PAR-39: Changing pickup or policy after certification marks CERTIFICATION_STALE and revokes certification on revalidation
       await prisma.address.update({

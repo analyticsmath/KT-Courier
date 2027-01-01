@@ -72,7 +72,7 @@ export function CustomerOrderNotificationReview({ rows, locked, canPrepareDrafts
     {canPrepareDrafts && <button type="button" disabled={Boolean(busy) || refreshing} onClick={prepareDrafts} className="rounded-lg border border-[var(--eo-border)] px-4 py-2 disabled:opacity-50">{busy === "prepare" ? "Preparing…" : "Prepare missing or updated notification drafts"}</button>}
     {!locked && <section aria-label="Bulk notification review" className="rounded-xl border border-[var(--eo-border)] p-4 space-y-3">
       <h2 className="font-semibold">Review eligible events together</h2>
-      <p className="text-sm">Review the copy and recipient policy below before applying a step. Each event is checked separately, and publication or activation still requires a different administrator from the approver.</p>
+      <p className="text-sm">Review the copy and recipient policy below before applying a step. Super Admins can approve and publish each event. Other approvers need a second administrator to publish.</p>
       <div className="flex flex-wrap items-end gap-3">
         <label className="flex flex-col gap-1 text-sm">Review step
           <select value={batchAction} onChange={event => setBatchAction(event.target.value as Action)} className="rounded-md border border-[var(--eo-border)] p-2">

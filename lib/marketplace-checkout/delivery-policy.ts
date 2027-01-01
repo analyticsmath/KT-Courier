@@ -1,3 +1,4 @@
+import { hasPolicyApproval } from "@/lib/auth/policy-approval";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { PROVINCES } from "@/lib/client-platform/contracts";
@@ -24,15 +25,15 @@ export const MarketplaceDeliveryMatrixSchema = z.object({
   if (new Set(v.rules.map((r) => r.key)).size !== v.rules.length) c.addIssue({ code: "custom", message: "Rule keys must be unique." });
 });
 export type MarketplaceDeliveryMatrix = z.infer<typeof MarketplaceDeliveryMatrixSchema>;
-export type DeliveryPolicyVersion = MarketplaceDeliveryMatrix & { version: number; status: "DRAFT" | "APPROVED" | "ACTIVE" | "RETIRED"; createdByUserId: string; approvedByUserId: string | null; approvedAt: string | null };
+export type DeliveryPolicyVersion = MarketplaceDeliveryMatrix & { version: number; status: "DRAFT" | "APPROVED" | "ACTIVE" | "RETIRED"; createdByUserId: string; ownerApproved?: boolean; approvedByUserId: string | null; approvedAt: string | null };
 export const DeliveryPolicyVersionSchema = MarketplaceDeliveryMatrixSchema.safeExtend({
   version: z.number().int().positive(), status: z.enum(["DRAFT", "APPROVED", "ACTIVE", "RETIRED"]),
-  createdByUserId: z.string().min(1), approvedByUserId: z.string().min(1).nullable(), approvedAt: z.iso.datetime().nullable(),
+  createdByUserId: z.string().min(1), ownerApproved: z.boolean().optional(), approvedByUserId: z.string().min(1).nullable(), approvedAt: z.iso.datetime().nullable(),
 });
 export type DeliveryPolicyContext = { sizeClass: "SMALL" | "MEDIUM" | "LARGE" | null; distanceKm: number; province: string; regionId: string; storeId: string; highRisk: boolean; now?: Date };
 
 export function activeMarketplaceDeliveryMatrix(versions: readonly DeliveryPolicyVersion[], now: Date) {
-  const candidates = versions.filter((v) => v.status === "ACTIVE" && v.approvedAt && v.approvedByUserId && v.approvedByUserId !== v.createdByUserId && new Date(v.effectiveFrom) <= now && (!v.effectiveTo || new Date(v.effectiveTo) > now));
+  const candidates = versions.filter((v) => v.status === "ACTIVE" && v.approvedAt && v.approvedByUserId && hasPolicyApproval(v.createdByUserId, v.approvedByUserId, v.ownerApproved) && new Date(v.effectiveFrom) <= now && (!v.effectiveTo || new Date(v.effectiveTo) > now));
   return candidates.sort((a, b) => b.version - a.version)[0];
 }
 

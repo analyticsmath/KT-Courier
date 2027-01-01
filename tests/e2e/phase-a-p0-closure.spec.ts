@@ -577,7 +577,7 @@ test.describe("Phase A P0 browser closure workflows (F01..F04)", () => {
     expect(await prisma.pricingQuote.findUniqueOrThrow({ where: { id: quote.id } })).toMatchObject({ status: "ACTIVE", usedAt: null });
   });
 
-  test("F03: Admin readiness and dossier reject fabricated receipt, execute SAVEPOINT engine proof, block self-approval, and accept independent approval", async ({ page }) => {
+  test("F03: Admin readiness and dossier reject fabricated receipt, execute SAVEPOINT engine proof, approve the checked revision as Super Admin", async ({ page }) => {
     test.setTimeout(120_000);
     const suffix = randomUUID().slice(0, 8);
     const passwordHash = await bcrypt.hash("ChangeMe123!", 10);
@@ -868,7 +868,7 @@ test.describe("Phase A P0 browser closure workflows (F01..F04)", () => {
     // Readiness preflight view
     await page.goto(`/admin/stores/${store.id}/readiness`);
     await expect(page.getByRole("heading", { name: "Store collection preflight" })).toBeVisible();
-    await expect(page.getByText("Checkout capability preflight: Ready for independent certification review")).toBeVisible();
+    await expect(page.getByText("Checkout capability preflight: Ready for checkout approval")).toBeVisible();
 
     // Store dossier certification workflow
     await page.goto(`/admin/stores/${store.id}`);
@@ -884,46 +884,26 @@ test.describe("Phase A P0 browser closure workflows (F01..F04)", () => {
     const prepResPromise = page.waitForResponse(
       (res) => res.url().endsWith(`/api/admin/stores/${store.id}/checkout-certification`) && res.request().method() === "POST",
     );
-    await page.getByRole("button", { name: "Run real-source checkout capability proof & submit for review", exact: true }).click();
+    await page.getByRole("button", { name: "Run check only", exact: true }).click();
     const prepRes = await prepResPromise;
     expect(prepRes.status(), await prepRes.text()).toBe(200);
     const prepPayload = (await prepRes.json()) as { revision: number };
     await expect(page.getByTestId("engine-proof-stages")).toBeVisible();
     await expect(page.getByTestId("engine-proof-stages").getByText("PASS")).toHaveCount(6);
-    await expect(page.getByText(/REAL STORE CATALOG CHECKOUT CAPABILITY PROOF|REAL_STORE_CATALOG_CHECKOUT_CAPABILITY_PROOF/i)).toBeVisible();
-
-    // Self-approval button is legitimately disabled for the preparer; verify UI & backend dual-control independently
-    const approveButton = page.getByRole("button", { name: "Approve independently reviewed checkout proof", exact: true });
-    await expect(page.getByText(/Dual-control requires a different administrator/i)).toBeVisible();
-    await expect(approveButton).toBeDisabled();
-    const selfApproveResponse = await page.evaluate(
-      async ({ storeId, expectedRevision }) => {
-        const res = await fetch(`/api/admin/stores/${encodeURIComponent(storeId)}/checkout-certification`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ expectedRevision }),
-        });
-        return { status: res.status, body: (await res.json()) as { error?: string } };
-      },
-      { storeId: store.id, expectedRevision: prepPayload.revision },
-    );
-    expect(selfApproveResponse.status).toBe(422);
-    expect(selfApproveResponse.body?.error ?? "").toMatch(/cannot approve/i);
-
-    // Independent approval by admin2 persists across reload
-    await logout(page);
-    await login(page, admin2.email);
-    await page.goto(`/admin/stores/${store.id}`);
-    const approveButtonAdmin2 = page.getByRole("button", { name: "Approve independently reviewed checkout proof", exact: true });
-    await expect(approveButtonAdmin2).toBeEnabled();
+    await expect(page.getByText(/Dual-control requires a different administrator/i)).toHaveCount(0);
+    const approveButton = page.getByRole("button", { name: "Approve checkout", exact: true });
+    await expect(approveButton).toBeEnabled();
     const approveResPromise = page.waitForResponse(
       (res) => res.url().endsWith(`/api/admin/stores/${store.id}/checkout-certification`) && res.request().method() === "PATCH",
     );
-    await approveButtonAdmin2.click();
+    await approveButton.click();
     expect((await approveResPromise).status()).toBe(200);
 
     await page.reload();
-    await expect(page.getByText("APPROVED", { exact: true })).toBeVisible();
+    await expect(page.getByText("Checkout status · APPROVED", { exact: true })).toBeVisible();
+    expect(await prisma.storeCheckoutCertification.findUnique({ where: { storeId: store.id } })).toMatchObject({
+      ownerApproved: true, preparedByUserId: admin1.id, approvedByUserId: admin1.id, revision: prepPayload.revision + 1,
+    });
     await expect(page.getByTestId("engine-proof-stages")).toBeVisible();
   });
 });

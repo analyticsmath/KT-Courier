@@ -1,3 +1,4 @@
+import { isActiveSuperAdmin } from "@/lib/auth/owner-approval.server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { createCommissionPlanDraftInTransaction } from "@/lib/services/commission-plan.service";
@@ -7,6 +8,7 @@ export const OWNER_COMMISSION_DEFAULTS_APPROVAL = "OWNER_SELECTED_DOCUMENTS_OR_8
 /** Prepare editable policies only where no operator-authored version exists. */
 export async function prepareOwnerSelectedCommissionDefaults(actorUserId: string) {
   return prisma.$transaction(async tx => {
+    const independentReviewRequired = !await isActiveSuperAdmin(tx, actorUserId);
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('owner-selected-commission-defaults'))`;
     const stores = await tx.store.findMany({ where: { status: "ACTIVE" }, select: { id: true }, orderBy: { id: "asc" } });
     const scopes = [
@@ -41,11 +43,11 @@ export async function prepareOwnerSelectedCommissionDefaults(actorUserId: string
       });
       await tx.adminActivityLog.create({ data: {
         actorUserId, action: "CREATE", entityType: "CommissionPlan", entityId: plan.id,
-        message: "Prepared editable owner-selected commission defaults for independent review.",
-        metadata: { approvalReference: OWNER_COMMISSION_DEFAULTS_APPROVAL, authorizedMaintenance: true, subjectType: scope.subjectType, scopeKey: scope.scopeKey, rateBasisPoints: scope.rateBasisPoints, status: "DRAFT", independentReviewRequired: true, chargeCreated: false },
+        message: "Prepared editable owner-selected commission defaults for review.",
+        metadata: { approvalReference: OWNER_COMMISSION_DEFAULTS_APPROVAL, authorizedMaintenance: true, subjectType: scope.subjectType, scopeKey: scope.scopeKey, rateBasisPoints: scope.rateBasisPoints, status: "DRAFT", independentReviewRequired, chargeCreated: false },
       } });
       prepared++;
     }
-    return { prepared, preserved, status: "DRAFT" as const, independentReviewRequired: true };
+    return { prepared, preserved, status: "DRAFT" as const, independentReviewRequired };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 10_000, timeout: 30_000 });
 }

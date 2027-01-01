@@ -1,3 +1,5 @@
+import { isActiveSuperAdmin } from "@/lib/auth/owner-approval.server";
+import { hasPolicyApproval } from "@/lib/auth/policy-approval";
 import { hasCompleteStoreBusinessContact } from "@/lib/storefront/store-business-contact";
 import { parseStoreOperatingHours } from "@/lib/qa-acceptance/operating-hours";
 import { createHash } from "node:crypto";
@@ -176,21 +178,21 @@ export async function prepareStoreCheckoutCertification(
     const { store, pickup, fingerprint } = await lockedStorePickup(tx, storeId);
     // Existing ACTIVE stores imported before certification was introduced need
     // the same recovery path as new applicants. They remain hidden until the
-    // certificate is independently approved and publication is rebuilt.
+    // certificate is approved and publication is rebuilt.
     if ((store.status !== "PENDING" && store.status !== "ACTIVE") || pickup.id !== facts.pickupAddressId ||
         fingerprint !== facts.pickupFingerprint) {
       throw new StoreCertificationError("STORE_PICKUP_CHANGED", "Store or pickup changed; repeat staging checks.");
     }
     const prior = await tx.storeCheckoutCertification.findUnique({ where: { storeId } });
     // Legacy manual records are informational only. Never let them replace a
-    // current engine proof awaiting independent approval, even if submitted
+    // current engine proof awaiting approval, even if submitted
     // by a different administrator. Renewal must run the real-source proof.
     if (prior?.status === "PENDING_REVIEW" &&
         prior.evidenceType === REAL_CHECKOUT_PROOF_EVIDENCE_TYPE && prior.expiresAt > new Date()) {
       throw new StoreCertificationError("CERTIFICATION_ALREADY_APPROVED", "A real-source checkout proof is already awaiting review. Use the real-source proof workflow to renew it; manual references cannot replace it.");
     }
     // A current approved certificate must not be overwritten. Expired or
-    // pre-digest legacy certificates require a fresh, independent two-person
+    // pre-digest legacy certificates require a fresh, verified
     // review; otherwise an old approval would permanently block recovery.
     if (prior?.status === "APPROVED"
         && prior.evidenceType === REAL_CHECKOUT_PROOF_EVIDENCE_TYPE
@@ -226,14 +228,14 @@ export async function prepareStoreCheckoutCertification(
         engineProofSuiteSha: null,
         policyFingerprint: null,
         stageResults: Prisma.JsonNull,
-        preparedByUserId: preparerId, approvedByUserId: null, approvedAt: null,
+        preparedByUserId: preparerId, ownerApproved: false, approvedByUserId: null, approvedAt: null,
         status: "PENDING_REVIEW", expiresAt, reviewNote: evidence.reviewNote,
         revision: { increment: 1 },
       },
     });
     await tx.adminActivityLog.create({ data: {
       actorUserId: preparerId, action: "UPDATE", entityType: "Store", entityId: storeId,
-      message: "Store staging checkout evidence submitted for independent review",
+      message: "Store staging checkout evidence submitted for review",
       metadata: { certificateId: cert.id, pickupFingerprint: cert.pickupFingerprint,
         routeReference: evidence.routeEvidenceReference, routeDigest: evidence.routeEvidenceDigest,
         checkoutReference: evidence.checkoutEvidenceReference, checkoutDigest: evidence.checkoutEvidenceDigest },
@@ -250,7 +252,7 @@ function isEngineProofEvidenceType(value: string | null | undefined): boolean {
   return Boolean(value && (ENGINE_PROOF_EVIDENCE_TYPES as readonly string[]).includes(value));
 }
 
-/** A distinct admin must review receipt provenance before granting go-Live authority. */
+/** A Super Admin or a separate reviewer must approve the exact verified revision. */
 export async function approveStoreCheckoutCertification(
   storeId: string,
   approvingAdminId: string,
@@ -271,7 +273,8 @@ export async function approveStoreCheckoutCertification(
     if (!cert || cert.status !== "PENDING_REVIEW" || cert.revision !== expectedRevision) {
       throw new StoreCertificationError("CERTIFICATION_VERSION_CONFLICT", "Reload the current certification.");
     }
-    if (cert.preparedByUserId === approvingAdminId) {
+    const ownerApproved = cert.preparedByUserId === approvingAdminId;
+    if (ownerApproved && !await isActiveSuperAdmin(tx, approvingAdminId)) {
       throw new StoreCertificationError("INDEPENDENT_REVIEWER_REQUIRED",
         "The person submitting checkout evidence cannot approve it.");
     }
@@ -330,7 +333,7 @@ export async function approveStoreCheckoutCertification(
     }
     const updated = await tx.storeCheckoutCertification.update({
       where: { id: cert.id },
-      data: { status: "APPROVED", approvedByUserId: approvingAdminId,
+      data: { status: "APPROVED", approvedByUserId: approvingAdminId, ownerApproved,
         approvedAt: now, revision: { increment: 1 } },
     });
     // The certified offer can be anywhere in the catalogue. Restore that
@@ -350,11 +353,11 @@ export async function approveStoreCheckoutCertification(
     await rebuildStorefrontStoreDocument(storeId, tx);
     await tx.adminActivityLog.create({ data: {
       actorUserId: approvingAdminId, action: "UPDATE", entityType: "Store", entityId: storeId,
-      message: "Independent real-source store checkout capability certification approved",
+      message: ownerApproved ? "Super Admin approved store checkout" : "Independent real-source store checkout capability certification approved",
       metadata: {
         certificateId: cert.id,
         revision: updated.revision,
-        preparerId: cert.preparedByUserId,
+        preparerId: cert.preparedByUserId, ownerApproved,
         proofOfferReference: cert.proofOfferReference,
         proofPriceVersionReference: cert.proofPriceVersionReference,
         sourceCommerceReadinessRevision: cert.sourceCommerceReadinessRevision,
@@ -377,7 +380,7 @@ export async function requireCurrentStoreCheckoutCertification(
   if (!cert || cert.status !== "APPROVED" ||
       !isEngineProofEvidenceType(cert.evidenceType) ||
       !cert.approvedAt || !cert.approvedByUserId ||
-      cert.approvedByUserId === cert.preparedByUserId ||
+      !hasPolicyApproval(cert.preparedByUserId, cert.approvedByUserId, cert.ownerApproved) ||
       cert.expiresAt <= new Date() ||
       !/^[a-f0-9]{64}$/.test(cert.routeEvidenceDigest ?? "") ||
       !/^[a-f0-9]{64}$/.test(cert.checkoutEvidenceDigest ?? "") ||
@@ -388,7 +391,7 @@ export async function requireCurrentStoreCheckoutCertification(
       pickup.id !== facts.pickupAddressId ||
       fingerprint !== facts.pickupFingerprint || !certificationMatchesFacts(cert, facts)) {
     throw new StoreCertificationError("CHECKOUT_CERTIFICATION_REQUIRED",
-      "Independent current real-source checkout capability certification is required before Live.");
+      "Run and approve a current checkout check before going live.");
   }
 }
 
@@ -725,7 +728,7 @@ export async function evaluateStoreCheckoutCapabilityPreflight(
         independentReviewerStatus = "PENDING_INDEPENDENT_REVIEW";
       }
     } else if (cert.status === "APPROVED") {
-      if (!cert.approvedByUserId || cert.approvedByUserId === cert.preparedByUserId) {
+      if (!cert.approvedByUserId || !hasPolicyApproval(cert.preparedByUserId, cert.approvedByUserId, cert.ownerApproved)) {
         independentReviewerStatus = "SELF_APPROVAL_BLOCKED";
         certificationStale = true;
       } else if (
@@ -877,7 +880,7 @@ export async function evaluateStoreCheckoutCapabilityPreflight(
 /**
  * Executes the transaction-isolated real-source store catalog checkout capability
  * proof suite after CheckoutCapabilityPreflight passes, then records cryptographic
- * evidence for independent two-reviewer approval without persisting synthetic orders.
+ * evidence for approval without persisting synthetic orders.
  */
 export async function prepareStoreCheckoutCertificationFromPreflight(
   storeId: string,
@@ -997,7 +1000,7 @@ export async function prepareStoreCheckoutCertificationFromPreflight(
           "CERTIFICATION_ALREADY_APPROVED",
           prior.status === "APPROVED"
             ? "A current approved certification must first be revoked."
-            : "A current checkout proof is already awaiting independent review.",
+            : "A current checkout proof is already awaiting approval.",
         );
       }
       const expiresAt = new Date(Date.now() + 30 * 86400_000);
@@ -1053,7 +1056,7 @@ export async function prepareStoreCheckoutCertificationFromPreflight(
           proofMetadata: effectiveProofMetadata as unknown as Prisma.InputJsonValue,
           stageResults: engineProof.stageResults as unknown as Prisma.InputJsonValue,
           preparedByUserId: preparerId,
-          approvedByUserId: null,
+          ownerApproved: false, approvedByUserId: null,
           approvedAt: null,
           status: "PENDING_REVIEW",
           expiresAt,
@@ -1067,7 +1070,7 @@ export async function prepareStoreCheckoutCertificationFromPreflight(
           action: "UPDATE",
           entityType: "Store",
           entityId: storeId,
-          message: "Real-source store catalog checkout capability proof submitted for independent review",
+          message: "Real-source store catalog checkout capability proof submitted for review",
           metadata: {
             certificateId: cert.id,
             mode: "PREFLIGHT",

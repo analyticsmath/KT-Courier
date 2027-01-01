@@ -15,7 +15,9 @@ import { getCommissionPlan } from "@/lib/services/commission-plan-query.service"
 export default async function CommissionPlanDetailPage({ params }: { params: Promise<{ id: string }> }) {
   await requireAdminPagePermission(PERMISSIONS.COMMISSION_PLANS_READ); const plan = await getCommissionPlan((await params).id); if (!plan) notFound(); const user = await getCurrentUser(); const [canReview, canApprove] = user ? await Promise.all([hasPermission({ userId: user.id, role: user.role, permissionKey: PERMISSIONS.COMMISSION_PLANS_REVIEW }), hasPermission({ userId: user.id, role: user.role, permissionKey: PERMISSIONS.COMMISSION_PLANS_APPROVE })]) : [false, false];
   const expired = Boolean(plan.effectiveUntil && new Date(plan.effectiveUntil) <= new Date());
-  const isMaker = user?.id === plan.createdBy?.id;
+  const ownerDecision = user?.role === "SUPER_ADMIN" && !plan.scopeKey.startsWith("PROMOTER:") &&
+    !plan.scopeKey.startsWith("QA:") && !plan.rules.some(rule => rule.beneficiaryType === "PROMOTER");
+  const isMaker = !ownerDecision && user?.id === plan.createdBy?.id;
   const canEdit = user && plan.status === "DRAFT" && plan.createdBy?.id === user.id && await hasPermission({ userId: user.id, role: user.role, permissionKey: PERMISSIONS.COMMISSION_PLANS_MANAGE });
   const store = plan.scopeKey.startsWith("STORE:") && user && await hasPermission({ userId: user.id, role: user.role, permissionKey: PERMISSIONS.STORES_READ })
     ? await prisma.store.findUnique({ where: { id: plan.scopeKey.slice(6) }, select: { id: true, name: true } }) : null;
@@ -39,6 +41,6 @@ export default async function CommissionPlanDetailPage({ params }: { params: Pro
     </AdministrationPanel>
     {expired && <p role="status">This plan’s effective period has ended. Approval cannot enable checkout for new orders. Check the agreed terms before preparing a replacement.</p>}
     {isMaker && plan.status === "UNDER_REVIEW" && <p>You created this plan. A different administrator must approve it.</p>}
-    <AdministrationPanel><CommissionPlanActions key={plan.id + ":" + plan.version} expired={expired && plan.subjectType === "MARKETPLACE_STORE_ORDER"} id={plan.id} status={plan.status} canReview={canReview} canApprove={canApprove && !(plan.status === "UNDER_REVIEW" && isMaker)} /></AdministrationPanel>
+    <AdministrationPanel><CommissionPlanActions ownerVersion={ownerDecision ? plan.version : undefined} key={plan.id + ":" + plan.version} expired={expired && plan.subjectType === "MARKETPLACE_STORE_ORDER"} id={plan.id} status={plan.status} canReview={canReview} canApprove={canApprove && !(plan.status === "UNDER_REVIEW" && isMaker)} /></AdministrationPanel>
   </div>;
 }

@@ -70,7 +70,7 @@ export default async function StorePickupPreflightPage({ params, searchParams }:
                 : "Not saved"}
           </dd>
           <dd className="text-xs text-[var(--kt-text-soft)]">
-            Independent review recorded: {report.operatingHoursState.independentReviewRecorded ? "Yes" : "No"} · Physical premises check: Not claimed
+            Checkout review recorded: {report.operatingHoursState.independentReviewRecorded ? "Yes" : "No"} · Physical premises check: Not claimed
           </dd>
         </div>
         <div>
@@ -84,10 +84,10 @@ export default async function StorePickupPreflightPage({ params, searchParams }:
       {report.outstandingChecks.length > 0 ? <section className="mt-5"><h2 className="font-semibold">Remaining verification checks</h2><ul className="mt-2 list-disc space-y-1 pl-5">{report.outstandingChecks.map(code => <li key={code}>{REMAINING_LABELS[code] ?? code}</li>)}</ul></section> : null}
     </OperationalPanel>
     {capabilityPreflight ? (
-      <OperationalPanel title={capabilityPreflight.liveReady ? "Checkout capability preflight: Ready & independently certified" : capabilityPreflight.preflightReady ? "Checkout capability preflight: Ready for independent certification review" : "Checkout capability preflight: Blockers detected"} description="Canonical non-mutating CheckoutCapabilityPreflight evaluated against current pickup, seller identity, coverage, route feasibility, operational/commission policies and offline payment-provider configuration. Public checkout requires separate platform release authorization.">
+      <OperationalPanel title={capabilityPreflight.liveReady ? "Checkout capability preflight: Ready and approved" : capabilityPreflight.preflightReady ? "Checkout capability preflight: Ready for checkout approval" : "Checkout capability preflight: Blockers detected"} description="Canonical non-mutating CheckoutCapabilityPreflight evaluated against current pickup, seller identity, coverage, route feasibility, operational/commission policies and offline payment-provider configuration. Public checkout requires separate platform release authorization.">
         <dl className="grid gap-4 sm:grid-cols-2">
           <div><dt className="text-sm">Preflight capability ready</dt><dd className="font-semibold">{capabilityPreflight.preflightReady ? "YES" : "NO"}</dd></div>
-          <div><dt className="text-sm">Independent reviewer status</dt><dd className="font-semibold">{capabilityPreflight.independentReviewerStatus}</dd></div>
+          <div><dt className="text-sm">Checkout approval</dt><dd className="font-semibold">{capabilityPreflight.independentReviewerStatus === "PENDING_INDEPENDENT_REVIEW" ? "Awaiting approval" : capabilityPreflight.independentReviewerStatus.replaceAll("_", " ")}</dd></div>
           <div><dt className="text-sm">Route feasibility</dt><dd className="font-semibold">{capabilityPreflight.routeFeasibility.verified ? `Verified (${capabilityPreflight.routeFeasibility.provider ?? "route"})` : "Unverified"}</dd></div>
           <div><dt className="text-sm">Payment provider readiness</dt><dd className="font-semibold">{capabilityPreflight.policySummary.paymentProviderReady ? `Ready (${capabilityPreflight.policySummary.paymentProviderEnvironment ?? "configured"})` : "Not ready"}</dd></div>
           <div><dt className="text-sm">Engine proof suite SHA</dt><dd className="font-mono text-xs">{capabilityPreflight.engineProofSuiteSha.slice(0, 16)}…</dd></div>

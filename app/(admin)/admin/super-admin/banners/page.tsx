@@ -7,5 +7,5 @@ import { HomeBannerEditor } from "@/components/admin/HomeBannerEditor";
 export const dynamic="force-dynamic";
 export default async function SuperAdminBanners(){
  const actor=await requireRole(UserRole.SUPER_ADMIN);
- return <ProtectedPageFrame><ProtectedPageHeader title="Homepage banners" description="Prepare accessible editorial banners, schedule publication, require independent review, and disable them immediately."/><HomeBannerEditor state={await readHomeBannerState()} actorId={actor.id}/></ProtectedPageFrame>;
+ return <ProtectedPageFrame><ProtectedPageHeader title="Homepage banners" description="Prepare accessible editorial banners, review and schedule publication, and disable them immediately."/><HomeBannerEditor state={await readHomeBannerState()} actorId={actor.id}/></ProtectedPageFrame>;
 }

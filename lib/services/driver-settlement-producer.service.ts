@@ -1,3 +1,4 @@
+import { hasPolicyApproval } from "@/lib/auth/policy-approval";
 import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
@@ -50,7 +51,7 @@ function isEligibleHistoricalCourierPlan(
       (!plan.effectiveUntil || plan.effectiveUntil > completedAt) &&
       plan.approvedAt &&
       plan.approvedByUserId &&
-      plan.approvedByUserId !== plan.createdByUserId &&
+      hasPolicyApproval(plan.createdByUserId, plan.approvedByUserId, plan.ownerApproved) &&
       plan.approvedAt <= completedAt,
   );
 }
@@ -155,7 +156,7 @@ export async function produceDriverSettlement(orderId: string) {
             recPlan.currency === "ZAR" &&
             recPlan.approvedAt &&
             recPlan.approvedByUserId &&
-            recPlan.approvedByUserId !== recPlan.createdByUserId &&
+            hasPolicyApproval(recPlan.createdByUserId, recPlan.approvedByUserId, recPlan.ownerApproved) &&
             (!recPlan.effectiveUntil || recPlan.effectiveUntil > new Date())
           ) {
             plan = recPlan;
