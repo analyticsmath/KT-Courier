@@ -86,6 +86,19 @@ describe("production closure configuration transactions on isolated PostgreSQL",
     await expect(actOnDeliveryMatrix(author.id, publish)).resolves.toMatchObject({
       status: "ACTIVE", ownerApproved: true, approvedByUserId: author.id,
     });
+    const direct = { action: "SAVE_AND_ACTIVATE" as const, expectedVersion: next.version,
+      effectiveFrom: draft.effectiveFrom, effectiveTo: null, reason: "Review and sign revised delivery bands",
+      rules: [{ ...draft.rules[0], fee: "11.00" }, { ...draft.rules[0], key: "NEXT", minDistanceKm: 40, maxDistanceKm: 60 }] };
+    await expect(saveDeliveryMatrix(maker.id, direct)).rejects.toMatchObject({ status: 403 });
+    await expect(saveDeliveryMatrix(author.id, { ...direct, rules: [direct.rules[0], { ...direct.rules[1], minDistanceKm: 39 }] }))
+      .rejects.toMatchObject({ code: "TARIFF_OVERLAP" });
+    const signed = await saveDeliveryMatrix(author.id, direct);
+    expect(signed).toMatchObject({ status: "ACTIVE", ownerApproved: true, approvedByUserId: author.id, version: next.version + 1 });
+    await expect(saveDeliveryMatrix(author.id, direct)).rejects.toMatchObject({ status: 409 });
+    const active = await listDeliveryMatrices();
+    const route = { distanceKm: 10, sizeClass: null, province: "Gauteng", regionId: "disposable", storeId: "disposable", highRisk: false };
+    expect(selectMarketplaceDeliveryPolicy(active, route).fee).toBe("11.00");
+    expect(selectMarketplaceDeliveryPolicy(active, { ...route, distanceKm: 40 }).ruleKey).toBe("NEXT");
   });
   it("keeps author-submitted acceptance blocked until independent review and binds it to the exact release", async () => {
     const evidence = { kind: "CI" as const, key: "current_ci_certification" as const, releaseSha: "a".repeat(40), observedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60000).toISOString(), evidenceReference: "disposable:ci-evidence", reason: "Disposable evidence governance test", runUrl: "https://github.com/analyticsmath/KT-Courier/actions/runs/1", conclusion: "SUCCESS" as const, skippedCriticalTests: 0 as const, testsPassed: 1 };
