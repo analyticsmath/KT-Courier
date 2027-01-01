@@ -45,6 +45,7 @@ export function StoreProfileForm({ defaultValues, userEmail, storeId }: StorePro
   const [operatingHours, setOperatingHours] = useState<StoreOperatingHours>(
     () => defaultValues?.operatingHours ?? DEFAULT_STORE_OPERATING_HOURS,
   );
+  const [saveHours, setSaveHours] = useState(Boolean(defaultValues?.operatingHours));
   const [saved, setSaved] = useState(false);
   const [pickupFeedback, setPickupFeedback] = useState<{ message: string; checkedAt: string | null } | null>(null);
   const [loading, setLoading] = useState(false);
@@ -72,7 +73,7 @@ export function StoreProfileForm({ defaultValues, userEmail, storeId }: StorePro
       contactPerson: fields.contactPerson.trim(),
       businessPhone: fields.businessPhone.trim(),
       businessEmail: fields.businessEmail.trim(),
-      operatingHours,
+      ...(saveHours && { operatingHours }),
     };
 
     try {
@@ -114,6 +115,7 @@ export function StoreProfileForm({ defaultValues, userEmail, storeId }: StorePro
       <fieldset disabled={loading} className="space-y-6">
       <div>
         <h2 className="text-sm font-bold text-[--kt-text] mb-5">Store information</h2>
+        <p className="mb-3 text-sm">For review, include a contact person, business phone and email. You can save a draft and finish later.</p>
         <div className="space-y-4">
           <div>
             <Label htmlFor="sp_store_name" required>Business / store name</Label>
@@ -162,13 +164,21 @@ export function StoreProfileForm({ defaultValues, userEmail, storeId }: StorePro
         </div>
       </div>
 
-      {!defaultValues?.operatingHours && <p className="text-sm text-[--kt-text-soft]">No trading hours have been saved yet. Review the suggested schedule and adjust it to your actual hours before saving.</p>}
+      <div id="trading-hours" className="scroll-mt-24 space-y-3">
+      {!defaultValues?.operatingHours && <div className="rounded-lg border p-3 text-sm">
+        <p>No trading hours have been saved yet. Edit the suggested hours or confirm them below. Leave this unchecked to save only your contact details.</p>
+        <label className="mt-2 flex items-center gap-2 font-medium">
+          <input type="checkbox" checked={saveHours} onChange={e => { setSaved(false); setSaveHours(e.target.checked); }} />
+          Save this schedule as my trading hours
+        </label>
+      </div>}
       <StoreOperatingHoursFields
         value={operatingHours}
-        onChange={value => { setSaved(false); setOperatingHours(value); }}
+        onChange={value => { setSaved(false); setSaveHours(true); setOperatingHours(value); }}
         idPrefix="sp"
         errors={Object.entries(errors).filter(([key]) => key.startsWith("operatingHours"))}
       />
+      </div>
 
       <div>
         <h2 className="text-sm font-bold text-[--kt-text] mb-4">Login / account email</h2>

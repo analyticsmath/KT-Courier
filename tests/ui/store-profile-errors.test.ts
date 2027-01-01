@@ -50,3 +50,20 @@ it("shows successful profile save separately from a failed fresh route check", a
     expect(host.querySelector('a[href="#pickup-address"]')).not.toBeNull();
   } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
 });
+
+it("saves a contact draft without inventing a schedule and accepts confirmed hours", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const send = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+  vi.stubGlobal("fetch", send);
+  const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(StoreProfileForm, { storeId: "second" })));
+    const submit = () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await act(async () => { submit(); });
+    expect(send.mock.calls[0][0]).toBe("/api/store/profile?storeId=second");
+    expect(JSON.parse(send.mock.calls[0][1].body)).not.toHaveProperty("operatingHours");
+    await act(async () => host.querySelector<HTMLInputElement>('#trading-hours input[type="checkbox"]')!.click());
+    await act(async () => { submit(); });
+    expect(JSON.parse(send.mock.calls[1][1].body).operatingHours.days.monday.closed).toBe(false);
+  } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
+});

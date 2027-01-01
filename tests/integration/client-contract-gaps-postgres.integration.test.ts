@@ -109,7 +109,7 @@ describe("Section 4 functional gaps verified against isolated PostgreSQL", () =>
       });
       expect((await readStoreApplicationFollowUpSummaries([store.id])).get(store.id)?.nextContactDate).toBe("2027-01-12");
       expect(await readOwnerReviewRequest(store.id, owner.id)).toEqual({
-        expectedEventId: correction.lastEventId, requestedItem: "PICKUP", submittedAt: null,
+        missing: ["EMAIL", "CONTACT", "HOURS", "PICKUP"], expectedEventId: correction.lastEventId, requestedItem: "PICKUP", submittedAt: null,
       });
       expect(await readOwnerReviewRequest(store.id, second.id)).toBeNull();
       const submit = (userId: string) => submitStoreProfileForReview(store.id, userId, correction.lastEventId);
@@ -120,6 +120,7 @@ describe("Section 4 functional gaps verified against isolated PostgreSQL", () =>
         contactName: "Store contact", contactEmail: owner.email, contactPhone: "0115550123",
         operatingHours: DEFAULT_STORE_OPERATING_HOURS,
       } });
+      expect((await readOwnerReviewRequest(store.id, owner.id))?.missing).toEqual(["PICKUP"]);
       await expect(submit(owner.id)).rejects.toThrow("map pin");
       await prisma.address.create({ data: {
         type: "PICKUP", storeId: store.id, line1: "12 Test Road", suburb: "Marshalltown",
@@ -135,7 +136,7 @@ describe("Section 4 functional gaps verified against isolated PostgreSQL", () =>
       expect(reviewed.history[1].nextContactDate).toBe("2027-01-12");
       expect(reviewed).toMatchObject({ assignedToUserId: initial.assignedToUserId, contactStatus: "READY_FOR_REVIEW" });
       expect(await readOwnerReviewRequest(store.id, owner.id)).toEqual({
-        requestedItem: null, expectedEventId: reviewed.lastEventId, submittedAt: expect.any(String),
+        missing: [], requestedItem: null, expectedEventId: reviewed.lastEventId, submittedAt: expect.any(String),
       });
       expect(await prisma.notificationEventIntent.count({ where: {
         eventType: "NEW_STORE_APPLICATION", aggregateReference: `profile-review:${reviewed.lastEventId}`,

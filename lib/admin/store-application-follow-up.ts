@@ -96,18 +96,42 @@ export async function readStoreApplicationFollowUpSummaries(storeIds: readonly s
   }));
 }
 
+const reviewFields = {
+  id: true, name: true, status: true, contactName: true, contactEmail: true, contactPhone: true,
+  operatingHours: true, defaultPickupAddress: true, savedAddresses: { where: { type: "PICKUP" } },
+  ownerUser: { select: { status: true, emailVerifiedAt: true } },
+} satisfies Prisma.StoreSelect;
+
+const reviewSteps = {
+  EMAIL: "verify your login email",
+  CONTACT: "save a contact person, business email and phone",
+  HOURS: "save your trading and collection hours",
+  PICKUP: "confirm the pickup street, suburb, city, province, postal code and map pin",
+};
+
+function missingProfileItems(store: Prisma.StoreGetPayload<{ select: typeof reviewFields }>) {
+  const missing: (keyof typeof reviewSteps)[] = [];
+  if (!store.ownerUser?.emailVerifiedAt) missing.push("EMAIL");
+  if (!hasCompleteStoreBusinessContact(store)) missing.push("CONTACT");
+  if (!parseStoreOperatingHours(store.operatingHours)) missing.push("HOURS");
+  const pickup = selectStorePickupCandidate(store.id, store.defaultPickupAddress, store.savedAddresses);
+  if (!completeStorePickupAddress(pickup)) missing.push("PICKUP");
+  return missing;
+}
+
 // Only these predefined tasks and the owner's submission timestamp cross the
 // dashboard boundary. Contact notes and reviewer identity remain private.
 export async function readOwnerReviewRequest(storeId: string, userId: string) {
   const store = await prisma.store.findFirst({
     where: { id: storeId, ownerUserId: userId, status: { in: ["PENDING", "ACTIVE"] } },
-    select: { status: true },
+    select: reviewFields,
   });
   if (!store) return null;
   const prior = await prisma.adminActivityLog.findFirst({ ...query(storeId), select: { id: true, metadata: true } });
   const state = prior ? readState(prior.metadata) : emptyState;
   if (store.status !== "PENDING" && !state.requestedItem) return null;
   return {
+    missing: missingProfileItems(store),
     expectedEventId: prior?.id ?? null,
     requestedItem: state.requestedItem ?? null,
     submittedAt: state.submittedAt ?? null,
@@ -119,11 +143,7 @@ export async function submitStoreProfileForReview(storeId: string, userId: strin
     await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "Store" WHERE "id" = ${storeId} FOR UPDATE`);
     const store = await tx.store.findFirst({
       where: { id: storeId, ownerUserId: userId, status: { in: ["PENDING", "ACTIVE"] } },
-      select: {
-        id: true, name: true, status: true, contactName: true, contactEmail: true, contactPhone: true,
-        operatingHours: true, defaultPickupAddress: true, savedAddresses: { where: { type: "PICKUP" } },
-        ownerUser: { select: { status: true, emailVerifiedAt: true } },
-      },
+      select: reviewFields,
     });
     if (!store || store.ownerUser?.status !== "ACTIVE") {
       throw new StoreApplicationFollowUpError("OWNER_REQUIRED", "Only the active owner can submit this store.");
@@ -135,12 +155,7 @@ export async function submitStoreProfileForReview(storeId: string, userId: strin
       throw new StoreApplicationFollowUpError("FOLLOW_UP_CHANGED", "The review has changed. Reload the store to see its current status.");
     }
 
-    const missing: string[] = [];
-    if (!store.ownerUser.emailVerifiedAt) missing.push("verify your login email");
-    if (!hasCompleteStoreBusinessContact(store)) missing.push("save a contact person, business email and phone");
-    if (!parseStoreOperatingHours(store.operatingHours)) missing.push("save your trading and collection hours");
-    const pickup = selectStorePickupCandidate(store.id, store.defaultPickupAddress, store.savedAddresses);
-    if (!completeStorePickupAddress(pickup)) missing.push("confirm the pickup street, suburb, city, province, postal code and map pin");
+    const missing = missingProfileItems(store).map(item => reviewSteps[item]);
     if (missing.length) {
       throw new StoreApplicationFollowUpError("PROFILE_INCOMPLETE", "Before submitting, please " + missing.join(", then ") + ".");
     }

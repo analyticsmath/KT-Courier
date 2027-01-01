@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { scopeStoreHref } from "@/lib/client-platform/store-context-links";
 import type { readOwnerReviewRequest } from "@/lib/admin/store-application-follow-up";
@@ -13,16 +13,26 @@ const tasks = {
   PICKUP: "Check your pickup street, suburb, city, province, postal code and map pin.",
 };
 
+const steps = [
+  { code: "EMAIL", title: "Sign-in email", anchor: null },
+  { code: "CONTACT", title: "Contact person, business email and phone", anchor: "business-profile" },
+  { code: "HOURS", title: "Trading and collection hours", anchor: "trading-hours" },
+  { code: "PICKUP", title: "Pickup address and map pin", anchor: "pickup-address" },
+] as const;
+
 export function StoreProfileSubmission({ storeId, state }: {
   storeId: string;
   state: NonNullable<Awaited<ReturnType<typeof readOwnerReviewRequest>>>;
 }) {
   const router = useRouter();
+  const pending = useRef(false);
+  const [reload, setReload] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [submitted, setSubmitted] = useState(state.requestedItem ? null : state.submittedAt);
   async function submit() {
-    if (busy || submitted) return;
+    if (pending.current || submitted || state.missing.length || reload) return;
+    pending.current = true;
     setBusy(true);
     setError("");
     try {
@@ -32,28 +42,41 @@ export function StoreProfileSubmission({ storeId, state }: {
       });
       const result = await response.json();
       if (!response.ok || !result.submittedAt) {
+        setReload(response.status === 409 || response.status >= 500 || response.ok);
         setError(result.error ?? "The profile could not be submitted. Reload and try again.");
         return;
       }
       setSubmitted(result.submittedAt);
       router.refresh();
     } catch {
+      setReload(true);
       setError("Could not confirm submission. Reload the page to check the latest status.");
     } finally {
+      pending.current = false;
       setBusy(false);
     }
   }
   const item = state.requestedItem;
-  return <section className="space-y-3 rounded-xl border p-4" aria-label="Business profile review">
+  return <section id="profile-review" className="scroll-mt-24 space-y-3 rounded-xl border p-4" aria-label="Business profile review">
     <h2 className="font-semibold">{submitted ? "Profile sent for review" : item ? "KT Couriers requested an update" : "Business profile draft"}</h2>
     {submitted ? <p role="status">Submitted on {new Date(submitted).toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg" })} SAST. Your shop opens after separate seller, product and checkout approvals.</p> :
       <>
-        <p>{item ? tasks[item] : "Verify your email. Save your business contacts, trading hours and pickup address before requesting review."}</p>
+        {item && <p className="font-medium">{tasks[item]} Save any corrections before returning your profile.</p>}
+        <p role="status">{steps.length - state.missing.length} of {steps.length} checks complete. Only saved details are reviewed.</p>
+        <ul className="divide-y text-sm">
+          {steps.map(step => {
+            const missing = state.missing.includes(step.code);
+            return <li key={step.code} className="flex flex-wrap items-center justify-between gap-2 py-3">
+              {step.anchor ? <Link className="underline" href={scopeStoreHref("/store/profile#" + step.anchor, storeId)}>{step.title}</Link> : step.title}
+              <strong>{step.code === item ? "Update requested" : missing ? "Needed" : "Complete"}</strong>
+              {missing && <p className="w-full">{step.code === "EMAIL" ? "Open the verification link sent to your sign-in email, then refresh this page." : tasks[step.code]}</p>}
+            </li>;
+          })}
+        </ul>
         <div className="flex flex-wrap items-center gap-4">
-          {(item !== "PICKUP") && <Link className="underline" href={scopeStoreHref("/store/profile#business-profile", storeId)}>Edit contacts and hours</Link>}
-          {(!item || item === "PICKUP") && <Link className="underline" href={scopeStoreHref("/store/profile#pickup-address", storeId)}>Edit pickup address</Link>}
-          <Button type="button" disabled={busy} onClick={() => void submit()}>{busy ? "Submitting…" : item ? "Return saved profile for review" : "Submit saved profile for review"}</Button>
+          <Button type="button" disabled={busy || !!state.missing.length || reload} onClick={() => void submit()}>{busy ? "Submitting…" : item ? "Return saved profile for review" : "Submit saved profile for review"}</Button>
         </div>
+        {(reload || state.missing.length > 0) && <Button type="button" variant="secondary" onClick={() => window.location.reload()}>Reload saved details</Button>}
         {error && <p role="alert">{error}</p>}
       </>}
   </section>;
