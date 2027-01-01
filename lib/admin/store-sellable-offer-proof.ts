@@ -9,7 +9,7 @@ import {
   type TrustedParcelClassification,
 } from "@/lib/marketplace-checkout/parcel-classification";
 import { listTrustedPackageVersionsSafely } from "@/lib/marketplace-checkout/parcel-configuration.service";
-import { PACKAGING_PREFIX } from "@/lib/services/catalog-packaging.service";
+import { currentPackageEvidence } from "@/lib/marketplace-checkout/current-package-evidence";
 
 type CatalogReadDb = Prisma.TransactionClient | typeof prisma;
 
@@ -222,25 +222,8 @@ async function selectEligibleOfferPage(
           : loadActiveParcelProfilesForProof(db, now),
       ])
     : [[], []];
-  const trustedVersions = trustedVersionsRaw.map((version) => ({ ...version, packages: [...version.packages] }));
-  if (needsCourierPackaging && typeof (db as { systemSetting?: { findUnique?: unknown } })?.systemSetting?.findUnique === "function") {
-    for (const version of trustedVersions) {
-      for (const entry of version.packages) {
-        if (entry.storeId !== storeId || !entry.authorityReference.startsWith(PACKAGING_PREFIX)) continue;
-        const declRow = await (db as unknown as {
-          systemSetting: { findUnique: (args: { where: { key: string } }) => Promise<{ value: unknown } | null> };
-        }).systemSetting.findUnique({ where: { key: PACKAGING_PREFIX + entry.offerReference } });
-        const revision = (declRow?.value as { revision?: string } | null)?.revision;
-        if (!revision || entry.authorityReference !== `${PACKAGING_PREFIX}${entry.offerReference}:${revision}`) {
-          entry.authorityReference = "STALE_VENDOR_MEASUREMENTS";
-        }
-      }
-    }
-  }
-  const filteredTrustedVersions = trustedVersions.map((version) => ({
-    ...version,
-    packages: version.packages.filter((entry) => entry.authorityReference !== "STALE_VENDOR_MEASUREMENTS"),
-  }));
+  const filteredTrustedVersions = await currentPackageEvidence(db, trustedVersionsRaw, storeId,
+    offers.map(offer => offer.publicReference));
 
   const eligible: EligibleProofOffer[] = [];
   for (const offer of offers) {

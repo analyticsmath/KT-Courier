@@ -6,14 +6,14 @@ import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
 import { packagingPeriodEnded } from "@/lib/marketplace-checkout/effective-packaging";
 
-export function useReviewTime() {
+export function useReviewTime(versions?: readonly unknown[]) {
   const [viewedAt, setViewedAt] = useState<number | null>(null);
   useEffect(() => {
     const updateTime = () => setViewedAt(Date.now());
     updateTime();
     const timer = window.setInterval(updateTime, 60_000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [versions]);
   return viewedAt;
 }
 

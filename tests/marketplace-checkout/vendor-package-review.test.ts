@@ -4,7 +4,11 @@ vi.mock("@/lib/db/prisma", () => ({ prisma: {
   marketplaceCheckout: { findUnique: async () => ({ reviewVersion: 1, lines: [{ reviewVersion: 1, offerReference: "offer", variantReference: "variant", publicationVersion: "1", quantity: 1, modifiers: [] }] }) },
   storeCatalogOffer: { findMany: async () => [{ publicReference: "offer", variant: { publicReference: "variant" }, version: 1 }] },
   store: { findUnique: mocks.store },
-  systemSetting: { findMany: mocks.settings, findUnique: mocks.declaration },
+  systemSetting: { findMany: async (input: { where: { key: { in?: string[] } } }) => {
+    if (!input.where.key.in) return mocks.settings();
+    const row = await mocks.declaration(input);
+    return row ? [{ key: "vendor_catalog_packaging:offer", value: { storeId: "store", offerReference: "offer", ...row.value } }] : [];
+  } },
 } }));
 vi.mock("@/lib/commercial/parcel-profiles", () => ({ publicParcelProfiles: async () => [
   { id: "small", stableKey: "SMALL", versionNumber: 1, lengthCm: 30, widthCm: 20, heightCm: 10, maximumWeightKg: 5 },
@@ -63,4 +67,25 @@ it("isolates QA synthetic packaging from commercial stores and allows matching Q
     status: "UNKNOWN",
     reason: "TRUSTED_PACKAGE_SOURCE_MISSING",
   });
+});
+
+it("checks holds once per cart, including pre-existing multi-unit selections, and leaves signed evidence intact", async () => {
+  const { currentPackageEvidence } = await import("@/lib/marketplace-checkout/current-package-evidence");
+  const { TrustedPackageVersionSchema } = await import("@/lib/marketplace-checkout/parcel-classification");
+  const single = version.packages[0];
+  const box = { storeId: "store", packingRule: "MEASURED_SEALED_CONSIGNMENT",
+    lines: [{ offerReference: "offer", variantReference: "variant", publicationVersion: "1", modifiers: [], quantity: 2 }],
+    weightKg: 2, lengthCm: 22, widthCm: 18, heightCm: 12, authorityReference: "sealed-carton-002" };
+  const history = Array.from({ length: 30 }, (_, i) => TrustedPackageVersionSchema.parse({
+    ...version, version: i + 1, bundles: [box],
+  }));
+  const findMany = vi.fn().mockResolvedValue([
+    { key: "vendor_catalog_packaging:offer", value: { storeId: "store", offerReference: "offer", revision: "reviewed-revision" } },
+    { key: "catalog_package_hold:offer", value: { storeId: "store" } },
+  ]);
+  const filtered = await currentPackageEvidence({ systemSetting: { findMany } } as never, history, "store", ["offer", "offer"]);
+  expect(findMany).toHaveBeenCalledTimes(1);
+  expect(filtered.every(v => !v.packages.length && !v.bundles?.length)).toBe(true);
+  expect(history[0].packages).toEqual([single]);
+  expect(history[0].bundles).toEqual([box]);
 });

@@ -14,10 +14,10 @@ import { MeasuredConsignmentDraft } from "./MeasuredConsignmentDraft";
 
 type Version = TrustedPackageVersion & { updatedAt: string };
 export function MarketplaceTrustedPackageManager({ initial, actorId, canManage, isSuperAdmin = false }: { isSuperAdmin?: boolean; initial: Version[]; actorId: string; canManage: boolean }) {
-  const viewedAt = useReviewTime();
   const [declarations, setDeclarations] = useState<PackageReviewRow[]>([]);
   const [declarationCursor, setDeclarationCursor] = useState<string | null>(null);
   const [versions, setVersions] = useState(initial);
+  const viewedAt = useReviewTime(versions);
   const active = viewedAt === null ? null : pickEffectiveActivePackageVersion(versions, new Date(viewedAt));
   const [busy, setBusy] = useState(false); const [message, setMessage] = useState("");
   const saving = useRef(false);
@@ -30,7 +30,8 @@ export function MarketplaceTrustedPackageManager({ initial, actorId, canManage, 
       const result = await response.json(); if (!response.ok) throw new Error(result.error ?? "Packaging could not be saved.");
       if (activate && result.status !== "ACTIVE") throw new Error("Activation could not be confirmed. Refresh packaging.");
       const current = await fetch("/api/admin/marketplace-trusted-packages", { cache: "no-store" }); if (!current.ok) throw new Error("Saved. Reload the page to read current packaging.");
-      setVersions(await current.json()); setMessage(activate ? "Measurements approved and activated for delivery pricing." : "Trusted package version and audit history saved.");
+      setVersions(await current.json());
+      setMessage(activate ? "Measurements approved and activated for delivery pricing." : "Trusted package version and audit history saved.");
     } catch (error) { setMessage(error instanceof Error ? error.message : "Packaging could not be saved."); }
     finally { saving.current = false; setBusy(false); }
   }

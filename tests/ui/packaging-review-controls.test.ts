@@ -65,7 +65,12 @@ it.each([true, false])("reviews the actual store and offer from the queue, owner
   };
   const request = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ declarations: [row] }) })
     .mockResolvedValueOnce({ ok: true, json: async () => ({ status: isSuperAdmin ? "ACTIVE" : "DRAFT", offerReference: row.offerReference }) })
-    .mockResolvedValueOnce({ ok: true, json: async () => [] });
+    .mockResolvedValueOnce({ ok: true, json: async () => isSuperAdmin ? [{
+      version: 1, status: "ACTIVE", createdByUserId: "reviewer", approvedByUserId: "reviewer", ownerApproved: true,
+      approvedAt: new Date().toISOString(), effectiveFrom: new Date().toISOString(), effectiveTo: null,
+      packages: [{ ...row, publicationVersion: "5", variantReference: row.offer.variantReference, modifiers: [],
+        authorityReference: "vendor_catalog_packaging:CO-apple:" + row.revision }],
+    }] : [] });
   vi.stubGlobal("fetch", request);
   try {
     await act(async () => root.render(React.createElement(MarketplaceTrustedPackageManager,
@@ -78,6 +83,10 @@ it.each([true, false])("reviews the actual store and offer from the queue, owner
     expect(JSON.parse(request.mock.calls[1][1].body)).toEqual(isSuperAdmin
       ? { action: "APPROVE_VENDOR_PACKAGE", storeId: row.storeId, offerReference: row.offerReference, offerVersion: 5, revision: row.revision }
       : { offerReference: row.offerReference, revision: row.revision, expectedVersion: 0, reason: expect.any(String) });
+    if (isSuperAdmin) {
+      expect(host.textContent).toContain("Measurements approved for one packed unit");
+      expect(host.querySelector("article button")).toBeNull();
+    }
     expect(host.textContent).toContain(isSuperAdmin ? "Package activated for APPLE" : "another authorised administrator");
   } finally {
     await act(async () => root.unmount());

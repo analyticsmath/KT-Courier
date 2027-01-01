@@ -1,3 +1,4 @@
+import { currentPackageEvidence } from "./current-package-evidence";
 import { randomUUID } from "node:crypto";
 import { CatalogPackagingSchema } from "@/lib/validation/catalog-packaging";
 import { packageFitsLimits } from "@/lib/catalog/package-fit";
@@ -537,13 +538,6 @@ export async function classifyPersistedCheckoutParcel(checkoutReference: string 
     }
   }
   const versions = await listTrustedPackageVersions();
-  // Changed vendor evidence invalidates its old review; declarations never authorize a tariff.
-  for (const version of versions) for (const entry of version.packages) {
-    if (entry.storeId !== storeId || !lines.some(line => line.offerReference === entry.offerReference) || !entry.authorityReference.startsWith(PACKAGING_PREFIX)) continue;
-    const row = await prisma.systemSetting.findUnique({ where: { key: PACKAGING_PREFIX + entry.offerReference } });
-    const revision = (row?.value as { revision?: string } | null)?.revision;
-    if (!revision || entry.authorityReference !== `${PACKAGING_PREFIX}${entry.offerReference}:${revision}`) entry.authorityReference = "STALE_VENDOR_MEASUREMENTS";
-  }
-  const currentVersions = versions.map(version => ({ ...version, packages: version.packages.filter(entry => entry.authorityReference !== "STALE_VENDOR_MEASUREMENTS") }));
+  const currentVersions = await currentPackageEvidence(prisma, versions, storeId, lines.map(line => line.offerReference));
   return classifyTrustedMarketplaceParcel({ storeId, storeIsQaAcceptance: Boolean(storeRow?.isQaAcceptance), lines, versions: currentVersions, profiles: await publicParcelProfiles() });
 }
