@@ -1,10 +1,29 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 
 type Action = "APPROVE_TEMPLATE" | "PUBLISH_TEMPLATE" | "APPROVE_RECIPIENT_POLICY" | "PREPARE_ROUTE" | "APPROVE_ROUTE" | "ACTIVATE_ROUTE";
 export type CustomerOrderReviewRow = { revision: string; eventType: string; recipientPolicyKey: string; label: string; recipientSummary: string; title: string; body: string; templateStatus: string; recipientPolicyStatus: string; routeStatus: string; activatedAt: string | null; actions: { action: Action; label: string }[]; publisherMustDiffer: boolean; activatorMustDiffer: boolean };
+const expectedStatus: Record<Action, string> = {
+  APPROVE_TEMPLATE: "APPROVED", PUBLISH_TEMPLATE: "PUBLISHED", APPROVE_RECIPIENT_POLICY: "APPROVED",
+  PREPARE_ROUTE: "DRAFT", APPROVE_ROUTE: "APPROVED", ACTIVATE_ROUTE: "ACTIVE",
+};
+
+async function postReview(url: string, expected: string, body?: { action: Action; revision: string }) {
+  const unconfirmed = "Could not confirm the result. Check the refreshed status before trying again.";
+  const response = await fetch(url, {
+    method: "POST", signal: AbortSignal.timeout(45000),
+    ...(body && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+  }).catch(() => { throw new Error(unconfirmed); });
+  if (response.status === 429) throw new Error("Too many reviews in a minute. Wait a minute, then continue with the remaining items.");
+  if (response.status === 401 || response.status === 403) throw new Error("Check your sign-in and review permissions before continuing.");
+  const result = await response.json().catch(() => null);
+  if (result?.error === "NOTIFICATION_REVIEW_CONFLICT") throw new Error("This event changed. Review the refreshed details before continuing.");
+  if (response.status === 409) throw new Error("The saved configuration conflicts with this action. Check the latest template and route.");
+  if (!response.ok || result?.data?.status !== expected) throw new Error(unconfirmed);
+}
+
 const formatActivationTime = (value: string) => {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "an unknown time";
@@ -22,51 +41,45 @@ export function CustomerOrderNotificationReview({ rows, locked, canPrepareDrafts
   const batchTargets = batchAction === "APPROVE_RECIPIENT_POLICY"
     ? [...new Map(eligibleRows.map(row => [row.recipientPolicyKey, row])).values()] : eligibleRows;
   const batchUnit = batchAction === "APPROVE_RECIPIENT_POLICY" ? "recipient policies" : "events";
-  async function saveReview(eventType: string, action: Action) {
-    const revision = rows.find(row => row.eventType === eventType)?.revision;
-    const response = await fetch(`/api/admin/notifications/customer-orders/${encodeURIComponent(eventType)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, revision }) });
-    const result = await response.json();
-    if (result.error === "NOTIFICATION_REVIEW_CONFLICT") {
-      startTransition(() => router.refresh());
-      throw new Error("This event changed while you were reviewing it. Check the refreshed details before trying again.");
-    }
-    if (!response.ok) throw new Error(result.error || "The review action could not be completed.");
-    return String(result.data.status);
+  const pending = useRef(false);
+  const stop = useRef(false);
+  function begin(key: string) {
+    if (pending.current || refreshing) return false;
+    pending.current = true;
+    stop.current = false;
+    setBusy(key); setError(""); setMessage("");
+    return true;
   }
-  async function reviewBatch() {
-    if (locked || !batchTargets.length || busy || refreshing) return;
-    setBusy("batch"); setError(""); setMessage("");
+  function finish() {
+    startTransition(() => router.refresh());
+    pending.current = false;
+    setBusy(null);
+  }
+  async function review(targets: CustomerOrderReviewRow[], action: Action, batch: boolean) {
+    if (locked || !targets.length || !begin(batch ? "batch" : targets[0].eventType + ":" + action)) return;
     let saved = 0;
-    const failed: string[] = [];
-    // One explicit stage at a time; each existing API request rechecks
-    // permissions, current evidence and separation of reviewer duties.
-    for (const row of batchTargets) {
-      try { await saveReview(row.eventType, batchAction); saved++; }
-      catch (failure) { failed.push(`${row.label}: ${failure instanceof Error ? failure.message : "Review failed"}`); }
-    }
-    setMessage(`${saved} of ${batchTargets.length} eligible ${batchUnit} reviews saved.`);
-    if (failed.length) setError(failed.join("; "));
-    startTransition(() => router.refresh()); setBusy(null);
-  }
-  async function act(eventType: string, action: Action) {
-    setBusy(`${eventType}:${action}`); setError(""); setMessage("");
     try {
-      const status = await saveReview(eventType, action);
-      setMessage(`Saved: ${status.replaceAll("_", " ").toLowerCase()}.`);
-      startTransition(() => router.refresh());
-    } catch (failure) { setError(failure instanceof Error ? failure.message : "The review action could not be completed."); }
-    finally { setBusy(null); }
+      for (const row of targets) {
+        if (stop.current) break;
+        if (batch) setMessage(`Reviewing ${row.label} · ${saved} of ${targets.length} saved`);
+        await postReview(`/api/admin/notifications/customer-orders/${encodeURIComponent(row.eventType)}`, expectedStatus[action], { action, revision: row.revision });
+        saved++;
+      }
+      if (!batch) setMessage(`Saved ${expectedStatus[action].toLowerCase()}.`);
+    } catch (failure) {
+      setError(`${targets[saved].label} — ${failure instanceof Error ? failure.message : "Check the current review status."}`);
+    } finally {
+      if (batch) setMessage(`${saved} of ${targets.length} eligible ${batchUnit} saved.${saved < targets.length ? " Review stopped." : ""}`);
+      finish();
+    }
   }
   async function prepareDrafts() {
-    setBusy("prepare"); setError(""); setMessage("");
+    if (!canPrepareDrafts || !begin("prepare")) return;
     try {
-      const response = await fetch("/api/admin/notifications/customer-orders/prepare", { method: "POST" });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Draft preparation failed.");
-      setMessage("Missing template drafts and eligible route drafts prepared. Independent review, publication and activation are still required.");
-      startTransition(() => router.refresh());
+      await postReview("/api/admin/notifications/customer-orders/prepare", "DRAFTS_PREPARED");
+      setMessage("Drafts prepared. Review the outstanding approvals below. No messages were sent.");
     } catch (failure) { setError(failure instanceof Error ? failure.message : "Draft preparation failed."); }
-    finally { setBusy(null); }
+    finally { finish(); }
   }
   return <div className="space-y-6">
     {canPrepareDrafts && <button type="button" disabled={Boolean(busy) || refreshing} onClick={prepareDrafts} className="rounded-lg border border-[var(--eo-border)] px-4 py-2 disabled:opacity-50">{busy === "prepare" ? "Preparing…" : "Prepare missing or updated notification drafts"}</button>}
@@ -75,11 +88,12 @@ export function CustomerOrderNotificationReview({ rows, locked, canPrepareDrafts
       <p className="text-sm">Review the copy and recipient policy below before applying a step. Super Admins can approve and publish each event. Other approvers need a second administrator to publish.</p>
       <div className="flex flex-wrap items-end gap-3">
         <label className="flex flex-col gap-1 text-sm">Review step
-          <select value={batchAction} onChange={event => setBatchAction(event.target.value as Action)} className="rounded-md border border-[var(--eo-border)] p-2">
+          <select disabled={Boolean(busy) || refreshing} value={batchAction} onChange={event => setBatchAction(event.target.value as Action)} className="rounded-md border border-[var(--eo-border)] p-2">
             {(["APPROVE_RECIPIENT_POLICY", "APPROVE_TEMPLATE", "PUBLISH_TEMPLATE", "PREPARE_ROUTE", "APPROVE_ROUTE", "ACTIVATE_ROUTE"] as const).map(action => <option key={action} value={action}>{action.replaceAll("_", " ").toLowerCase()}</option>)}
           </select>
         </label>
-        <button type="button" disabled={!batchTargets.length || Boolean(busy) || refreshing} onClick={reviewBatch} className="rounded-md border border-[var(--eo-border)] p-2 disabled:opacity-50">{busy === "batch" ? "Saving reviews…" : `Apply to ${batchTargets.length} eligible ${batchUnit}`}</button>
+        <button type="button" disabled={!batchTargets.length || Boolean(busy) || refreshing} onClick={() => void review(batchTargets, batchAction, true)} className="rounded-md border border-[var(--eo-border)] p-2 disabled:opacity-50">{busy === "batch" ? "Saving reviews…" : `Apply to ${batchTargets.length} eligible ${batchUnit}`}</button>
+        {busy === "batch" && <button type="button" className="rounded-md border p-2" onClick={() => { stop.current = true; }}>Stop after this review</button>}
       </div>
       {batchTargets.length > 0 && <details className="text-sm"><summary>Review targets included in this step</summary><ul className="list-disc pl-5">{batchTargets.map(row => <li key={row.eventType}>{row.label}</li>)}</ul></details>}
     </section>}
@@ -94,7 +108,7 @@ export function CustomerOrderNotificationReview({ rows, locked, canPrepareDrafts
       {row.activatedAt && <p className="text-sm">Current route activated on {formatActivationTime(row.activatedAt)}.</p>}
       {row.publisherMustDiffer && <p>A different administrator must publish this approved template.</p>}
       {row.activatorMustDiffer && <p>A different administrator must activate this approved route.</p>}
-      <div className="flex flex-wrap gap-3">{row.actions.map(({ action, label }) => <button key={action} type="button" disabled={locked || Boolean(busy) || refreshing} onClick={() => act(row.eventType, action)} className="rounded-lg border border-[var(--eo-border)] px-4 py-2 disabled:opacity-50">{busy === `${row.eventType}:${action}` ? "Saving…" : label}</button>)}</div>
+      <div className="flex flex-wrap gap-3">{row.actions.map(({ action, label }) => <button key={action} type="button" disabled={locked || Boolean(busy) || refreshing} onClick={() => void review([row], action, false)} className="rounded-lg border border-[var(--eo-border)] px-4 py-2 disabled:opacity-50">{busy === `${row.eventType}:${action}` ? "Saving…" : label}</button>)}</div>
     </section>)}
   </div>;
 }
