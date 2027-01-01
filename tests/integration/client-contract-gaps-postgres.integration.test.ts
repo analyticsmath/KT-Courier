@@ -20,7 +20,8 @@ import { getStoreOperationsSnapshot } from "@/lib/services/admin-store-operation
 import { setStoreFeatured, setStoreRecommendation } from "@/lib/services/admin-stores.service";
 import { PromoterProgrammeConfigService } from "@/lib/promoters/programme-config.service";
 import { submitStoreReview, listMyStoreReviewOpportunities, listStoreSellerReviews, replyStoreReview } from "@/lib/client-platform/store-reviews.service";
-import { listStores } from "@/lib/services/admin-stores.service";
+import { updateStoreProfile, getStoreProfile } from "@/lib/services/profiles.service";
+import { listStores, getStoreDetail, setStoreStatus } from "@/lib/services/admin-stores.service";
 import { submitProductReview } from "@/lib/client-platform/product-reviews.service";
 import { AdvertisingProductionLockedError } from "@/lib/advertising/production-lock";
 
@@ -56,6 +57,32 @@ describe("Section 4 functional gaps verified against isolated PostgreSQL", () =>
     expect(census.counts.public).toBe(count);
     expect(census.total).toBe(total);
     expect(census.rows.length).toBe(Math.min(total, 25));
+  });
+
+  it("keeps contact changes and approval evidence in the chosen business workspace", async () => {
+    const owner = await prisma.user.create({ data: {
+      name: "Account owner", role: "STORE", email: marker + "-multiple@example.test", status: "ACTIVE", emailVerifiedAt: new Date(),
+      storeProfile: { create: { storeName: "First", businessEmail: "first@example.test" } },
+    } });
+    const first = await prisma.store.create({ data: { name: "First", ownerUserId: owner.id, slug: marker + "-first", status: "PENDING" } });
+    try {
+      expect((await getStoreProfile(owner.id, first.id))?.storeProfile?.storeName).toBe("First");
+      const second = await prisma.store.create({ data: { name: "Second", ownerUserId: owner.id, slug: marker + "-second", status: "PENDING" } });
+      expect((await getStoreDetail(second.id))?.ownerUser?.storeProfile).toBeNull();
+      expect((await getStoreProfile(owner.id, second.id))?.storeProfile).toBeNull();
+      await expect(setStoreStatus(second.id, "ACTIVE")).rejects.toMatchObject({ blockers: ["BUSINESS_CONTACT_MISSING"] });
+      const updated = await updateStoreProfile(owner.id, { contactPerson: "Shop manager", businessPhone: "0115550123" }, second.id);
+      expect(updated.store).toMatchObject({ id: second.id, contactName: "Shop manager" });
+      expect((await setStoreStatus(second.id, "ACTIVE")).status).toBe("ACTIVE");
+      expect(await prisma.user.findUniqueOrThrow({ where: { id: owner.id }, include: { storeProfile: true } }))
+        .toMatchObject({ name: "Account owner", storeProfile: { contactPerson: null, businessPhone: null } });
+      expect((await getStoreProfile(owner.id, first.id))?.store?.contactPhone).toBeNull();
+    } finally {
+      await prisma.adminActivityLog.deleteMany({ where: { actorUserId: owner.id } });
+      await prisma.storefrontStoreDocument.deleteMany({ where: { store: { ownerUserId: owner.id } } });
+      await prisma.store.deleteMany({ where: { ownerUserId: owner.id } });
+      await prisma.user.delete({ where: { id: owner.id } });
+    }
   });
 
   it("serializes real store application claims and preserves a contact history without granting activation", async () => {

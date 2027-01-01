@@ -78,7 +78,10 @@ export async function getStoreProfile(
     prisma.user.findUnique({ where: { id: userId } }),
     access.store.ownerUserId
       ? prisma.storeProfile.findUnique({
-          where: { userId: access.store.ownerUserId },
+          where: {
+            userId: access.store.ownerUserId,
+            user: { ownedStores: { none: { id: { not: access.store.id } } } },
+          },
         })
       : null,
   ]);
@@ -172,15 +175,18 @@ export async function updateStoreProfile(
   };
 
   await prisma.$transaction(async (tx) => {
-    await tx.storeProfile.upsert({
-      where: { userId: store.ownerUserId! },
-      create: {
-        userId: store.ownerUserId!,
-        storeName: input.storeName ?? store.name,
-        ...profileData,
-      },
-      update: profileData,
-    });
+    // The legacy profile is keyed by user. It cannot represent several stores.
+    if (await tx.store.count({ where: { ownerUserId: store.ownerUserId } }) === 1) {
+      await tx.storeProfile.upsert({
+        where: { userId: store.ownerUserId! },
+        create: {
+          userId: store.ownerUserId!,
+          storeName: input.storeName ?? store.name,
+          ...profileData,
+        },
+        update: profileData,
+      });
+    }
     const client = tx as unknown as {
       storeCheckoutCertification?: Partial<typeof prisma.storeCheckoutCertification>;
       storefrontStoreDocument?: { updateMany?: unknown };
@@ -195,11 +201,6 @@ export async function updateStoreProfile(
     if (readinessChanged && client.storefrontStoreDocument) {
       await rebuildStorefrontStoreDocument(store.id, tx);
     }
-    if (access.owner && input.contactPerson !== undefined)
-      await tx.user.update({
-        where: { id: userId },
-        data: { name: input.contactPerson || null },
-      });
     await tx.adminActivityLog.create({
       data: {
         actorUserId: userId,
@@ -218,5 +219,5 @@ export async function updateStoreProfile(
       },
     });
   });
-  return (await getStoreProfile(userId))!;
+  return (await getStoreProfile(userId, store.id))!;
 }

@@ -1,3 +1,5 @@
+import { validStoreBusinessPhone } from "@/lib/storefront/store-business-contact";
+
 /** Account approval needs one reachable contact. Checkout checks the full profile separately. */
 type AccountFacts = {
   name: string;
@@ -6,6 +8,7 @@ type AccountFacts = {
   ownerUser: {
     status: string;
     emailVerifiedAt: Date | null;
+    _count?: { ownedStores: number };
     storeProfile: { businessEmail: string | null; businessPhone: string | null } | null;
   } | null;
 };
@@ -27,8 +30,9 @@ export function accountApprovalBlockers(store: AccountFacts) {
     if (owner.status !== "ACTIVE") blockers.push("OWNER_ACCOUNT_NOT_ACTIVE");
     if (!owner.emailVerifiedAt) blockers.push("OWNER_EMAIL_NOT_VERIFIED");
   }
-  const email = (store.contactEmail ?? owner?.storeProfile?.businessEmail ?? "").trim();
-  const phone = store.contactPhone ?? owner?.storeProfile?.businessPhone ?? "";
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && phone.replace(/\D/g, "").length < 7) blockers.push("BUSINESS_CONTACT_MISSING");
+  const legacy = (owner?._count?.ownedStores ?? 1) === 1 ? owner?.storeProfile : null;
+  const email = (store.contactEmail ?? legacy?.businessEmail ?? "").trim();
+  const phone = store.contactPhone ?? legacy?.businessPhone ?? "";
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && !validStoreBusinessPhone(phone)) blockers.push("BUSINESS_CONTACT_MISSING");
   return blockers;
 }

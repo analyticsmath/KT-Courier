@@ -16,3 +16,9 @@ it("lists all owner blockers without treating checkout setup as an account prere
     ownerUser: { ...store.ownerUser, status: "SUSPENDED", emailVerifiedAt: null } }))
     .toEqual(["OWNER_ACCOUNT_NOT_ACTIVE", "OWNER_EMAIL_NOT_VERIFIED"]);
 });
+
+it("rejects malformed numbers and ambiguous legacy contacts", () => {
+  expect(accountApprovalBlockers({ ...store, contactPhone: "wrong 12345678" })).toEqual(["BUSINESS_CONTACT_MISSING"]);
+  expect(accountApprovalBlockers({ ...store, ownerUser: { ...store.ownerUser, _count: { ownedStores: 2 },
+    storeProfile: { businessPhone: "0115550123", businessEmail: "first@example.test" } } })).toEqual(["BUSINESS_CONTACT_MISSING"]);
+});

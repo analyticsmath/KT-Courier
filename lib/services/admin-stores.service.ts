@@ -208,7 +208,7 @@ export async function getStoreDetail(id: string) {
   const store = await prisma.store.findUnique({
     where: { id },
     include: {
-      ownerUser: { include: { storeProfile: true } },
+      ownerUser: { include: { storeProfile: true, _count: { select: { ownedStores: true } } } },
       defaultPickupAddress: true,
       savedAddresses: { where: { type: "PICKUP" } },
     },
@@ -251,7 +251,7 @@ export async function getStoreDetail(id: string) {
           status: store.ownerUser.status,
           emailVerifiedAt: store.ownerUser.emailVerifiedAt,
           createdAt: store.ownerUser.createdAt,
-          storeProfile: store.ownerUser.storeProfile ? {
+          storeProfile: store.ownerUser._count.ownedStores === 1 && store.ownerUser.storeProfile ? {
             storeName: store.ownerUser.storeProfile.storeName,
             contactPerson: store.ownerUser.storeProfile.contactPerson,
             businessPhone: store.ownerUser.storeProfile.businessPhone,
@@ -346,6 +346,7 @@ export async function setStoreStatus(
             id: true,
             status: true,
             emailVerifiedAt: true,
+            _count: { select: { ownedStores: true } },
             storeProfile: {
               select: {
                 businessEmail: true,

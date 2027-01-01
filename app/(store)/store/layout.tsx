@@ -45,10 +45,7 @@ export default async function StoreLayout({
     redirect("/business-workspaces");
   }
 
-  const [profile, navigation, notifications] = await Promise.all([
-    prisma.storeProfile.findUnique({
-      where: { userId: access.store.ownerUserId ?? user.id },
-    }),
+  const [navigation, notifications] = await Promise.all([
     getProtectedNavigationForUser({
       userId: user.id,
       role: UserRole.STORE,
@@ -57,7 +54,7 @@ export default async function StoreLayout({
     getProtectedNotificationProjection(user.id, "/store/notifications"),
   ]);
   const displayName = access.owner
-    ? (profile?.storeName ?? user.name ?? user.email)
+    ? (access.store.name || user.name || user.email)
     : (user.name ?? user.email);
   if (!access.owner) {
     const visible = (href: string) =>
