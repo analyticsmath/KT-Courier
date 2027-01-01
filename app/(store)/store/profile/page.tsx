@@ -64,8 +64,13 @@ export default async function StoreProfilePage({ searchParams }: { searchParams?
   const latest = sellerIdentity?.proposals.find(item =>
     item.makerUserId === user.id && item.input.expectedIdentityReference === (sellerIdentity.currentIdentity?.publicReference ?? null) &&
     (item.status !== "PENDING_REVIEW" || !item.input.effectiveUntil || new Date(item.input.effectiveUntil) > now));
-  const previous = latest?.input;
-  const sellerForm = sellerIdentity && <StoreSellerIdentityForm key={context + ":" + (latest?.reference ?? "first")}
+  // Copy only details supplied by the signed-in owner for this store.
+  const approved = sellerIdentity?.currentIdentity;
+  const approvedSubmission = approved && sellerIdentity.proposals.find(item =>
+    item.makerUserId === user.id && item.status === "APPROVED" && item.identityReference === approved.publicReference);
+  const previous = latest?.input ?? approvedSubmission?.input;
+  const sellerForm = sellerIdentity && <StoreSellerIdentityForm key={context + ":" + (latest?.reference ?? approved?.publicReference ?? "first")}
+    approvedStart={approved?.effectiveFrom.toISOString()}
     storeId={context} currentReference={sellerIdentity.currentIdentity?.publicReference ?? null}
     storeName={defaultValues.storeName}
     previous={previous ? {

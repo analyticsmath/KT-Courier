@@ -35,9 +35,35 @@ export default async function StoreSellerIdentityPage({ params }: { params: Prom
       return "The new version must start after the latest approved version began. Ask the owner to correct the start date.";
     return null;
   };
-  const hasPending = state.proposals.some(item => item.status === "PENDING_REVIEW");
+  const pending = state.proposals.filter(item => item.status === "PENDING_REVIEW" && item.makerUserId === store.ownerUserId);
+  const history = state.proposals.filter(item => !pending.includes(item));
+  const setupHref = `/admin/stores/${encodeURIComponent(id)}#store-setup`;
+  const panel = (item: (typeof state.proposals)[number]) => <OperationalPanel key={item.reference} title={`${item.input.identityVersion} · ${item.status.replaceAll("_", " ")}`}>
+      {item.status === "PENDING_REVIEW" && <p className="mb-3 text-sm">
+        Submitted {new Date(item.updatedAt).toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg" })} SAST
+        {pending.length > 1 && item === pending[0] && " · Most recent submission"}
+      </p>}
+      <dl className="grid gap-2 break-words sm:grid-cols-2">
+        <dt>Legal seller name</dt><dd>{item.input.legalName}</dd>
+        <dt>Trading name</dt><dd>{item.input.tradingName ?? "Not supplied"}</dd>
+        <dt>Registration reference</dt><dd>{item.input.registrationReference ?? "Not supplied"}</dd>
+        <dt>VAT status</dt><dd>{item.input.vatRegistrationStatus === "REGISTERED" ? "Registered" : "Not registered"}</dd>
+        <dt>VAT reference</dt><dd>{item.input.vatNumber ?? "Not supplied"}</dd>
+        <dt>Receipt classification</dt><dd>{item.input.invoiceClassification === "RECEIPT" ? "Receipt" : "Tax invoice"}</dd>
+        <dt>Terms reference</dt><dd>{item.input.termsReference ?? "Not supplied"}</dd>
+        <dt>Effective from</dt><dd>{item.input.effectiveFrom}</dd>
+        <dt>Effective until</dt><dd>{item.input.effectiveUntil ?? "Open ended"}</dd>
+        <dt>Supplied evidence</dt><dd className="min-w-0 break-all">{/^PMO-[a-f0-9-]{36}$/i.test(item.input.sourceEvidenceReference) ? canReadEvidence ? <a className="mt-2 block underline" href={`/api/private-media/${encodeURIComponent(item.input.sourceEvidenceReference)}`}>Download supplied verification document</a> : <p>Document access requires private_media.read. Refer this case to an authorised reviewer.</p> : item.input.sourceEvidenceReference}</dd>
+      </dl>
+      {item.status === "REJECTED" && item.review?.reason && <p className="mt-3 text-sm">Sent to seller — {item.review.reason}</p>}
+      {item.status === "PENDING_REVIEW" && allowed && (reviewIssue(item)
+        ? <p>{reviewIssue(item)}</p>
+        : <StoreSellerIdentityReview key={item.updatedAt} storeId={id} proposalReference={item.reference}
+            updatedAt={item.updatedAt} approvalIssue={approvalIssue(item)} />)}
+    </OperationalPanel>;
+
   return <ProtectedPageFrame><ProtectedPageHeader title="Seller identity review" eyebrow="Store governance" description={store.name} />
-    <Link href={`/admin/stores/${encodeURIComponent(id)}#store-setup`} className="underline underline-offset-4">Back to store setup</Link>
+    <Link href={setupHref} className="underline underline-offset-4">Back to store setup</Link>
     {store.isQaAcceptance ? (
       <QaSandboxBanner
         persona="QA Acceptance Seller"
@@ -49,14 +75,14 @@ export default async function StoreSellerIdentityPage({ params }: { params: Prom
     ) : null}
     <OperationalPanel title="Latest approved version"><p>{state.currentIdentity ? `${state.currentIdentity.identityVersion} · ${state.currentIdentity.legalName} · ${describeApprovedSellerWindow(state.currentIdentity)}` : "No approved seller identity."}</p><p>Approval applies to the recorded effective window. Commercial policy approval remains a separate checkout requirement.</p></OperationalPanel>
     {!allowed && <p>Read-only review. Missing permissions for a seller decision: {missing.join(", ")}.</p>}
-    {!hasPending && <p>No owner submissions are awaiting review. The owner can submit a new declaration under Store settings → Legal seller identity.</p>}
-    {state.proposals.map(item => <OperationalPanel key={item.reference} title={`${item.input.identityVersion} · ${item.status.replaceAll("_", " ")}`}>
-      <dl className="grid gap-2 break-words sm:grid-cols-2"><dt>Legal seller name</dt><dd>{item.input.legalName}</dd><dt>Trading name</dt><dd>{item.input.tradingName ?? "Not supplied"}</dd><dt>Registration reference</dt><dd>{item.input.registrationReference ?? "Not supplied"}</dd><dt>VAT status</dt><dd>{item.input.vatRegistrationStatus}</dd><dt>VAT reference</dt><dd>{item.input.vatNumber ?? "Not supplied"}</dd><dt>Receipt classification</dt><dd>{item.input.invoiceClassification}</dd><dt>Terms reference</dt><dd>{item.input.termsReference ?? "Not supplied"}</dd><dt>Effective from</dt><dd>{item.input.effectiveFrom}</dd><dt>Effective until</dt><dd>{item.input.effectiveUntil ?? "Open ended"}</dd><dt>Supplied evidence</dt><dd>{item.input.sourceEvidenceReference}{/^PMO-[a-f0-9-]{36}$/.test(item.input.sourceEvidenceReference) ? canReadEvidence ? <a className="mt-2 block underline" href={`/api/private-media/${encodeURIComponent(item.input.sourceEvidenceReference)}`}>Download supplied verification document</a> : <p>Document access requires private_media.read. Refer this case to an authorised reviewer.</p> : null}</dd></dl>
-      {item.status === "REJECTED" && item.review?.reason && <p className="mt-3 text-sm">Sent to seller — {item.review.reason}</p>}
-      {item.status === "PENDING_REVIEW" && allowed && (reviewIssue(item)
-        ? <p>{reviewIssue(item)}</p>
-        : <StoreSellerIdentityReview key={item.updatedAt} storeId={id} proposalReference={item.reference}
-            updatedAt={item.updatedAt} approvalIssue={approvalIssue(item)} />)}
-    </OperationalPanel>)}
+    {!pending.length && <p>No submissions from the current owner are waiting for review.{" "}
+      <Link className="underline" href={setupHref}>Check remaining store requirements</Link>
+    </p>}
+    {pending.length > 1 && <p role="status">{pending.length} submissions are awaiting review. Check the latest details before approving a version. Earlier submissions may be outdated.</p>}
+    {pending.map(panel)}
+    {history.length > 0 && <details>
+      <summary className="cursor-pointer py-3 font-semibold">Past decisions and former owner submissions ({history.length})</summary>
+      <div className="space-y-4">{history.map(panel)}</div>
+    </details>}
   </ProtectedPageFrame>;
 }

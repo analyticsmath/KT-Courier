@@ -148,3 +148,33 @@ it("keeps corrections but requires a fresh confirmation and submits only a succe
     vi.unstubAllGlobals();
   }
 });
+
+it("starts a renewal after the approved version and checks the end date before uploading", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const post = vi.fn();
+  vi.stubGlobal("fetch", post);
+  try {
+    await act(async () => root.render(createElement(StoreSellerIdentityForm, {
+      currentReference: "SID-approved", approvedStart: "2099-05-01T11:48:30.000Z",
+      previous: { legalName: "Example seller", vatRegistrationStatus: "NOT_REGISTERED", invoiceClassification: "RECEIPT" },
+    })));
+    const start = host.querySelector<HTMLInputElement>('[name="effectiveFrom"]')!;
+    expect(start.min).toBe("2099-05-01T11:49");
+    expect(start.value).toBe(start.min);
+    const file = host.querySelector<HTMLInputElement>("#seller-evidence-file")!;
+    Object.defineProperty(file, "files", { value: [new File(["sample"], "seller.pdf", { type: "application/pdf" })] });
+    await act(async () => {
+      file.dispatchEvent(new Event("change", { bubbles: true }));
+      host.querySelector<HTMLInputElement>('[name="confirmSuppliedDetails"]')!.click();
+      host.querySelector<HTMLInputElement>('[name="effectiveUntil"]')!.value = start.value;
+    });
+    await act(async () => host.querySelector("form")!.requestSubmit());
+    expect(post).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("end date");
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

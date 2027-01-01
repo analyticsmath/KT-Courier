@@ -7,16 +7,14 @@ import { Input } from "@/components/ui/Input";
 import { utcDateInputToIso } from "@/lib/utils/utc-date-input";
 import { suggestSellerIdentityVersion } from "@/lib/validation/store-seller-identity";
 
-function defaultUtcDateTimeLocal(): string {
-  const now = new Date();
-  now.setSeconds(0, 0);
-  return now.toISOString().slice(0, 16);
+function utcMinute(timestamp: number): string {
+  return new Date(timestamp).toISOString().slice(0, 16);
 }
 
 type PreviousSeller = Pick<import("@/lib/validation/store-seller-identity").SellerIdentityProposalInput,
   "legalName" | "tradingName" | "registrationReference" | "vatRegistrationStatus" | "vatNumber" | "invoiceClassification" | "termsReference">;
 
-export function StoreSellerIdentityForm({ currentReference, existingEvidence = [], storeId, previous, storeName }: { previous?: PreviousSeller; storeName?: string; storeId?: string; currentReference: string | null; existingEvidence?: readonly { publicReference: string; uploadedAt: string }[] }) {
+export function StoreSellerIdentityForm({ currentReference, approvedStart, existingEvidence = [], storeId, previous, storeName }: { approvedStart?: string; previous?: PreviousSeller; storeName?: string; storeId?: string; currentReference: string | null; existingEvidence?: readonly { publicReference: string; uploadedAt: string }[] }) {
   const router = useRouter(), pending = useRef(false), command = useRef<{ signature: string; body: Record<string, unknown> } | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [status, setStatus] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -25,7 +23,11 @@ export function StoreSellerIdentityForm({ currentReference, existingEvidence = [
   const [tradingNameDraft, setTradingNameDraft] = useState(previous ? previous.tradingName ?? "" : storeName ?? "");
   const [vatStatus, setVatStatus] = useState<"NOT_REGISTERED" | "REGISTERED">(previous?.vatRegistrationStatus ?? "NOT_REGISTERED");
   const [invoiceClassification, setInvoiceClassification] = useState<"RECEIPT" | "TAX_INVOICE">(previous?.invoiceClassification ?? "RECEIPT");
-  const [effectiveFromDefault] = useState(() => defaultUtcDateTimeLocal());
+  const earliestStart = approvedStart ? utcMinute(Date.parse(approvedStart) + 60_000) : undefined;
+  const [effectiveFromDefault] = useState(() => {
+    const today = utcMinute(Date.now());
+    return earliestStart && earliestStart > today ? earliestStart : today;
+  });
   const [evidenceReference, setEvidenceReference] = useState("");
   const [availableEvidence, setAvailableEvidence] = useState(() => [...existingEvidence]);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -56,6 +58,14 @@ export function StoreSellerIdentityForm({ currentReference, existingEvidence = [
     event.preventDefault(); if (pending.current || uploading || (!evidenceReference && !documentFile)) return; pending.current = true; setBusy(true); setError(""); setFieldErrors({}); setStatus("");
     try {
       const data = new FormData(event.currentTarget), value = (key: string) => String(data.get(key) ?? "").trim(), optional = (key: string) => value(key) || null;
+      const effectiveFrom = utcDateInputToIso(value("effectiveFrom"));
+      const effectiveUntil = value("effectiveUntil") ? utcDateInputToIso(value("effectiveUntil")) : null;
+      if (effectiveUntil && !command.current && (effectiveUntil <= effectiveFrom || Date.parse(effectiveUntil) <= Date.now())) {
+        const message = "Choose an end date after both the start time and today’s current time, or leave it blank.";
+        setFieldErrors({ effectiveUntil: message });
+        setError(message);
+        return;
+      }
       const linked = evidenceReference || await uploadEvidence(true);
       if (!linked) return;
       const version = optional("identityVersion");
@@ -70,8 +80,7 @@ export function StoreSellerIdentityForm({ currentReference, existingEvidence = [
         countryCode: "ZA",
         termsReference: optional("termsReference"),
         invoiceClassification: value("invoiceClassification"),
-        effectiveFrom: utcDateInputToIso(value("effectiveFrom")),
-        effectiveUntil: value("effectiveUntil") ? utcDateInputToIso(value("effectiveUntil")) : null,
+        effectiveFrom, effectiveUntil,
         sourceEvidenceReference: linked,
         confirmSuppliedDetails: data.get("confirmSuppliedDetails") === "on",
       };
@@ -81,6 +90,9 @@ export function StoreSellerIdentityForm({ currentReference, existingEvidence = [
       const reply = await response.json();
       if (!response.ok) {
         if (reply.fieldErrors && typeof reply.fieldErrors === "object") setFieldErrors(reply.fieldErrors as Record<string, string>);
+        if (reply.code === "SELLER_WINDOW_EXPIRED") setFieldErrors({ effectiveUntil: reply.error });
+        if (reply.code === "SELLER_START_TOO_EARLY") setFieldErrors({ effectiveFrom: reply.error });
+        if (reply.code === "SELLER_VERSION_ALREADY_USED") setFieldErrors({ identityVersion: reply.error });
         setStatus("");
         setError(reply.error ?? "Seller details could not be submitted.");
         return;
@@ -132,7 +144,7 @@ export function StoreSellerIdentityForm({ currentReference, existingEvidence = [
         </div>
       ) : null}
     </fieldset>
-    <p className="text-sm">The start date defaults to today. Your document and version references are filled in automatically.</p>
+    <p className="text-sm">{earliestStart ? "The next version starts at " + effectiveFromDefault.replace("T", " ") + " UTC if approved. Adjust this under Optional dates, terms and references." : "The start date defaults to today."} Your document and version references are filled in automatically.</p>
     <fieldset disabled={busy} className="grid min-w-0 gap-4 sm:grid-cols-2">
       <legend className="font-bold">2. Seller details</legend>
       <div><label htmlFor="seller-legal-name">Legal seller name</label><Input id="seller-legal-name" name="legalName" minLength={2} value={legalNameDraft} onChange={event => setLegalNameDraft(event.target.value)} error={fieldErrors.legalName} required maxLength={240} helpText="For an individual seller, enter the legal name of the owner, not just the shop name." /></div>
@@ -175,11 +187,11 @@ export function StoreSellerIdentityForm({ currentReference, existingEvidence = [
           {vatStatus === "REGISTERED" ? <option value="TAX_INVOICE">Tax invoice</option> : null}
         </select>
       </div>
-      <details className="sm:col-span-2 space-y-3" open={Boolean(fieldErrors.termsReference || fieldErrors.effectiveFrom || fieldErrors.effectiveUntil || fieldErrors.identityVersion || fieldErrors.sourceEvidenceReference)}>
+      <details className="sm:col-span-2 space-y-3" open={Boolean(earliestStart || fieldErrors.termsReference || fieldErrors.effectiveFrom || fieldErrors.effectiveUntil || fieldErrors.identityVersion || fieldErrors.sourceEvidenceReference)}>
         <summary className="cursor-pointer font-semibold">Optional dates, terms and references</summary>
       <label>Terms reference (optional)<Input name="termsReference" defaultValue={previous?.termsReference ?? ""} error={fieldErrors.termsReference} maxLength={160} helpText="Leave blank if no terms reference applies." /></label>
       <p className="sm:col-span-2">Dates use UTC. Leave the end date blank for an ongoing business.</p>
-      <label>Effective from (UTC)<Input name="effectiveFrom" type="datetime-local" defaultValue={effectiveFromDefault} error={fieldErrors.effectiveFrom} required /></label>
+      <label>Effective from (UTC)<Input name="effectiveFrom" type="datetime-local" min={earliestStart} defaultValue={effectiveFromDefault} error={fieldErrors.effectiveFrom} required /></label>
       <label>Effective until (UTC, optional)<Input name="effectiveUntil" type="datetime-local" error={fieldErrors.effectiveUntil} /></label>
       <div className="sm:col-span-2">
         <label htmlFor="seller-evidence-reference">Supplied evidence reference</label>

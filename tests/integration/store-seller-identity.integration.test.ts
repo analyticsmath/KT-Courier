@@ -105,6 +105,21 @@ describe("seller identity owner submission and independent approval on real Post
     await expect(reviewStoreSellerIdentity(f.store.id, f.checker.id, { ...review(pending), expectedUpdatedAt: new Date(0).toISOString() })).rejects.toMatchObject({ code: "SELLER_REVIEW_STALE" });
     expect(await prisma.storeSellerLegalIdentity.count({ where: { storeId: f.store.id } })).toBe(0);
   }, 15_000);
+  it("keeps expired and backdated renewals out of the review queue", async () => {
+    const f = await fixture();
+    const first = await submitStoreSellerIdentity(f.store.id, f.owner.id, f.input);
+    const approved = await reviewStoreSellerIdentity(f.store.id, f.checker.id, review(first));
+    const renewal = { ...f.input, identityVersion: undefined, expectedIdentityReference: approved.identityReference!, operationId: randomUUID() };
+    await expect(submitStoreSellerIdentity(f.store.id, f.owner.id, renewal)).rejects.toMatchObject({ code: "SELLER_START_TOO_EARLY" });
+    await expect(submitStoreSellerIdentity(f.store.id, f.owner.id, {
+      ...renewal, effectiveFrom: new Date(Date.now() - 30_000).toISOString(), effectiveUntil: new Date(Date.now() - 1_000).toISOString(),
+    })).rejects.toMatchObject({ code: "SELLER_WINDOW_EXPIRED" });
+    expect((await getStoreSellerIdentityState(f.store.id)).proposals).toHaveLength(1);
+    await expect(submitStoreSellerIdentity(f.store.id, f.owner.id, f.input)).resolves.toMatchObject({ replayed: true, status: "APPROVED" });
+    await expect(submitStoreSellerIdentity(f.store.id, f.owner.id, {
+      ...renewal, effectiveFrom: new Date().toISOString(),
+    })).resolves.toMatchObject({ status: "PENDING_REVIEW" });
+  });
   it("preserves historic legal facts and rejects a parallel stale successor", async () => {
     const f = await fixture(); const first = await submitStoreSellerIdentity(f.store.id, f.owner.id, f.input);
     const competing = await submitStoreSellerIdentity(f.store.id, f.owner.id, { ...f.input, identityVersion: "competing-v1", operationId: randomUUID() });
