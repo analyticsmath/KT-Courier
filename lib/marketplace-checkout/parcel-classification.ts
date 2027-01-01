@@ -75,7 +75,7 @@ export type ParcelLimits = { id: string; stableKey: string; versionNumber: numbe
 export type ParcelSourceLine = { offerReference: string; variantReference: string; publicationVersion: string; quantity: number; modifiers: readonly { optionReference: string; quantity: number }[] };
 export type TrustedParcelClassification = { sizeClass: ParcelClass | null; status: "CLASSIFIED" | "UNKNOWN" | "UNSUPPORTED"; reason: string; packageVersion: number | null; profileId: string | null; profileVersion: number | null; weightKg?: number };
 
-function consignmentSignature(lines: readonly ParcelSourceLine[]) {
+export function consignmentSignature(lines: readonly ParcelSourceLine[]) {
   return JSON.stringify(lines.map(line => ({
     offerReference: line.offerReference, variantReference: line.variantReference,
     publicationVersion: line.publicationVersion, quantity: line.quantity,

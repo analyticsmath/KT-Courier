@@ -1,6 +1,6 @@
 "use client";
 import { utcDateInputToIso } from "@/lib/utils/utc-date-input";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { DeliveryVersionActions, useReviewTime } from "./DeliveryVersionActions";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -20,15 +20,19 @@ export function MarketplaceTrustedPackageManager({ initial, actorId, canManage, 
   const [versions, setVersions] = useState(initial);
   const active = viewedAt === null ? null : pickEffectiveActivePackageVersion(versions, new Date(viewedAt));
   const [busy, setBusy] = useState(false); const [message, setMessage] = useState("");
-  async function request(method: string, body: unknown) {
+  const saving = useRef(false);
+  async function request(method: string, body: unknown, activate = false) {
+    if (saving.current || busy) return;
+    saving.current = true;
     setBusy(true); setMessage("");
     try {
       const response = await fetch("/api/admin/marketplace-trusted-packages", { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const result = await response.json(); if (!response.ok) throw new Error(result.error ?? "Packaging could not be saved.");
-      const current = await fetch("/api/admin/marketplace-trusted-packages"); if (!current.ok) throw new Error("Saved. Reload the page to read current packaging.");
-      setVersions(await current.json()); setMessage("Trusted package version and audit history saved.");
+      if (activate && result.status !== "ACTIVE") throw new Error("Activation could not be confirmed. Refresh packaging.");
+      const current = await fetch("/api/admin/marketplace-trusted-packages", { cache: "no-store" }); if (!current.ok) throw new Error("Saved. Reload the page to read current packaging.");
+      setVersions(await current.json()); setMessage(activate ? "Measurements approved and activated for delivery pricing." : "Trusted package version and audit history saved.");
     } catch (error) { setMessage(error instanceof Error ? error.message : "Packaging could not be saved."); }
-    finally { setBusy(false); }
+    finally { saving.current = false; setBusy(false); }
   }
   async function loadDeclarations(cursor?: string) {
     setBusy(true);
@@ -73,10 +77,21 @@ export function MarketplaceTrustedPackageManager({ initial, actorId, canManage, 
       setMessage(error instanceof Error ? error.message : "Reload the submissions to check the current package.");
     } finally { setBusy(false); }
   }
+  function activateMeasured(entry: unknown, reason: string) {
+    void request("POST", { action: "SAVE_AND_ACTIVATE", expectedActiveVersion: active?.version ?? 0, entry, reason }, true);
+  }
   function draft(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault(); const data = new FormData(event.currentTarget); const text = (key: string) => String(data.get(key) ?? "");
     try {
       const entry = { storeId: text("storeId"), offerReference: text("offerReference"), variantReference: text("variantReference"), publicationVersion: text("publicationVersion"), modifiers: JSON.parse(text("modifiers")), packingRule: "SINGLE_PREPACKAGED_UNIT", lengthCm: Number(text("lengthCm")), widthCm: Number(text("widthCm")), heightCm: Number(text("heightCm")), weightKg: Number(text("weightKg")), authorityReference: text("authorityReference") };
+      if (isSuperAdmin && (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "SAVE_AND_ACTIVATE") {
+        if (text("effectiveFrom") || text("effectiveTo")) {
+          setMessage("Clear both dates to activate now, or save a dated draft.");
+          return;
+        }
+        activateMeasured(entry, text("reason"));
+        return;
+      }
       const latest = [...versions].sort((a, b) => b.version - a.version)[0];
       const current = pickEffectiveActivePackageVersion(versions, new Date());
       const packages = (current?.packages ?? []).filter((prior) => !(prior.storeId === entry.storeId && prior.offerReference === entry.offerReference && prior.variantReference === entry.variantReference && prior.publicationVersion === entry.publicationVersion && JSON.stringify(prior.modifiers) === JSON.stringify(entry.modifiers)));
@@ -119,16 +134,23 @@ export function MarketplaceTrustedPackageManager({ initial, actorId, canManage, 
       })}
       {declarationCursor ? <Button type="button" disabled={busy} onClick={() => loadDeclarations(declarationCursor)}>Load more vendor submissions</Button> : null}
     </section>
-    {canManage ? <details className="space-y-3"><summary className="cursor-pointer font-semibold">Enter package measurements manually</summary><form onSubmit={draft} className="grid gap-3 sm:grid-cols-2"><h3 className="sm:col-span-2">Create measured packaging draft</h3>
+    {canManage ? <details className="space-y-3"><summary className="cursor-pointer font-semibold">Enter package measurements manually</summary><form onSubmit={draft} className="grid gap-3 sm:grid-cols-2"><h3 className="sm:col-span-2">Record one measured package</h3>
       {([['storeId', 'Packaging store ID'], ['offerReference', 'Packaging offer reference'], ['variantReference', 'Packaging variant reference'], ['publicationVersion', 'Packaging publication version'], ['authorityReference', 'Measurement authority reference'], ['reason', 'Packaging audit reason']] as const).map(([key, label]) => <div key={key}><Label htmlFor={`package-${key}`}>{label}</Label><Input id={`package-${key}`} name={key} required minLength={key === "reason" || key === "authorityReference" ? 10 : 1} /></div>)}
       {([['lengthCm', 'Packaged length (cm)'], ['widthCm', 'Packaged width (cm)'], ['heightCm', 'Packaged height (cm)'], ['weightKg', 'Packaged weight (kg)']] as const).map(([key, label]) => <div key={key}><Label htmlFor={`package-${key}`}>{label}</Label><Input id={`package-${key}`} name={key} type="number" min="0.0001" max={key === "weightKg" ? "10000" : "1000"} step="0.0001" required /></div>)}
       <div><Label htmlFor="package-modifiers">Exact modifier selections (JSON)</Label><Input id="package-modifiers" name="modifiers" defaultValue="[]" required /><p className="text-sm">Use an empty array for no modifiers, or optionReference and quantity for each selected option.</p></div>
-      <div><Label htmlFor="package-from">Packaging effective from (UTC)</Label><Input id="package-from" name="effectiveFrom" type="datetime-local" required /></div><div><Label htmlFor="package-to">Packaging effective until (UTC, optional)</Label><Input id="package-to" name="effectiveTo" type="datetime-local" /></div><div className="sm:col-span-2"><Button type="submit" disabled={busy}>Save packaging draft</Button></div>
+      <div><Label htmlFor="package-from">Packaging effective from (UTC)</Label><Input id="package-from" name="effectiveFrom" type="datetime-local" required={!isSuperAdmin} /></div><div><Label htmlFor="package-to">Packaging effective until (UTC, optional)</Label><Input id="package-to" name="effectiveTo" type="datetime-local" /></div>
+      {isSuperAdmin && <p className="sm:col-span-2">Leave dates empty to activate now and keep the current end date. Enter a start date for a scheduled draft.</p>}
+      <div className="flex flex-wrap gap-3 sm:col-span-2">
+        <Button type="submit" variant={isSuperAdmin ? "secondary" : "primary"} disabled={busy}>Save packaging draft</Button>
+        {isSuperAdmin && <Button type="submit" disabled={busy || viewedAt === null} value="SAVE_AND_ACTIVATE">Save and activate package</Button>}
+      </div>
     </form></details> : null}
-    {canManage ? <MeasuredConsignmentDraft disabled={busy} onSave={saveBundle} /> : null}
+    {canManage ? <MeasuredConsignmentDraft disabled={busy} onSave={saveBundle} onActivate={isSuperAdmin ? activateMeasured : undefined} /> : null}
     {versions.length ? versions.map((version) => {
       const ended = viewedAt !== null && packagingPeriodEnded(version.effectiveTo, viewedAt);
-      return <section id={`packaging-v${version.version}`} className="space-y-3 rounded border p-4" key={version.version}><h3>Packaging version {version.version} · {version.status}</h3><p>{version.packages.length} single packages · {(version.bundles ?? []).length} reviewed consignments · {version.effectiveFrom} to {version.effectiveTo ?? "open ended"}</p>
+      return <section id={`packaging-v${version.version}`} className="space-y-3 rounded border p-4" key={version.version}><h3>Packaging version {version.version} · {version.status === "ACTIVE" && viewedAt !== null
+        ? active?.version === version.version ? "In use" : ended ? "Expired" : Date.parse(version.effectiveFrom) > viewedAt ? "Scheduled" : "Previous version"
+        : version.status}</h3><p>{version.packages.length} single packages · {(version.bundles ?? []).length} reviewed consignments · {version.effectiveFrom} to {version.effectiveTo ?? "open ended"}</p>
       <ul className="space-y-2 text-sm">{version.packages.map(entry => <li key={`${entry.storeId}:${entry.offerReference}:${entry.variantReference}:${JSON.stringify(entry.modifiers)}`} className="break-words"><p>Store {entry.storeId} · {entry.offerReference} · {entry.variantReference} · offer revision {entry.publicationVersion}</p><p>{entry.lengthCm} × {entry.widthCm} × {entry.heightCm} cm · {entry.weightKg} kg</p><p>Evidence: {entry.authorityReference}</p></li>)}</ul>
       {(version.bundles ?? []).map((bundle, index) => <article className="space-y-1 rounded-lg border p-3 text-sm" key={`${bundle.storeId}:${index}`}><h4 className="font-medium">Sealed consignment · store {bundle.storeId}</h4><p>{bundle.lines.length} offer lines · {bundle.lengthCm} × {bundle.widthCm} × {bundle.heightCm} cm · {bundle.weightKg} kg</p><p>Evidence: {bundle.authorityReference}</p><ul>{bundle.lines.map((line, i) => <li className="break-words" key={`${line.offerReference}:${i}`}>{line.quantity} × {line.offerReference} · {line.variantReference} · revision {line.publicationVersion}</li>)}</ul></article>)}
       {!canManage && version.status !== "RETIRED" ? (

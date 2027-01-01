@@ -18,7 +18,8 @@ export function parseMeasuredConsignmentDraft(input: unknown): Bundle {
 
 /** Exact measured consignment authoring. Deliberately no guessed dimensions,
  * weight summing, shopper-supplied class or automatic financial activation. */
-export function MeasuredConsignmentDraft({ disabled, onSave }: {
+export function MeasuredConsignmentDraft({ disabled, onSave, onActivate }: {
+  onActivate?: (bundle: Bundle, reason: string) => void;
   disabled: boolean;
   onSave: (bundle: Bundle, schedule: { effectiveFrom: string; effectiveTo: string | null; reason: string }) => void;
 }) {
@@ -37,6 +38,12 @@ export function MeasuredConsignmentDraft({ disabled, onSave }: {
         lengthCm: Number(text("lengthCm")), widthCm: Number(text("widthCm")), heightCm: Number(text("heightCm")),
         weightKg: Number(text("weightKg")), authorityReference: text("authorityReference"),
       };
+      const activate = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "SAVE_AND_ACTIVATE";
+      if (activate && onActivate) {
+        if (text("effectiveFrom") || text("effectiveTo")) throw Error("Clear both dates to activate now, or save a dated draft.");
+        onActivate(parseMeasuredConsignmentDraft(bundle), text("reason"));
+        return;
+      }
       onSave(parseMeasuredConsignmentDraft(bundle), { effectiveFrom: utcDateInputToIso(text("effectiveFrom")), effectiveTo: text("effectiveTo") ? utcDateInputToIso(text("effectiveTo")) : null, reason: text("reason") });
     } catch (err) { setError(err instanceof Error ? err.message : "Review the exact selected lines and effective dates."); }
   }
@@ -64,10 +71,14 @@ export function MeasuredConsignmentDraft({ disabled, onSave }: {
         {([ ["lengthCm", "Sealed package length (cm)"], ["widthCm", "Sealed package width (cm)"], ["heightCm", "Sealed package height (cm)"], ["weightKg", "Sealed package total weight (kg)"] ] as const).map(([key,label]) => <div key={key}><Label htmlFor={`bundle-${key}`}>{label}</Label><Input id={`bundle-${key}`} name={key} type="number" min="0.0001" max={key === "weightKg" ? "10000" : "1000"} step="0.0001" required /></div>)}
         <div><Label htmlFor="bundle-authority">Measurement evidence / authority reference</Label><Input id="bundle-authority" name="authorityReference" minLength={10} required /></div>
         <div><Label htmlFor="bundle-reason">Why is this package being reviewed?</Label><Input id="bundle-reason" name="reason" minLength={10} maxLength={500} required /></div>
-        <div><Label htmlFor="bundle-from">Effective from (UTC)</Label><Input id="bundle-from" name="effectiveFrom" type="datetime-local" required /></div>
+        <div><Label htmlFor="bundle-from">Effective from (UTC)</Label><Input id="bundle-from" name="effectiveFrom" type="datetime-local" required={!onActivate} /></div>
         <div><Label htmlFor="bundle-to">Effective until (UTC, optional)</Label><Input id="bundle-to" name="effectiveTo" type="datetime-local" /></div>
       </div>
-      <Button type="submit" disabled={disabled}>Save measured consignment draft</Button>
+      {onActivate && <p>Leave dates empty to activate now and keep the current end date. Enter a start date for a scheduled draft.</p>}
+      <div className="flex flex-wrap gap-3">
+        <Button type="submit" variant={onActivate ? "secondary" : "primary"} disabled={disabled}>Save measured consignment draft</Button>
+        {onActivate && <Button type="submit" value="SAVE_AND_ACTIVATE" disabled={disabled}>Save and activate consignment</Button>}
+      </div>
     </form>
   </section>;
 }

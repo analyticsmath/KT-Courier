@@ -5,13 +5,13 @@ import { isActiveSuperAdmin } from "@/lib/auth/owner-approval.server";
 import { hasPolicyApproval } from "@/lib/auth/policy-approval";
 import { packagingPeriodEnded, pickEffectiveActivePackageVersion } from "./effective-packaging";
 export { pickEffectiveActivePackageVersion } from "./effective-packaging";
-import { validateQaPackageReview } from "@/lib/qa-acceptance/package-review";
+import { selectionKey, validateQaPackageReview } from "@/lib/qa-acceptance/package-review";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/db/prisma";
 import { PlatformError } from "@/lib/client-platform/contracts";
 import { publicParcelProfiles } from "@/lib/commercial/parcel-profiles";
-import { classifyTrustedMarketplaceParcel, TrustedPackageVersionSchema, type TrustedPackageVersion } from "./parcel-classification";
+import { classifyTrustedMarketplaceParcel, consignmentSignature, TrustedPackageSchema, TrustedConsignmentSchema, TrustedPackageVersionSchema, type TrustedPackageVersion } from "./parcel-classification";
 import { syncStoreReadinessAfterCatalogOfferChange } from "@/lib/admin/store-readiness-sync";
 import { PACKAGE_HOLD_PREFIX } from "@/lib/catalog/packaging-keys";
 import { bumpStoreCommerceReadinessRevision } from "@/lib/admin/commerce-readiness-revision";
@@ -65,7 +65,7 @@ export async function saveTrustedPackageVersion(actorId: string, input: z.infer<
 }
 
 async function savePackageInTx(tx: Prisma.TransactionClient, actorId: string,
-  data: z.infer<typeof TrustedPackageDraftSchema>, onlyNewEntry?: TrustedPackageVersion["packages"][number]) {
+  data: z.infer<typeof TrustedPackageDraftSchema>, onlyNewEntry?: z.infer<typeof TrustedPackageSchema> | z.infer<typeof TrustedConsignmentSchema>) {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${prefix}))`;
     if (packagingPeriodEnded(data.effectiveTo, Date.now())) {
       throw new PlatformError("PACKAGE_PERIOD_ENDED", "The packaging end date must be in the future. Check the UTC dates.", 422);
@@ -84,11 +84,17 @@ async function savePackageInTx(tx: Prisma.TransactionClient, actorId: string,
     if (latest !== data.expectedVersion) throw new PlatformError("VERSION_CONFLICT", "Trusted packaging changed. Refresh before saving.", 409);
     // An inline approval copies the existing active snapshot inside this lock.
     // Only the reviewed unit is new. Unrelated archived offers cannot block it.
-    for (const entry of onlyNewEntry ? [onlyNewEntry] : [...data.packages, ...(data.bundles ?? []).flatMap(bundle => bundle.lines.map(line => ({...line, storeId: bundle.storeId, qaScope: undefined})))]) {
+    const packages = onlyNewEntry ? (onlyNewEntry.packingRule === "SINGLE_PREPACKAGED_UNIT" ? [onlyNewEntry] : []) : data.packages;
+    const bundles = onlyNewEntry ? (onlyNewEntry.packingRule === "MEASURED_SEALED_CONSIGNMENT" ? [onlyNewEntry] : []) : data.bundles ?? [];
+    const bundleLines = bundles.flatMap(bundle => bundle.lines.map(line => ({ ...line, storeId: bundle.storeId, qaScope: undefined })));
+    for (const entry of [...packages, ...bundleLines]) {
       const source = await tx.storeCatalogOffer.findUnique({ where: { publicReference: entry.offerReference }, include: { store: { select: { isQaAcceptance: true } }, variant: true, publicationSnapshots: { where: { status: "PUBLISHED" }, orderBy: { versionNumber: "desc" }, take: 1 } } });
       // Checkout records the offer revision as publicationVersion. Snapshot
       // publication IDs use a separate namespace and cannot be compared to it.
       if (!source || source.status !== "ACTIVE" || source.publicationStatus !== "PUBLISHED" || String(source.version) !== entry.publicationVersion || source.storeId !== entry.storeId || source.variant.publicReference !== entry.variantReference || source.publicationSnapshots.length !== 1) throw new PlatformError("PACKAGE_SOURCE_INVALID", "Packaging must identify the actual published store offer, variant and current revision.", 422);
+      if (onlyNewEntry && source.store.isQaAcceptance) {
+        throw new PlatformError("QA_ISOLATION_VIOLATION", "Review test packaging through QA acceptance.", 409);
+      }
       const isQaEntry = Boolean(entry.qaScope?.qaAcceptanceOnly) || ("authorityReference" in entry && typeof entry.authorityReference === "string" && entry.authorityReference.startsWith("qa-synthetic-pkg:"));
       if (isQaEntry && !source.store.isQaAcceptance) {
         throw new PlatformError("QA_ISOLATION_VIOLATION", "QA synthetic packaging cannot be attached to a commercial store offer.", 409);
@@ -109,6 +115,7 @@ function proofOfferPackageSignature(
   version: TrustedPackageVersion | null,
   storeId: string,
   offerReference: string,
+  minimumQuantity: number,
 ): string | null {
   if (!version) return null;
   const entries = version.packages
@@ -125,7 +132,11 @@ function proofOfferPackageSignature(
       authorityReference: entry.authorityReference,
     }))
     .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
-  return entries.length ? JSON.stringify(entries) : null;
+  const consignments = (version.bundles ?? [])
+    .filter(b => b.storeId === storeId && b.lines.length === 1 && b.lines[0].offerReference === offerReference &&
+      b.lines[0].quantity === minimumQuantity)
+    .map(b => JSON.stringify({ ...b, lines: consignmentSignature(b.lines) })).sort();
+  return entries.length || consignments.length ? JSON.stringify([entries, consignments]) : null;
 }
 
 export async function actOnTrustedPackageVersion(
@@ -184,6 +195,11 @@ async function decidePackageInTx(tx: Prisma.TransactionClient, actorId: string,
         where: { status: "APPROVED", expiresAt: { gt: now } },
         select: { storeId: true, proofOfferReference: true },
       });
+      const bundleOffers = new Set([...(beforeActive?.bundles ?? []), ...(afterActive?.bundles ?? [])]
+        .flatMap(bundle => bundle.lines.length === 1 ? [bundle.lines[0].offerReference] : []));
+      const quantities = new Map(bundleOffers.size ? (await tx.storeCatalogOffer.findMany({
+        where: { publicReference: { in: [...bundleOffers] } }, select: { publicReference: true, minimumQuantity: true },
+      })).map(offer => [offer.publicReference, Math.max(1, Math.ceil(Number(offer.minimumQuantity)))]) : []);
       const affectedStoreIds = Array.from(
         new Set(
           certs
@@ -195,11 +211,13 @@ async function decidePackageInTx(tx: Prisma.TransactionClient, actorId: string,
                 beforeActive,
                 cert.storeId,
                 cert.proofOfferReference,
+                quantities.get(cert.proofOfferReference) ?? 1,
               );
               const afterSig = proofOfferPackageSignature(
                 afterActive,
                 cert.storeId,
                 cert.proofOfferReference,
+                quantities.get(cert.proofOfferReference) ?? 1,
               );
               return beforeSig !== null && beforeSig !== afterSig;
             })
@@ -259,6 +277,75 @@ async function releaseReplacedPackages(
   }
   const { rebuildStorefrontStoreDocument } = await import("@/lib/services/storefront-store.service");
   for (const storeId of [...restored].sort()) await rebuildStorefrontStoreDocument(storeId, tx);
+}
+
+async function activateInlinePackage(
+  tx: Prisma.TransactionClient, actorId: string, draft: z.infer<typeof TrustedPackageDraftSchema>,
+  entry: z.infer<typeof TrustedPackageSchema> | z.infer<typeof TrustedConsignmentSchema>,
+) {
+    const saved = await savePackageInTx(tx, actorId, draft, entry);
+    const row = await tx.systemSetting.findUniqueOrThrow({ where: { key: prefix + saved.version }, select: { updatedAt: true } });
+    return decidePackageInTx(tx, actorId, {
+      version: saved.version, expectedUpdatedAt: row.updatedAt.toISOString(), action: "APPROVE_AND_ACTIVATE", reason: draft.reason,
+    }, "STANDARD");
+}
+
+// Direct authoring only accepts one measured selection. Never trust a browser
+// to reconstruct, replace or sign the other stores in a shared snapshot.
+export const MeasuredPackageCommand = z.object({
+  action: z.literal("SAVE_AND_ACTIVATE"),
+  expectedActiveVersion: z.number().int().nonnegative(),
+  reason: z.string().trim().min(10).max(500),
+  entry: z.discriminatedUnion("packingRule", [TrustedPackageSchema, TrustedConsignmentSchema]),
+}).strict();
+
+export async function publishMeasuredPackage(actorId: string, input: unknown) {
+  const { entry, reason, expectedActiveVersion } = MeasuredPackageCommand.parse(input);
+  return prisma.$transaction(async tx => {
+    if (!await isActiveSuperAdmin(tx, actorId)) {
+      throw new PlatformError("SUPER_ADMIN_REQUIRED", "Only a Super Admin can sign and activate measurements directly.", 403);
+    }
+    if (("qaScope" in entry && entry.qaScope) || entry.authorityReference.startsWith("qa-synthetic-pkg:") ||
+        entry.authorityReference.startsWith(PACKAGING_PREFIX)) {
+      throw new PlatformError("PACKAGE_SOURCE_INVALID", "Review linked submissions in their own queue. Enter a separate measurement reference here.", 422);
+    }
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${prefix}))`;
+    const { versions, malformedKeys } = await listTrustedPackageVersionsSafely(tx);
+    const now = new Date();
+    const active = pickEffectiveActivePackageVersion(versions, now);
+    if ((active?.version ?? 0) !== expectedActiveVersion) {
+      throw new PlatformError("VERSION_CONFLICT", "Packaging changed. Reload before activating the measurements.", 409);
+    }
+    const single = entry.packingRule === "SINGLE_PREPACKAGED_UNIT";
+    const matchesUnit = (p: z.infer<typeof TrustedPackageSchema>) => single && selectionKey(p) === selectionKey(entry);
+    const matchesBundle = (b: z.infer<typeof TrustedConsignmentSchema>) => !single && b.storeId === entry.storeId &&
+      consignmentSignature(b.lines) === consignmentSignature(entry.lines);
+    if (versions.some(v => v.status === "ACTIVE" && Date.parse(v.effectiveFrom) > now.getTime() &&
+      (v.packages.some(matchesUnit) || v.bundles?.some(matchesBundle)))) {
+      throw new PlatformError("PACKAGE_SCHEDULED", "Review the scheduled packaging before changing this selection.", 409);
+    }
+    if (single && !entry.modifiers.length && await tx.systemSetting.findUnique({
+      where: { key: PACKAGING_PREFIX + entry.offerReference }, select: { id: true },
+    })) {
+      throw new PlatformError("PACKAGE_SOURCE_INVALID", "Review this saved unit on the store page before replacing its measurements.", 409);
+    }
+    const draft = TrustedPackageDraftSchema.parse({
+      packages: [...(active?.packages ?? []).filter(p => !matchesUnit(p)), ...(single ? [entry] : [])],
+      bundles: [...(active?.bundles ?? []).filter(b => !matchesBundle(b)), ...(single ? [] : [entry])],
+      effectiveFrom: now.toISOString(), effectiveTo: active?.effectiveTo ?? null, reason,
+      expectedVersion: Math.max(0, ...versions.map(v => v.version), ...malformedKeys.map(k => Number(/(\d+)$/.exec(k)?.[1] ?? 0))),
+    });
+    const result = await activateInlinePackage(tx, actorId, draft, entry);
+    const { loadActiveParcelProfilesForProof } = await import("@/lib/admin/store-sellable-offer-proof");
+    const classification = classifyTrustedMarketplaceParcel({
+      storeId: entry.storeId, versions: [...versions, result], profiles: await loadActiveParcelProfilesForProof(tx, now),
+      lines: single ? [{ ...entry, quantity: 1 }] : entry.lines,
+    });
+    if (classification.status !== "CLASSIFIED" || classification.packageVersion !== result.version) {
+      throw new PlatformError("PACKAGE_CLASSIFICATION_FAILED", "Check the package against the active courier sizes. No changes were saved.", 422);
+    }
+    return { version: result.version, status: result.status };
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 15000 });
 }
 
 const packageTarget = z.object({
@@ -421,11 +508,7 @@ export async function approveVendorPackage(actorId: string, input: z.infer<typeo
       expectedVersion: latest,
       reason,
     });
-    const saved = await savePackageInTx(tx, actorId, draft, entry);
-    const row = await tx.systemSetting.findUniqueOrThrow({ where: { key: prefix + saved.version }, select: { updatedAt: true } });
-    const result = await decidePackageInTx(tx, actorId, {
-      version: saved.version, expectedUpdatedAt: row.updatedAt.toISOString(), action: "APPROVE_AND_ACTIVATE", reason,
-    }, "STANDARD");
+    const result = await activateInlinePackage(tx, actorId, draft, entry);
     // Do not report success if checkout cannot actually classify this unit.
     const classification = classifyTrustedMarketplaceParcel({
       storeId: data.storeId, lines: [{ offerReference: entry.offerReference, variantReference: entry.variantReference,

@@ -55,6 +55,7 @@ import {
   listTrustedPackageVersions,
   saveTrustedPackageVersion,
   approveVendorPackage,
+  publishMeasuredPackage,
 } from "@/lib/marketplace-checkout/parcel-configuration.service";
 import { PACKAGING_PREFIX, saveCatalogPackaging } from "@/lib/services/catalog-packaging.service";
 
@@ -1658,6 +1659,35 @@ describe("V-001 through V-004 vendor onboarding, real proof and public parity", 
     const repeat = await prepareStoreCheckoutCertificationFromPreflight(store.id, admin1.id,
       "Recheck the store after replacing its certified package", preflightOpts);
     await approveStoreCheckoutCertification(store.id, admin1.id, repeat.revision, preflightOpts);
+    expect(await visible()).toHaveLength(2);
+
+    const { listStorefrontCollections } = await import("@/lib/services/storefront-catalog.service");
+    const { packageReviewQueue } = await import("@/lib/admin/package-review-queue");
+    await expect(listStorefrontCollections()).resolves.toBeInstanceOf(Array);
+    const queueRow = (await packageReviewQueue()).declarations.find(d => d.offerReference === second.offerRef)!;
+    expect(queueRow.offer).toMatchObject({ version: live.version, state: "READY", sku: live.storeSku });
+    expect(queueRow).not.toHaveProperty("actorUserId");
+    const consignment = {
+      action: "SAVE_AND_ACTIVATE", expectedActiveVersion: newProof.version,
+      reason: "Measured two units sealed in one courier box",
+      entry: { storeId: store.id, packingRule: "MEASURED_SEALED_CONSIGNMENT",
+        lines: [{ offerReference: second.offerRef, variantReference: queueRow.offer.variantReference,
+          publicationVersion: String(live.version), quantity: 2, modifiers: [] }],
+        lengthCm: 25, widthCm: 19, heightCm: 10, weightKg: 2.3, authorityReference: "measured-carton-" + tag },
+    };
+    await expect(publishMeasuredPackage(pricingAdmin.id, consignment)).rejects.toMatchObject({ status: 403 });
+    await expect(publishMeasuredPackage(admin1.id, { ...consignment, entry: { ...consignment.entry, weightKg: 9000 } }))
+      .rejects.toMatchObject({ code: "PACKAGE_CLASSIFICATION_FAILED" });
+    const activatedBox = await publishMeasuredPackage(admin1.id, consignment);
+    expect(activatedBox.status).toBe("ACTIVE");
+    createdSettingKeys.push("production_marketplace_trusted_packages_v" + activatedBox.version);
+    await expect(publishMeasuredPackage(admin1.id, consignment)).rejects.toMatchObject({ status: 409 });
+    const correctedBox = await publishMeasuredPackage(admin1.id, { ...consignment, expectedActiveVersion: activatedBox.version,
+      entry: { ...consignment.entry, weightKg: 2.4 } });
+    createdSettingKeys.push("production_marketplace_trusted_packages_v" + correctedBox.version);
+    const signedSnapshot = (await listTrustedPackageVersions()).find(v => v.version === correctedBox.version)!;
+    expect(signedSnapshot.ownerApproved).toBe(true);
+    expect(signedSnapshot.bundles?.filter(b => b.storeId === store.id)).toEqual([{ ...consignment.entry, weightKg: 2.4 }]);
     expect(await visible()).toHaveLength(2);
 
     // Drift: moving pickup revokes public discovery & cert, WITHOUT corrupting or cancelling existing paid orders
