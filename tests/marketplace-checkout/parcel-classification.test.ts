@@ -103,3 +103,12 @@ describe("server-authoritative marketplace parcel measurements", () => {
     expect(selectMarketplaceDeliveryPolicy([{ ...matrix, rules: [{ ...matrix.rules[0], key: "EXPLICIT_ANY", sizeClass: "ANY" }] }], { ...context, sizeClass: null }).fee).toBe("10.00");
   });
 });
+
+it("withdraws the last approved unit without falling back to an older measurement or accepting empty drafts", () => {
+  const empty = { ...version, version: 2, packages: [] };
+  expect(TrustedPackageVersionSchema.safeParse(empty).success).toBe(false);
+  const removal = TrustedPackageVersionSchema.parse({ ...empty, ownerApproved: true, approvedByUserId: version.createdByUserId,
+    removedDeclarationRevision: crypto.randomUUID() });
+  expect(TrustedPackageVersionSchema.safeParse({ ...removal, status: "DRAFT" }).success).toBe(false);
+  expect(classify(entry, line, [version, removal])).toMatchObject({ status: "UNKNOWN", reason: "TRUSTED_PACKAGE_SOURCE_MISSING" });
+});

@@ -47,10 +47,15 @@ export const TrustedPackageVersionSchema = z.object({
   version: z.number().int().positive(), status: z.enum(["DRAFT", "APPROVED", "ACTIVE", "RETIRED"]),
   effectiveFrom: z.iso.datetime(), effectiveTo: z.iso.datetime().nullable(),
   createdByUserId: z.string().min(1), ownerApproved: z.boolean().optional(), approvedByUserId: z.string().min(1).nullable(), approvedAt: z.iso.datetime().nullable(),
+  // Only the server can issue an empty replacement when the last unit is
+  // withdrawn. Draft inputs never accept this field.
+  removedDeclarationRevision: z.uuid().optional(),
   packages: z.array(TrustedPackageSchema).max(500),
   bundles: z.array(TrustedConsignmentSchema).max(100).optional(),
 }).strict().refine((value) => !value.effectiveTo || value.effectiveTo > value.effectiveFrom, "Effective end must follow start.")
-  .refine(value => value.packages.length > 0 || (value.bundles?.length ?? 0) > 0, "At least one reviewed package or measured consignment is required.")
+  .refine(value => value.packages.length > 0 || (value.bundles?.length ?? 0) > 0 ||
+    (value.removedDeclarationRevision && value.ownerApproved && value.approvedAt &&
+      value.createdByUserId === value.approvedByUserId && (value.status === "ACTIVE" || value.status === "RETIRED")), "At least one reviewed package or measured consignment is required.")
   .refine(value => {
     const identifiers = value.packages.map(entry => JSON.stringify([
       entry.storeId, entry.offerReference, entry.variantReference,

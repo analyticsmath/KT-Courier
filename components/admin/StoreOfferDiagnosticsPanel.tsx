@@ -1,3 +1,4 @@
+import { RemoveDeliveryPackage } from "./RemoveDeliveryPackage";
 import { VendorPackageDecision } from "./VendorPackageDecision";
 import Link from "next/link";
 import { RefreshStoreListing } from "./RefreshStoreListing";
@@ -111,7 +112,9 @@ export function StoreOfferDiagnosticsPanel({
               )}
               {offer.packaging.trustedPackageMatched && offer.fulfilmentMode !== "STORE_PICKUP" &&
                 <div className="space-y-2 text-sm">
-                  <p>Delivery packaging active for this offer.</p>
+                  <p>Delivery packaging active for this offer.
+                    {offer.packaging.declarationRevision && offer.packaging.trustedPackageAuthorityReference?.endsWith(":" + offer.packaging.declarationRevision) &&
+                      <> {offer.packaging.declarationDimensionsCm} cm · {offer.packaging.declarationWeightKg} kg</>}</p>
                   {canSignPackages && offer.packaging.editableMeasurements && offer.packaging.declarationRevision &&
                     !offer.packaging.requiresCustomPacking && offer.offerStatus === "ACTIVE" && offer.publicationStatus === "PUBLISHED" &&
                     <details key={offer.offerVersion + ":" + offer.packaging.declarationRevision}>
@@ -121,6 +124,13 @@ export function StoreOfferDiagnosticsPanel({
                         limits={report.packageLimits} correction={{ revision: offer.packaging.declarationRevision, measurements: offer.packaging.editableMeasurements }} />
                     </details>}
                 </div>}
+              {canSignPackages && !report.isQaAcceptance && offer.packaging.declarationRevision &&
+                offer.packaging.removalVersion !== undefined && !offer.packaging.requiresCustomPacking &&
+                !offer.failedReasonCodes.includes("TRUSTED_PACKAGE_SCHEDULED") &&
+                <RemoveDeliveryPackage sku={offer.storeSku}
+                  key={[offer.offerVersion, offer.packaging.declarationRevision, offer.packaging.removalVersion].join(":")}
+                  target={{ storeId: report.storeId, offerReference: offer.offerReference, offerVersion: offer.offerVersion,
+                    revision: offer.packaging.declarationRevision, expectedActiveVersion: offer.packaging.removalVersion }} />}
               {offer.failedReasonCodes.includes("INVENTORY_UNAVAILABLE") && <p className="text-sm">
                 Ask the seller to check stock for {offer.storeSku} at an active location under Catalog → Inventory.
               </p>}

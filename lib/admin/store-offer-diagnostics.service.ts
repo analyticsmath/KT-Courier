@@ -1,3 +1,4 @@
+import { pickEffectiveActivePackageVersion } from "@/lib/marketplace-checkout/effective-packaging";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { classifyTrustedMarketplaceParcel, type ParcelSourceLine, type TrustedPackageVersion } from "@/lib/marketplace-checkout/parcel-classification";
@@ -33,6 +34,7 @@ export type StoreOfferSellabilityDiagnostic = Readonly<{
   packaging: Readonly<{
     declarationPresent: boolean;
     declarationRevision?: string;
+    removalVersion?: number;
     measuredByAdmin?: boolean;
     editableMeasurements?: import("@/lib/catalog/package-fit").PackageMeasurements;
     requiresCustomPacking?: boolean;
@@ -160,6 +162,7 @@ export async function diagnoseStoreOffersSellability(
 
   const declarations = await listCatalogPackagingForOffers(store.id, offers.map(offer => offer.publicReference));
   const versions = loadedPackages.versions;
+  const active = pickEffectiveActivePackageVersion(versions, now);
   const declByOfferRef = new Map(declarations.map((d) => [d.offerReference, d]));
 
   // A vendor edit invalidates the old approval even if the physical offer
@@ -463,6 +466,10 @@ export async function diagnoseStoreOffersSellability(
         checks: Object.freeze(checks),
         packaging: Object.freeze({
           declarationPresent: Boolean(decl),
+          ...(decl && !store.isQaAcceptance && offer.fulfilmentMode !== "STORE_PICKUP" &&
+            !active?.packages.some(p => p.storeId === store.id && p.offerReference === offer.publicReference &&
+              !p.modifiers.length && (p.qaScope || !p.authorityReference.startsWith(PACKAGING_PREFIX + offer.publicReference + ":")))
+            ? { removalVersion: active?.version ?? 0 } : {}),
           requiresCustomPacking: quantity > 1 || selectedModifierSelections.length > 0 || modifierViolation,
           ...(decl ? { declarationRevision: decl.revision, measuredByAdmin: decl.source === "SUPER_ADMIN", description: decl.description } : {}),
           ...(decl?.source === "SUPER_ADMIN" && trustedPackageMatched &&

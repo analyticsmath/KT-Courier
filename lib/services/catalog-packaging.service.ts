@@ -6,7 +6,8 @@ import { publicParcelProfiles } from "@/lib/commercial/parcel-profiles";
 import { packageFitsLimits } from "@/lib/catalog/package-fit";
 import { CatalogConflictError, CatalogOwnershipError, CatalogPolicyError } from "@/lib/catalog/errors";
 import { isApprovedCertProofOffer, syncStoreReadinessAfterCatalogOfferChange } from "@/lib/admin/store-readiness-sync";
-export const PACKAGING_PREFIX = "vendor_catalog_packaging:";
+import { PACKAGING_PREFIX, PACKAGE_HOLD_PREFIX } from "@/lib/catalog/packaging-keys";
+export { PACKAGING_PREFIX };
 export type PackagingDeclaration = CatalogPackaging & { source?: "SUPER_ADMIN"; offerReference: string; storeId: string; actorUserId: string; revision: string; submittedAt: string };
 export function sellerPackageView(unit: PackagingDeclaration) {
   const { offerReference, revision, source, submittedAt, lengthCm, widthCm, heightCm, weightKg, description } = unit;
@@ -85,12 +86,14 @@ export async function saveCatalogPackaging(storeId: string, actorUserId: string,
   const save = async (tx: Prisma.TransactionClient) => {
     const offer = await tx.storeCatalogOffer.findFirst({ where: { publicReference: offerReference, storeId }, select: { id: true } });
     if (!offer) throw new CatalogOwnershipError();
+    let replacedRevision: string | undefined;
     if (expectedRevision !== undefined) {
       // Lock even when there is no setting yet. A seller may have had the
       // form open while an administrator measured and activated the unit.
       await tx.$queryRaw`SELECT id FROM "StoreCatalogOffer" WHERE id = ${offer.id} FOR UPDATE`;
       const row = await tx.systemSetting.findUnique({ where: { key: PACKAGING_PREFIX + offerReference } });
       const revision = (row?.value as Partial<PackagingDeclaration> | null)?.revision;
+      replacedRevision = revision;
       const current = revision && await findCatalogPackagingDeclaration(offerReference, revision, tx);
       if (current && current.storeId === storeId &&
         current.lengthCm === input.lengthCm && current.widthCm === input.widthCm &&
@@ -116,6 +119,18 @@ export async function saveCatalogPackaging(storeId: string, actorUserId: string,
           offerState.publicationStatus === "PUBLISHED" ||
           (await isApprovedCertProofOffer(tx, storeId, offerReference)))
       ) {
+        if (replacedRevision && offerState.publicationStatus === "PUBLISHED") {
+          const { listTrustedPackageVersionsSafely, pickEffectiveActivePackageVersion } =
+            await import("@/lib/marketplace-checkout/parcel-configuration.service");
+          const active = pickEffectiveActivePackageVersion((await listTrustedPackageVersionsSafely(tx)).versions, new Date());
+          if (active?.packages.some(p => p.storeId === storeId && p.offerReference === offerReference &&
+              !p.modifiers.length && p.authorityReference === PACKAGING_PREFIX + offerReference + ":" + replacedRevision)) {
+            const key = PACKAGE_HOLD_PREFIX + offerReference;
+            const hold = { storeId, removedRevision: replacedRevision };
+            await tx.systemSetting.upsert({ where: { key }, update: { value: hold },
+              create: { key, label: "Awaiting replacement packaging", type: "JSON", value: hold } });
+          }
+        }
         await syncStoreReadinessAfterCatalogOfferChange(tx, storeId, [offerReference]);
       }
     }

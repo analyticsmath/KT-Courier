@@ -12,6 +12,8 @@ import { prisma } from "@/lib/db/prisma";
 import { PlatformError } from "@/lib/client-platform/contracts";
 import { publicParcelProfiles } from "@/lib/commercial/parcel-profiles";
 import { classifyTrustedMarketplaceParcel, TrustedPackageVersionSchema, type TrustedPackageVersion } from "./parcel-classification";
+import { syncStoreReadinessAfterCatalogOfferChange } from "@/lib/admin/store-readiness-sync";
+import { PACKAGE_HOLD_PREFIX } from "@/lib/catalog/packaging-keys";
 import { bumpStoreCommerceReadinessRevision } from "@/lib/admin/commerce-readiness-revision";
 
 import { findCatalogPackagingDeclaration, PACKAGING_PREFIX } from "@/lib/services/catalog-packaging.service";
@@ -34,11 +36,11 @@ export const TrustedPackageActionSchema = z.object({ version: z.number().int().p
 
 export type TrustedPackageVersionRecord = TrustedPackageVersion & { updatedAt: string };
 
-export async function listTrustedPackageVersionsSafely(): Promise<{
+export async function listTrustedPackageVersionsSafely(db: Pick<Prisma.TransactionClient, "systemSetting"> = prisma): Promise<{
   versions: TrustedPackageVersionRecord[];
   malformedKeys: string[];
 }> {
-  const rows = await prisma.systemSetting.findMany({ where: { key: { startsWith: prefix } }, orderBy: { createdAt: "desc" } });
+  const rows = await db.systemSetting.findMany({ where: { key: { startsWith: prefix } }, orderBy: { createdAt: "desc" } });
   const versions: TrustedPackageVersionRecord[] = [];
   const malformedKeys: string[] = [];
   for (const row of rows) {
@@ -159,8 +161,12 @@ async function decidePackageInTx(tx: Prisma.TransactionClient, actorId: string,
       const parsedRow = TrustedPackageVersionSchema.safeParse(entry.value);
       return parsedRow.success ? [parsedRow.data] : [];
     });
+    const current = pickEffectiveActivePackageVersion(beforeVersions, new Date());
     if (data.action !== "RETIRE") {
-      await validateQaPackageReview(tx, { ...prior, ownerApproved: next.ownerApproved }, pickEffectiveActivePackageVersion(beforeVersions, new Date()), reviewScope === "QA_ONLY");
+      if (current && prior.version < current.version) {
+        throw new PlatformError("VERSION_CONFLICT", "A newer package version is already in use. Prepare a review from the current measurements.", 409);
+      }
+      await validateQaPackageReview(tx, { ...prior, ownerApproved: next.ownerApproved }, current, reviewScope === "QA_ONLY");
     }
     await tx.systemSetting.update({ where: { id: row.id, updatedAt: row.updatedAt }, data: { value: next as unknown as Prisma.InputJsonValue } });
     await tx.adminActivityLog.create({ data: { actorUserId: actorId, action: "UPDATE", entityType: "MarketplaceTrustedPackaging", entityId: row.id, message: data.reason, metadata: { ownerApproved: next.ownerApproved === true, version: next.version, beforeStatus: prior.status, afterStatus: next.status } } });
@@ -171,6 +177,9 @@ async function decidePackageInTx(tx: Prisma.TransactionClient, actorId: string,
       const afterVersions = beforeVersions.map((version) => (version.version === next.version ? next : version));
       const beforeActive = pickEffectiveActivePackageVersion(beforeVersions, now);
       const afterActive = pickEffectiveActivePackageVersion(afterVersions, now);
+      if (next.status === "ACTIVE") {
+        await releaseReplacedPackages(tx, next, beforeActive, afterActive?.version === next.version);
+      }
       const certs = await tx.storeCheckoutCertification.findMany({
         where: { status: "APPROVED", expiresAt: { gt: now } },
         select: { storeId: true, proofOfferReference: true },
@@ -208,12 +217,61 @@ async function decidePackageInTx(tx: Prisma.TransactionClient, actorId: string,
     return next;
 }
 
+// A saved declaration alone must never put a withdrawn delivery offer back
+// on sale. Both the review queue and the inline owner action come through here.
+async function releaseReplacedPackages(
+  tx: Prisma.TransactionClient, version: TrustedPackageVersion, previous: TrustedPackageVersion | null, effective: boolean,
+) {
+  const unchanged = new Set(previous?.packages.map(entry => JSON.stringify(entry)));
+  const units = version.packages.filter(p => !p.modifiers.length && !p.qaScope && !unchanged.has(JSON.stringify(p)));
+  if (!units.length) return;
+  const holds = await tx.systemSetting.findMany({
+    where: { key: { in: units.map(p => PACKAGE_HOLD_PREFIX + p.offerReference) } }, select: { key: true },
+  });
+  if (!holds.length) return;
+  if (!effective) throw new PlatformError("PACKAGE_REPLACEMENT_REQUIRED",
+    "Activate replacement measurements now before scheduling future changes.", 409);
+  const { loadActiveParcelProfilesForProof } = await import("@/lib/admin/store-sellable-offer-proof");
+  const profiles = await loadActiveParcelProfilesForProof(tx);
+  const restored = new Set<string>();
+  for (const hold of holds) {
+    const ref = hold.key.slice(PACKAGE_HOLD_PREFIX.length);
+    const offer = await tx.storeCatalogOffer.findUnique({ where: { publicReference: ref },
+      select: { storeId: true, version: true, variant: { select: { publicReference: true } } } });
+    const unit = units.find(p => p.offerReference === ref && p.storeId === offer?.storeId &&
+      p.publicationVersion === String(offer.version) && p.variantReference === offer.variant.publicReference);
+    const declaration = unit && unit.authorityReference.startsWith(PACKAGING_PREFIX + ref + ":") &&
+      await findCatalogPackagingDeclaration(ref,
+      unit.authorityReference.slice((PACKAGING_PREFIX + ref + ":").length), tx);
+    if (!unit || !declaration || declaration.storeId !== unit.storeId ||
+        declaration.lengthCm !== unit.lengthCm || declaration.widthCm !== unit.widthCm ||
+        declaration.heightCm !== unit.heightCm || declaration.weightKg !== unit.weightKg) {
+      throw new PlatformError("VERSION_CONFLICT", "The replacement package changed. Review its current measurements.", 409);
+    }
+    const classification = classifyTrustedMarketplaceParcel({ storeId: unit.storeId, profiles, versions: [version],
+      lines: [{ offerReference: ref, variantReference: unit.variantReference, publicationVersion: unit.publicationVersion,
+        quantity: 1, modifiers: [] }] });
+    if (classification.status !== "CLASSIFIED") {
+      throw new PlatformError("PACKAGE_CLASSIFICATION_FAILED", "The replacement must fit the current courier limits.", 422);
+    }
+    await tx.systemSetting.delete({ where: { key: hold.key } });
+    restored.add(unit.storeId);
+  }
+  const { rebuildStorefrontStoreDocument } = await import("@/lib/services/storefront-store.service");
+  for (const storeId of [...restored].sort()) await rebuildStorefrontStoreDocument(storeId, tx);
+}
+
 const packageTarget = z.object({
   storeId: z.string().min(1).max(100),
   offerReference: z.string().min(1).max(100),
   offerVersion: z.number().int().positive(),
 }).strict();
 export const VendorPackageDecisionSchema = z.discriminatedUnion("action", [
+  packageTarget.extend({
+    action: z.literal("DELETE_PACKAGE"), revision: z.uuid(),
+    expectedActiveVersion: z.number().int().nonnegative(),
+    reason: z.string().trim().min(10).max(500),
+  }),
   packageTarget.extend({ action: z.literal("APPROVE_VENDOR_PACKAGE"), revision: z.uuid() }),
   packageTarget.extend({
     action: z.literal("CORRECT_AND_ACTIVATE"),
@@ -238,16 +296,18 @@ export async function approveVendorPackage(actorId: string, input: z.infer<typeo
     const key = PACKAGING_PREFIX + data.offerReference;
     await tx.$queryRaw`SELECT id FROM "StoreCatalogOffer" WHERE "publicReference" = ${data.offerReference} AND "storeId" = ${data.storeId} FOR UPDATE`;
     await tx.$queryRaw`SELECT id FROM "SystemSetting" WHERE key = ${key} FOR UPDATE`;
+    const removing = data.action === "DELETE_PACKAGE";
     const offer = await tx.storeCatalogOffer.findFirst({
       where: { storeId: data.storeId, publicReference: data.offerReference, version: data.offerVersion,
-        status: "ACTIVE", publicationStatus: "PUBLISHED", store: { isQaAcceptance: false }, fulfilmentMode: { not: "STORE_PICKUP" } },
-      select: { storeSku: true, minimumQuantity: true,
+        ...(removing ? {} : { status: "ACTIVE", publicationStatus: "PUBLISHED" }),
+        store: { isQaAcceptance: false }, fulfilmentMode: { not: "STORE_PICKUP" } },
+      select: { id: true, storeSku: true, minimumQuantity: true,
         modifierGroups: { select: { group: { select: { status: true, isRequired: true, minimumSelections: true } } } },
         publicationSnapshots: { where: { status: "PUBLISHED", supersededAt: null }, orderBy: { versionNumber: "desc" }, take: 1, select: { id: true } },
         variant: { select: { publicReference: true } }, store: { select: { ownerUserId: true } } },
     });
     const changed = () => new PlatformError("VERSION_CONFLICT", "The offer or package changed. Refresh and review the latest measurements.", 409);
-    if (!offer || offer.publicationSnapshots.length !== 1) throw changed();
+    if (!offer || (!removing && offer.publicationSnapshots.length !== 1)) throw changed();
     if (Number(offer.minimumQuantity) > 1 || offer.modifierGroups.some(({ group }) => group.status === "ACTIVE" && (group.isRequired || group.minimumSelections > 0))) {
       throw new PlatformError("CUSTOM_PACKING_REQUIRED", "Review the minimum quantity and required options under Delivery policy.", 422);
     }
@@ -258,6 +318,56 @@ export async function approveVendorPackage(actorId: string, input: z.infer<typeo
       (data.action !== "MEASURE_AND_ACTIVATE" && existing?.revision !== data.revision)) throw changed();
     if (offer.store.ownerUserId === actorId || (existing?.actorUserId === actorId && existing.source !== "SUPER_ADMIN")) {
       throw new PlatformError("INDEPENDENT_REVIEW_REQUIRED", "A different reviewer must verify your own seller submission.", 403);
+    }
+    const rows = await tx.systemSetting.findMany({ where: { key: { startsWith: prefix } }, select: { key: true, value: true } });
+    const versions = rows.flatMap(row => {
+      const parsed = TrustedPackageVersionSchema.safeParse(row.value);
+      return parsed.success ? [parsed.data] : [];
+    });
+    const now = new Date();
+    const active = pickEffectiveActivePackageVersion(versions, now);
+    const latest = Math.max(0, ...versions.map(v => v.version), ...rows.map(r => Number(/(\d+)$/.exec(r.key)?.[1] ?? 0)));
+    if (removing) {
+      if (!existing || (active?.version ?? 0) !== data.expectedActiveVersion) throw changed();
+      const isUnit = (entry: TrustedPackageVersion["packages"][number]) =>
+        entry.storeId === data.storeId && entry.offerReference === data.offerReference && !entry.modifiers.length;
+      const units = active?.packages.filter(isUnit) ?? [];
+      if (units.some(entry => entry.qaScope || !entry.authorityReference.startsWith(key + ":"))) {
+        throw new PlatformError("CUSTOM_PACKING_REQUIRED", "This offer has separate manual packaging. Review it under Delivery policy.", 409);
+      }
+      if (versions.some(v => v.status === "ACTIVE" && Date.parse(v.effectiveFrom) > now.getTime() && v.packages.some(isUnit))) {
+        throw new PlatformError("PACKAGE_SCHEDULED", "Review the scheduled package under Delivery policy before deleting these measurements.", 409);
+      }
+      // Replace only this selection. Retiring a whole version would restore
+      // older units and could withdraw unrelated stores or sealed bundles.
+      let version = active?.version ?? 0;
+      if (active && units.length) {
+        const replacement = TrustedPackageVersionSchema.parse({
+          version: latest + 1, status: "ACTIVE", effectiveFrom: now.toISOString(), effectiveTo: active.effectiveTo,
+          createdByUserId: actorId, approvedByUserId: actorId, approvedAt: now.toISOString(), ownerApproved: true,
+          removedDeclarationRevision: existing.revision, bundles: active.bundles ?? [],
+          packages: active.packages.filter(entry => !isUnit(entry)),
+        });
+        version = replacement.version;
+        await tx.systemSetting.create({ data: {
+          key: prefix + version, label: "Trusted marketplace packaging", type: "JSON",
+          value: replacement as unknown as Prisma.InputJsonValue,
+        } });
+      }
+      await tx.systemSetting.delete({ where: { key } });
+      const holdKey = PACKAGE_HOLD_PREFIX + data.offerReference;
+      const value = { storeId: data.storeId, removedRevision: existing.revision };
+      await tx.systemSetting.upsert({ where: { key: holdKey }, update: { value },
+        create: { key: holdKey, label: "Awaiting replacement packaging", type: "JSON", value } });
+      await tx.adminActivityLog.create({ data: {
+        actorUserId: actorId, action: "DELETE", entityType: "VendorCatalogPackaging", entityId: offer.id,
+        message: data.reason, metadata: { storeId: data.storeId, offerReference: data.offerReference,
+          offerVersion: data.offerVersion, beforeVersion: data.expectedActiveVersion, version, revision: existing.revision,
+          source: existing.source ?? "VENDOR", lengthCm: existing.lengthCm, widthCm: existing.widthCm,
+          heightCm: existing.heightCm, weightKg: existing.weightKg },
+      } });
+      await syncStoreReadinessAfterCatalogOfferChange(tx, data.storeId, [data.offerReference]);
+      return { version, offerReference: data.offerReference, status: "DELETED" as const, replayed: false };
     }
     const correction = data.action === "CORRECT_AND_ACTIVATE";
     const sameMeasurements = data.action !== "APPROVE_VENDOR_PACKAGE" && existing &&
@@ -273,13 +383,6 @@ export async function approveVendorPackage(actorId: string, input: z.infer<typeo
       submittedAt: new Date().toISOString(), description: ("One packed unit of " + offer.storeSku).slice(0, 500),
     } : null);
     if (!declaration) throw changed();
-    const rows = await tx.systemSetting.findMany({ where: { key: { startsWith: prefix } }, select: { key: true, value: true } });
-    const versions = rows.flatMap(row => {
-      const parsed = TrustedPackageVersionSchema.safeParse(row.value);
-      return parsed.success ? [parsed.data] : [];
-    });
-    const now = new Date();
-    const active = pickEffectiveActivePackageVersion(versions, now);
     const entry = {
       storeId: data.storeId, offerReference: data.offerReference, publicationVersion: String(data.offerVersion),
       variantReference: offer.variant.publicReference, modifiers: [], packingRule: "SINGLE_PREPACKAGED_UNIT" as const,
@@ -315,7 +418,7 @@ export async function approveVendorPackage(actorId: string, input: z.infer<typeo
     const draft = TrustedPackageDraftSchema.parse({
       packages: [...(active?.packages ?? []).filter(p => !sameUnit(p)), entry],
       bundles: active?.bundles ?? [], effectiveFrom: now.toISOString(), effectiveTo: active?.effectiveTo ?? null,
-      expectedVersion: Math.max(0, ...versions.map(v => v.version), ...rows.map(r => Number(/(\d+)$/.exec(r.key)?.[1] ?? 0))),
+      expectedVersion: latest,
       reason,
     });
     const saved = await savePackageInTx(tx, actorId, draft, entry);

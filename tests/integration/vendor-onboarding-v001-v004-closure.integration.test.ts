@@ -1410,7 +1410,34 @@ describe("V-001 through V-004 vendor onboarding, real proof and public parity", 
     const sellerUnit = await prisma.systemSetting.findUniqueOrThrow({ where });
     await expect(approveVendorPackage(admin1.id, { ...measure, action: "CORRECT_AND_ACTIVATE",
       revision: (sellerUnit.value as { revision: string }).revision })).rejects.toMatchObject({ status: 409 });
-    await prisma.systemSetting.delete({ where });
+    const visible = () => prisma.$queryRaw<{ offerPublicReference: string }[]>(
+      Prisma.sql`SELECT "offerPublicReference" FROM "StorefrontProductDocument" WHERE "storeId" = ${store.id} AND "status" = 'ACTIVE' AND ${activePublicProductDocumentSql}`,
+    );
+    const activeVersion = Math.max(...(await listTrustedPackageVersions()).filter(v => v.status === "ACTIVE").map(v => v.version));
+    const remove = { action: "DELETE_PACKAGE" as const, revision: (sellerUnit.value as { revision: string }).revision,
+      storeId: store.id, offerReference: second.offerRef, offerVersion: live.version,
+      expectedActiveVersion: activeVersion, reason: "The parcel was measured without its protective padding." };
+    createdSettingKeys.push("catalog_package_hold:" + second.offerRef);
+    await expect(approveVendorPackage(pricingAdmin.id, remove)).rejects.toMatchObject({ status: 403 });
+    await expect(approveVendorPackage(admin1.id, { ...remove, storeId: "other" })).rejects.toMatchObject({ status: 409 });
+    await expect(approveVendorPackage(admin1.id, { ...remove, expectedActiveVersion: activeVersion - 1 })).rejects.toMatchObject({ status: 409 });
+    await expect(approveVendorPackage(admin1.id, { ...remove, revision: randomUUID() })).rejects.toMatchObject({ status: 409 });
+    expect(await visible()).toHaveLength(2);
+    const withdrawn = await approveVendorPackage(admin1.id, remove);
+    createdSettingKeys.push("production_marketplace_trusted_packages_v" + withdrawn.version);
+    expect(withdrawn.status).toBe("DELETED");
+    expect(await visible()).toEqual([{ offerPublicReference: certAfterSecond.proofOfferReference }]);
+    const versionsAfterRemoval = await listTrustedPackageVersions();
+    const priorSnapshot = versionsAfterRemoval.find(v => v.version === activeVersion)!;
+    const replacementVersion = versionsAfterRemoval.find(v => v.version === withdrawn.version)!;
+    expect(replacementVersion.packages).toEqual(priorSnapshot.packages.filter(p => p.offerReference !== second.offerRef));
+    expect(replacementVersion.bundles).toEqual(priorSnapshot.bundles ?? []);
+    expect(await prisma.adminActivityLog.findFirst({ where: { actorUserId: admin1.id, action: "DELETE",
+      entityId: live.id, entityType: "VendorCatalogPackaging", message: remove.reason } })).toBeTruthy();
+    await expect(approveVendorPackage(admin1.id, remove)).rejects.toMatchObject({ status: 409 });
+    await expect(saveCatalogPackaging(store.id, owner.id, second.offerRef,
+      { ...measure.measurements, description: "A seller edit after deletion" }, undefined, remove.revision,
+    )).rejects.toMatchObject({ code: "PACKAGE_CHANGED" });
     await expect(approveVendorPackage(pricingAdmin.id, measure)).rejects.toMatchObject({ status: 403 });
     await expect(approveVendorPackage(admin1.id, { ...measure, offerVersion: live.version + 1 })).rejects.toMatchObject({ status: 409 });
     await expect(approveVendorPackage(admin1.id, {
@@ -1441,6 +1468,27 @@ describe("V-001 through V-004 vendor onboarding, real proof and public parity", 
     );
     expect(afterMeasure).toHaveLength(2);
     expect(afterMeasure.map(row => row.offerPublicReference)).toContain(second.offerRef);
+
+    const removedKT = await approveVendorPackage(admin1.id, { ...remove,
+      revision: (currentUnit.value as { revision: string }).revision, expectedActiveVersion: corrected.version });
+    createdSettingKeys.push("production_marketplace_trusted_packages_v" + removedKT.version);
+    const resubmitted = await saveCatalogPackaging(store.id, owner.id, second.offerRef,
+      { ...measure.measurements, description: "Repacked and reweighed by the seller" }, undefined, null);
+    expect(await visible()).toHaveLength(1);
+    const restored = await approveVendorPackage(admin1.id, { action: "APPROVE_VENDOR_PACKAGE", storeId: store.id,
+      offerReference: second.offerRef, offerVersion: live.version, revision: resubmitted.revision });
+    createdSettingKeys.push("production_marketplace_trusted_packages_v" + restored.version);
+    expect(await visible()).toHaveLength(2);
+
+    // Changing approved measurements also pauses this single offer until review.
+    const edited = await saveCatalogPackaging(store.id, owner.id, second.offerRef, {
+      ...measure.measurements, weightKg: 1.05, description: "The seller changed the outer box",
+    }, undefined, resubmitted.revision);
+    expect(await visible()).toHaveLength(1);
+    const reviewedEdit = await approveVendorPackage(admin1.id, { action: "APPROVE_VENDOR_PACKAGE", storeId: store.id,
+      offerReference: second.offerRef, offerVersion: live.version, revision: edited.revision });
+    createdSettingKeys.push("production_marketplace_trusted_packages_v" + reviewedEdit.version);
+    expect(await visible()).toHaveLength(2);
 
     // Record a paid confirmed marketplace order BEFORE drift revocation
     const marker = `paid-${tag}`;
@@ -1593,6 +1641,24 @@ describe("V-001 through V-004 vendor onboarding, real proof and public parity", 
         status: "PENDING_STORE_REVIEW",
       },
     });
+
+    // Removing the proof offer itself must suspend public checkout until a fresh proof succeeds.
+    const proofRef = certAfterSecond.proofOfferReference!;
+    const proofOffer = await prisma.storeCatalogOffer.findUniqueOrThrow({ where: { publicReference: proofRef } });
+    const proofSetting = await prisma.systemSetting.findUniqueOrThrow({ where: { key: PACKAGING_PREFIX + proofRef } });
+    const proofRemoval = await approveVendorPackage(admin1.id, { ...remove, offerReference: proofRef,
+      offerVersion: proofOffer.version, revision: (proofSetting.value as { revision: string }).revision,
+      expectedActiveVersion: reviewedEdit.version });
+    createdSettingKeys.push("production_marketplace_trusted_packages_v" + proofRemoval.version, "catalog_package_hold:" + proofRef);
+    expect(await visible()).toHaveLength(0);
+    expect((await prisma.marketplaceOrder.findUniqueOrThrow({ where: { id: mktOrder.id } })).status).toBe("CONFIRMED");
+    const newProof = await approveVendorPackage(admin1.id, { ...measure, offerReference: proofRef, offerVersion: proofOffer.version });
+    createdSettingKeys.push("production_marketplace_trusted_packages_v" + newProof.version);
+    expect(await visible()).toHaveLength(0);
+    const repeat = await prepareStoreCheckoutCertificationFromPreflight(store.id, admin1.id,
+      "Recheck the store after replacing its certified package", preflightOpts);
+    await approveStoreCheckoutCertification(store.id, admin1.id, repeat.revision, preflightOpts);
+    expect(await visible()).toHaveLength(2);
 
     // Drift: moving pickup revokes public discovery & cert, WITHOUT corrupting or cancelling existing paid orders
     await upsertStorePickupAddressForStore(store.id, owner.id, {

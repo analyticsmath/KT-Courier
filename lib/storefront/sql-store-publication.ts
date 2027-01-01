@@ -1,3 +1,4 @@
+import { PACKAGE_HOLD_PREFIX } from "@/lib/catalog/packaging-keys";
 import { Prisma } from "@prisma/client";
 
 /** Match parseStoreOperatingHours for historic JSON as well as newly validated
@@ -52,6 +53,10 @@ const offerEvidenceJoins = Prisma.sql`
 const publishedOffer = Prisma.sql`offer."status" = 'ACTIVE' AND offer."publicationStatus" = 'PUBLISHED'`;
 const currentPublishedOffer = Prisma.sql`(
       ${publishedOffer}
+      AND (offer."fulfilmentMode" = 'STORE_PICKUP' OR NOT EXISTS (
+        SELECT 1 FROM "SystemSetting" withdrawn
+        WHERE withdrawn."key" = ${PACKAGE_HOLD_PREFIX} || offer."publicReference"
+      ))
       AND price."offerId" = offer."id"
       AND (category."businessModuleId" IS NULL OR
         (module."enabled" = true AND module."publicEnabled" = true AND module."archivedAt" IS NULL AND module."kind" IN ('MARKETPLACE', 'HYBRID')))

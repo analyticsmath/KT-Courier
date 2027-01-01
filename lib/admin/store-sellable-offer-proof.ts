@@ -1,4 +1,5 @@
 import { CatalogFulfilmentMode, CatalogSellingUnit, Prisma } from "@prisma/client";
+import { usableParcelProfiles } from "@/lib/commercial/parcel-profiles";
 import { prisma } from "@/lib/db/prisma";
 import { priceForOrderQuantity, type VolumePriceTier } from "@/lib/catalog/volume-pricing";
 import {
@@ -60,6 +61,8 @@ export async function loadActiveParcelProfilesForProof(
     select: {
       id: true,
       stableKey: true,
+      displayName: true,
+      sortOrder: true,
       versionNumber: true,
       lengthCm: true,
       widthCm: true,
@@ -67,21 +70,8 @@ export async function loadActiveParcelProfilesForProof(
       maximumWeightKg: true,
     },
   });
-  const byKey = new Map<string, ParcelLimits>();
-  for (const row of rows) {
-    if (!byKey.has(row.stableKey)) {
-      byKey.set(row.stableKey, {
-        id: row.id,
-        stableKey: row.stableKey,
-        versionNumber: row.versionNumber,
-        lengthCm: Number(row.lengthCm),
-        widthCm: Number(row.widthCm),
-        heightCm: Number(row.heightCm),
-        maximumWeightKg: Number(row.maximumWeightKg),
-      });
-    }
-  }
-  return [...byKey.values()];
+  // Proof and checkout must reject the same missing or overlapping limits.
+  return usableParcelProfiles(rows);
 }
 
 export async function selectEligibleSellableOffersForStore(
@@ -226,7 +216,7 @@ async function selectEligibleOfferPage(
     ? await Promise.all([
         options?.trustedPackageVersions
           ? Promise.resolve(options.trustedPackageVersions)
-          : listTrustedPackageVersionsSafely().then((res) => res.versions),
+          : listTrustedPackageVersionsSafely(db).then((res) => res.versions),
         options?.activeParcelProfiles
           ? Promise.resolve(options.activeParcelProfiles)
           : loadActiveParcelProfilesForProof(db, now),
