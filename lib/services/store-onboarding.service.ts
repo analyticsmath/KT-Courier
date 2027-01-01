@@ -820,6 +820,7 @@ export async function getStoreOnboardingByStoreId(
       id: true,
       slug: true,
       name: true,
+      ownerUserId: true,
       status: true,
       isQaAcceptance: true,
       contactName: true,
@@ -854,7 +855,7 @@ export async function getStoreOnboardingByStoreId(
     storefrontDiscoverable,
     currentGlobalPolicyRevision,
   ] = await Promise.all([
-    getStoreSellerIdentityState(store.id),
+    getStoreSellerIdentityState(store.id, store.ownerUserId),
     prisma.inventoryLocation.count({ where: { storeId: store.id, status: "ACTIVE" } }),
     prisma.catalogProduct.count({ where: { sourceStoreId: store.id } }),
     prisma.catalogProduct.count({
@@ -1071,7 +1072,9 @@ export async function getStoreOnboardingByStoreId(
     approvedSellerIdentityRow,
     now,
   );
-  const latestProposal = identityState.proposals[0];
+  const latestProposal = identityState.proposals.find(item =>
+    item.input.expectedIdentityReference === (identityState.currentIdentity?.publicReference ?? null) &&
+    (item.status !== "PENDING_REVIEW" || !item.input.effectiveUntil || new Date(item.input.effectiveUntil) > now));
   let sellerIdentityStatus: StoreOnboardingFacts["sellerIdentityStatus"] = "NOT_STARTED";
   if (hasApprovedSellerIdentity) {
     sellerIdentityStatus = "APPROVED";

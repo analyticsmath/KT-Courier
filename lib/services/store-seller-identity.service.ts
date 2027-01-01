@@ -143,11 +143,13 @@ async function verifyStoreSellerEvidence(
   throw new PlatformError("SELLER_EVIDENCE_INVALID", CANONICAL_SELLER_EVIDENCE_MESSAGE, 422);
 }
 
-export async function getStoreSellerIdentityState(storeId: string) {
+export async function getStoreSellerIdentityState(storeId: string, ownerId?: string | null) {
+  // An earlier owner's pending submissions must not hide a new owner's first step.
+  const ownerFilter = ownerId === undefined ? {} : { AND: [{ value: { path: ["makerUserId"], equals: ownerId ?? "" } }] };
   const [currentIdentity, pending, history] = await Promise.all([
     latestIdentity(prisma, storeId),
-    prisma.systemSetting.findMany({ where: { key: { startsWith: prefix(storeId) }, value: { path: ["status"], equals: "PENDING_REVIEW" } }, orderBy: { updatedAt: "desc" }, take: 20 }),
-    prisma.systemSetting.findMany({ where: { key: { startsWith: prefix(storeId) }, NOT: { value: { path: ["status"], equals: "PENDING_REVIEW" } } }, orderBy: { updatedAt: "desc" }, take: 20 }),
+    prisma.systemSetting.findMany({ where: { ...ownerFilter, key: { startsWith: prefix(storeId) }, value: { path: ["status"], equals: "PENDING_REVIEW" } }, orderBy: { updatedAt: "desc" }, take: 20 }),
+    prisma.systemSetting.findMany({ where: { ...ownerFilter, key: { startsWith: prefix(storeId) }, NOT: { value: { path: ["status"], equals: "PENDING_REVIEW" } } }, orderBy: { updatedAt: "desc" }, take: 20 }),
   ]);
   return { currentIdentity, proposals: [...pending, ...history].map(row => ({ ...proposal(row.value), updatedAt: row.updatedAt.toISOString() })) };
 }
@@ -205,7 +207,7 @@ export async function submitStoreSellerIdentity(storeId: string, actorUserId: st
       ?? await allocateSellerIdentityVersion(tx, storeId, parsedInput.tradingName || parsedInput.legalName);
     const input: ResolvedSellerIdentityProposalInput = { ...parsedInput, identityVersion: resolvedVersion };
     if (await tx.storeSellerLegalIdentity.findFirst({ where: { storeId, identityVersion: input.identityVersion }, select: { id: true } })) throw new PlatformError("SELLER_VERSION_ALREADY_USED", "Use a new identity version; approved seller facts are preserved.", 409);
-    if (await tx.systemSetting.count({ where: { key: { startsWith: prefix(storeId) }, value: { path: ["status"], equals: "PENDING_REVIEW" } } }) >= 20) throw new PlatformError("SELLER_REVIEW_LIMIT", "Resolve pending seller identity reviews before adding another.", 409);
+    if (await tx.systemSetting.count({ where: { key: { startsWith: prefix(storeId) }, value: { path: ["status"], equals: "PENDING_REVIEW" }, AND: [{ value: { path: ["makerUserId"], equals: actorUserId } }] } }) >= 20) throw new PlatformError("SELLER_REVIEW_LIMIT", "Resolve pending seller identity reviews before adding another.", 409);
     const record: Proposal = { schemaVersion: 1, reference: `SLP-${randomUUID().replaceAll("-", "").toUpperCase()}`, storeId, makerUserId: actorUserId, requestHash: digest(input), input, status: "PENDING_REVIEW" };
     const saved = await tx.systemSetting.create({ data: { key, label: "Store seller identity proposal", type: "JSON", value: jsonValue(record) } });
     await tx.adminActivityLog.create({ data: { actorUserId, action: "CREATE", entityType: "StoreSellerIdentityProposal", entityId: record.reference, message: "Owner supplied seller identity for independent review.", metadata: { storeId, requestHash: record.requestHash } } });

@@ -9,9 +9,9 @@ import { isApprovedCertProofOffer, syncStoreReadinessAfterCatalogOfferChange } f
 export const PACKAGING_PREFIX = "vendor_catalog_packaging:";
 export type PackagingDeclaration = CatalogPackaging & { offerReference: string; storeId: string; actorUserId: string; revision: string; submittedAt: string };
 /** Resolve the exact current vendor submission rather than searching the most
- * recent page. Commercial approval still requires independent review. */
-export async function findCatalogPackagingDeclaration(offerReference: string, revision: string): Promise<PackagingDeclaration | null> {
-  const row = await prisma.systemSetting.findUnique({ where: { key: PACKAGING_PREFIX + offerReference } });
+ * recent page. The caller must separately authorise commercial approval. */
+export async function findCatalogPackagingDeclaration(offerReference: string, revision: string, db: Pick<Prisma.TransactionClient, "systemSetting"> = prisma): Promise<PackagingDeclaration | null> {
+  const row = await db.systemSetting.findUnique({ where: { key: PACKAGING_PREFIX + offerReference } });
   const source = row?.value as Partial<PackagingDeclaration> | null | undefined;
   if (!source || source.offerReference !== offerReference || source.revision !== revision ||
     typeof source.storeId !== "string" || !source.storeId ||

@@ -17,7 +17,7 @@ async function owner(storeId?: string | null) {
 export async function GET(request?: NextRequest) {
   const storeId = request?.nextUrl?.searchParams.get("storeId");
   const denied = await requireBusinessApi(endpoint, storeId); if (denied) return denied;
-  try { const access = await owner(storeId); return json(await getStoreSellerIdentityState(access.store.id)); } catch (error) { return failure(error); }
+  try { const access = await owner(storeId); return json(await getStoreSellerIdentityState(access.store.id, access.user.id)); } catch (error) { return failure(error); }
 }
 export async function POST(request: NextRequest) {
   const storeId = request.nextUrl?.searchParams.get("storeId");

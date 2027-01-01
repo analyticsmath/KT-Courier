@@ -14,7 +14,7 @@ afterEach(() => {
 
 it("activates the reviewed vendor account through the permission-protected status API", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ status: "ACTIVE" }) });
+  const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ id: "store-123", status: "ACTIVE" }) });
   vi.stubGlobal("fetch", fetchMock);
   const host = document.createElement("div");
   document.body.append(host);

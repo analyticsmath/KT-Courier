@@ -32,6 +32,9 @@ export type StoreOfferSellabilityDiagnostic = Readonly<{
   checks: readonly OfferPredicateCheck[];
   packaging: Readonly<{
     declarationPresent: boolean;
+    declarationRevision?: string;
+    requiresCustomPacking?: boolean;
+    description?: string;
     declarationDimensionsCm: string | null;
     declarationWeightKg: string | null;
     declarationSubmittedAt: string | null;
@@ -384,7 +387,9 @@ export async function diagnoseStoreOffersSellability(
 
       const candidates = candidateTrustedVersions.filter(c => c.status !== "RETIRED");
       const current = candidates.filter(c => !c.effectiveTo || Date.parse(c.effectiveTo) > now.getTime());
-      const pending = current.find(c => c.matchesOfferVersion && (c.status === "DRAFT" || c.status === "APPROVED"));
+      const pending = current.find(c => c.matchesOfferVersion &&
+        (!c.authorityReference.startsWith(PACKAGING_PREFIX) ||
+          c.authorityReference === PACKAGING_PREFIX + offer.publicReference + ":" + decl?.revision) && (c.status === "DRAFT" || c.status === "APPROVED"));
       const scheduled = current.find(c => c.matchesOfferVersion && c.status === "ACTIVE" && Date.parse(c.effectiveFrom) > now.getTime());
       const expired = !current.some(c => c.matchesOfferVersion) && candidates.find(c => c.matchesOfferVersion && c.effectiveTo && Date.parse(c.effectiveTo) <= now.getTime());
       const stale = current.find(c => c.status === "ACTIVE" && !c.matchesOfferVersion);
@@ -453,6 +458,8 @@ export async function diagnoseStoreOffersSellability(
         checks: Object.freeze(checks),
         packaging: Object.freeze({
           declarationPresent: Boolean(decl),
+          requiresCustomPacking: quantity > 1 || selectedModifierSelections.length > 0 || modifierViolation,
+          ...(decl ? { declarationRevision: decl.revision, description: decl.description } : {}),
           declarationDimensionsCm: decl
             ? `${decl.lengthCm} × ${decl.widthCm} × ${decl.heightCm}`
             : null,

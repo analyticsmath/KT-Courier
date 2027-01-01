@@ -52,6 +52,7 @@ import {
   actOnTrustedPackageVersion,
   listTrustedPackageVersions,
   saveTrustedPackageVersion,
+  approveVendorPackage,
 } from "@/lib/marketplace-checkout/parcel-configuration.service";
 import { PACKAGING_PREFIX } from "@/lib/services/catalog-packaging.service";
 
@@ -1215,6 +1216,25 @@ describe("V-001 through V-004 vendor onboarding, real proof and public parity", 
         where: { key: `${PACKAGING_PREFIX}${offerRef}` },
       });
       const pkgRevision = (pkgSetting.value as { revision: string }).revision;
+      if (index === 2) {
+        const review = {
+          action: "APPROVE_VENDOR_PACKAGE" as const, storeId: store.id,
+          offerReference: offerRef, offerVersion: published.offer.version, revision: pkgRevision,
+        };
+        await expect(approveVendorPackage(owner.id, review)).rejects.toMatchObject({ status: 403 });
+        await expect(approveVendorPackage(admin1.id, { ...review, revision: randomUUID() })).rejects.toMatchObject({ status: 409 });
+        await expect(approveVendorPackage(admin1.id, { ...review, storeId: "other" })).rejects.toMatchObject({ status: 409 });
+        await expect(approveVendorPackage(admin1.id, { ...review, offerVersion: review.offerVersion + 1 })).rejects.toMatchObject({ status: 409 });
+        const signed = await approveVendorPackage(admin1.id, review);
+        createdSettingKeys.push(`production_marketplace_trusted_packages_v${signed.version}`);
+        expect(signed).toMatchObject({ status: "ACTIVE", replayed: false });
+        expect((await listTrustedPackageVersions()).find(v => v.version === signed.version)).toMatchObject({
+          ownerApproved: true, approvedByUserId: admin1.id,
+          packages: expect.arrayContaining([expect.objectContaining({ offerReference: offerRef, weightKg: 0.9 })]),
+        });
+        await expect(approveVendorPackage(admin1.id, review)).resolves.toEqual({ ...signed, replayed: true });
+        return { offerRef, productRef: draft.publicReference };
+      }
       const versions = await listTrustedPackageVersions();
       const activePkgVersion = versions
         .filter((v) => v.status === "ACTIVE")

@@ -36,6 +36,7 @@ export function StoreAccountApproval({ storeId }: { storeId: string }) {
         setError(reply.error ?? "Business account approval could not be recorded.");
         return;
       }
+      if (reply.id !== storeId || reply.status !== "ACTIVE") throw new Error("Unconfirmed account update");
       setMessage("Business account approved. Public shop listing stays closed until seller identity, pickup readiness, catalog approval, and checkout capability certification pass.");
       router.refresh();
     } catch {
@@ -66,9 +67,10 @@ export function StoreAccountApproval({ storeId }: { storeId: string }) {
       </label>
       <label className="flex items-start gap-3 text-sm">
         <input type="checkbox" checked={reviewed} onChange={(event) => setReviewed(event.target.checked)} className="mt-1" />
-        <span>I have reviewed this vendor’s registration, email-verified owner account, and business contact details. Approving the business account unlocks vendor workspace onboarding while public shop listing, seller identity, pickup route readiness, catalog moderation, and checkout capability certification remain separate gates.</span>
+        <span>I have reviewed this vendor’s registration, email-verified owner account, and business contact details. This gives the vendor access to set up their shop. The store stays private until checkout is ready.</span>
       </label>
-      <Button type="button" disabled={busy || !reviewed || !reasonReady} onClick={() => void approve()}>
+      {!reasonReady && <p className="text-sm">Enter at least 12 characters describing what you checked.</p>}
+      <Button type="button" disabled={busy || !!message || !reviewed || !reasonReady} onClick={() => void approve()}>
         {busy ? "Approving…" : "Approve business account"}
       </Button>
     </div>

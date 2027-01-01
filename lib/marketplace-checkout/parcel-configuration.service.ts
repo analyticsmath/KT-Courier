@@ -11,7 +11,7 @@ import { publicParcelProfiles } from "@/lib/commercial/parcel-profiles";
 import { classifyTrustedMarketplaceParcel, TrustedPackageVersionSchema, type TrustedPackageVersion } from "./parcel-classification";
 import { bumpStoreCommerceReadinessRevision } from "@/lib/admin/commerce-readiness-revision";
 
-import { PACKAGING_PREFIX } from "@/lib/services/catalog-packaging.service";
+import { findCatalogPackagingDeclaration, PACKAGING_PREFIX } from "@/lib/services/catalog-packaging.service";
 
 const prefix = "production_marketplace_trusted_packages_v";
 export const TrustedPackageDraftSchema = z.object({ packages: TrustedPackageVersionSchema.shape.packages, bundles: TrustedPackageVersionSchema.shape.bundles, effectiveFrom: TrustedPackageVersionSchema.shape.effectiveFrom, effectiveTo: TrustedPackageVersionSchema.shape.effectiveTo, expectedVersion: z.number().int().nonnegative(), reason: z.string().trim().min(10).max(500) }).strict().superRefine((value, ctx) => {
@@ -56,7 +56,11 @@ export async function listTrustedPackageVersions() {
 
 export async function saveTrustedPackageVersion(actorId: string, input: z.infer<typeof TrustedPackageDraftSchema>) {
   const data = TrustedPackageDraftSchema.parse(input);
-  return prisma.$transaction(async (tx) => {
+  return prisma.$transaction(tx => savePackageInTx(tx, actorId, data));
+}
+
+async function savePackageInTx(tx: Prisma.TransactionClient, actorId: string,
+  data: z.infer<typeof TrustedPackageDraftSchema>, onlyNewEntry?: TrustedPackageVersion["packages"][number]) {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${prefix}))`;
     if (packagingPeriodEnded(data.effectiveTo, Date.now())) {
       throw new PlatformError("PACKAGE_PERIOD_ENDED", "The packaging end date must be in the future. Check the UTC dates.", 422);
@@ -73,7 +77,9 @@ export async function saveTrustedPackageVersion(actorId: string, input: z.infer<
       }
     }
     if (latest !== data.expectedVersion) throw new PlatformError("VERSION_CONFLICT", "Trusted packaging changed. Refresh before saving.", 409);
-    for (const entry of [...data.packages, ...(data.bundles ?? []).flatMap(bundle => bundle.lines.map(line => ({...line, storeId: bundle.storeId, qaScope: undefined})))]) {
+    // An inline approval copies the existing active snapshot inside this lock.
+    // Only the reviewed unit is new. Unrelated archived offers cannot block it.
+    for (const entry of onlyNewEntry ? [onlyNewEntry] : [...data.packages, ...(data.bundles ?? []).flatMap(bundle => bundle.lines.map(line => ({...line, storeId: bundle.storeId, qaScope: undefined})))]) {
       const source = await tx.storeCatalogOffer.findUnique({ where: { publicReference: entry.offerReference }, include: { store: { select: { isQaAcceptance: true } }, variant: true, publicationSnapshots: { where: { status: "PUBLISHED" }, orderBy: { versionNumber: "desc" }, take: 1 } } });
       // Checkout records the offer revision as publicationVersion. Snapshot
       // publication IDs use a separate namespace and cannot be compared to it.
@@ -92,7 +98,6 @@ export async function saveTrustedPackageVersion(actorId: string, input: z.infer<
     const row = await tx.systemSetting.create({ data: { key: prefix + value.version, label: "Trusted marketplace packaging", type: "JSON", value: value as unknown as Prisma.InputJsonValue } });
     await tx.adminActivityLog.create({ data: { actorUserId: actorId, action: "CREATE", entityType: "MarketplaceTrustedPackaging", entityId: row.id, message: reason, metadata: { version: value.version, status: value.status, packageCount: value.packages.length } } });
     return value;
-  });
 }
 
 function proofOfferPackageSignature(
@@ -124,7 +129,11 @@ export async function actOnTrustedPackageVersion(
   reviewScope: "STANDARD" | "QA_ONLY" = "STANDARD",
 ) {
   const data = TrustedPackageActionSchema.parse(input);
-  return prisma.$transaction(async (tx) => {
+  return prisma.$transaction(tx => decidePackageInTx(tx, actorId, data, reviewScope));
+}
+
+async function decidePackageInTx(tx: Prisma.TransactionClient, actorId: string,
+  data: z.infer<typeof TrustedPackageActionSchema>, reviewScope: "STANDARD" | "QA_ONLY") {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${prefix}))`;
     const row = await tx.systemSetting.findUnique({ where: { key: prefix + data.version } });
     if (!row || row.updatedAt.toISOString() !== data.expectedUpdatedAt) throw new PlatformError("VERSION_CONFLICT", "Trusted packaging changed. Refresh before review.", 409);
@@ -194,7 +203,73 @@ export async function actOnTrustedPackageVersion(
       }
     }
     return next;
-  });
+}
+
+export const VendorPackageDecisionSchema = z.object({
+  action: z.literal("APPROVE_VENDOR_PACKAGE"),
+  storeId: z.string().min(1).max(100),
+  offerReference: z.string().min(1).max(100),
+  offerVersion: z.number().int().positive(),
+  revision: z.uuid(),
+}).strict();
+
+// Review exactly one submitted measurement. No client-supplied dimensions,
+// global draft contents or caller-provided approval flags enter this decision.
+export async function approveVendorPackage(actorId: string, input: z.infer<typeof VendorPackageDecisionSchema>) {
+  const data = VendorPackageDecisionSchema.parse(input);
+  return prisma.$transaction(async tx => {
+    if (!await isActiveSuperAdmin(tx, actorId)) {
+      throw new PlatformError("SUPER_ADMIN_REQUIRED", "Only a Super Admin can approve a package from the store page.", 403);
+    }
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${prefix}))`;
+    const key = PACKAGING_PREFIX + data.offerReference;
+    await tx.$queryRaw`SELECT id FROM "SystemSetting" WHERE key = ${key} FOR UPDATE`;
+    const declaration = await findCatalogPackagingDeclaration(data.offerReference, data.revision, tx);
+    const offer = await tx.storeCatalogOffer.findFirst({
+      where: { storeId: data.storeId, publicReference: data.offerReference, version: data.offerVersion,
+        status: "ACTIVE", publicationStatus: "PUBLISHED", store: { isQaAcceptance: false }, fulfilmentMode: { not: "STORE_PICKUP" } },
+      select: { variant: { select: { publicReference: true } }, store: { select: { ownerUserId: true } } },
+    });
+    if (!offer || !declaration || declaration.storeId !== data.storeId) {
+      throw new PlatformError("VERSION_CONFLICT", "The offer or package changed. Refresh and review the latest submission.", 409);
+    }
+    if (declaration.actorUserId === actorId || offer.store.ownerUserId === actorId) {
+      throw new PlatformError("INDEPENDENT_REVIEW_REQUIRED", "A different reviewer must verify your own seller submission.", 403);
+    }
+    const rows = await tx.systemSetting.findMany({ where: { key: { startsWith: prefix } }, select: { key: true, value: true } });
+    const versions = rows.flatMap(row => {
+      const parsed = TrustedPackageVersionSchema.safeParse(row.value);
+      return parsed.success ? [parsed.data] : [];
+    });
+    const now = new Date();
+    const active = pickEffectiveActivePackageVersion(versions, now);
+    const entry = {
+      storeId: data.storeId, offerReference: data.offerReference, publicationVersion: String(data.offerVersion),
+      variantReference: offer.variant.publicReference, modifiers: [], packingRule: "SINGLE_PREPACKAGED_UNIT" as const,
+      lengthCm: declaration.lengthCm, widthCm: declaration.widthCm, heightCm: declaration.heightCm, weightKg: declaration.weightKg,
+      authorityReference: key + ":" + data.revision,
+    };
+    const sameUnit = (p: TrustedPackageVersion["packages"][number]) =>
+      p.storeId === entry.storeId && p.offerReference === entry.offerReference && p.modifiers.length === 0;
+    if (active?.packages.some(p => sameUnit(p) && p.publicationVersion === entry.publicationVersion &&
+      p.variantReference === entry.variantReference && p.authorityReference === entry.authorityReference &&
+      p.lengthCm === entry.lengthCm && p.widthCm === entry.widthCm && p.heightCm === entry.heightCm && p.weightKg === entry.weightKg)) {
+      return { version: active.version, status: active.status, offerReference: data.offerReference, replayed: true };
+    }
+    const reason = "Reviewed vendor package for " + data.offerReference + " revision " + data.revision;
+    const draft = TrustedPackageDraftSchema.parse({
+      packages: [...(active?.packages ?? []).filter(p => !sameUnit(p)), entry],
+      bundles: active?.bundles ?? [], effectiveFrom: now.toISOString(), effectiveTo: active?.effectiveTo ?? null,
+      expectedVersion: Math.max(0, ...versions.map(v => v.version), ...rows.map(r => Number(/(\d+)$/.exec(r.key)?.[1] ?? 0))),
+      reason,
+    });
+    const saved = await savePackageInTx(tx, actorId, draft, entry);
+    const row = await tx.systemSetting.findUniqueOrThrow({ where: { key: prefix + saved.version }, select: { updatedAt: true } });
+    const result = await decidePackageInTx(tx, actorId, {
+      version: saved.version, expectedUpdatedAt: row.updatedAt.toISOString(), action: "APPROVE_AND_ACTIVATE", reason,
+    }, "STANDARD");
+    return { version: result.version, status: result.status, offerReference: data.offerReference, replayed: false };
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 15000 });
 }
 
 /** Reads immutable checkout snapshots; request fields never supply package facts. */

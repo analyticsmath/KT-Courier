@@ -32,7 +32,7 @@ it("links only the uploaded or reselected store document, including after a fail
       value: { set: clear, get: () => "seller.pdf" },
     });
     await change(file);
-    expect(submit.disabled).toBe(true);
+    expect(submit.textContent).toBe("Upload and submit seller identity");
     expect(reference.value).toBe("");
     await act(async () => send.click());
     expect(host.textContent).toContain("Upload interrupted");
@@ -98,6 +98,51 @@ it("reuses the same command after lost confirmation and displays the stored deci
       legalName: "Example owner", operationId: expect.any(String), sourceEvidenceReference: reference,
     });
     expect(host.querySelector('[role="status"]')?.textContent).toContain("rejected");
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps corrections but requires a fresh confirmation and submits only a successfully uploaded document", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const ref = "PMO-11111111-1111-4111-8111-111111111111";
+  const post = vi.fn()
+    .mockResolvedValueOnce({ ok: false, json: async () => ({ error: "Upload failed" }) })
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ document: { publicReference: ref } }) })
+    .mockImplementation(async (_url: string, init: RequestInit) => ({
+      ok: true, json: async () => ({ proposal: {
+        storeId: "selected", reference: "SLP-12345678", status: "PENDING_REVIEW", input: JSON.parse(String(init.body)),
+      } }),
+    }));
+  vi.stubGlobal("fetch", post);
+  try {
+    await act(async () => root.render(createElement(StoreSellerIdentityForm, {
+      storeId: "selected", currentReference: null, previous: {
+        legalName: "Example owner", tradingName: "Example shop", vatRegistrationStatus: "NOT_REGISTERED", invoiceClassification: "RECEIPT",
+      },
+    })));
+    const file = host.querySelector<HTMLInputElement>("#seller-evidence-file")!;
+    const form = host.querySelector("form")!;
+    const check = host.querySelector<HTMLInputElement>('[name="confirmSuppliedDetails"]')!;
+    expect(check.checked).toBe(false);
+    expect(host.querySelector<HTMLInputElement>("#seller-evidence-reference")!.value).toBe("");
+    Object.defineProperty(file, "files", { value: [new File(["sample"], "seller.pdf", { type: "application/pdf" })] });
+    await act(async () => { file.dispatchEvent(new Event("change", { bubbles: true })); check.click(); });
+    await act(async () => form.requestSubmit());
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain("Upload failed");
+    await act(async () => form.requestSubmit());
+    expect(post.mock.calls.map(c => c[0])).toEqual([
+      "/api/store/seller-identity/documents?storeId=selected", "/api/store/seller-identity/documents?storeId=selected",
+      "/api/store/seller-identity?storeId=selected",
+    ]);
+    expect(JSON.parse(post.mock.calls[2][1].body)).toMatchObject({
+      legalName: "Example owner", tradingName: "Example shop", sourceEvidenceReference: ref, confirmSuppliedDetails: true,
+    });
+    expect(host.textContent).toContain("Seller identity submitted");
   } finally {
     await act(async () => root.unmount());
     vi.unstubAllGlobals();

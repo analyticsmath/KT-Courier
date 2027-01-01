@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { hasPermission } from "@/lib/auth/permissions";
 import { requireAdminPagePermission } from "@/lib/auth/guards";
 import { PERMISSIONS } from "@/lib/auth/permission-keys";
 import { getStorePickupOperationalPreflight } from "@/lib/admin/store-pickup-preflight.service";
@@ -37,7 +38,10 @@ const REMAINING_LABELS: Record<string, string> = {
 };
 
 export default async function StorePickupPreflightPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams?: Promise<{ offerPage?: string }> }) {
-  await requireAdminPagePermission(PERMISSIONS.STORES_READ);
+  const admin = await requireAdminPagePermission(PERMISSIONS.STORES_READ);
+  const canSignPackages = admin.role === "SUPER_ADMIN" && (await Promise.all([
+    PERMISSIONS.COMMERCIAL_CONFIGURATION_READ, PERMISSIONS.COMMERCIAL_CONFIGURATION_MANAGE,
+  ].map(permissionKey => hasPermission({ userId: admin.id, role: admin.role, permissionKey })))).every(Boolean);
   const { id } = await params;
   const offerPage = (await searchParams)?.offerPage;
   const [report, capabilityPreflight, offerDiagnostics] = await Promise.all([
@@ -135,7 +139,7 @@ export default async function StorePickupPreflightPage({ params, searchParams }:
         ) : null}
       </OperationalPanel>
     ) : null}
-    {offerDiagnostics ? <div id="offer-diagnostics"><StoreOfferDiagnosticsPanel report={offerDiagnostics} /></div> : null}
+    {offerDiagnostics ? <div id="offer-diagnostics"><StoreOfferDiagnosticsPanel report={offerDiagnostics} canSignPackages={canSignPackages && !offerDiagnostics.isQaAcceptance} /></div> : null}
     <p className="text-sm">No store status or payment data is changed by this check.</p>
   </ProtectedPageFrame>;
 }

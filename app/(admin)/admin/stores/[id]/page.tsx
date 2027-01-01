@@ -50,7 +50,7 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
   const admin = await requireAdminPagePermission(PERMISSIONS.STORES_READ);
   const { id } = await params;
   const offerPage = (await searchParams)?.offerPage;
-  const [store, canApprove, canReadOrders, canUpdate, canReviewSeller, canManagePricing, canReadCommission, canRecommend] = await Promise.all([
+  const [store, canApprove, canReadOrders, canUpdate, canReviewSeller, canManagePricing, canReadCommission, canRecommend, canReadPackages, canManagePackages] = await Promise.all([
     getStoreDetail(id),
     hasPermission({ userId: admin.id, role: admin.role, permissionKey: PERMISSIONS.STORES_APPROVE }),
     hasPermission({ userId: admin.id, role: admin.role, permissionKey: PERMISSIONS.ORDERS_READ }),
@@ -59,13 +59,15 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
     hasPermission({ userId: admin.id, role: admin.role, permissionKey: PERMISSIONS.PRICING_MANAGE }),
     hasPermission({ userId: admin.id, role: admin.role, permissionKey: PERMISSIONS.COMMISSION_PLANS_READ }),
     hasPermission({ userId: admin.id, role: admin.role, permissionKey: PERMISSIONS.STORES_FEATURE }),
+    hasPermission({ userId: admin.id, role: admin.role, permissionKey: PERMISSIONS.COMMERCIAL_CONFIGURATION_READ }),
+    hasPermission({ userId: admin.id, role: admin.role, permissionKey: PERMISSIONS.COMMERCIAL_CONFIGURATION_MANAGE }),
   ]);
   if (!store) notFound();
   const followUp = await readStoreApplicationFollowUp(id);
   const canOperateCertification = canApprove && canReadOrders;
   const isCertifiableStatus = store.status === "PENDING" || store.status === "ACTIVE";
   const now = new Date();
-  const [storefront, countsByStore, catalogOfferCount, legalSeller, negotiatedRateCount, commissionReadiness, certification, pickupState, globalPolicyRevision, activeOperationalPolicy, qaStoreFlag, offerDiagnostics, publicRows, activation, sellerStatus, proofOffers, indexedOffers] = await Promise.all([
+  const [storefront, countsByStore, catalogOfferCount, legalSeller, negotiatedRateCount, commissionReadiness, certification, pickupState, globalPolicyRevision, activeOperationalPolicy, qaStoreFlag, offerDiagnostics, publicRows, activation, sellerStatus, proofOffers, indexedOffers, pendingSeller] = await Promise.all([
     prisma.storefrontStoreDocument.findUnique({ where: { storeId: id }, select: { publicStatus: true, publishedOfferCount: true, indexedAt: true } }),
     readStoreOfferCounts(prisma, [id]),
     prisma.storeCatalogOffer.count({ where: { storeId: id } }),
@@ -102,6 +104,14 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
     prisma.storeSellerLegalIdentity.findFirst({ where: { storeId: id, status: "APPROVED", effectiveFrom: { lte: now }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: now } }] }, select: { id: true } }),
     selectEligibleSellableOffersForStore(prisma, id, now),
     prisma.$queryRaw<Array<{ offerId: string; priceVersionId: string; stocked: boolean | null }>>(projectionOfferRows(id)),
+    canReviewSeller && store.ownerUser ? prisma.systemSetting.findFirst({
+      where: {
+        key: { startsWith: `store_seller_identity_proposal:${id}:` },
+        value: { path: ["status"], equals: "PENDING_REVIEW" },
+        AND: [{ value: { path: ["makerUserId"], equals: store.ownerUser.id } }],
+      },
+      select: { id: true },
+    }) : null,
   ]);
   const indexedCheckoutOffers = countIndexedCheckoutOffers(proofOffers, indexedOffers);
   const offerCounts = countsByStore.get(id) ?? noStoreOffers;
@@ -139,26 +149,47 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
   if (projectedVisible === null) blockers.push("Public storefront query unavailable; discoverability could not be checked.");
   const sellerRegistrationSummary = classifySellerRegistration(legalSeller);
 
+  const contactReady = hasCompleteStoreBusinessContact(store);
   const gates: StoreRepairGateItem[] = [
+    {
+      key: "contact", category: "IDENTITY", title: "Business contacts",
+      ready: contactReady,
+      explanation: contactReady ? "Business contact details are on file." : "Confirm the business contact name, email and phone with the store owner.",
+      actionHref: canUpdate ? "#business-contacts" : "#business-registration",
+      actionLabel: canUpdate ? "Edit contacts" : "View contacts",
+    },
+    {
+      key: "account", category: "IDENTITY", title: "Business account",
+      ready: store.status === "ACTIVE",
+      explanation: store.status === "ACTIVE" ? "The vendor has access to the store workspace."
+        : store.status !== "PENDING" ? "Review the account status before opening the store."
+        : !owner || owner.status !== "ACTIVE" || !owner.emailVerifiedAt ? "The owner needs an active account and verified email."
+        : !contactReady ? "Check that the owner has a reachable business email or phone. Complete the remaining contact fields for checkout."
+        : "Check the owner and contact details. You can approve this account before products are ready.",
+      actionHref: "#business-account",
+      actionLabel: canApprove && store.status === "PENDING" ? "Review account" : "View account",
+    },
     {
       key: "identity",
       category: "IDENTITY",
       title: "Seller Legal Identity",
       ready: hasApprovedSellerIdentity,
-      explanation: canReviewSeller ? sellerRegistrationSummary.explanation : hasApprovedSellerIdentity ? "Current approved identity recorded. Seller details require review permission." : "No effective approved legal identity.",
+      explanation: pendingSeller ? "The seller submitted details for review. Check the linked document and record your decision."
+        : hasApprovedSellerIdentity ? (canReviewSeller ? sellerRegistrationSummary.explanation : "Approved seller details on file.")
+        : "No current approval. Ask the owner to open Store settings → Legal seller identity to check their submission.",
       actionHref: canReviewSeller ? `/admin/stores/${encodeURIComponent(id)}/seller-identity` : undefined,
-      actionLabel: "Review Seller Identity",
+      actionLabel: pendingSeller ? "Review submission" : "View seller identity",
     },
     {
       key: "collection",
       category: "COLLECTION",
-      title: "Collection Address & Geocode",
+      title: "Courier pickup address",
       ready: Boolean(pickupCandidate && store.pickupReadiness.checkoutPickupConfigured && store.pickupReadiness.missing.length === 0),
       explanation: store.pickupReadiness.checkoutPickupConfigured && store.pickupReadiness.missing.length === 0
         ? "Complete address with street, suburb, province, postal code, and geocoded coordinates."
         : store.pickupReadiness.missing.join("; ") || "Incomplete pickup collection address.",
-      actionHref: "#manage-pickup-address",
-      actionLabel: "Edit Collection Address",
+      actionHref: canUpdate && pickupState ? "#manage-pickup-address" : "#business-registration",
+      actionLabel: canUpdate && pickupState ? "Edit pickup address" : "View pickup details",
     },
     {
       key: "hours",
@@ -172,11 +203,13 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
     {
       key: "settlement",
       category: "SETTLEMENT",
-      title: "Commission Settlement Plan",
+      title: "Store commission",
       ready: hasActiveCommissionPlan,
       explanation: hasActiveCommissionPlan
         ? `Active approved commission policy (${canReadCommission ? commissionReadiness?.planReference ?? "standard" : "details restricted"})`
-        : "No active approved commission plan. Marketplace settlement cannot compute platform share.",
+        : commissionReadiness?.status === "APPROVED_NOT_ACTIVE" ? "The agreement is approved. Activate it to use it for new orders."
+        : commissionReadiness?.status === "NOT_APPROVED" ? "Check the agreed rate and approve the draft."
+        : "The store needs an active commission agreement.",
       actionHref: !canReadCommission ? undefined : commissionReadiness?.planId
         ? `/admin/commission-plans/${encodeURIComponent(commissionReadiness.planId)}`
         : `/admin/commission-plans?storeId=${encodeURIComponent(id)}`,
@@ -185,13 +218,13 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
     {
       key: "catalog",
       category: "CATALOG",
-      title: "Sellable Catalog Offers",
+      title: "Products, stock and delivery packaging",
       ready: indexedCheckoutOffers > 0,
       explanation: indexedCheckoutOffers > 0
         ? `${indexedCheckoutOffers} searchable offer(s) match checkout checks for price, stock and any required packaging.`
         : offerReadinessReason(offerCounts, indexedCheckoutOffers),
-      actionHref: `/admin/stores/${encodeURIComponent(id)}#offer-diagnostics`,
-      actionLabel: "Inspect Catalog",
+      actionHref: offerDiagnostics ? "#offer-diagnostics" : `/admin/stores/${encodeURIComponent(id)}/readiness`,
+      actionLabel: "Review products",
     },
     {
       key: "policy",
@@ -200,7 +233,7 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
       ready: hasActiveOperationalPolicy,
       explanation: hasActiveOperationalPolicy
         ? "Active platform operational policy recorded and in effect."
-        : "No active StoreOrderOperationalPolicy found for current timestamp.",
+        : "Set an active order policy for marketplace stores.",
       actionHref: "/admin/store-order-policies",
       actionLabel: "Operational Policies",
     },
@@ -231,7 +264,7 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
     storefrontActive: isPubliclyVisible,
   });
   return <ProtectedPageFrame>
-    <ProtectedPageHeader title={store.name} description={`Vendor account dossier · ${store.status.toLowerCase()} · joined ${date(store.createdAt)}`} />
+    <ProtectedPageHeader title={store.name} description={`Store account · ${store.status.toLowerCase()} · joined ${date(store.createdAt)}`} />
     {qaStoreFlag?.isQaAcceptance ? (
       <QaSandboxBanner
         persona="QA Acceptance Store"
@@ -242,15 +275,17 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
       />
     ) : null}
     <Link href="/admin/stores" className="inline-flex min-h-11 items-center text-sm font-semibold underline underline-offset-4">Back to stores</Link>
+    <StoreRepairCockpit storeId={store.id} storeName={store.name} isPubliclyVisible={isPubliclyVisible} eligibility={eligible} payableScope={payableScope} projectionStatus={projectedVisible === null ? "Unknown" : storefront?.publicStatus ?? "Not projected"} projectionIndexedAt={storefront?.indexedAt?.toISOString()} blockers={blockers} gates={gates} />
+    {pendingSeller && hasApprovedSellerIdentity && <Link className="underline" href={`/admin/stores/${encodeURIComponent(id)}/seller-identity`}>Review updated seller details</Link>}
     {canRecommend && !qaStoreFlag?.isQaAcceptance && <OperationalPanel title="Recommended store" description="Set organic placement order. This does not activate checkout or purchase advertising. Only independently certified stores appear publicly.">
       <StoreRecommendationEditor storeId={store.id} initialRank={store.recommendedRank} active={store.status === "ACTIVE"} />
     </OperationalPanel>}
-    <StoreRepairCockpit storeId={store.id} storeName={store.name} isPubliclyVisible={isPubliclyVisible} eligibility={eligible} payableScope={payableScope} projectionStatus={projectedVisible === null ? "Unknown" : storefront?.publicStatus ?? "Not projected"} projectionIndexedAt={storefront?.indexedAt?.toISOString()} blockers={blockers} gates={gates} />
-    {canUpdate && <OperationalPanel title="Business contacts" description="Save the owner-confirmed contact name, email and phone for marketplace readiness."><StoreBusinessContactEditor storeId={id} initial={{ contactName: store.contactName, contactEmail: store.contactEmail, contactPhone: store.contactPhone }} /></OperationalPanel>}
+
+    {canUpdate && <div id="business-contacts" className="scroll-mt-24"><OperationalPanel title="Business contacts" description="Save the owner-confirmed contact name, email and phone for marketplace readiness."><StoreBusinessContactEditor storeId={id} initial={{ contactName: store.contactName, contactEmail: store.contactEmail, contactPhone: store.contactPhone }} /></OperationalPanel></div>}
     <OperationalPanel title="Application follow-up" description="Assign an administrator and privately record owner contact and next steps.">
       <StoreApplicationFollowUpPanel key={followUp.lastEventId ?? "initial"} storeId={id} current={followUp} canUpdate={canUpdate} actorId={admin.id} isSuperAdmin={admin.role === "SUPER_ADMIN"} />
     </OperationalPanel>
-    <OperationalPanel title="Review before business account approval" description="Business account approval verifies owner registration, verified email, and reachable business contact so the vendor can prepare onboarding. Public shop listing stays closed until seller identity, collection readiness, catalog moderation, and real-source checkout capability certification pass.">
+    <div id="business-account" className="scroll-mt-24"><OperationalPanel title="Review before business account approval" description="Business account approval verifies owner registration, verified email, and reachable business contact so the vendor can prepare onboarding. Public shop listing stays closed until seller identity, collection readiness, catalog moderation, and real-source checkout capability certification pass.">
       <div className="grid gap-3 sm:grid-cols-2">
         {summary.map(item => <div key={item.key} className="rounded-lg border p-4">
           <p className="text-sm font-semibold">{item.title} — {item.ready ? "Recorded" : "Needs review"}</p>
@@ -259,7 +294,7 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
       </div>
       {canApprove && store.status === "PENDING" ? <div className="mt-5 border-t pt-5"><StoreAccountApproval storeId={store.id} /></div> : null}
       {canApprove && store.status !== "PENDING" ? <div className="mt-5 border-t pt-5"><StoreAccountStatusActions storeId={store.id} status={store.status} /></div> : null}
-    </OperationalPanel>
+    </OperationalPanel></div>
     <OperationalPanel title="Marketplace settlement readiness" description="Before customers can complete marketplace checkout, this store must have an active approved commission policy. Catalog publication and vendor account approval do not authorise seller deductions.">
       {!canReadCommission ? <p className="text-sm">Finance permission is required to review marketplace commission plans.</p> :
         <div className="space-y-3">
@@ -294,7 +329,7 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
       <Link className="mt-3 inline-flex min-h-11 items-center text-sm font-semibold underline underline-offset-4" href={`/admin/stores/${encodeURIComponent(id)}/readiness`}>Run operational pickup preflight</Link>
     </OperationalPanel>
     {canUpdate && pickupState ? (
-      <div id="manage-pickup-address">
+      <div id="manage-pickup-address" className="scroll-mt-24">
       <OperationalPanel title="Manage collection address" description="Enter the store's confirmed collection address. Changing a live collection point requires fresh route and checkout review.">
           <StorePickupAddressManager pickupAddress={pickupState.pickupAddress}
             endpoint={`/api/admin/stores/${encodeURIComponent(id)}/pickup-address`}
@@ -304,14 +339,14 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
         </OperationalPanel>
       </div>
     ) : null}
-    <div id="trading-hours">
+    <div id="trading-hours" className="scroll-mt-24">
     <OperationalPanel title="Trading and collection hours" description="Record the store owner's actual trading and collection schedule. Saving hours does not authorize checkout.">
       {canUpdate ? <StoreOperatingHoursEditor storeId={store.id} initialHours={store.operatingHours} /> : (
         <p className="text-sm">{formatStoreOperatingHoursSummary(store.operatingHours).summary ?? "Trading hours have not been supplied."}</p>
       )}
     </OperationalPanel>
     </div>
-    <div id="checkout-certification">
+    <div id="checkout-certification" className="scroll-mt-24">
       <OperationalPanel title="Checkout and delivery"
         description="Check the current pickup, route and a published product before opening checkout.">
         {!isCertifiableStatus ? (
@@ -356,7 +391,7 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
         )}
       </OperationalPanel>
     </div>
-    <OperationalPanel title="Business registration" description="Business, contact and collection details as currently recorded in the store account.">
+    <div id="business-registration" className="scroll-mt-24"><OperationalPanel title="Business registration" description="Business, contact and collection details as currently recorded in the store account.">
       <dl className="grid gap-4 sm:grid-cols-2">
         {fact("Registered store name", store.name)}
         {fact("Store profile name", owner?.storeProfile?.storeName)}
@@ -369,10 +404,11 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
         {fact("Collection evidence gaps", store.pickupReadiness.missing.join("; ") || "No postal/map evidence gaps detected; route and business readiness still require verification")}
         {fact("Store slug", store.slug)}
       </dl>
-    </OperationalPanel>
+    </OperationalPanel></div>
     {offerDiagnostics ? (
-      <div id="offer-diagnostics">
-        <StoreOfferDiagnosticsPanel report={offerDiagnostics} canRefresh={canOperateCertification && store.status === "ACTIVE"} />
+      <div id="offer-diagnostics" className="scroll-mt-24">
+        <StoreOfferDiagnosticsPanel report={offerDiagnostics}
+          canSignPackages={admin.role === "SUPER_ADMIN" && canReadPackages && canManagePackages && !offerDiagnostics.isQaAcceptance} canRefresh={canOperateCertification && store.status === "ACTIVE"} />
       </div>
     ) : null}
     <OperationalPanel title="Account owner" description="Account identity and access facts. A seller's legal approval remains separately governed.">

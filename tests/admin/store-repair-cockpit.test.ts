@@ -51,10 +51,12 @@ describe("StoreRepairCockpit component", () => {
       }),
     );
 
-    expect(html).toContain("Store Publication &amp; Checkout Repair Cockpit");
-    expect(html).toContain("2 REPAIR ACTIONS NEEDED");
-    expect(html).toContain("Publication Readiness Score: 1 of 3 Gates Satisfied");
-    expect(html).toContain("sql-store-publication: BLOCKED");
+    expect(html).toContain("Store setup");
+    expect(html).toContain("SETUP IN PROGRESS");
+    expect(html).toContain("1 of 3 checks complete");
+    expect(html).toContain("is not listed in the public shop");
+    expect(html).not.toContain("sql-store-publication");
+    expect(html.indexOf("Configure Commission")).toBeLessThan(html.indexOf("Completed checks"));
     expect(html).toContain("Approved legal seller identity missing or expired");
     expect(html).toContain("Active store commission plan missing or expired");
     expect(html).toContain("/admin/stores/store-123/seller-identity");
@@ -76,7 +78,7 @@ describe("StoreRepairCockpit component", () => {
     );
 
     expect(html).toContain("PUBLICLY READY");
-    expect(html).toContain("Publication Readiness Score: 3 of 3 Gates Satisfied");
+    expect(html).toContain("3 of 3 checks complete");
     expect(html).not.toContain("sql-store-publication: BLOCKED");
     expect(html).not.toContain("Active Publication Blockers");
   });

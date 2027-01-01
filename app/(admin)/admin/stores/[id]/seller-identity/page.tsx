@@ -1,4 +1,5 @@
 import { describeApprovedSellerWindow } from "@/lib/storefront/store-publication-readiness";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db/prisma";
 import { requireAdminPagePermission } from "@/lib/auth/guards";
@@ -36,6 +37,7 @@ export default async function StoreSellerIdentityPage({ params }: { params: Prom
   };
   const hasPending = state.proposals.some(item => item.status === "PENDING_REVIEW");
   return <ProtectedPageFrame><ProtectedPageHeader title="Seller identity review" eyebrow="Store governance" description={store.name} />
+    <Link href={`/admin/stores/${encodeURIComponent(id)}#store-setup`} className="underline underline-offset-4">Back to store setup</Link>
     {store.isQaAcceptance ? (
       <QaSandboxBanner
         persona="QA Acceptance Seller"
@@ -50,6 +52,7 @@ export default async function StoreSellerIdentityPage({ params }: { params: Prom
     {!hasPending && <p>No owner submissions are awaiting review. The owner can submit a new declaration under Store settings → Legal seller identity.</p>}
     {state.proposals.map(item => <OperationalPanel key={item.reference} title={`${item.input.identityVersion} · ${item.status.replaceAll("_", " ")}`}>
       <dl className="grid gap-2 break-words sm:grid-cols-2"><dt>Legal seller name</dt><dd>{item.input.legalName}</dd><dt>Trading name</dt><dd>{item.input.tradingName ?? "Not supplied"}</dd><dt>Registration reference</dt><dd>{item.input.registrationReference ?? "Not supplied"}</dd><dt>VAT status</dt><dd>{item.input.vatRegistrationStatus}</dd><dt>VAT reference</dt><dd>{item.input.vatNumber ?? "Not supplied"}</dd><dt>Receipt classification</dt><dd>{item.input.invoiceClassification}</dd><dt>Terms reference</dt><dd>{item.input.termsReference ?? "Not supplied"}</dd><dt>Effective from</dt><dd>{item.input.effectiveFrom}</dd><dt>Effective until</dt><dd>{item.input.effectiveUntil ?? "Open ended"}</dd><dt>Supplied evidence</dt><dd>{item.input.sourceEvidenceReference}{/^PMO-[a-f0-9-]{36}$/.test(item.input.sourceEvidenceReference) ? canReadEvidence ? <a className="mt-2 block underline" href={`/api/private-media/${encodeURIComponent(item.input.sourceEvidenceReference)}`}>Download supplied verification document</a> : <p>Document access requires private_media.read. Refer this case to an authorised reviewer.</p> : null}</dd></dl>
+      {item.status === "REJECTED" && item.review?.reason && <p className="mt-3 text-sm">Sent to seller — {item.review.reason}</p>}
       {item.status === "PENDING_REVIEW" && allowed && (reviewIssue(item)
         ? <p>{reviewIssue(item)}</p>
         : <StoreSellerIdentityReview key={item.updatedAt} storeId={id} proposalReference={item.reference}

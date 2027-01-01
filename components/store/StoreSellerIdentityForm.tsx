@@ -13,15 +13,18 @@ function defaultUtcDateTimeLocal(): string {
   return now.toISOString().slice(0, 16);
 }
 
-export function StoreSellerIdentityForm({ currentReference, existingEvidence = [], storeId }: { storeId?: string; currentReference: string | null; existingEvidence?: readonly { publicReference: string; uploadedAt: string }[] }) {
+type PreviousSeller = Pick<import("@/lib/validation/store-seller-identity").SellerIdentityProposalInput,
+  "legalName" | "tradingName" | "registrationReference" | "vatRegistrationStatus" | "vatNumber" | "invoiceClassification" | "termsReference">;
+
+export function StoreSellerIdentityForm({ currentReference, existingEvidence = [], storeId, previous, storeName }: { previous?: PreviousSeller; storeName?: string; storeId?: string; currentReference: string | null; existingEvidence?: readonly { publicReference: string; uploadedAt: string }[] }) {
   const router = useRouter(), pending = useRef(false), command = useRef<{ signature: string; body: Record<string, unknown> } | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [status, setStatus] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [identityVersion, setIdentityVersion] = useState("");
-  const [legalNameDraft, setLegalNameDraft] = useState("");
-  const [tradingNameDraft, setTradingNameDraft] = useState("");
-  const [vatStatus, setVatStatus] = useState<"NOT_REGISTERED" | "REGISTERED">("NOT_REGISTERED");
-  const [invoiceClassification, setInvoiceClassification] = useState<"RECEIPT" | "TAX_INVOICE">("RECEIPT");
+  const [legalNameDraft, setLegalNameDraft] = useState(previous?.legalName ?? "");
+  const [tradingNameDraft, setTradingNameDraft] = useState(previous ? previous.tradingName ?? "" : storeName ?? "");
+  const [vatStatus, setVatStatus] = useState<"NOT_REGISTERED" | "REGISTERED">(previous?.vatRegistrationStatus ?? "NOT_REGISTERED");
+  const [invoiceClassification, setInvoiceClassification] = useState<"RECEIPT" | "TAX_INVOICE">(previous?.invoiceClassification ?? "RECEIPT");
   const [effectiveFromDefault] = useState(() => defaultUtcDateTimeLocal());
   const [evidenceReference, setEvidenceReference] = useState("");
   const [availableEvidence, setAvailableEvidence] = useState(() => [...existingEvidence]);
@@ -31,8 +34,8 @@ export function StoreSellerIdentityForm({ currentReference, existingEvidence = [
   // A placeholder is an example, not a submitted version. The server
   // allocates the next unused version when the owner leaves this field empty.
   const suggestedVersion = suggestSellerIdentityVersion(tradingNameDraft || legalNameDraft) || "PAMMY_BAKES_V1";
-  async function uploadEvidence() {
-    if (!documentFile || uploading) return;
+  async function uploadEvidence(submitting = false) {
+    if (!documentFile || uploading || (!submitting && pending.current)) return;
     setUploading(true); setError(""); setFieldErrors({}); setStatus("");
     try {
       const data = new FormData(); data.set("file", documentFile);
@@ -44,14 +47,17 @@ export function StoreSellerIdentityForm({ currentReference, existingEvidence = [
       setEvidenceReference(reference);
       setDocumentFile(null);
       if (fileInput.current) fileInput.current.value = "";
-      setStatus("Private document uploaded and linked automatically. Submit the seller details below to send it for review.");
+      setStatus(submitting ? "Document linked. Sending seller details…" : "Private document uploaded and linked automatically. Submit the seller details below to send it for review.");
+      return reference;
     } catch { setError("Document upload could not be confirmed. Please retry."); }
     finally { setUploading(false); }
   }
   async function submit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault(); if (pending.current || uploading || !evidenceReference) return; pending.current = true; setBusy(true); setError(""); setFieldErrors({}); setStatus("");
+    event.preventDefault(); if (pending.current || uploading || (!evidenceReference && !documentFile)) return; pending.current = true; setBusy(true); setError(""); setFieldErrors({}); setStatus("");
     try {
       const data = new FormData(event.currentTarget), value = (key: string) => String(data.get(key) ?? "").trim(), optional = (key: string) => value(key) || null;
+      const linked = evidenceReference || await uploadEvidence(true);
+      if (!linked) return;
       const version = optional("identityVersion");
       const fields = {
         expectedIdentityReference: currentReference,
@@ -66,7 +72,7 @@ export function StoreSellerIdentityForm({ currentReference, existingEvidence = [
         invoiceClassification: value("invoiceClassification"),
         effectiveFrom: utcDateInputToIso(value("effectiveFrom")),
         effectiveUntil: value("effectiveUntil") ? utcDateInputToIso(value("effectiveUntil")) : null,
-        sourceEvidenceReference: value("sourceEvidenceReference"),
+        sourceEvidenceReference: linked,
         confirmSuppliedDetails: data.get("confirmSuppliedDetails") === "on",
       };
       const signature = JSON.stringify(fields);
@@ -75,6 +81,7 @@ export function StoreSellerIdentityForm({ currentReference, existingEvidence = [
       const reply = await response.json();
       if (!response.ok) {
         if (reply.fieldErrors && typeof reply.fieldErrors === "object") setFieldErrors(reply.fieldErrors as Record<string, string>);
+        setStatus("");
         setError(reply.error ?? "Seller details could not be submitted.");
         return;
       }
@@ -83,7 +90,7 @@ export function StoreSellerIdentityForm({ currentReference, existingEvidence = [
       const saved = reply.proposal;
       if (!saved?.reference || (storeId && saved.storeId !== storeId) ||
           saved.input?.operationId !== command.current.body.operationId ||
-          saved.input?.sourceEvidenceReference !== evidenceReference) {
+          saved.input?.sourceEvidenceReference !== linked) {
         throw new Error("Seller submission was not confirmed.");
       }
       if (saved.status === "PENDING_REVIEW") setStatus("Seller identity submitted for independent review.");
@@ -91,11 +98,11 @@ export function StoreSellerIdentityForm({ currentReference, existingEvidence = [
       else if (saved.status === "REJECTED") setStatus("The administrator rejected this submission. Review the feedback below before submitting a correction.");
       else throw new Error("Unrecognised seller decision.");
       router.refresh();
-    } catch { setError("Submission could not be confirmed. Retry the same details to check this request."); }
+    } catch { setStatus(""); setError("Submission could not be confirmed. Retry the same details to check this request."); }
     finally { pending.current = false; setBusy(false); }
   }
   return <form onSubmit={submit} aria-label="Seller legal identity submission" className="space-y-4">
-    <p>Upload one supporting document, check your seller details and submit them to KT Couriers.</p>
+    <p>{previous ? "Check the details copied from your last submission. Choose a current document and confirm again." : "Choose a supporting document and confirm the seller details."}</p>
     <details className="text-sm space-y-2"><summary className="cursor-pointer font-semibold">Selling as an individual or unregistered business?</summary>
       <p>An unregistered business or individual seller can submit details for review without a company registration number. Use the legal name of the owner when selling as an individual, and put the shop name (for example, Pammy Bakes) under Trading name. Registration and VAT references are optional when not registered. Required business permits or licences still apply where relevant.</p>
       <p>Acceptable supporting documents for unregistered sole proprietors include a South African ID / passport copy, proof of bank account or municipal utility bill, or a signed informal business confirmation.</p>
@@ -109,7 +116,7 @@ export function StoreSellerIdentityForm({ currentReference, existingEvidence = [
           setEvidenceReference(event.target.value); setDocumentFile(null); setError(""); setFieldErrors({}); setStatus(event.target.value ? "Existing private document selected for this submission." : "");
         }}>
           <option value="">Select a document or upload a new one</option>
-          {availableEvidence.map(doc => <option key={doc.publicReference} value={doc.publicReference}>{doc.uploadedAt.slice(0, 10)} · {doc.publicReference}</option>)}
+          {availableEvidence.map(doc => <option key={doc.publicReference} value={doc.publicReference}>{doc.uploadedAt.slice(0, 10)} · Document {doc.publicReference.slice(-8)}</option>)}
         </select>
         <p className="text-xs">Only your store’s available verification documents are listed. Choose the correct current evidence; a new review is still required.</p>
       </div>}
@@ -117,7 +124,7 @@ export function StoreSellerIdentityForm({ currentReference, existingEvidence = [
       <label htmlFor="seller-evidence-file">Verification file</label>
       <FileInput ref={fileInput} id="seller-evidence-file" accept="application/pdf,image/jpeg,image/png,image/webp" onChange={event => { setDocumentFile(event.target.files?.[0] ?? null); setEvidenceReference(""); setError(""); setFieldErrors({}); setStatus(""); }} />
       <p className="text-sm">PDF, JPEG, PNG or WebP, up to 10 MB. Your document is linked automatically after upload.</p>
-      <Button type="button" disabled={!documentFile || uploading} onClick={uploadEvidence}>{uploading ? "Uploading document…" : "Upload supporting document"}</Button>
+      <Button type="button" disabled={!documentFile || uploading} onClick={() => void uploadEvidence()}>{uploading ? "Uploading document…" : "Upload supporting document"}</Button>
       {/^PMO-[a-f0-9-]{36}$/.test(evidenceReference) ? (
         <div className="rounded-md border border-emerald-300 bg-emerald-50 p-2 text-xs text-emerald-900">
           Document linked.{" "}
@@ -128,9 +135,9 @@ export function StoreSellerIdentityForm({ currentReference, existingEvidence = [
     <p className="text-sm">The start date defaults to today. Your document and version references are filled in automatically.</p>
     <fieldset disabled={busy} className="grid min-w-0 gap-4 sm:grid-cols-2">
       <legend className="font-bold">2. Seller details</legend>
-      <div><label htmlFor="seller-legal-name">Legal seller name</label><Input id="seller-legal-name" name="legalName" value={legalNameDraft} onChange={event => setLegalNameDraft(event.target.value)} error={fieldErrors.legalName} required maxLength={240} helpText="For an individual seller, enter the legal name of the owner, not just the shop name." /></div>
+      <div><label htmlFor="seller-legal-name">Legal seller name</label><Input id="seller-legal-name" name="legalName" minLength={2} value={legalNameDraft} onChange={event => setLegalNameDraft(event.target.value)} error={fieldErrors.legalName} required maxLength={240} helpText="For an individual seller, enter the legal name of the owner, not just the shop name." /></div>
       <label>Trading name (optional)<Input name="tradingName" value={tradingNameDraft} onChange={event => setTradingNameDraft(event.target.value)} error={fieldErrors.tradingName} maxLength={160} placeholder="Pammy Bakes" /></label>
-      <div><label htmlFor="seller-registration-reference">Registration reference (optional)</label><Input id="seller-registration-reference" name="registrationReference" error={fieldErrors.registrationReference} maxLength={160} helpText="Leave blank if not formally registered. Do not invent a registration number." /></div>
+      <div><label htmlFor="seller-registration-reference">Registration reference (optional)</label><Input id="seller-registration-reference" name="registrationReference" defaultValue={previous?.registrationReference ?? ""} error={fieldErrors.registrationReference} maxLength={160} helpText="Leave blank if not formally registered. Do not invent a registration number." /></div>
       <div>
         <label htmlFor="seller-vat-status">VAT registration status</label>
         <select
@@ -150,7 +157,7 @@ export function StoreSellerIdentityForm({ currentReference, existingEvidence = [
         </select>
       </div>
       {vatStatus === "REGISTERED" ? (
-        <label>VAT reference (only if registered)<Input name="vatNumber" error={fieldErrors.vatNumber} maxLength={160} required helpText="Enter your SARS VAT registration number." /></label>
+        <label>VAT reference (only if registered)<Input name="vatNumber" defaultValue={previous?.vatNumber ?? ""} error={fieldErrors.vatNumber} maxLength={160} required helpText="Enter your SARS VAT registration number." /></label>
       ) : (
         <input type="hidden" name="vatNumber" value="" />
       )}
@@ -170,7 +177,7 @@ export function StoreSellerIdentityForm({ currentReference, existingEvidence = [
       </div>
       <details className="sm:col-span-2 space-y-3" open={Boolean(fieldErrors.termsReference || fieldErrors.effectiveFrom || fieldErrors.effectiveUntil || fieldErrors.identityVersion || fieldErrors.sourceEvidenceReference)}>
         <summary className="cursor-pointer font-semibold">Optional dates, terms and references</summary>
-      <label>Terms reference (optional)<Input name="termsReference" error={fieldErrors.termsReference} maxLength={160} helpText="Leave blank if no terms reference applies." /></label>
+      <label>Terms reference (optional)<Input name="termsReference" defaultValue={previous?.termsReference ?? ""} error={fieldErrors.termsReference} maxLength={160} helpText="Leave blank if no terms reference applies." /></label>
       <p className="sm:col-span-2">Dates use UTC. Leave the end date blank for an ongoing business.</p>
       <label>Effective from (UTC)<Input name="effectiveFrom" type="datetime-local" defaultValue={effectiveFromDefault} error={fieldErrors.effectiveFrom} required /></label>
       <label>Effective until (UTC, optional)<Input name="effectiveUntil" type="datetime-local" error={fieldErrors.effectiveUntil} /></label>
@@ -186,7 +193,7 @@ export function StoreSellerIdentityForm({ currentReference, existingEvidence = [
     </fieldset>
     <label className="flex items-start gap-2"><input disabled={busy} name="confirmSuppliedDetails" type="checkbox" required />I confirm these are the supplied seller details and evidence for review.</label>
     {error ? <p role="alert">{error}</p> : null}<p role="status" aria-live="polite">{status}</p>
-    {!evidenceReference && <p className="text-sm">{documentFile ? "Choose Upload supporting document above to link the selected file before submitting." : "Select an existing document or upload a verification file above to enable submission."}</p>}
-    <Button type="submit" disabled={busy || uploading || !evidenceReference}>{busy ? "Submitting seller details…" : "Submit seller identity"}</Button>
+    {!evidenceReference && <p className="text-sm">{documentFile ? "The selected document will upload when you submit." : "Select an existing document or upload a verification file above to enable submission."}</p>}
+    <Button type="submit" disabled={busy || uploading || (!evidenceReference && !documentFile)}>{busy ? (uploading ? "Uploading document…" : "Submitting seller details…") : documentFile ? "Upload and submit seller identity" : "Submit seller identity"}</Button>
   </form>;
 }

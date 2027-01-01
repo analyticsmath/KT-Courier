@@ -18,7 +18,7 @@ describe("seller identity API scope and review authority", () => {
   beforeEach(() => { vi.clearAllMocks(); state.business.mockResolvedValue(null); state.access.mockResolvedValue({ owner: true, store: { id: "owned-store" } }); state.current.mockResolvedValue({ id: "owner" }); state.admin.mockResolvedValue({ user: { id: "checker" } }); state.submit.mockResolvedValue({ reference: "SLP-synthetic" }); state.review.mockResolvedValue({ status: "APPROVED" }); state.read.mockResolvedValue({ currentIdentity: null, proposals: [] }); state.origin.mockResolvedValue(null); state.rate.mockResolvedValue({ ok: true }); });
   it("derives the store from current owner context and returns private no-store evidence", async () => {
     const response = await POST(request(input)); expect(response.status).toBe(201); expect(response.headers.get("cache-control")).toContain("no-store");
-    expect(state.submit).toHaveBeenCalledWith("owned-store", "owner", input); expect((await GET()).status).toBe(200); expect(state.read).toHaveBeenCalledWith("owned-store");
+    expect(state.submit).toHaveBeenCalledWith("owned-store", "owner", input); expect((await GET()).status).toBe(200); expect(state.read).toHaveBeenCalledWith("owned-store", "owner");
   });
   it("returns an actionable identity-version validation message rather than raw regex syntax", async () => {
     const response = await POST(request({ ...input, identityVersion: "Pammy Bakes" }));

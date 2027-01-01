@@ -52,3 +52,26 @@ it.each(["APPROVE", "REJECT"])("enables %s after a reason and independent review
     vi.unstubAllGlobals();
   }
 });
+
+it("records the reviewer's explicit confirmation for approval and requires feedback for rejection", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const reference = "SLP-11111111";
+  const post = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ proposal: { reference, status: "APPROVED" } }) });
+  vi.stubGlobal("fetch", post);
+  try {
+    await act(async () => root.render(createElement(StoreSellerIdentityReview, {
+      storeId: "store", proposalReference: reference, updatedAt: "2026-12-29T10:00:00.000Z",
+    })));
+    const [approve, reject] = host.querySelectorAll("button");
+    expect(approve.disabled).toBe(true);
+    await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    expect(reject.disabled).toBe(true);
+    expect(approve.disabled).toBe(false);
+    await act(async () => approve.click());
+    expect(JSON.parse(post.mock.calls[0][1].body)).toMatchObject({
+      action: "APPROVE", confirmIndependentReview: true, reason: expect.stringContaining("Reviewer confirmed"),
+    });
+  } finally { await act(async () => root.unmount()); vi.unstubAllGlobals(); }
+});

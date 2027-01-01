@@ -44,7 +44,7 @@ export default async function StoreProfilePage({ searchParams }: { searchParams?
     where: { id: user.id },
     select: { avatarMediaReference: true },
   });
-  const sellerIdentity = access.owner ? await getStoreSellerIdentityState(access.store.id) : null;
+  const sellerIdentity = access.owner ? await getStoreSellerIdentityState(access.store.id, user.id) : null;
   const defaultValues = {
     storeName: profile?.store?.name ?? profile?.storeProfile?.storeName ?? "",
     contactPerson:
@@ -60,6 +60,20 @@ export default async function StoreProfilePage({ searchParams }: { searchParams?
       profile?.store?.operatingHours ??
       parseStoreOperatingHours((access.store as { operatingHours?: unknown }).operatingHours),
   };
+  const now = new Date();
+  const latest = sellerIdentity?.proposals.find(item =>
+    item.makerUserId === user.id && item.input.expectedIdentityReference === (sellerIdentity.currentIdentity?.publicReference ?? null) &&
+    (item.status !== "PENDING_REVIEW" || !item.input.effectiveUntil || new Date(item.input.effectiveUntil) > now));
+  const previous = latest?.input;
+  const sellerForm = sellerIdentity && <StoreSellerIdentityForm key={context + ":" + (latest?.reference ?? "first")}
+    storeId={context} currentReference={sellerIdentity.currentIdentity?.publicReference ?? null}
+    storeName={defaultValues.storeName}
+    previous={previous ? {
+      legalName: previous.legalName, tradingName: previous.tradingName, registrationReference: previous.registrationReference,
+      vatRegistrationStatus: previous.vatRegistrationStatus, vatNumber: previous.vatNumber,
+      invoiceClassification: previous.invoiceClassification, termsReference: previous.termsReference,
+    } : undefined}
+    existingEvidence={evidenceDocuments.map(item => ({ publicReference: item.publicReference, uploadedAt: item.createdAt.toISOString() }))} />;
   return (
     <ProtectedPageFrame>
       <ProtectedPageHeader
@@ -73,7 +87,24 @@ export default async function StoreProfilePage({ searchParams }: { searchParams?
         <ProfileAvatar hasAvatar={!!avatar?.avatarMediaReference} />
       </OperationalPanel>
       <OperationalPanel title="Store photos"><StoreBrandingUploader key={context} storeId={context} /></OperationalPanel>
-      {sellerIdentity ? <div id="seller-identity"><OperationalPanel title="Legal seller identity"><p>{sellerIdentity.currentIdentity ? `Latest approved version · ${sellerIdentity.currentIdentity.identityVersion} · ${describeApprovedSellerWindow(sellerIdentity.currentIdentity)}` : "Seller identity requires independent review before checkout."}</p><StoreSellerIdentityForm key={context} storeId={context} currentReference={sellerIdentity.currentIdentity?.publicReference ?? null} existingEvidence={evidenceDocuments.map(item => ({ publicReference: item.publicReference, uploadedAt: item.createdAt.toISOString() }))} /><ul className="mt-4 space-y-2">{sellerIdentity.proposals.map(item => <li key={item.reference}>{item.input.identityVersion} · {item.status.replaceAll("_", " ")}{item.status === "REJECTED" && item.review?.reason && <p>Review feedback — {item.review.reason}</p>}{/^PMO-[a-f0-9-]{36}$/.test(item.input.sourceEvidenceReference) ? <a className="ml-3 underline" href={`/api/private-media/${encodeURIComponent(item.input.sourceEvidenceReference)}`}>Download submitted document</a> : null}</li>)}</ul></OperationalPanel></div> : null}
+      {sellerIdentity && <div id="seller-identity" className="scroll-mt-24">
+        <OperationalPanel title="Legal seller identity">
+          {sellerIdentity.currentIdentity && <p>Latest approved version · {sellerIdentity.currentIdentity.identityVersion} · {describeApprovedSellerWindow(sellerIdentity.currentIdentity)}</p>}
+          {latest?.status === "REJECTED" && <p role="status" className="mb-4 font-semibold">Review feedback — {latest.review?.reason ?? "Check your details and submit a correction."}</p>}
+          {latest?.status === "PENDING_REVIEW" && <p role="status" className="mb-4">Seller identity submitted for independent review. You can continue setting up your store while you wait.</p>}
+          {latest?.status === "PENDING_REVIEW" || (!latest && sellerIdentity.currentIdentity && (!sellerIdentity.currentIdentity.effectiveUntil || sellerIdentity.currentIdentity.effectiveUntil > now))
+            ? <details><summary className="cursor-pointer py-3 font-semibold">Submit updated seller details</summary>{sellerForm}</details>
+            : sellerForm}
+          {!!sellerIdentity.proposals.length && <details className="mt-4">
+            <summary className="cursor-pointer py-3 font-semibold">Submission history</summary>
+            <ul className="space-y-2">{sellerIdentity.proposals.map(item => <li key={item.reference}>
+              {item.input.identityVersion} · {item.status.replaceAll("_", " ")}
+              {item.status === "REJECTED" && item.review?.reason && <p>Review feedback — {item.review.reason}</p>}
+              {/^PMO-[a-f0-9-]{36}$/.test(item.input.sourceEvidenceReference) && <a className="ml-3 underline" href={`/api/private-media/${encodeURIComponent(item.input.sourceEvidenceReference)}`}>Download submitted document</a>}
+            </li>)}</ul>
+          </details>}
+        </OperationalPanel>
+      </div>}
       <div id="business-profile">
       <OperationalPanel
         title="Store identity"

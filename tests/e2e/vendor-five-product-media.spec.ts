@@ -137,7 +137,8 @@ test("new vendor verifies, creates five products with ten images, publishes, sel
   expect(pendingSeller.status(), await pendingSeller.text()).toBe(201);
   const pendingSellerPayload = await pendingSeller.json();
   expect(pendingSellerPayload.proposal).toMatchObject({ storeId: store.id, status: "PENDING_REVIEW" });
-  await expect(seller.getByRole("status")).toContainText("Seller identity submitted for independent review.");
+  await expect(page.locator("#seller-identity").getByText("Submit updated seller details", { exact: true })).toBeVisible();
+  await expect(page.locator("#seller-identity").getByRole("status")).toContainText("Seller identity submitted for independent review.");
   expect(pendingSellerPayload.proposal?.input?.sourceEvidenceReference).toBe(uploadedEvidenceRef);
   expect(await prisma.storeSellerLegalIdentity.count({ where: { storeId: store.id } })).toBe(0);
   expect((await page.request.post(`/api/admin/stores/${store.id}/seller-identity`, { headers, data: {} })).status()).toBe(403);
@@ -312,6 +313,15 @@ test("new vendor verifies, creates five products with ten images, publishes, sel
     expect((await page.request.post(`/api/admin/catalog/offers/${product.offerId}/publish`, { headers, data: { ...command, reasonCode: "CHANGED_OPERATION" } })).status()).toBe(409);
   }
   expect(await prisma.storefrontProductDocument.count({ where: { storeId: store.id, status: "ACTIVE", searchable: true } })).toBe(5);
+  await page.goto(`/admin/stores/${store.id}#offer-diagnostics`);
+  const inline = page.locator("#offer-diagnostics").getByRole("button", { name: "Approve and activate package", exact: true });
+  await expect(inline).toHaveCount(5);
+  const packageResponse = page.waitForResponse(r => r.url().endsWith("/api/admin/catalog-packaging-declarations") && r.request().method() === "POST");
+  await inline.first().click();
+  const decision = await packageResponse;
+  expect(decision.status(), await decision.text()).toBe(200);
+  expect(await decision.json()).toMatchObject({ status: "ACTIVE", replayed: false });
+  await expect(inline).toHaveCount(4);
   // Products are approved and published privately, yet the shop stays hidden
   // from public storefront until trusted packaging + real-source certification pass.
   expect((await prisma.storefrontStoreDocument.findUnique({ where: { storeId: store.id } }))?.publicStatus ?? "ABSENT").not.toBe("ACTIVE");
@@ -390,6 +400,7 @@ test("new vendor verifies, creates five products with ten images, publishes, sel
   expect(certified.status).toBe("APPROVED");
   await expect.poll(async () => (await prisma.storefrontStoreDocument.findUnique({ where: { storeId: store.id } }))?.publicStatus).toBe("ACTIVE");
   await page.goto(`/admin/stores/${store.id}`);
+  await page.locator("#store-setup summary").filter({ hasText: "Completed checks" }).click();
   await expect(page.getByText("Checkout approval matches the current pickup, offer and policies.", { exact: true })).toBeVisible();
   await expect(page.getByText("Reconfirm the saved pickup against current approved checkout evidence")).toHaveCount(0);
   await login(page, "e2e-paystack-vendor-five-products@ktcouriers.local");

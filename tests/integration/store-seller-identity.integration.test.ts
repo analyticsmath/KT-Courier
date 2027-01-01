@@ -46,6 +46,14 @@ async function fixture() {
 const review = (proposal: { reference: string; updatedAt: string; input?: { sourceEvidenceReference?: string } }, action: "APPROVE" | "REJECT" = "APPROVE"): SellerIdentityReviewInput => ({ proposalReference: proposal.reference, expectedUpdatedAt: proposal.updatedAt, operationId: randomUUID(), action, reason: "Synthetic independent review only", evidenceReference: proposal.input?.sourceEvidenceReference ?? "PMO-11111111-1111-4111-8111-111111111111", confirmIndependentReview: true });
 describe("seller identity owner submission and independent approval on real PostgreSQL", () => {
   beforeAll(() => requireDisposableStoreSettlementDatabase());
+  it("keeps former submissions in admin history without presenting them to a new owner", async () => {
+    const f = await fixture();
+    const pending = await submitStoreSellerIdentity(f.store.id, f.owner.id, f.input);
+    expect((await getStoreSellerIdentityState(f.store.id, f.owner.id)).proposals[0].reference).toBe(pending.reference);
+    expect((await getStoreSellerIdentityState(f.store.id, "replacement-owner")).proposals).toHaveLength(0);
+    expect((await getStoreSellerIdentityState(f.store.id, null)).proposals).toHaveLength(0);
+    expect((await getStoreSellerIdentityState(f.store.id)).proposals[0].reference).toBe(pending.reference);
+  });
   it.each(["APPROVE", "REJECT"] as const)("links %s and its retry to the exact owner evidence without retyping it", async action => {
     const f = await fixture();
     const pending = await submitStoreSellerIdentity(f.store.id, f.owner.id, f.input);

@@ -1,3 +1,4 @@
+import { VendorPackageDecision } from "./VendorPackageDecision";
 import Link from "next/link";
 import { RefreshStoreListing } from "./RefreshStoreListing";
 import { OperationalPanel } from "@/components/protected-v2/surfaces/OperationalPanel";
@@ -5,9 +6,10 @@ import { ProtectedStatus } from "@/components/protected-v2/feedback/ProtectedSta
 import type { StoreOfferDiagnosticsReport } from "@/lib/admin/store-offer-diagnostics.service";
 
 export function StoreOfferDiagnosticsPanel({
-  report, canRefresh = false,
+  report, canRefresh = false, canSignPackages = false,
 }: {
   canRefresh?: boolean;
+  canSignPackages?: boolean;
   report: StoreOfferDiagnosticsReport;
 }) {
   return (
@@ -69,15 +71,31 @@ export function StoreOfferDiagnosticsPanel({
               )}
               {canRefresh && (offer.listingState === "NEEDS_REFRESH" || offer.listingState === "CURRENT") &&
                 <RefreshStoreListing storeId={report.storeId} offerReference={offer.offerReference} version={offer.offerVersion} />}
-              {offer.failedReasonCodes.includes("TRUSTED_PACKAGE_MISSING") && (
-                <p className="text-sm">
-                  {offer.packaging.declarationPresent
-                    ? "Open Vendor package submissions, check the latest measurements and prepare the matching version for approval."
-                    : "Ask the store owner to open this product, select Delivery packaging and the matching SKU, enter the packed dimensions, weight and a packing description of at least 10 characters, then select Submit package for review."}
-                  {" "}<Link className="underline" href="/admin/marketplace-delivery-policy">Review delivery packaging</Link>.
-                  Refreshing the listing cannot approve packaging.
-                </p>
+              {!offer.packaging.trustedPackageMatched && offer.fulfilmentMode !== "STORE_PICKUP" && (
+                <div className="space-y-2 text-sm">
+                  <h4 className="font-semibold">Delivery packaging</h4>
+                  {offer.packaging.declarationRevision ? <>
+                    <p>{offer.packaging.declarationDimensionsCm} cm · {offer.packaging.declarationWeightKg} kg</p>
+                    <p className="break-words">{offer.packaging.description}</p>
+                    {offer.publicationStatus !== "PUBLISHED" || offer.offerStatus !== "ACTIVE" ?
+                      <p>Publish the product and offer first. These measurements will be ready for review here.</p>
+                    : offer.failedReasonCodes.includes("PARCEL_PROFILE_LIMIT_EXCEEDED") ?
+                      <p>Ask the seller to split or repack this item to meet courier limits.</p>
+                    : offer.failedReasonCodes.includes("TRUSTED_PACKAGE_SCHEDULED") ?
+                      <p>Packaging is scheduled. Check the start date in the review details.</p>
+                    : offer.packaging.requiresCustomPacking ?
+                      <p>This offer needs measurements for the minimum order or required options. <Link className="underline" href="/admin/marketplace-delivery-policy">Review the full package</Link></p>
+                    : canSignPackages ?
+                      <VendorPackageDecision key={offer.offerVersion + ":" + offer.packaging.declarationRevision}
+                        storeId={report.storeId} offerReference={offer.offerReference} offerVersion={offer.offerVersion}
+                        revision={offer.packaging.declarationRevision} />
+                    : <Link className="underline" href="/admin/marketplace-delivery-policy">Review delivery packaging</Link>}
+                  </> : <p>Ask the seller to select this SKU under Delivery packaging, enter the packed dimensions,
+                    weight and a description of at least 10 characters, then choose Submit package for review.</p>}
+                </div>
               )}
+              <details className="space-y-3">
+                <summary className="cursor-pointer text-sm font-medium">Review details and version history</summary>
               {offer.failedReasonCodes.length > 0 ? (
                 <div className="rounded bg-amber-50/70 px-3 py-2 text-xs text-amber-950">
                   <span className="font-semibold">Failed predicates: </span>
@@ -139,6 +157,7 @@ export function StoreOfferDiagnosticsPanel({
                   ))}
                 </div>
               ) : null}
+              </details>
             </article>
           ))}
         </div>
