@@ -1291,12 +1291,16 @@ describe("V-001 through V-004 vendor onboarding, real proof and public parity", 
     expect(visibleProducts).toHaveLength(2);
 
     // Repricing a live secondary listing must retain its package revision.
-    // The prior price is used until a different administrator authorizes the exact draft.
+    // Ordinary price authors must still hand off the exact draft for review.
+    const pricingAdmin = await prisma.user.create({
+      data: { email: `v004-pricing-${tag}@example.test`, role: "ADMIN", status: "ACTIVE", emailVerifiedAt: new Date() },
+    });
+    createdUserIds.push(pricingAdmin.id);
     const live = await prisma.storeCatalogOffer.findUniqueOrThrow({
       where: { publicReference: second.offerRef }, include: { product: true, currentPriceVersion: true },
     });
     const previous = live.currentPriceVersion!;
-    const propose = (amount: string) => createStoreOfferPriceVersion(store.id, admin1.id, {
+    const propose = (amount: string, actorId = pricingAdmin.id) => createStoreOfferPriceVersion(store.id, actorId, {
       offerPublicReference: live.publicReference, offerVersion: live.version, amount,
       currency: "ZAR", priceIncludesTax: previous.priceIncludesTax, effectiveFrom: new Date().toISOString(),
       operationId: randomUUID(), reasonCode: "ADMIN_PRICE_DRAFT",
@@ -1314,7 +1318,7 @@ describe("V-001 through V-004 vendor onboarding, real proof and public parity", 
     };
     await expect(publishApprovedCatalogListing(live.id, admin2.id, { ...replacement, priceVersionReference: superseded.publicReference }))
       .rejects.toMatchObject({ code: "CATALOG_VERSION_CONFLICT" });
-    await expect(publishApprovedCatalogListing(live.id, admin1.id, replacement)).rejects.toMatchObject({ code: "CATALOG_PUBLICATION_SELF_REVIEW" });
+    await expect(publishApprovedCatalogListing(live.id, pricingAdmin.id, replacement)).rejects.toMatchObject({ code: "CATALOG_PUBLICATION_SELF_REVIEW" });
     await expect(publishApprovedCatalogListing(live.id, admin2.id, { ...replacement, replacesPriceReference: "wrong-price" }))
       .rejects.toMatchObject({ code: "CATALOG_VERSION_CONFLICT" });
     expect(await readPrice()).toEqual({ version: live.version, currentPriceVersionId: previous.id });
@@ -1332,6 +1336,18 @@ describe("V-001 through V-004 vendor onboarding, real proof and public parity", 
       Prisma.sql`SELECT "offerPublicReference" FROM "StorefrontProductDocument" WHERE "storeId" = ${store.id} AND "status" = 'ACTIVE' AND ${activePublicProductDocumentSql}`,
     );
     expect(afterPrice.map(row => row.offerPublicReference)).toContain(second.offerRef);
+
+    // The owner may sign their own next price without changing the package revision.
+    const ownerPrice = await propose("151.00", admin1.id);
+    const ownerDecision = {
+      ...replacement, priceVersionReference: ownerPrice.publicReference,
+      replacesPriceReference: proposal.publicReference, operationId: randomUUID(),
+    };
+    await expect(publishApprovedCatalogListing(live.id, admin1.id, ownerDecision)).resolves.toMatchObject({ replayed: false });
+    expect(await readPrice()).toEqual({ version: live.version, currentPriceVersionId: ownerPrice.id });
+    expect(await prisma.storefrontProductDocument.count({
+      where: { offerId: live.id, status: "ACTIVE", priceVersionId: ownerPrice.id },
+    })).toBe(1);
 
     // Record a paid confirmed marketplace order BEFORE drift revocation
     const marker = `paid-${tag}`;
