@@ -1,3 +1,4 @@
+import { PACKAGING_PREFIX } from "@/lib/catalog/packaging-keys";
 import { hasPolicyApproval } from "@/lib/auth/policy-approval";
 import type { TrustedPackageVersion } from "./parcel-classification";
 
@@ -28,4 +29,20 @@ export function introducesSyntheticPackage(target: TrustedPackageVersion, active
   return target.packages.some(p =>
     (p.qaScope?.qaAcceptanceOnly || p.authorityReference.startsWith("qa-synthetic-pkg:")) &&
     !unchanged.has(JSON.stringify(p)));
+}
+
+/** The seller and the review queue should agree on precisely which submitted
+ * unit was signed. A newer SKU revision, selected options or a different
+ * measurement must never inherit the previous "approved" label. */
+export function matchesReviewedUnit(
+  active: TrustedPackageVersion | null,
+  unit: Pick<import("@/lib/services/catalog-packaging.service").PackagingDeclaration,
+    "storeId" | "offerReference" | "revision" | "lengthCm" | "widthCm" | "heightCm" | "weightKg">,
+  offerVersion: number,
+  variantReference: string,
+) {
+  return Boolean(active?.packages.some(p => !p.modifiers.length && !p.qaScope && p.storeId === unit.storeId &&
+    p.offerReference === unit.offerReference && p.publicationVersion === String(offerVersion) &&
+    p.variantReference === variantReference && p.authorityReference === PACKAGING_PREFIX + unit.offerReference + ":" + unit.revision &&
+    p.lengthCm === unit.lengthCm && p.widthCm === unit.widthCm && p.heightCm === unit.heightCm && p.weightKg === unit.weightKg));
 }

@@ -53,3 +53,34 @@ it("explains who can approve and never preselects retirement", async () => {
     vi.unstubAllGlobals();
   }
 });
+
+it.each([true, false])("reviews the actual store and offer from the queue, owner=%s", async isSuperAdmin => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const row = {
+    storeId: "store", offerReference: "CO-apple", revision: crypto.randomUUID(), lengthCm: 10, widthCm: 8,
+    heightCm: 5, weightKg: 0.4, description: "Boxed apples", submittedAt: "2026-11-14T06:00:00Z",
+    offer: { storeName: "Farmer", sku: "APPLE", version: 5, variantReference: "CV-apple", state: "READY" },
+  };
+  const request = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => ({ declarations: [row] }) })
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ status: isSuperAdmin ? "ACTIVE" : "DRAFT", offerReference: row.offerReference }) })
+    .mockResolvedValueOnce({ ok: true, json: async () => [] });
+  vi.stubGlobal("fetch", request);
+  try {
+    await act(async () => root.render(React.createElement(MarketplaceTrustedPackageManager,
+      { initial: [], actorId: "reviewer", canManage: true, isSuperAdmin })));
+    await act(async () => host.querySelector("button")!.click());
+    expect(host.textContent).toContain("Farmer · APPLE");
+    const button = host.querySelector("article button") as HTMLButtonElement;
+    expect(button.textContent).toBe(isSuperAdmin ? "Approve and activate package" : "Prepare packaging review");
+    await act(async () => button.click());
+    expect(JSON.parse(request.mock.calls[1][1].body)).toEqual(isSuperAdmin
+      ? { action: "APPROVE_VENDOR_PACKAGE", storeId: row.storeId, offerReference: row.offerReference, offerVersion: 5, revision: row.revision }
+      : { offerReference: row.offerReference, revision: row.revision, expectedVersion: 0, reason: expect.any(String) });
+    expect(host.textContent).toContain(isSuperAdmin ? "Package activated for APPLE" : "another authorised administrator");
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

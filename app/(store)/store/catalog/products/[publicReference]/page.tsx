@@ -1,3 +1,5 @@
+import { matchesReviewedUnit, pickEffectiveActivePackageVersion } from "@/lib/marketplace-checkout/effective-packaging";
+import { listTrustedPackageVersionsSafely } from "@/lib/marketplace-checkout/parcel-configuration.service";
 import { scopeStoreHref } from "@/lib/client-platform/store-context-links";
 import { StoreCatalogDraftSetup } from "@/components/catalog/StoreCatalogDraftSetup";
 import { requireBusinessPage } from "@/lib/client-platform/business-auth";
@@ -34,7 +36,6 @@ export default async function StoreCatalogProductDetailPage({
   const target = (await searchParams)?.packageOffer;
   const preferredOffer = typeof target === "string" ? target : undefined;
   const deliveryOffers = product.offers.filter(offer => offer.fulfilmentMode !== "STORE_PICKUP" && offer.status !== "ARCHIVED");
-  const [packaging, packageLimits] = await Promise.all([listCatalogPackagingForOffers(store.id, deliveryOffers.map(offer => offer.publicReference)), publicParcelProfiles()]);
   const editable = product.scope === "STORE_PRIVATE" && product.sourceStoreId === store.id && ["DRAFT", "NEEDS_CHANGES"].includes(product.status);
   const offerOnly = product.scope === "STORE_PRIVATE" && product.sourceStoreId === store.id &&
     ["SUBMITTED", "APPROVED", "ACTIVE"].includes(product.status) && product.offers.length === 0;
@@ -50,6 +51,18 @@ export default async function StoreCatalogProductDetailPage({
     editable ? requireStoreCatalogPermission(PERMISSIONS.CATALOG_SUBMIT) : Promise.resolve(null),
   ]);
   const canManage = manageAccess !== null && !("response" in manageAccess);
+  const [packaging, packageLimits] = canManage && deliveryOffers.length ? await Promise.all([
+    listCatalogPackagingForOffers(store.id, deliveryOffers.map(offer => offer.publicReference)),
+    publicParcelProfiles(),
+  ]) : [[], []];
+  const activePackaging = packaging.length && deliveryOffers.some(o => o.status === "ACTIVE" && o.publicationStatus === "PUBLISHED")
+    ? pickEffectiveActivePackageVersion((await listTrustedPackageVersionsSafely()).versions, new Date()) : null;
+  const approvedRevisions = packaging.flatMap(unit => {
+    const offer = deliveryOffers.find(item => item.publicReference === unit.offerReference);
+    const variant = product.variants.find(item => item.id === offer?.variantId);
+    return offer && offer.status === "ACTIVE" && offer.publicationStatus === "PUBLISHED" && variant &&
+      matchesReviewedUnit(activePackaging, unit, offer.version, variant.publicReference) ? [unit.revision] : [];
+  });
   const canSubmit = submitAccess !== null && !("response" in submitAccess);
   return (
     <ProtectedPageFrame>
@@ -160,8 +173,8 @@ export default async function StoreCatalogProductDetailPage({
       {canManage && deliveryOffers.length > 0 && <div id="delivery-packaging" className="scroll-mt-24">
         <OperationalPanel title="Delivery packaging" description="Save one set of measurements per delivery offer.">
           <StorePackagingManager key={store.id + ":" + publicReference + ":" + preferredOffer} preferredOffer={preferredOffer}
-            initial={packaging.map(sellerPackageView)}
-            limits={packageLimits} offers={deliveryOffers.map(offer => ({ publicReference: offer.publicReference, storeSku: offer.storeSku }))} />
+            initial={packaging.map(sellerPackageView)} approvedRevisions={approvedRevisions}
+            limits={packageLimits} offers={deliveryOffers.map(offer => ({ publicReference: offer.publicReference, storeSku: offer.storeSku, published: offer.status === "ACTIVE" && offer.publicationStatus === "PUBLISHED" }))} />
         </OperationalPanel>
       </div>}
       <StorefrontAvailability />

@@ -18,11 +18,13 @@ it("targets the requested SKU, keeps per-offer edits and avoids resubmitting ide
   const post = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ declaration: { ...initial[0], lengthCm: 11, revision: crypto.randomUUID() } }) });
   vi.stubGlobal("fetch", post);
   try {
-    await act(async () => root.render(createElement(StorePackagingManager, { offers, initial, preferredOffer: offers[1].publicReference })));
+    await act(async () => root.render(createElement(StorePackagingManager, { offers, initial, approvedRevisions: [initial[0].revision], preferredOffer: offers[1].publicReference })));
     const picker = host.querySelector("select")!;
     const input = host.querySelector<HTMLInputElement>("#vendor-package-lengthCm")!;
     expect(picker.value).toBe(offers[1].publicReference);
     expect(input.value).toBe("10");
+    expect(host.textContent).toContain("Measurements approved for one packed unit");
+    expect(host.textContent).toContain("pauses this listing");
     expect(host.querySelector("button")!.disabled).toBe(true);
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "11");
@@ -39,6 +41,8 @@ it("targets the requested SKU, keeps per-offer edits and avoids resubmitting ide
       expectedRevision: initial[0].revision, packaging: { lengthCm: 11 } });
     expect(host.querySelector("button")!.disabled).toBe(true);
     expect(refresh).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain("Awaiting packaging review");
+    expect(host.textContent).not.toContain("Measurements approved for one packed unit");
   } finally {
     await act(async () => root.unmount());
     host.remove();

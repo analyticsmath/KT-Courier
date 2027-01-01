@@ -11,7 +11,8 @@ import { packageFitsLimits } from "@/lib/catalog/package-fit";
 
 type SavedUnit = Omit<PackagingDeclaration, "actorUserId" | "storeId">;
 type Props = {
-  offers: { publicReference: string; storeSku: string }[];
+  offers: { publicReference: string; storeSku: string; published?: boolean }[];
+  approvedRevisions?: string[];
   initial?: SavedUnit[];
   limits?: PackageLimit[];
   preferredOffer?: string;
@@ -24,7 +25,7 @@ function fields(unit?: SavedUnit): PackagingFields {
   } : EMPTY_PACKAGING;
 }
 
-export function StorePackagingManager({ offers, initial = [], limits = [], preferredOffer }: Props) {
+export function StorePackagingManager({ offers, initial = [], limits = [], approvedRevisions = [], preferredOffer }: Props) {
   const router = useRouter();
   const pending = useRef(false);
   const [offer, setOffer] = useState(() => preferredOffer
@@ -37,6 +38,8 @@ export function StorePackagingManager({ offers, initial = [], limits = [], prefe
   const [issue, setIssue] = useState("");
   const [stale, setStale] = useState(false);
   const unit = saved.find(row => row.offerReference === offer);
+  const approved = unit && approvedRevisions.includes(unit.revision);
+  const published = offers.find(item => item.publicReference === offer)?.published;
   const value = drafts[offer] ?? fields(unit);
   const parsed = CatalogPackagingSchema.safeParse(packagingInput(value));
   const unchanged = unit && parsed.success && unit.lengthCm === parsed.data.lengthCm &&
@@ -81,7 +84,7 @@ export function StorePackagingManager({ offers, initial = [], limits = [], prefe
       if (!declaration?.revision || declaration.offerReference !== offer) throw Error();
       setSaved(current => [...current.filter(row => row.offerReference !== offer), declaration]);
       setDrafts(current => ({ ...current, [offer]: fields(declaration) }));
-      setMessage("Measurements saved. KT Couriers will review this package.");
+      setMessage("Measurements saved for " + offers.find(item => item.publicReference === offer)?.storeSku + ".");
       router.refresh();
     } catch {
       setIssue("We couldn’t confirm the save. Reload to check the latest measurements.");
@@ -100,11 +103,20 @@ export function StorePackagingManager({ offers, initial = [], limits = [], prefe
       onChange={event => select(event.target.value)}>
       {!offer && <option value="">This offer is unavailable. Choose a current offer.</option>}
       {offers.map(item => <option key={item.publicReference} value={item.publicReference}>
-        {item.storeSku} · {missing.includes(item) ? "Needs measurements" : "Saved"}
+        {item.storeSku} · {missing.includes(item) ? "Needs measurements" :
+          saved.some(row => row.offerReference === item.publicReference && approvedRevisions.includes(row.revision)) ? "Approved" :
+          item.published === false ? "Saved" : "Awaiting review"}
       </option>)}
     </select>
     {offer && <>
-      {unit && <p className="text-sm">{unit.source === "SUPER_ADMIN" ? "KT Couriers recorded these measurements." : "Measurements saved."} Only update them if the package changes. Changes need a new review.</p>}
+      {unit ? <div className="space-y-1 text-sm">
+        <p className="font-medium">{approved ? "Measurements approved for one packed unit."
+          : published === false ? "Measurements saved. Packaging review follows publication of this offer."
+          : "Awaiting packaging review by KT Couriers."}</p>
+        <p>{unit.source === "SUPER_ADMIN" && "KT Couriers recorded these measurements. "}
+          {approved ? "Only change these details if the package changes. Submitting a change pauses this listing until review and may require a new store checkout check."
+            : "You only need to resubmit if the package changes."}</p>
+      </div> : <p className="text-sm">Measure one packed unit, including the box and padding. Submit it here for review.</p>}
       <fieldset disabled={busy || stale}><CatalogPackagingFields limits={limits} value={value} onChange={next => {
         setDrafts(current => ({ ...current, [offer]: next }));
         setIssue("");
