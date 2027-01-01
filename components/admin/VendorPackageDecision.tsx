@@ -10,10 +10,11 @@ import type { StoreOfferDiagnosticsReport } from "@/lib/admin/store-offer-diagno
 
 type Props = {
   storeId: string; offerReference: string; offerVersion: number; revision?: string;
+  correction?: { revision: string; measurements: PackageMeasurements };
   limits?: StoreOfferDiagnosticsReport["packageLimits"];
 };
 
-export function VendorPackageDecision({ storeId, offerReference, offerVersion, revision, limits }: Props) {
+export function VendorPackageDecision({ storeId, offerReference, offerVersion, revision, limits, correction }: Props) {
   const router = useRouter();
   const id = useId();
   const pending = useRef(false);
@@ -21,6 +22,11 @@ export function VendorPackageDecision({ storeId, offerReference, offerVersion, r
   const [issue, setIssue] = useState("");
   async function sign(measurements?: PackageMeasurements) {
     if (pending.current || state !== "ready") return;
+    if (measurements && correction && (Object.keys(measurements) as (keyof PackageMeasurements)[])
+        .every(key => measurements[key] === correction.measurements[key])) {
+      setIssue("Change a measurement before saving a correction.");
+      return;
+    }
     if (measurements && limits?.length && !packageFitsLimits(measurements, [...limits])) {
       setIssue("The packed size or weight exceeds the courier limits below. Check the units or repack this item.");
       return;
@@ -33,6 +39,8 @@ export function VendorPackageDecision({ storeId, offerReference, offerVersion, r
         method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(25_000),
         body: JSON.stringify(revision
           ? { action: "APPROVE_VENDOR_PACKAGE", storeId, offerReference, offerVersion, revision }
+          : correction
+          ? { action: "CORRECT_AND_ACTIVATE", storeId, offerReference, offerVersion, revision: correction.revision, measurements }
           : { action: "MEASURE_AND_ACTIVATE", storeId, offerReference, offerVersion, measurements }),
       });
       const result = await response.json();
@@ -71,14 +79,14 @@ export function VendorPackageDecision({ storeId, offerReference, offerVersion, r
             {([["lengthCm", "Length (cm)"], ["widthCm", "Width (cm)"], ["heightCm", "Height (cm)"], ["weightKg", "Weight (kg)"]] as const)
               .map(([name, label]) => <div key={name}>
                 <label className="mb-1 block font-medium" htmlFor={id + name}>{label}</label>
-                <Input id={id + name} name={name} type="number" inputMode="decimal" required min="0.0001"
+                <Input id={id + name} name={name} defaultValue={correction?.measurements[name]} type="number" inputMode="decimal" required min="0.0001"
                   step="0.0001" max={name === "weightKg" ? 10000 : 1000} />
               </div>)}
           </div>
         </fieldset>
         {limits?.length ? <p className="text-xs text-[var(--kt-text-soft)]">Courier limits per parcel · {limits.map(p =>
           p.lengthCm + " × " + p.widthCm + " × " + p.heightCm + " cm / " + p.maximumWeightKg + " kg").join(" · ")}</p> : null}
-        <Button type="submit" disabled={state === "busy"}>{state === "busy" ? "Activating…" : "Save and activate"}</Button>
+        <Button type="submit" disabled={state === "busy"}>{state === "busy" ? "Activating…" : correction ? "Save and activate correction" : "Save and activate"}</Button>
       </form>}
   </div>;
 }

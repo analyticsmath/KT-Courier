@@ -216,13 +216,18 @@ const packageTarget = z.object({
 export const VendorPackageDecisionSchema = z.discriminatedUnion("action", [
   packageTarget.extend({ action: z.literal("APPROVE_VENDOR_PACKAGE"), revision: z.uuid() }),
   packageTarget.extend({
+    action: z.literal("CORRECT_AND_ACTIVATE"),
+    revision: z.uuid(),
+    measurements: CatalogPackagingSchema.omit({ description: true }),
+  }),
+  packageTarget.extend({
     action: z.literal("MEASURE_AND_ACTIVATE"),
     measurements: CatalogPackagingSchema.omit({ description: true }),
   }),
 ]);
 
-// The owner can measure an unrecorded unit or sign an exact saved revision.
-// Neither path accepts global policy contents, identity or approval flags.
+// Only an administrator measurement can be corrected here. Seller evidence
+// remains bound to its submitted revision and can only be signed as supplied.
 export async function approveVendorPackage(actorId: string, input: z.infer<typeof VendorPackageDecisionSchema>) {
   const data = VendorPackageDecisionSchema.parse(input);
   return prisma.$transaction(async tx => {
@@ -237,28 +242,32 @@ export async function approveVendorPackage(actorId: string, input: z.infer<typeo
       where: { storeId: data.storeId, publicReference: data.offerReference, version: data.offerVersion,
         status: "ACTIVE", publicationStatus: "PUBLISHED", store: { isQaAcceptance: false }, fulfilmentMode: { not: "STORE_PICKUP" } },
       select: { storeSku: true, minimumQuantity: true,
-        modifierGroups: { select: { group: { select: { isRequired: true, minimumSelections: true } } } },
+        modifierGroups: { select: { group: { select: { status: true, isRequired: true, minimumSelections: true } } } },
         publicationSnapshots: { where: { status: "PUBLISHED", supersededAt: null }, orderBy: { versionNumber: "desc" }, take: 1, select: { id: true } },
         variant: { select: { publicReference: true } }, store: { select: { ownerUserId: true } } },
     });
     const changed = () => new PlatformError("VERSION_CONFLICT", "The offer or package changed. Refresh and review the latest measurements.", 409);
     if (!offer || offer.publicationSnapshots.length !== 1) throw changed();
-    if (Number(offer.minimumQuantity) > 1 || offer.modifierGroups.some(({ group }) => group.isRequired || group.minimumSelections > 0)) {
+    if (Number(offer.minimumQuantity) > 1 || offer.modifierGroups.some(({ group }) => group.status === "ACTIVE" && (group.isRequired || group.minimumSelections > 0))) {
       throw new PlatformError("CUSTOM_PACKING_REQUIRED", "Review the minimum quantity and required options under Delivery policy.", 422);
     }
     const savedSetting = await tx.systemSetting.findUnique({ where: { key }, select: { value: true } });
     const revision = (savedSetting?.value as { revision?: string } | null)?.revision;
     const existing = revision ? await findCatalogPackagingDeclaration(data.offerReference, revision, tx) : null;
     if ((savedSetting && existing?.storeId !== data.storeId) ||
-      (data.action === "APPROVE_VENDOR_PACKAGE" && existing?.revision !== data.revision)) throw changed();
+      (data.action !== "MEASURE_AND_ACTIVATE" && existing?.revision !== data.revision)) throw changed();
     if (offer.store.ownerUserId === actorId || (existing?.actorUserId === actorId && existing.source !== "SUPER_ADMIN")) {
       throw new PlatformError("INDEPENDENT_REVIEW_REQUIRED", "A different reviewer must verify your own seller submission.", 403);
     }
+    const correction = data.action === "CORRECT_AND_ACTIVATE";
+    const sameMeasurements = data.action !== "APPROVE_VENDOR_PACKAGE" && existing &&
+      existing.lengthCm === data.measurements.lengthCm && existing.widthCm === data.measurements.widthCm &&
+      existing.heightCm === data.measurements.heightCm && existing.weightKg === data.measurements.weightKg;
+    if (correction && existing?.source !== "SUPER_ADMIN") throw changed();
     if (data.action === "MEASURE_AND_ACTIVATE" && existing &&
-      (existing.source !== "SUPER_ADMIN" || existing.actorUserId !== actorId ||
-       existing.lengthCm !== data.measurements.lengthCm || existing.widthCm !== data.measurements.widthCm ||
-       existing.heightCm !== data.measurements.heightCm || existing.weightKg !== data.measurements.weightKg)) throw changed();
-    const declaration = existing ?? (data.action === "MEASURE_AND_ACTIVATE" ? {
+      (existing.source !== "SUPER_ADMIN" || existing.actorUserId !== actorId || !sameMeasurements)) throw changed();
+    const declaration = existing && (!correction || sameMeasurements) ? existing :
+      (data.action !== "APPROVE_VENDOR_PACKAGE" ? {
       ...data.measurements, source: "SUPER_ADMIN" as const, actorUserId: actorId,
       storeId: data.storeId, offerReference: data.offerReference, revision: randomUUID(),
       submittedAt: new Date().toISOString(), description: ("One packed unit of " + offer.storeSku).slice(0, 500),
@@ -279,6 +288,8 @@ export async function approveVendorPackage(actorId: string, input: z.infer<typeo
     };
     const sameUnit = (p: TrustedPackageVersion["packages"][number]) =>
       p.storeId === entry.storeId && p.offerReference === entry.offerReference && p.modifiers.length === 0;
+    if (correction && !active?.packages.some(p => sameUnit(p) && p.publicationVersion === entry.publicationVersion &&
+      p.variantReference === entry.variantReference && p.authorityReference === key + ":" + revision)) throw changed();
     if (active?.packages.some(p => sameUnit(p) && p.publicationVersion === entry.publicationVersion &&
       p.variantReference === entry.variantReference && p.authorityReference === entry.authorityReference &&
       p.lengthCm === entry.lengthCm && p.widthCm === entry.widthCm && p.heightCm === entry.heightCm && p.weightKg === entry.weightKg)) {
@@ -293,11 +304,13 @@ export async function approveVendorPackage(actorId: string, input: z.infer<typeo
     const profiles = await loadActiveParcelProfilesForProof(tx, now);
     if (!profiles.length) throw new PlatformError("NO_PARCEL_PROFILES", "Activate a courier parcel size before approving packaging.", 422);
     if (!packageFitsLimits(entry, profiles)) throw new PlatformError("PACKAGE_LIMIT_EXCEEDED", "The packed size or weight exceeds courier limits. Check the units or repack this item.", 422);
-    if (!existing) {
+    if (correction) {
+      await tx.systemSetting.update({ where: { key }, data: { value: declaration as unknown as Prisma.InputJsonValue } });
+    } else if (!existing) {
       await tx.systemSetting.create({ data: { key, label: "Super Admin measured delivery package", type: "JSON",
         value: declaration as unknown as Prisma.InputJsonValue } });
     }
-    const reason = (existing ? "Reviewed saved package for " : "Super Admin measured and activated one unit for ") +
+    const reason = (correction ? "Corrected admin package " + revision + " for " : existing ? "Reviewed saved package for " : "Super Admin measured and activated one unit for ") +
       data.offerReference + " revision " + declaration.revision;
     const draft = TrustedPackageDraftSchema.parse({
       packages: [...(active?.packages ?? []).filter(p => !sameUnit(p)), entry],

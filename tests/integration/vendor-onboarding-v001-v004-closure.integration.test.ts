@@ -1392,6 +1392,9 @@ describe("V-001 through V-004 vendor onboarding, real proof and public parity", 
     };
     const where = { key: PACKAGING_PREFIX + second.offerRef };
     await expect(approveVendorPackage(admin1.id, measure)).rejects.toMatchObject({ status: 409 });
+    const sellerUnit = await prisma.systemSetting.findUniqueOrThrow({ where });
+    await expect(approveVendorPackage(admin1.id, { ...measure, action: "CORRECT_AND_ACTIVATE",
+      revision: (sellerUnit.value as { revision: string }).revision })).rejects.toMatchObject({ status: 409 });
     await prisma.systemSetting.delete({ where });
     await expect(approveVendorPackage(pricingAdmin.id, measure)).rejects.toMatchObject({ status: 403 });
     await expect(approveVendorPackage(admin1.id, { ...measure, offerVersion: live.version + 1 })).rejects.toMatchObject({ status: 409 });
@@ -1409,6 +1412,15 @@ describe("V-001 through V-004 vendor onboarding, real proof and public parity", 
       { ...measure.measurements, description: "A different package" }, undefined, null,
     )).rejects.toMatchObject({ code: "PACKAGE_CHANGED" });
     await prisma.$transaction(tx => refreshPublishedOfferInTx(tx, store.id, second.offerRef, live.version));
+    const correction = { ...measure, action: "CORRECT_AND_ACTIVATE" as const,
+      revision: (recorded.value as { revision: string }).revision, measurements: { ...measure.measurements, weightKg: 1.1 } };
+    await expect(approveVendorPackage(pricingAdmin.id, correction)).rejects.toMatchObject({ status: 403 });
+    const corrected = await approveVendorPackage(admin1.id, correction);
+    createdSettingKeys.push("production_marketplace_trusted_packages_v" + corrected.version);
+    expect(corrected.version).toBeGreaterThan(activation.version);
+    await expect(approveVendorPackage(admin1.id, correction)).rejects.toMatchObject({ status: 409 });
+    const currentUnit = await prisma.systemSetting.findUniqueOrThrow({ where });
+    expect(currentUnit.value).toMatchObject({ source: "SUPER_ADMIN", weightKg: 1.1, revision: expect.not.stringMatching(correction.revision) });
     const afterMeasure = await prisma.$queryRaw<{ offerPublicReference: string }[]>(
       Prisma.sql`SELECT "offerPublicReference" FROM "StorefrontProductDocument" WHERE "storeId" = ${store.id} AND "status" = 'ACTIVE' AND ${activePublicProductDocumentSql}`,
     );

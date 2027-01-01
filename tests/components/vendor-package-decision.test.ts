@@ -63,3 +63,32 @@ it("checks the packed unit before sending the four owner measurements once", asy
     vi.unstubAllGlobals();
   }
 });
+
+it("prefills a KT correction and submits only changed measurements against the displayed revision", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const props = { storeId: "shop", offerReference: "offer-ref", offerVersion: 5 };
+  const correction = { revision: crypto.randomUUID(), measurements: { lengthCm: 25, widthCm: 9, heightCm: 4, weightKg: 0.5 } };
+  const post = vi.fn().mockResolvedValue({ ok: false, status: 409, json: async () => ({ error: "Measurements changed" }) });
+  vi.stubGlobal("fetch", post);
+  try {
+    await act(async () => root.render(createElement(VendorPackageDecision, { ...props, correction })));
+    const weight = host.querySelector<HTMLInputElement>('[name="weightKg"]')!;
+    expect(weight.value).toBe("0.5");
+    await act(async () => host.querySelector("button")!.click());
+    expect(post).not.toHaveBeenCalled();
+    weight.value = "0.75";
+    await act(async () => host.querySelector("button")!.click());
+    expect(JSON.parse(post.mock.calls[0][1].body)).toEqual({
+      ...props, action: "CORRECT_AND_ACTIVATE", revision: correction.revision,
+      measurements: { ...correction.measurements, weightKg: 0.75 },
+    });
+    expect(host.textContent).toContain("Refresh store");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

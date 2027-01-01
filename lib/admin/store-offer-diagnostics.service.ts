@@ -34,6 +34,7 @@ export type StoreOfferSellabilityDiagnostic = Readonly<{
     declarationPresent: boolean;
     declarationRevision?: string;
     measuredByAdmin?: boolean;
+    editableMeasurements?: import("@/lib/catalog/package-fit").PackageMeasurements;
     requiresCustomPacking?: boolean;
     description?: string;
     declarationDimensionsCm: string | null;
@@ -377,7 +378,9 @@ export async function diagnoseStoreOffersSellability(
           (p) =>
             p.storeId === store.id &&
             p.offerReference === offer.publicReference &&
-            p.variantReference === offer.variant.publicReference,
+            p.variantReference === offer.variant.publicReference && p.publicationVersion === String(offer.version) &&
+            p.modifiers.length === selectedModifierSelections.length && p.modifiers.every(modifier =>
+              selectedModifierSelections.some(selected => selected.optionReference === modifier.optionReference && selected.quantity === modifier.quantity)),
         );
         trustedPackageStatus = matchedVer?.status ?? null;
         trustedPackageAuthorityReference = matchedPkg?.authorityReference ?? null;
@@ -462,6 +465,10 @@ export async function diagnoseStoreOffersSellability(
           declarationPresent: Boolean(decl),
           requiresCustomPacking: quantity > 1 || selectedModifierSelections.length > 0 || modifierViolation,
           ...(decl ? { declarationRevision: decl.revision, measuredByAdmin: decl.source === "SUPER_ADMIN", description: decl.description } : {}),
+          ...(decl?.source === "SUPER_ADMIN" && trustedPackageMatched &&
+            trustedPackageAuthorityReference === PACKAGING_PREFIX + offer.publicReference + ":" + decl.revision
+            ? { editableMeasurements: { lengthCm: decl.lengthCm, widthCm: decl.widthCm, heightCm: decl.heightCm, weightKg: decl.weightKg } }
+            : {}),
           declarationDimensionsCm: decl
             ? `${decl.lengthCm} × ${decl.widthCm} × ${decl.heightCm}`
             : null,

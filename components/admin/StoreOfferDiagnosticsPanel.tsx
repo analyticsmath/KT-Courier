@@ -110,7 +110,17 @@ export function StoreOfferDiagnosticsPanel({
                 </div>
               )}
               {offer.packaging.trustedPackageMatched && offer.fulfilmentMode !== "STORE_PICKUP" &&
-                <p className="text-sm">Delivery packaging active for this offer.</p>}
+                <div className="space-y-2 text-sm">
+                  <p>Delivery packaging active for this offer.</p>
+                  {canSignPackages && offer.packaging.editableMeasurements && offer.packaging.declarationRevision &&
+                    !offer.packaging.requiresCustomPacking && offer.offerStatus === "ACTIVE" && offer.publicationStatus === "PUBLISHED" &&
+                    <details key={offer.offerVersion + ":" + offer.packaging.declarationRevision}>
+                      <summary className="cursor-pointer py-2 font-medium">Correct KT Couriers measurements</summary>
+                      <p className="mb-2">A change to the item used for checkout certification requires a fresh store check.</p>
+                      <VendorPackageDecision storeId={report.storeId} offerReference={offer.offerReference} offerVersion={offer.offerVersion}
+                        limits={report.packageLimits} correction={{ revision: offer.packaging.declarationRevision, measurements: offer.packaging.editableMeasurements }} />
+                    </details>}
+                </div>}
               {offer.failedReasonCodes.includes("INVENTORY_UNAVAILABLE") && <p className="text-sm">
                 Ask the seller to check stock for {offer.storeSku} at an active location under Catalog → Inventory.
               </p>}
