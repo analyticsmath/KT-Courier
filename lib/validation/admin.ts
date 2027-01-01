@@ -21,6 +21,8 @@ export type AdminUserUpdateInput = z.infer<typeof AdminUserUpdateSchema>;
 // ─── Admin store update ───────────────────────────────────────────────────────
 
 export const AdminStoreUpdateSchema = z.object({
+  expectedContactVersion: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  expectedHoursVersion: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   name: z.string().min(2, "Store name must be at least 2 characters").max(100).trim().optional(),
   contactName: z.string().max(100).trim().optional(),
   contactEmail: z

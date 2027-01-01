@@ -1,3 +1,4 @@
+import { storeEditVersion, StoreEditConflict } from "@/lib/storefront/store-edit-version";
 import type { Prisma } from "@prisma/client";
 import { storeAccess } from "@/lib/client-platform/store-access";
 import { parseStoreOperatingHours, type StoreOperatingHours } from "@/lib/qa-acceptance/operating-hours";
@@ -89,6 +90,7 @@ export async function getStoreProfile(
 }
 
 export interface UpdateStoreProfileInput {
+  expectedProfileVersion?: string;
   storeName?: string;
   contactPerson?: string;
   businessPhone?: string;
@@ -174,10 +176,17 @@ export async function updateStoreProfile(
     ...(readinessChanged ? { commerceReadinessRevision: { increment: 1 } } : {}),
   };
 
-  await prisma.$transaction(async (tx) => {
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "Store" WHERE "id" = ${store.id} FOR UPDATE`;
+    const locked = await tx.store.findUniqueOrThrow({ where: { id: store.id } });
+    if (locked.ownerUserId !== store.ownerUserId || locked.updatedAt.getTime() !== store.updatedAt.getTime() ||
+        (input.expectedProfileVersion && input.expectedProfileVersion !== storeEditVersion(locked, "profile"))) {
+      throw new StoreEditConflict();
+    }
+    let profile = null;
     // The legacy profile is keyed by user. It cannot represent several stores.
     if (await tx.store.count({ where: { ownerUserId: store.ownerUserId } }) === 1) {
-      await tx.storeProfile.upsert({
+      profile = await tx.storeProfile.upsert({
         where: { userId: store.ownerUserId! },
         create: {
           userId: store.ownerUserId!,
@@ -197,7 +206,7 @@ export async function updateStoreProfile(
         data: { status: "REVOKED", revision: { increment: 1 } },
       });
     }
-    await tx.store.update({ where: { id: store.id }, data: storeData });
+    const saved = await tx.store.update({ where: { id: store.id }, data: storeData });
     if (readinessChanged && client.storefrontStoreDocument) {
       await rebuildStorefrontStoreDocument(store.id, tx);
     }
@@ -209,7 +218,7 @@ export async function updateStoreProfile(
         entityId: store.id,
         message: "Business settings updated",
         metadata: {
-          fields: Object.keys(input),
+          fields: Object.keys(input).filter(key => key !== "expectedProfileVersion"),
           relationship: access.owner ? "OWNER" : "EMPLOYEE",
           nameChanged,
           addressChanged,
@@ -218,6 +227,7 @@ export async function updateStoreProfile(
         },
       },
     });
+    const user = await tx.user.findUniqueOrThrow({ where: { id: userId } });
+    return toStoreProfileDto(user, profile, saved);
   });
-  return (await getStoreProfile(userId, store.id))!;
 }

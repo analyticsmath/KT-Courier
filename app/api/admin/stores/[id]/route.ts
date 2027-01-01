@@ -1,3 +1,4 @@
+import { storeEditVersion, StoreEditConflict } from "@/lib/storefront/store-edit-version";
 import { type NextRequest } from "next/server";
 import { requireAdminApiPermission } from "@/lib/auth/admin-api";
 import { PERMISSIONS } from "@/lib/auth/permission-keys";
@@ -86,11 +87,13 @@ export async function PATCH(
       entityType: "Store",
       entityId: id,
       message: `Updated store "${existing.name}"`,
-      metadata: { changes: Object.keys(parsed.data) },
+      metadata: { changes: Object.keys(parsed.data).filter(key => !key.startsWith("expected")) },
     });
 
-    return ok({ ...updated, pickupPreflight: await getStorePickupSaveFeedback(id) });
-  } catch {
+    return ok({ ...updated, contactVersion: storeEditVersion(updated, "contacts"),
+      hoursVersion: storeEditVersion(updated, "hours"), pickupPreflight: await getStorePickupSaveFeedback(id) });
+  } catch (error) {
+    if (error instanceof StoreEditConflict) return conflict(error.message);
     return serverError();
   }
 }

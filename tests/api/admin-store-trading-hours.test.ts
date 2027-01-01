@@ -1,3 +1,4 @@
+import { StoreEditConflict } from "@/lib/storefront/store-edit-version";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 import { DEFAULT_STORE_OPERATING_HOURS } from "@/lib/qa-acceptance/operating-hours";
@@ -34,6 +35,14 @@ describe("admin store trading hours", () => {
       expect((await PATCH(request(body), ctx)).status).toBe(422);
     }
     expect(f.save).not.toHaveBeenCalled();
+  });
+  it("returns a conflict without claiming a stale update was saved", async () => {
+    f.save.mockRejectedValueOnce(new StoreEditConflict());
+    const body = { operatingHours: DEFAULT_STORE_OPERATING_HOURS, expectedHoursVersion: "a".repeat(64) };
+    const res = await PATCH(request(body), ctx);
+    expect(res.status).toBe(409);
+    expect(f.save).toHaveBeenCalledWith("store-1", body);
+    expect(f.audit).not.toHaveBeenCalled();
   });
   it("requires authorization and same-origin requests", async () => {
     const denial = () => NextResponse.json({ error: "Denied" }, { status: 403 });

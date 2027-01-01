@@ -14,6 +14,7 @@ export type CustomerProfileUpdateInput = z.infer<typeof CustomerProfileUpdateSch
 // ─── Store profile update ─────────────────────────────────────────────────────
 
 export const StoreProfileUpdateSchema = z.object({
+  expectedProfileVersion: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   storeName: z
     .string()
     .trim()

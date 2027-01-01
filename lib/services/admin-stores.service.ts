@@ -1,3 +1,4 @@
+import { storeEditVersion, StoreEditConflict } from "@/lib/storefront/store-edit-version";
 import { accountApprovalBlockers, accountRemedies } from "@/lib/admin/store-account-readiness";
 import { matchesStoreMetrics, type StoreMetricsFilter } from "@/lib/admin/store-directory-filters";
 import { readStoreApplicationFollowUpSummaries } from "@/lib/admin/store-application-follow-up";
@@ -266,6 +267,8 @@ export async function getStoreDetail(id: string) {
 // ─── Update ───────────────────────────────────────────────────────────────────
 
 export interface AdminUpdateStoreInput {
+  expectedContactVersion?: string;
+  expectedHoursVersion?: string;
   name?: string;
   contactName?: string;
   contactEmail?: string;
@@ -285,6 +288,10 @@ export async function adminUpdateStore(
   return prisma.$transaction(async tx => {
     await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "Store" WHERE "id" = ${id} FOR UPDATE`);
     const prior = await tx.store.findUniqueOrThrow({ where: { id } });
+    if ((input.expectedContactVersion && input.expectedContactVersion !== storeEditVersion(prior, "contacts")) ||
+        (input.expectedHoursVersion && input.expectedHoursVersion !== storeEditVersion(prior, "hours"))) {
+      throw new StoreEditConflict();
+    }
     const normalize = (value: string | null | undefined) => (value ?? "").trim();
     const contactFields = ["name", "contactName", "contactEmail", "contactPhone", "addressLine1", "addressLine2", "city", "province", "postalCode"] as const;
     const changed = contactFields.some(key => input[key] !== undefined && normalize(input[key]) !== normalize(prior[key])) ||

@@ -1,3 +1,4 @@
+import { storeEditVersion, StoreEditConflict } from "@/lib/storefront/store-edit-version";
 import { OwnerReviewRequestSchema, StoreApplicationFollowUpError, submitStoreProfileForReview } from "@/lib/admin/store-application-follow-up";
 import { requireBusinessApi } from "@/lib/client-platform/business-auth";
 import { type NextRequest } from "next/server";
@@ -63,8 +64,10 @@ export async function PATCH(req: NextRequest) {
 
   try {
     const updated = await updateStoreProfile(session.id, parsed.data, storeId);
-    return ok({ ...updated, pickupPreflight: updated.store ? await getStorePickupSaveFeedback(updated.store.id) : null });
-  } catch {
+    return ok({ ...updated, profileVersion: updated.store ? storeEditVersion(updated.store, "profile") : undefined,
+      pickupPreflight: updated.store ? await getStorePickupSaveFeedback(updated.store.id) : null });
+  } catch (error) {
+    if (error instanceof StoreEditConflict) return conflict(error.message);
     return serverError();
   }
 }

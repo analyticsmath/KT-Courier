@@ -5,8 +5,9 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
 
-export function StoreBusinessContactEditor({ storeId, initial }: { storeId: string; initial: { contactName: string | null; contactEmail: string | null; contactPhone: string | null } }) {
+export function StoreBusinessContactEditor({ storeId, initial, version }: { version?: string; storeId: string; initial: { contactName: string | null; contactEmail: string | null; contactPhone: string | null } }) {
   const router = useRouter();
+  const baseline = useRef(version);
   const pending = useRef(false);
   const [contact, setContact] = useState({ contactName: initial.contactName ?? "", contactEmail: initial.contactEmail ?? "", contactPhone: initial.contactPhone ?? "" });
   const [busy, setBusy] = useState(false);
@@ -18,9 +19,10 @@ export function StoreBusinessContactEditor({ storeId, initial }: { storeId: stri
     if (pending.current) return;
     pending.current = true; setBusy(true); setMessage(""); setError(""); setErrors({});
     try {
-      const result = await fetch(`/api/admin/stores/${encodeURIComponent(storeId)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(contact) });
-      const response = await result.json() as { error?: string; fields?: Record<string, string>; pickupPreflight?: { message: string } };
+      const result = await fetch(`/api/admin/stores/${encodeURIComponent(storeId)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...contact, expectedContactVersion: baseline.current }) });
+      const response = await result.json() as { contactVersion?: string; error?: string; fields?: Record<string, string>; pickupPreflight?: { message: string } };
       if (!result.ok) { setErrors(response.fields ?? {}); setError(response.error ?? "Cannot save business contacts."); return; }
+      if (response.contactVersion) baseline.current = response.contactVersion;
       setMessage(["Business contacts saved.", response.pickupPreflight?.message].filter(Boolean).join(" ")); router.refresh();
     } catch { setError("The request could not be confirmed. Check your connection and retry."); }
     finally { pending.current = false; setBusy(false); }

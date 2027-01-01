@@ -24,12 +24,14 @@ interface StoreProfileFormProps {
     postalCode?: string;
     operatingHours?: StoreOperatingHours | null;
   };
+  version?: string;
   userEmail?: string;
   storeId?: string;
 }
 
-export function StoreProfileForm({ defaultValues, userEmail, storeId }: StoreProfileFormProps) {
+export function StoreProfileForm({ defaultValues, userEmail, storeId, version }: StoreProfileFormProps) {
   const router = useRouter();
+  const baseline = useRef(version);
   const pending = useRef(false);
   const [fields, setFields] = useState({
     storeName: defaultValues?.storeName ?? "",
@@ -69,6 +71,7 @@ export function StoreProfileForm({ defaultValues, userEmail, storeId }: StorePro
     setServerError(null);
 
     const body = {
+      expectedProfileVersion: baseline.current,
       storeName: fields.storeName.trim(),
       contactPerson: fields.contactPerson.trim(),
       businessPhone: fields.businessPhone.trim(),
@@ -84,6 +87,7 @@ export function StoreProfileForm({ defaultValues, userEmail, storeId }: StorePro
       });
 
       const data = await res.json() as {
+        profileVersion?: string;
         success?: boolean;
         fields?: Record<string, string>;
         error?: string;
@@ -99,6 +103,7 @@ export function StoreProfileForm({ defaultValues, userEmail, storeId }: StorePro
         return;
       }
 
+      if (data.profileVersion) baseline.current = data.profileVersion;
       setPickupFeedback(data.pickupPreflight ?? null);
       setSaved(true);
       router.refresh();

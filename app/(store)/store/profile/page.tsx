@@ -1,3 +1,4 @@
+import { storeEditVersion } from "@/lib/storefront/store-edit-version";
 import { describeApprovedSellerWindow } from "@/lib/storefront/store-publication-readiness";
 import { StoreProfileReview } from "@/components/store/StoreProfileReview";
 import { StoreSellingTerritoryEditor } from "@/components/store/StoreSellingTerritoryEditor";
@@ -119,6 +120,7 @@ export default async function StoreProfilePage({ searchParams }: { searchParams?
         <StoreProfileForm
           key={context}
           storeId={context}
+          version={profile?.store ? storeEditVersion(profile.store, "profile") : undefined}
           defaultValues={defaultValues}
           userEmail={profile?.user.email ?? ""}
         />

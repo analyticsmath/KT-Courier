@@ -6,11 +6,13 @@ import { Button } from "@/components/ui/Button";
 import { StoreOperatingHoursFields } from "@/components/forms/StoreOperatingHoursFields";
 import { DEFAULT_STORE_OPERATING_HOURS, type StoreOperatingHours } from "@/lib/qa-acceptance/operating-hours";
 
-export function StoreOperatingHoursEditor({ storeId, initialHours }: {
+export function StoreOperatingHoursEditor({ storeId, initialHours, version }: {
+  version?: string;
   storeId: string;
   initialHours: StoreOperatingHours | null;
 }) {
   const router = useRouter();
+  const baseline = useRef(version);
   const pending = useRef(false);
   const [hours, setHours] = useState(initialHours ?? DEFAULT_STORE_OPERATING_HOURS);
   const [configured, setConfigured] = useState(Boolean(initialHours));
@@ -28,14 +30,15 @@ export function StoreOperatingHoursEditor({ storeId, initialHours }: {
       const response = await fetch(`/api/admin/stores/${encodeURIComponent(storeId)}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ operatingHours: hours }),
+        body: JSON.stringify({ operatingHours: hours, expectedHoursVersion: baseline.current }),
       });
-      const body = await response.json() as { error?: string; fields?: Record<string, string>; pickupPreflight?: { message: string; checkedAt: string | null } };
+      const body = await response.json() as { hoursVersion?: string; error?: string; fields?: Record<string, string>; pickupPreflight?: { message: string; checkedAt: string | null } };
       if (!response.ok) {
         setErrors(Object.entries(body.fields ?? {}));
         setError(body.error ?? "Could not save trading hours.");
         return;
       }
+      if (body.hoursVersion) baseline.current = body.hoursVersion;
       setConfigured(true);
       setConfirmed(false);
       setMessage(["Trading hours saved.", body.pickupPreflight?.message, body.pickupPreflight?.checkedAt ? `Checked ${new Date(body.pickupPreflight.checkedAt).toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg" })} SAST.` : null].filter(Boolean).join(" "));

@@ -1,3 +1,4 @@
+import { storeEditVersion } from "@/lib/storefront/store-edit-version";
 import { accountApprovalBlockers, accountRemedies } from "@/lib/admin/store-account-readiness";
 import { countIndexedCheckoutOffers } from "@/lib/admin/indexed-checkout-offers";
 import { selectEligibleSellableOffersForStore } from "@/lib/admin/store-sellable-offer-proof";
@@ -284,7 +285,7 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
       <StoreRecommendationEditor storeId={store.id} initialRank={store.recommendedRank} active={store.status === "ACTIVE"} />
     </OperationalPanel>}
 
-    {canUpdate && <div id="business-contacts" className="scroll-mt-24"><OperationalPanel title="Business contacts" description="Save the owner-confirmed contact name, email and phone for marketplace readiness."><StoreBusinessContactEditor storeId={id} initial={{ contactName: store.contactName, contactEmail: store.contactEmail, contactPhone: store.contactPhone }} /></OperationalPanel></div>}
+    {canUpdate && <div id="business-contacts" className="scroll-mt-24"><OperationalPanel title="Business contacts" description="Save the owner-confirmed contact name, email and phone for marketplace readiness."><StoreBusinessContactEditor key={id} version={storeEditVersion(store, "contacts")} storeId={id} initial={{ contactName: store.contactName, contactEmail: store.contactEmail, contactPhone: store.contactPhone }} /></OperationalPanel></div>}
     <OperationalPanel title="Application follow-up" description="Assign an administrator and privately record owner contact and next steps.">
       <StoreApplicationFollowUpPanel key={followUp.lastEventId ?? "initial"} storeId={id} current={followUp} canUpdate={canUpdate} actorId={admin.id} isSuperAdmin={admin.role === "SUPER_ADMIN"} />
     </OperationalPanel>
@@ -348,7 +349,7 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
     ) : null}
     <div id="trading-hours" className="scroll-mt-24">
     <OperationalPanel title="Trading and collection hours" description="Record the store owner's actual trading and collection schedule. Saving hours does not authorize checkout.">
-      {canUpdate ? <StoreOperatingHoursEditor storeId={store.id} initialHours={store.operatingHours} /> : (
+      {canUpdate ? <StoreOperatingHoursEditor key={id} version={storeEditVersion(store, "hours")} storeId={store.id} initialHours={store.operatingHours} /> : (
         <p className="text-sm">{formatStoreOperatingHoursSummary(store.operatingHours).summary ?? "Trading hours have not been supplied."}</p>
       )}
     </OperationalPanel>

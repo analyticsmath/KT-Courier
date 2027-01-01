@@ -21,7 +21,8 @@ import { setStoreFeatured, setStoreRecommendation } from "@/lib/services/admin-s
 import { PromoterProgrammeConfigService } from "@/lib/promoters/programme-config.service";
 import { submitStoreReview, listMyStoreReviewOpportunities, listStoreSellerReviews, replyStoreReview } from "@/lib/client-platform/store-reviews.service";
 import { updateStoreProfile, getStoreProfile } from "@/lib/services/profiles.service";
-import { listStores, getStoreDetail, setStoreStatus } from "@/lib/services/admin-stores.service";
+import { storeEditVersion, StoreEditConflict } from "@/lib/storefront/store-edit-version";
+import { listStores, getStoreDetail, setStoreStatus, adminUpdateStore } from "@/lib/services/admin-stores.service";
 import { submitProductReview } from "@/lib/client-platform/product-reviews.service";
 import { AdvertisingProductionLockedError } from "@/lib/advertising/production-lock";
 
@@ -74,6 +75,22 @@ describe("Section 4 functional gaps verified against isolated PostgreSQL", () =>
       const updated = await updateStoreProfile(owner.id, { contactPerson: "Shop manager", businessPhone: "0115550123" }, second.id);
       expect(updated.store).toMatchObject({ id: second.id, contactName: "Shop manager" });
       expect((await setStoreStatus(second.id, "ACTIVE")).status).toBe("ACTIVE");
+      const profileVersion = storeEditVersion(updated.store!, "profile");
+      const contactVersion = storeEditVersion(updated.store!, "contacts");
+      const hoursVersion = storeEditVersion(updated.store!, "hours");
+      await adminUpdateStore(second.id, { expectedContactVersion: contactVersion, contactName: "Corrected name" });
+      await expect(updateStoreProfile(owner.id, { expectedProfileVersion: profileVersion, contactPerson: "Old name" }, second.id))
+        .rejects.toBeInstanceOf(StoreEditConflict);
+      await expect(adminUpdateStore(second.id, { expectedContactVersion: contactVersion, contactName: "Other reviewer" }))
+        .rejects.toBeInstanceOf(StoreEditConflict);
+      const withHours = await adminUpdateStore(second.id, { expectedHoursVersion: hoursVersion, operatingHours: DEFAULT_STORE_OPERATING_HOURS });
+      expect(withHours.contactName).toBe("Corrected name");
+      await expect(adminUpdateStore(second.id, { expectedHoursVersion: hoursVersion, operatingHours: DEFAULT_STORE_OPERATING_HOURS }))
+        .rejects.toBeInstanceOf(StoreEditConflict);
+      const fresh = await updateStoreProfile(owner.id, {
+        expectedProfileVersion: storeEditVersion(withHours, "profile"), businessEmail: "second@example.test",
+      }, second.id);
+      expect(fresh.store).toMatchObject({ contactName: "Corrected name", contactEmail: "second@example.test" });
       expect(await prisma.user.findUniqueOrThrow({ where: { id: owner.id }, include: { storeProfile: true } }))
         .toMatchObject({ name: "Account owner", storeProfile: { contactPerson: null, businessPhone: null } });
       expect((await getStoreProfile(owner.id, first.id))?.store?.contactPhone).toBeNull();
