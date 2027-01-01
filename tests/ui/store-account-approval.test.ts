@@ -21,7 +21,7 @@ it("activates the reviewed vendor account through the permission-protected statu
   const root = createRoot(host);
 
   try {
-    await act(async () => root.render(React.createElement(StoreAccountApproval, { storeId: "store-123" })));
+    await act(async () => root.render(React.createElement(StoreAccountApproval, { storeId: "store-123", expectedUpdatedAt: "2026-12-31T09:00:00.000Z" })));
     const button = [...host.querySelectorAll("button")].find((item) => item.textContent?.includes("Approve business account"));
     const acknowledgement = host.querySelector('input[type="checkbox"]') as HTMLInputElement | null;
     const reasonInput = host.querySelector('input[type="text"]') as HTMLInputElement | null;
@@ -64,11 +64,11 @@ it("activates the reviewed vendor account through the permission-protected statu
     expect(fetchMock).toHaveBeenCalledWith("/api/admin/stores/store-123/status", expect.objectContaining({
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        status: "ACTIVE",
-        reason: "Verified owner identity email, phone number, and South African trading contact.",
-      }),
     }));
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      status: "ACTIVE", expectedStatus: "PENDING", expectedUpdatedAt: "2026-12-31T09:00:00.000Z",
+      reason: "Verified owner identity email, phone number, and South African trading contact.",
+    });
     expect(host.textContent).toContain("Business account approved.");
     expect(host.textContent).toContain("seller identity, pickup readiness, catalog approval, and checkout capability certification pass.");
     expect(refresh).toHaveBeenCalledOnce();

@@ -1,3 +1,4 @@
+import { accountApprovalBlockers, accountRemedies } from "@/lib/admin/store-account-readiness";
 import { matchesStoreMetrics, type StoreMetricsFilter } from "@/lib/admin/store-directory-filters";
 import { readStoreApplicationFollowUpSummaries } from "@/lib/admin/store-application-follow-up";
 import { getStoreCommissionReadinessBatch } from "@/lib/admin/store-commission-readiness";
@@ -320,10 +321,14 @@ export class StoreActivationReadinessError extends Error {
   }
 }
 
+export class StoreStatusConflict extends Error {
+  constructor() { super("The store changed since you opened it. Refresh and review the latest details."); }
+}
+
 export async function setStoreStatus(
   id: string,
   status: StoreStatus,
-  audit?: { actorUserId: string; reason?: string },
+  audit?: { actorUserId: string; reason?: string; expectedStatus?: StoreStatus; expectedUpdatedAt?: string },
 ) {
   // Status, visibility and the audit reason must commit together cleanly.
   return prisma.$transaction(async (tx) => {
@@ -333,6 +338,7 @@ export async function setStoreStatus(
       select: {
         name: true,
         status: true,
+        updatedAt: true,
         contactEmail: true,
         contactPhone: true,
         ownerUser: {
@@ -364,24 +370,14 @@ export async function setStoreStatus(
       }
     }
 
+    if ((audit?.expectedStatus && before.status !== audit.expectedStatus) ||
+        (audit?.expectedUpdatedAt && before.updatedAt.toISOString() !== audit.expectedUpdatedAt)) {
+      throw new StoreStatusConflict();
+    }
     if (status === "ACTIVE") {
-      const blockers: string[] = [];
-      if (!before.name.trim()) blockers.push("STORE_NAME_MISSING");
-      if (!before.ownerUser) {
-        blockers.push("STORE_OWNER_MISSING");
-      } else {
-        if (before.ownerUser.status !== "ACTIVE") blockers.push("OWNER_ACCOUNT_NOT_ACTIVE");
-        if (!before.ownerUser.emailVerifiedAt) blockers.push("OWNER_EMAIL_NOT_VERIFIED");
-      }
-      const contactEmail = (before.contactEmail ?? before.ownerUser?.storeProfile?.businessEmail ?? "").trim();
-      const contactPhone = (before.contactPhone ?? before.ownerUser?.storeProfile?.businessPhone ?? "").trim();
-      const hasValidEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail);
-      const hasValidPhone = contactPhone.replace(/\D/g, "").length >= 7;
-      if (!hasValidEmail && !hasValidPhone) {
-        blockers.push("BUSINESS_CONTACT_MISSING");
-      }
-      if (blockers.length > 0) {
-        throw new StoreActivationReadinessError(blockers);
+      const blockers = accountApprovalBlockers(before);
+      if (blockers.length) {
+        throw new StoreActivationReadinessError(blockers, blockers.map(code => accountRemedies[code]).join(" "));
       }
     }
 

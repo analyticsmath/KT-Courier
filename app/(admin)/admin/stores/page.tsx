@@ -100,7 +100,7 @@ export default async function AdminStoresPage({ searchParams }: { searchParams: 
       {canManageRates ? store.status === "ACTIVE" ? <Link href={`/admin/pricing?storeId=${encodeURIComponent(store.id)}`}>Set delivery rate</Link> : <p>Delivery pricing requires an active account.</p> : null}
       {canReviewSellerIdentity ? <Link href={`/admin/stores/${store.id}/seller-identity`}>Verify seller identity</Link> : null}
       <p>Active stores appear in the shop when their details, products and checkout are approved.</p>
-      {canApprove ? store.status === "PENDING" ? <Link href={`/admin/stores/${encodeURIComponent(store.id)}`}>Review before approval</Link> : <StoreAccountStatusActions storeId={store.id} status={store.status} summaryLabel="Account status controls" /> : null}
+      {canApprove ? store.status === "PENDING" ? <Link href={`/admin/stores/${encodeURIComponent(store.id)}`}>Review before approval</Link> : <StoreAccountStatusActions key={store.updatedAt.toISOString()} expectedUpdatedAt={store.updatedAt.toISOString()} storeId={store.id} status={store.status} summaryLabel="Account status controls" /> : null}
     </div></details> },
   ]} /></OperationalPanel>
     <ProtectedPagination currentPage={page} pageCount={pageCount} hrefForPage={(nextPage) => filterHref(selectedFilter, nextPage)} />

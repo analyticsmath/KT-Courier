@@ -1,3 +1,4 @@
+import { accountApprovalBlockers, accountRemedies } from "@/lib/admin/store-account-readiness";
 import { countIndexedCheckoutOffers } from "@/lib/admin/indexed-checkout-offers";
 import { selectEligibleSellableOffersForStore } from "@/lib/admin/store-sellable-offer-proof";
 import { hasCompleteStoreBusinessContact } from "@/lib/storefront/store-business-contact";
@@ -149,6 +150,7 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
   if (projectedVisible === null) blockers.push("Public storefront query unavailable; discoverability could not be checked.");
   const sellerRegistrationSummary = classifySellerRegistration(legalSeller);
 
+  const accountIssues = accountApprovalBlockers(store);
   const contactReady = hasCompleteStoreBusinessContact(store);
   const gates: StoreRepairGateItem[] = [
     {
@@ -293,8 +295,12 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
           <p className="mt-2 text-sm">{item.explanation}</p>
         </div>)}
       </div>
-      {canApprove && store.status === "PENDING" ? <div className="mt-5 border-t pt-5"><StoreAccountApproval storeId={store.id} /></div> : null}
-      {canApprove && store.status !== "PENDING" ? <div className="mt-5 border-t pt-5"><StoreAccountStatusActions storeId={store.id} status={store.status} /></div> : null}
+      {canApprove && store.status === "PENDING" ? <div className="mt-5 border-t pt-5">{accountIssues.length ? <div className="space-y-2">
+          <h3 className="font-semibold">Before approving this account</h3>
+          <ul className="list-disc pl-5">{accountIssues.map(code => <li key={code}>{accountRemedies[code]}</li>)}</ul>
+          {accountIssues.includes("BUSINESS_CONTACT_MISSING") && canUpdate && <a className="inline-block underline" href="#business-contacts">Edit business contacts</a>}
+        </div> : <StoreAccountApproval key={store.updatedAt.toISOString()} storeId={store.id} expectedUpdatedAt={store.updatedAt.toISOString()} />}</div> : null}
+      {canApprove && store.status !== "PENDING" ? <div className="mt-5 border-t pt-5"><StoreAccountStatusActions key={store.updatedAt.toISOString()} expectedUpdatedAt={store.updatedAt.toISOString()} storeId={store.id} status={store.status} /></div> : null}
     </OperationalPanel></div>
     <OperationalPanel title="Marketplace settlement readiness" description="Check the store’s commission before opening checkout. Catalog publication and vendor account approval do not authorise seller deductions.">
       {!canReadCommission ? <p className="text-sm">Finance permission is required to review marketplace commission plans.</p> :

@@ -30,7 +30,7 @@ it("publishes only reviewed, current policy versions and rolls back an invalid r
   await expect(activate({ ...publish, expectedActive: null })).rejects.toMatchObject({ code: "STORE_ORDER_POLICY_CONFLICT" });
   await submit(second.publicReference);
   await expect(activate(publish)).rejects.toMatchObject({ code: "STORE_ORDER_POLICY_CONFLICT" });
-  const replacement = await activate({ ...publish, expectedStatus: "UNDER_REVIEW" });
+  const replacement = await activate({ ...publish, expectedStatus: "UNDER_REVIEW" as const });
   expect(await active()).toEqual([replacement]);
   expect(await prisma.storeOrderOperationalPolicyHistory.findFirst({ where: { operationalPolicyId: second.id } }))
     .toMatchObject({ actorUserId: owner.id, eventType: "OWNER_APPROVED_AND_ACTIVATED", safeEvidence: { replacedReference: first.publicReference } });

@@ -40,6 +40,8 @@ export type AdminStoreUpdateInput = z.infer<typeof AdminStoreUpdateSchema>;
 // ─── Store status update ──────────────────────────────────────────────────────
 
 export const StoreStatusUpdateSchema = z.object({
+  expectedStatus: z.enum(["PENDING", "ACTIVE", "SUSPENDED", "DISABLED"]).optional(),
+  expectedUpdatedAt: z.string().datetime().optional(),
   status: z.enum(["PENDING", "ACTIVE", "SUSPENDED", "DISABLED"], {
     error: 'Status must be PENDING, ACTIVE, SUSPENDED, or DISABLED.',
   }),

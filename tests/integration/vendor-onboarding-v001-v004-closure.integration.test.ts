@@ -316,6 +316,21 @@ describe("V-001 through V-004 vendor onboarding, real proof and public parity", 
     });
     expect(activated.status).toBe("ACTIVE");
 
+    // An outdated approval must never silently reverse a later suspension.
+    const restricted = await setStoreStatus(store.id, "SUSPENDED", {
+      actorUserId: admin1.id, reason: "Investigating changed store details", expectedStatus: "ACTIVE",
+    });
+    await expect(setStoreStatus(store.id, "ACTIVE", {
+      actorUserId: admin1.id, expectedStatus: "PENDING", reason: "Approval in an older tab",
+    })).rejects.toThrow("The store changed");
+    await expect(setStoreStatus(store.id, "ACTIVE", {
+      actorUserId: admin1.id, expectedStatus: "SUSPENDED", expectedUpdatedAt: new Date(0).toISOString(),
+    })).rejects.toThrow("The store changed");
+    expect((await prisma.store.findUniqueOrThrow({ where: { id: store.id } })).status).toBe("SUSPENDED");
+    await setStoreStatus(store.id, "ACTIVE", {
+      actorUserId: admin1.id, expectedStatus: "SUSPENDED", expectedUpdatedAt: restricted.updatedAt.toISOString(),
+    });
+
     // Public shop remains strictly CLOSED before pickup, offer, and real certification
     const publicDocs = await prisma.$queryRaw<{ storePublicReference: string }[]>(
       Prisma.sql`SELECT "storePublicReference" FROM "StorefrontStoreDocument" WHERE "storeId" = ${store.id} AND ${activePublicStoreDocumentSql}`,

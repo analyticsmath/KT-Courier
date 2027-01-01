@@ -21,3 +21,10 @@ describe("store status changes", () => {
     expect(StoreStatusUpdateSchema.safeParse({ status: "DISABLED", reason: "Repeated unpaid delivery invoices", userId: "victim" }).success).toBe(false);
   });
 });
+
+it("binds a status change to a valid review timestamp and previous status", () => {
+  const data = { status: "ACTIVE", expectedStatus: "PENDING", expectedUpdatedAt: "2027-01-01T10:00:00.000Z" };
+  expect(StoreStatusUpdateSchema.parse(data)).toEqual(data);
+  expect(StoreStatusUpdateSchema.safeParse({ ...data, expectedStatus: "VERIFIED" }).success).toBe(false);
+  expect(StoreStatusUpdateSchema.safeParse({ ...data, expectedUpdatedAt: "yesterday" }).success).toBe(false);
+});
