@@ -68,6 +68,10 @@ describe("Section 4 functional gaps verified against isolated PostgreSQL", () =>
     const first = await prisma.store.create({ data: { name: "First", ownerUserId: owner.id, slug: marker + "-first", status: "PENDING" } });
     try {
       expect((await getStoreProfile(owner.id, first.id))?.storeProfile?.storeName).toBe("First");
+      await adminUpdateStore(first.id, { contactEmail: "first@example.test" });
+      await adminUpdateStore(first.id, { contactEmail: "" });
+      await expect(setStoreStatus(first.id, "ACTIVE")).rejects.toMatchObject({ blockers: ["BUSINESS_CONTACT_MISSING"] });
+      await adminUpdateStore(first.id, { contactEmail: "first@example.test" });
       const second = await prisma.store.create({ data: { name: "Second", ownerUserId: owner.id, slug: marker + "-second", status: "PENDING" } });
       expect((await getStoreDetail(second.id))?.ownerUser?.storeProfile).toBeNull();
       expect((await getStoreProfile(owner.id, second.id))?.storeProfile).toBeNull();
@@ -92,7 +96,7 @@ describe("Section 4 functional gaps verified against isolated PostgreSQL", () =>
       }, second.id);
       expect(fresh.store).toMatchObject({ contactName: "Corrected name", contactEmail: "second@example.test" });
       expect(await prisma.user.findUniqueOrThrow({ where: { id: owner.id }, include: { storeProfile: true } }))
-        .toMatchObject({ name: "Account owner", storeProfile: { contactPerson: null, businessPhone: null } });
+        .toMatchObject({ name: "Account owner", storeProfile: { contactPerson: null, businessPhone: null, businessEmail: "first@example.test" } });
       expect((await getStoreProfile(owner.id, first.id))?.store?.contactPhone).toBeNull();
     } finally {
       await prisma.adminActivityLog.deleteMany({ where: { actorUserId: owner.id } });

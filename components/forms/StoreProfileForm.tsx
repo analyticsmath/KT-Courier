@@ -24,12 +24,13 @@ interface StoreProfileFormProps {
     postalCode?: string;
     operatingHours?: StoreOperatingHours | null;
   };
+  showReviewLink?: boolean;
   version?: string;
   userEmail?: string;
   storeId?: string;
 }
 
-export function StoreProfileForm({ defaultValues, userEmail, storeId, version }: StoreProfileFormProps) {
+export function StoreProfileForm({ defaultValues, userEmail, storeId, version, showReviewLink }: StoreProfileFormProps) {
   const router = useRouter();
   const baseline = useRef(version);
   const pending = useRef(false);
@@ -201,13 +202,14 @@ export function StoreProfileForm({ defaultValues, userEmail, storeId, version }:
         <p className="text-sm text-[--kt-red]" role="alert">{serverError}</p>
       )}
 
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <Button type="submit" variant="primary" size="md" loading={loading}>
           Save changes
         </Button>
         {saved && (
           <span role="status" className="text-sm text-[--kt-green] font-medium">Changes saved</span>
         )}
+        {saved && showReviewLink && <a href="#profile-review" className="text-sm underline">Return to profile review</a>}
       </div>
       {saved && pickupFeedback && <p role="status" className="text-sm">{pickupFeedback.message}{pickupFeedback.checkedAt && <> Checked {new Date(pickupFeedback.checkedAt).toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg" })} SAST.</>} <a href="#pickup-address" className="underline">Review pickup address</a></p>}
       </fieldset>

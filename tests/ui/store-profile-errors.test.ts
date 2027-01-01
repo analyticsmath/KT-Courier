@@ -57,9 +57,10 @@ it("saves a contact draft without inventing a schedule and accepts confirmed hou
   vi.stubGlobal("fetch", send);
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
   try {
-    await act(async () => root.render(createElement(StoreProfileForm, { storeId: "second" })));
+    await act(async () => root.render(createElement(StoreProfileForm, { storeId: "second", showReviewLink: true })));
     const submit = () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     await act(async () => { submit(); });
+    expect(host.querySelector('a[href="#profile-review"]')).toBeTruthy();
     expect(send.mock.calls[0][0]).toBe("/api/store/profile?storeId=second");
     expect(JSON.parse(send.mock.calls[0][1].body)).not.toHaveProperty("operatingHours");
     await act(async () => host.querySelector<HTMLInputElement>('#trading-hours input[type="checkbox"]')!.click());

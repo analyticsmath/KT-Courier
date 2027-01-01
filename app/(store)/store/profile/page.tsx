@@ -1,6 +1,7 @@
 import { storeEditVersion } from "@/lib/storefront/store-edit-version";
 import { describeApprovedSellerWindow } from "@/lib/storefront/store-publication-readiness";
-import { StoreProfileReview } from "@/components/store/StoreProfileReview";
+import { readOwnerReviewRequest } from "@/lib/admin/store-application-follow-up";
+import { StoreProfileSubmission } from "@/components/store/StoreProfileSubmission";
 import { StoreSellingTerritoryEditor } from "@/components/store/StoreSellingTerritoryEditor";
 import { readStoreTerritory } from "@/lib/services/store-selling-territory.service";
 import { StoreBrandingUploader } from "@/components/store/StoreBrandingUploader";
@@ -31,7 +32,8 @@ export default async function StoreProfilePage({ searchParams }: { searchParams?
   const context = access.store.id;
   const user = await getCurrentUser();
   if (!user) redirect("/login");
-  const [profile, pickupState, onboarding, evidenceDocuments] = await Promise.all([
+  const [review, profile, pickupState, onboarding, evidenceDocuments] = await Promise.all([
+    access.owner ? readOwnerReviewRequest(context, access.user.id) : null,
     getStoreProfile(user.id, context),
     getStorePickupAddress(user.id, "settings", context),
     access.owner ? getStoreOnboardingByStoreId(access.store.id) : Promise.resolve(null),
@@ -87,7 +89,7 @@ export default async function StoreProfilePage({ searchParams }: { searchParams?
         title="Store settings"
         description="Update your store information, contact details, photos and collection address."
       />
-      {access.owner && <StoreProfileReview storeId={context} userId={access.user.id} />}
+      {review && <StoreProfileSubmission key={review.expectedEventId ?? context} storeId={context} state={review} />}
       <StoreOnboardingStatusBanner storeId={context} onboarding={onboarding} />
       <OperationalPanel title="Your profile image">
         <ProfileAvatar hasAvatar={!!avatar?.avatarMediaReference} />
@@ -120,6 +122,7 @@ export default async function StoreProfilePage({ searchParams }: { searchParams?
         <StoreProfileForm
           key={context}
           storeId={context}
+          showReviewLink={Boolean(review)}
           version={profile?.store ? storeEditVersion(profile.store, "profile") : undefined}
           defaultValues={defaultValues}
           userEmail={profile?.user.email ?? ""}

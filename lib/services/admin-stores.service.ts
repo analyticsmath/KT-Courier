@@ -297,6 +297,20 @@ export async function adminUpdateStore(
     const changed = contactFields.some(key => input[key] !== undefined && normalize(input[key]) !== normalize(prior[key])) ||
       (input.operatingHours !== undefined && JSON.stringify(input.operatingHours) !== JSON.stringify(parseStoreOperatingHours(prior.operatingHours)));
     if (!changed) return prior;
+    // Account approval still supports legacy single-store contacts. Mirror
+    // changed fields so clearing a number cannot revive it via that fallback.
+    const legacy = {
+      ...(input.name !== undefined && input.name !== prior.name && { storeName: input.name }),
+      ...(input.contactName !== undefined && normalize(input.contactName) !== normalize(prior.contactName) && { contactPerson: input.contactName || null }),
+      ...(input.contactEmail !== undefined && normalize(input.contactEmail) !== normalize(prior.contactEmail) && { businessEmail: input.contactEmail || null }),
+      ...(input.contactPhone !== undefined && normalize(input.contactPhone) !== normalize(prior.contactPhone) && { businessPhone: input.contactPhone || null }),
+    };
+    if (prior.ownerUserId && Object.keys(legacy).length) {
+      await tx.storeProfile.updateMany({
+        where: { userId: prior.ownerUserId, user: { ownedStores: { none: { id: { not: id } } } } },
+        data: legacy,
+      });
+    }
     const updated = await tx.store.update({
       where: { id },
       data: {
