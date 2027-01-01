@@ -128,7 +128,7 @@ export function StoreCheckoutCertificationPanel({
           body: JSON.stringify({ expectedRevision: payload.revision }),
         });
         const result = await decision.json();
-        if (!decision.ok || result.status !== "APPROVED") {
+        if (!decision.ok || result.status !== "APPROVED" || result.revision !== payload.revision + 1) {
           throw Error(result.error ?? "Check saved. Review the latest result before approving.");
         }
         setRevision(result.revision);
@@ -201,7 +201,7 @@ export function StoreCheckoutCertificationPanel({
               <textarea id="cert-preflight-note" value={preflightNote} minLength={24} maxLength={2000}
                 onChange={e => setPreflightNote(e.target.value)} className="min-h-20 w-full rounded-xl border border-[var(--kt-border)] p-3 text-sm" />
             </div>
-            {isSuperAdmin && status !== "PENDING_REVIEW" && <Button type="submit" value="sign" disabled={busy} loading={busy}>Check and approve checkout</Button>}
+            {isSuperAdmin && (status !== "PENDING_REVIEW" || evidenceType !== "REAL_STORE_CATALOG_CHECKOUT_CAPABILITY_PROOF") && <Button type="submit" value="sign" disabled={busy} loading={busy}>Check and approve checkout</Button>}
             <Button type="submit" variant="secondary" disabled={busy}>
               {isSuperAdmin ? (status === "PENDING_REVIEW" ? "Run a fresh check" : "Run check only") : "Run checkout check and submit for review"}
             </Button>
