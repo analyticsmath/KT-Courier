@@ -196,6 +196,7 @@ test.describe("Vendor onboarding cockpit, VAT display, validation UX & increment
       await page.setViewportSize({ width, height: 900 });
       await page.goto("/store/get-started");
       await expect(page.getByText("Current shop lifecycle state", { exact: true })).toBeVisible();
+      await page.getByText("Shop status guide", { exact: true }).click();
       await expect(page.getByRole("list", { name: "Shop lifecycle stages", exact: true }).getByRole("listitem")).toHaveCount(5);
       await expect(page.getByText("Four-stage launch checklist", { exact: true })).toBeVisible();
       await expect(page.getByText("Your remaining owner actions", { exact: true })).toBeVisible();

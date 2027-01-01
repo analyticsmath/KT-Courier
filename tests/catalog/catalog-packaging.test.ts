@@ -7,6 +7,14 @@ import { listStorePackagingPage, saveCatalogPackaging, findCatalogPackagingDecla
 const input = { lengthCm: 20, widthCm: 15, heightCm: 5, weightKg: 1.2, description: "One sealed package including protective padding." };
 beforeEach(() => vi.clearAllMocks());
 describe("vendor package evidence", () => {
+  it("keeps internal IDs out of the vendor view of an owner measurement", async () => {
+    const key = "vendor_catalog_packaging:CO-101";
+    const unit = { ...input, source: "SUPER_ADMIN", offerReference: "CO-101", revision: crypto.randomUUID(), submittedAt: new Date().toISOString() };
+    mocks.findMany.mockResolvedValueOnce([{ key }]).mockResolvedValueOnce([
+      { key, value: { ...unit, storeId: "seller", actorUserId: "internal-reviewer" } },
+    ]);
+    expect((await listStorePackagingPage("seller")).declarations).toEqual([unit]);
+  });
   it("paginates only the selected vendor’s declarations and validates each returned key", async () => {
     const keys = Array.from({ length: 101 }, (_, index) => ({ key: "vendor_catalog_packaging:CO-" + (100 + index) }));
     mocks.findMany.mockResolvedValueOnce(keys).mockResolvedValueOnce([]).mockResolvedValueOnce([]);

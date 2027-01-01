@@ -12,6 +12,11 @@ export function StoreOfferDiagnosticsPanel({
   canSignPackages?: boolean;
   report: StoreOfferDiagnosticsReport;
 }) {
+  const pending = report.offers.filter(offer => !offer.packaging.trustedPackageMatched &&
+    offer.offerStatus === "ACTIVE" && offer.publicationStatus === "PUBLISHED" &&
+    offer.fulfilmentMode !== "STORE_PICKUP" && !offer.packaging.requiresCustomPacking &&
+    offer.listingState !== "REVIEW_PUBLICATION" &&
+    !offer.failedReasonCodes.some(reason => reason === "PARCEL_PROFILE_LIMIT_EXCEEDED" || reason === "TRUSTED_PACKAGE_SCHEDULED"));
   return (
     <OperationalPanel
       title="Product availability and packaging"
@@ -23,6 +28,16 @@ export function StoreOfferDiagnosticsPanel({
         />
       }
     >
+      {canSignPackages && pending.length > 0 && <nav aria-label="Packages to review" className="mb-4">
+        <p className="text-sm font-semibold">Packaging to review on this page ({pending.length})</p>
+        <ul className="flex flex-wrap gap-x-5">
+          {pending.map(offer => <li key={offer.offerReference}>
+            <a className="inline-flex min-h-11 items-center text-sm underline underline-offset-4" href={"#unit-" + encodeURIComponent(offer.offerReference)}>
+              {offer.packaging.declarationRevision ? "Review " : "Measure "}{offer.storeSku}
+            </a>
+          </li>)}
+        </ul>
+      </nav>}
       {report.pageCount > 1 && <nav aria-label="Offer pages" className="mb-4 flex flex-wrap items-center gap-4 text-sm">
         {report.page > 1 && <Link className="underline" href={`?offerPage=${report.page - 1}#offer-diagnostics`}>Previous offers</Link>}
         <span>Page {report.page} of {report.pageCount} · {report.totalOffers} offers</span>
@@ -44,21 +59,20 @@ export function StoreOfferDiagnosticsPanel({
         <div className="space-y-4">
           {report.offers.map((offer) => (
             <article
-              key={offer.offerReference}
-              className="rounded-xl border border-[var(--kt-border)] p-4 space-y-3"
+              key={offer.offerReference} id={"unit-" + offer.offerReference}
+              className="scroll-mt-24 rounded-xl border border-[var(--kt-border)] p-4 space-y-3"
             >
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold text-[var(--kt-brand-navy)]">
                     {offer.title} · {offer.variantTitle}
                   </h3>
-                  <p className="text-xs text-[var(--kt-text-soft)] font-mono">
-                    {offer.offerReference} · SKU {offer.storeSku} · offer rev v{offer.offerVersion} ·{" "}
-                    {offer.offerStatus}/{offer.publicationStatus} · {offer.fulfilmentMode}
+                  <p className="text-xs text-[var(--kt-text-soft)]">
+                    SKU {offer.storeSku} · {offer.publicationStatus.replaceAll("_", " ").toLowerCase()} · {offer.fulfilmentMode.replaceAll("_", " ").toLowerCase()}
                   </p>
                 </div>
                 <ProtectedStatus
-                  label={offer.sellableForCheckout ? "SELLABLE_FOR_CHECKOUT" : "BLOCKED"}
+                  label={offer.sellableForCheckout ? "Ready for checkout" : "Needs attention"}
                   tone={offer.sellableForCheckout ? "success" : "warning"}
                 />
               </div>
@@ -74,28 +88,38 @@ export function StoreOfferDiagnosticsPanel({
               {!offer.packaging.trustedPackageMatched && offer.fulfilmentMode !== "STORE_PICKUP" && (
                 <div className="space-y-2 text-sm">
                   <h4 className="font-semibold">Delivery packaging</h4>
-                  {offer.packaging.declarationRevision ? <>
-                    <p>{offer.packaging.declarationDimensionsCm} cm · {offer.packaging.declarationWeightKg} kg</p>
+                  {offer.packaging.declarationRevision && <>
+                    <p>{offer.packaging.measuredByAdmin ? "Measured by KT Couriers" : "Submitted by seller"} · {offer.packaging.declarationDimensionsCm} cm · {offer.packaging.declarationWeightKg} kg</p>
                     <p className="break-words">{offer.packaging.description}</p>
-                    {offer.publicationStatus !== "PUBLISHED" || offer.offerStatus !== "ACTIVE" ?
-                      <p>Publish the product and offer first. These measurements will be ready for review here.</p>
-                    : offer.failedReasonCodes.includes("PARCEL_PROFILE_LIMIT_EXCEEDED") ?
-                      <p>Ask the seller to split or repack this item to meet courier limits.</p>
-                    : offer.failedReasonCodes.includes("TRUSTED_PACKAGE_SCHEDULED") ?
-                      <p>Packaging is scheduled. Check the start date in the review details.</p>
-                    : offer.packaging.requiresCustomPacking ?
-                      <p>This offer needs measurements for the minimum order or required options. <Link className="underline" href="/admin/marketplace-delivery-policy">Review the full package</Link></p>
-                    : canSignPackages ?
-                      <VendorPackageDecision key={offer.offerVersion + ":" + offer.packaging.declarationRevision}
-                        storeId={report.storeId} offerReference={offer.offerReference} offerVersion={offer.offerVersion}
-                        revision={offer.packaging.declarationRevision} />
-                    : <Link className="underline" href="/admin/marketplace-delivery-policy">Review delivery packaging</Link>}
-                  </> : <p>Ask the seller to select this SKU under Delivery packaging, enter the packed dimensions,
-                    weight and a description of at least 10 characters, then choose Submit package for review.</p>}
+                  </>}
+                  {offer.listingState === "REVIEW_PUBLICATION" || offer.publicationStatus !== "PUBLISHED" || offer.offerStatus !== "ACTIVE" ?
+                    <p>Publish the product and offer before activating packaging.</p>
+                  : offer.failedReasonCodes.includes("PARCEL_PROFILE_LIMIT_EXCEEDED") ?
+                    <p>Ask the seller to split or repack this item to meet courier limits.</p>
+                  : offer.failedReasonCodes.includes("TRUSTED_PACKAGE_SCHEDULED") ?
+                    <p>Packaging is scheduled. Check the start date in the review details.</p>
+                  : offer.packaging.requiresCustomPacking ?
+                    <p>This item needs a measurement for the minimum order or required options. <Link className="underline" href="/admin/marketplace-delivery-policy">Review the full package</Link></p>
+                  : canSignPackages ?
+                    <VendorPackageDecision key={offer.offerVersion + ":" + offer.packaging.declarationRevision}
+                      storeId={report.storeId} offerReference={offer.offerReference} offerVersion={offer.offerVersion}
+                      limits={report.packageLimits} revision={offer.packaging.declarationRevision} />
+                  : offer.packaging.declarationRevision ?
+                    <Link className="underline" href="/admin/marketplace-delivery-policy">Review delivery packaging</Link>
+                  : <p>Ask the seller to submit measurements for {offer.storeSku} under Delivery packaging, or have a Super Admin record the packed size and weight here.</p>}
                 </div>
               )}
+              {offer.packaging.trustedPackageMatched && offer.fulfilmentMode !== "STORE_PICKUP" &&
+                <p className="text-sm">Delivery packaging active for this offer.</p>}
+              {offer.failedReasonCodes.includes("INVENTORY_UNAVAILABLE") && <p className="text-sm">
+                Ask the seller to check stock for {offer.storeSku} at an active location under Catalog → Inventory.
+              </p>}
+              {offer.listingState !== "REVIEW_PUBLICATION" && offer.checks.some(check => !check.passed && check.repairHref === offer.productReviewHref &&
+                !check.code.includes("PACKAGE") && check.code !== "INVENTORY_UNAVAILABLE") &&
+                <Link href={offer.productReviewHref} className="inline-block text-sm font-medium underline">Review product and pricing</Link>}
               <details className="space-y-3">
                 <summary className="cursor-pointer text-sm font-medium">Review details and version history</summary>
+              <p className="break-words text-xs">{offer.offerReference} · Offer revision {offer.offerVersion} · {offer.offerStatus}</p>
               {offer.failedReasonCodes.length > 0 ? (
                 <div className="rounded bg-amber-50/70 px-3 py-2 text-xs text-amber-950">
                   <span className="font-semibold">Failed predicates: </span>
@@ -126,7 +150,7 @@ export function StoreOfferDiagnosticsPanel({
 
               <div className="rounded bg-[var(--kt-surface-muted)] p-3 text-xs space-y-1">
                 <p>
-                  <span className="font-semibold">Vendor declaration: </span>
+                  <span className="font-semibold">Saved measurements: </span>
                   {offer.packaging.declarationPresent
                     ? `${offer.packaging.declarationDimensionsCm} cm · ${offer.packaging.declarationWeightKg} kg (submitted ${offer.packaging.declarationSubmittedAt})`
                     : "None recorded"}
@@ -137,7 +161,7 @@ export function StoreOfferDiagnosticsPanel({
                     ? offer.packaging.candidateTrustedVersions
                         .map(
                           (v) =>
-                            `v${v.version} [${v.status}] offerRev=${v.publicationVersion} (${v.authorityReference})`,
+                            `v${v.version} [${v.status}] offerRev=${v.publicationVersion} (${v.authorityReference}) starts ${v.effectiveFrom}`,
                         )
                         .join(" | ")
                     : "None"}

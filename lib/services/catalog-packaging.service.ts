@@ -4,10 +4,15 @@ import { prisma } from "@/lib/db/prisma";
 import { CatalogPackagingSchema, type CatalogPackaging } from "@/lib/validation/catalog-packaging";
 import { publicParcelProfiles } from "@/lib/commercial/parcel-profiles";
 import { packageFitsLimits } from "@/lib/catalog/package-fit";
-import { CatalogOwnershipError, CatalogPolicyError } from "@/lib/catalog/errors";
+import { CatalogConflictError, CatalogOwnershipError, CatalogPolicyError } from "@/lib/catalog/errors";
 import { isApprovedCertProofOffer, syncStoreReadinessAfterCatalogOfferChange } from "@/lib/admin/store-readiness-sync";
 export const PACKAGING_PREFIX = "vendor_catalog_packaging:";
-export type PackagingDeclaration = CatalogPackaging & { offerReference: string; storeId: string; actorUserId: string; revision: string; submittedAt: string };
+export type PackagingDeclaration = CatalogPackaging & { source?: "SUPER_ADMIN"; offerReference: string; storeId: string; actorUserId: string; revision: string; submittedAt: string };
+export function sellerPackageView(unit: PackagingDeclaration) {
+  const { offerReference, revision, source, submittedAt, lengthCm, widthCm, heightCm, weightKg, description } = unit;
+  return { offerReference, revision, source, submittedAt, lengthCm, widthCm, heightCm, weightKg, description };
+}
+
 /** Resolve the exact current vendor submission rather than searching the most
  * recent page. The caller must separately authorise commercial approval. */
 export async function findCatalogPackagingDeclaration(offerReference: string, revision: string, db: Pick<Prisma.TransactionClient, "systemSetting"> = prisma): Promise<PackagingDeclaration | null> {
@@ -22,7 +27,7 @@ export async function findCatalogPackagingDeclaration(offerReference: string, re
     weightKg: source.weightKg, description: source.description,
   });
   return measurements.success
-    ? { ...measurements.data, offerReference, storeId: source.storeId, actorUserId: source.actorUserId, revision, submittedAt: source.submittedAt }
+    ? { ...measurements.data, ...(source.source === "SUPER_ADMIN" ? { source: source.source } : {}), offerReference, storeId: source.storeId, actorUserId: source.actorUserId, revision, submittedAt: source.submittedAt }
     : null;
 }
 
@@ -61,6 +66,7 @@ export async function listCatalogPackagingForOffers(storeId: string, offerRefere
     if (measurements.success) {
       declarations.push({
         ...measurements.data,
+        ...(source.source === "SUPER_ADMIN" ? { source: source.source } : {}),
         offerReference: source.offerReference,
         storeId,
         actorUserId: source.actorUserId,
@@ -72,13 +78,29 @@ export async function listCatalogPackagingForOffers(storeId: string, offerRefere
   return declarations;
 }
 
-export async function saveCatalogPackaging(storeId: string, actorUserId: string, offerReference: string, raw: CatalogPackaging, transaction?: Prisma.TransactionClient) {
+export async function saveCatalogPackaging(storeId: string, actorUserId: string, offerReference: string, raw: CatalogPackaging, transaction?: Prisma.TransactionClient, expectedRevision?: string | null) {
   const input = CatalogPackagingSchema.parse(raw);
   const limits = await publicParcelProfiles();
   if (limits.length && !packageFitsLimits(input, limits)) throw new CatalogPolicyError("PACKAGE_LIMIT_EXCEEDED", "This packed unit exceeds the active courier size or weight limits. Split or repack the product before submitting it for delivery.");
   const save = async (tx: Prisma.TransactionClient) => {
     const offer = await tx.storeCatalogOffer.findFirst({ where: { publicReference: offerReference, storeId }, select: { id: true } });
     if (!offer) throw new CatalogOwnershipError();
+    if (expectedRevision !== undefined) {
+      // Lock even when there is no setting yet. A seller may have had the
+      // form open while an administrator measured and activated the unit.
+      await tx.$queryRaw`SELECT id FROM "StoreCatalogOffer" WHERE id = ${offer.id} FOR UPDATE`;
+      const row = await tx.systemSetting.findUnique({ where: { key: PACKAGING_PREFIX + offerReference } });
+      const revision = (row?.value as Partial<PackagingDeclaration> | null)?.revision;
+      const current = revision && await findCatalogPackagingDeclaration(offerReference, revision, tx);
+      if (current && current.storeId === storeId &&
+        current.lengthCm === input.lengthCm && current.widthCm === input.widthCm &&
+        current.heightCm === input.heightCm && current.weightKg === input.weightKg &&
+        current.description === input.description) return current;
+      if (row && (!current || current.storeId !== storeId || revision !== expectedRevision) ||
+        !row && expectedRevision !== null) {
+        throw new CatalogConflictError("PACKAGE_CHANGED", "These measurements changed. Reload the product to check the latest package before editing.");
+      }
+    }
     const value: PackagingDeclaration = { ...input, offerReference, storeId, actorUserId, revision: randomUUID(), submittedAt: new Date().toISOString() };
     const data = { label: "Vendor measured delivery package", type: "JSON" as const, value: value as unknown as Prisma.InputJsonValue };
     await tx.systemSetting.upsert({ where: { key: PACKAGING_PREFIX + offerReference }, create: { key: PACKAGING_PREFIX + offerReference, ...data }, update: data });
@@ -129,7 +151,7 @@ export async function listStorePackagingPage(storeId: string, after?: string) {
   });
   const refs = rows.slice(0, size).map(row => row.key.slice(PACKAGING_PREFIX.length));
   return {
-    declarations: await listCatalogPackagingForOffers(storeId, refs),
+    declarations: (await listCatalogPackagingForOffers(storeId, refs)).map(sellerPackageView),
     nextCursor: rows.length > size ? refs[size - 1] : null,
   };
 }

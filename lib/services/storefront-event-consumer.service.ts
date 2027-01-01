@@ -20,12 +20,14 @@ export class StorefrontEventConsumerService {
       try {
         const snapshots = event.aggregateType === "SNAPSHOT"
           ? [event.aggregateReference]
-          : (await prisma.catalogPublicationSnapshot.findMany({ where: { status: "PUBLISHED", supersededAt: null, OR: [{ offer: { publicReference: event.aggregateReference } }, { product: { publicReference: event.aggregateReference } }, { variant: { publicReference: event.aggregateReference } }] }, select: { publicReference: true } })).map((snapshot) => snapshot.publicReference);
+          : (await prisma.catalogPublicationSnapshot.findMany({ where: { status: "PUBLISHED", supersededAt: null, OR: [{ offer: { publicReference: event.aggregateReference } }, { product: { publicReference: event.aggregateReference } }, { variant: { publicReference: event.aggregateReference } }] }, orderBy: { versionNumber: "desc" }, distinct: ["offerId"], select: { publicReference: true } })).map((snapshot) => snapshot.publicReference);
         for (const snapshotReference of snapshots) {
           const source = await prisma.catalogPublicationSnapshot.findUnique({
             where: { publicReference: snapshotReference },
             select: { offer: { select: {
               publicReference: true, status: true, publicationStatus: true, storeId: true,
+              publicationSnapshots: { where: { status: "PUBLISHED", supersededAt: null },
+                orderBy: { versionNumber: "desc" }, take: 1, select: { publicReference: true } },
               store: { select: { status: true } },
               product: { select: { primaryCategoryId: true } },
             } } },
@@ -35,6 +37,9 @@ export class StorefrontEventConsumerService {
             await Promise.all([rebuildStorefrontStoreDocument(source.offer.storeId), rebuildStorefrontCategoryDocument(source.offer.product.primaryCategoryId)]);
             continue;
           }
+          // A delayed publication event can arrive after the offer was repriced.
+          const latest = source?.offer.publicationSnapshots?.[0]?.publicReference;
+          if (latest && latest !== snapshotReference) continue;
           const document = await this.projections.buildPublishedSnapshot(snapshotReference);
           if (source) await Promise.all([rebuildStorefrontStoreDocument(source.offer.storeId), rebuildStorefrontCategoryDocument(source.offer.product.primaryCategoryId)]);
           void document;

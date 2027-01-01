@@ -1351,7 +1351,7 @@ test.describe("Operational Browser Acceptance: E01-E07 & Reconciliation Security
 
     await page.goto(`/admin/stores/${qaStoreId}/readiness`);
     await expect(page.getByText("1 / 1 SELLABLE")).toBeVisible();
-    await expect(page.getByText("SELLABLE_FOR_CHECKOUT")).toBeVisible();
+    await expect(page.locator("#offer-diagnostics").getByText("Ready for checkout", { exact: true })).toBeVisible();
 
     // ─── 4. Accessible Checkout Certification (#checkout-certification) Dual-Control ───
     await login(page, admin1Email);

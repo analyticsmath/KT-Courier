@@ -21,7 +21,8 @@ export async function refreshPublishedOfferInTx(
       },
     },
     select: { publicReference: true },
-    take: 2,
+    // Repricing appends immutable snapshots. Only the latest publication is current.
+    orderBy: { versionNumber: "desc" }, take: 1,
   });
   if (snapshots.length !== 1) {
     throw new ListingRefreshError("Reload the store and check that this offer has one current approved publication.");

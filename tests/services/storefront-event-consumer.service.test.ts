@@ -14,3 +14,15 @@ test("paused published offers are withdrawn and acknowledged instead of retried 
   expect(dependencies.processingCreate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "PROCESSED" }) }));
 });
 test("event consumer writes mocked processing evidence before marking catalog event processed", async () => { dependencies.events.mockResolvedValue([{ id: "event", publicReference: "CCE-1", aggregateType: "SNAPSHOT", aggregateReference: "CPS-1", aggregateVersion: 1, createdAt: new Date() }]); dependencies.processingFindMany.mockResolvedValue([]); dependencies.snapshotFind.mockResolvedValue({ offer: { publicReference: "CO-1", status: "ACTIVE", publicationStatus: "PUBLISHED", store: { status: "ACTIVE" }, storeId: "store", product: { primaryCategoryId: "category" } } }); const buildPublishedSnapshot = vi.fn().mockResolvedValue({}); await new StorefrontEventConsumerService({ buildPublishedSnapshot } as never).consumePending(); expect(dependencies.processingCreate).toHaveBeenCalledBefore(dependencies.eventUpdate); });
+
+test("late snapshot events cannot reapply the old price after republication", async () => {
+  dependencies.events.mockResolvedValue([{ id: "late", publicReference: "CCE-old", aggregateType: "SNAPSHOT", aggregateReference: "CPS-old", aggregateVersion: 1 }]);
+  dependencies.processingFindMany.mockResolvedValue([]);
+  dependencies.snapshotFind.mockResolvedValue({ offer: {
+    status: "ACTIVE", publicationStatus: "PUBLISHED", store: { status: "ACTIVE" },
+    publicationSnapshots: [{ publicReference: "CPS-current" }],
+  } });
+  const buildPublishedSnapshot = vi.fn();
+  await expect(new StorefrontEventConsumerService({ buildPublishedSnapshot } as never).consumePending()).resolves.toEqual({ processed: 1, failed: 0 });
+  expect(buildPublishedSnapshot).not.toHaveBeenCalled();
+});

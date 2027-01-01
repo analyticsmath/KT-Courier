@@ -122,7 +122,7 @@ export interface StoreOnboardingFacts {
   storefrontDiscoverable: boolean;
   marketplaceCheckoutAvailable: boolean;
   isQaAcceptanceStore?: boolean;
-  submittedOfferTask?: { kind: "STOCK" | "PACKAGE"; sku: string; productReference: string };
+  submittedOfferTask?: { kind: "STOCK" | "PACKAGE"; sku: string; productReference: string; offerReference?: string };
   draftOfferReference?: string;
   productWithoutOfferReference?: string;
   now?: Date;
@@ -216,7 +216,8 @@ function nextListingTask(facts: StoreOnboardingFacts) {
   };
   if (task?.kind === "PACKAGE") return {
     label: "Add delivery packaging for " + task.sku,
-    href: "/store/catalog/products/" + encodeURIComponent(task.productReference) + "#delivery-packaging",
+    href: "/store/catalog/products/" + encodeURIComponent(task.productReference) +
+      (task.offerReference ? "?packageOffer=" + encodeURIComponent(task.offerReference) : "") + "#delivery-packaging",
     description: "Save the packed dimensions and weight for " + task.sku + ". KT Couriers will review the measurements.",
   };
   if (facts.approvedOffersAwaitingPublication || !(facts.approvedProducts || facts.pendingProductReviews)) return null;
@@ -1117,7 +1118,7 @@ export async function getStoreOnboardingByStoreId(
         ...candidate, hasPackageDeclaration: true, activeLocationAvailableStock: Math.ceil(candidate.minimumQuantity),
       })) {
         submittedOfferTask = {
-          sku: offer.storeSku, productReference: offer.product.publicReference,
+          sku: offer.storeSku, productReference: offer.product.publicReference, offerReference: offer.publicReference,
           kind: candidate.hasPackageDeclaration ? "STOCK" : "PACKAGE",
         };
       }

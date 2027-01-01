@@ -31,3 +31,35 @@ it.each([true, false])("binds one click to the displayed store and package revis
     vi.unstubAllGlobals();
   }
 });
+
+it("checks the packed unit before sending the four owner measurements once", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const props = { storeId: "shop", offerReference: "offer-ref", offerVersion: 5 };
+  const post = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ status: "ACTIVE", offerReference: props.offerReference }) });
+  vi.stubGlobal("fetch", post);
+  refresh.mockClear();
+  try {
+    await act(async () => root.render(createElement(VendorPackageDecision, {
+      ...props, limits: [{ lengthCm: 30, widthCm: 15, heightCm: 10, maximumWeightKg: 2 }],
+    })));
+    expect(host.textContent).toContain("Save and activate");
+    const fields = host.querySelectorAll("input");
+    expect(fields).toHaveLength(4);
+    fields.forEach((field, i) => { field.value = ["23", "10", "8", "5"][i]; });
+    await act(async () => host.querySelector("button")!.click());
+    expect(post).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("courier limits");
+    fields[3].value = "0.75";
+    await act(async () => host.querySelector("button")!.click());
+    expect(JSON.parse(post.mock.calls[0][1].body)).toEqual({ ...props, action: "MEASURE_AND_ACTIVATE",
+      measurements: { lengthCm: 23, widthCm: 10, heightCm: 8, weightKg: 0.75 } });
+    expect(refresh).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

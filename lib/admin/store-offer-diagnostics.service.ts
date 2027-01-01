@@ -33,6 +33,7 @@ export type StoreOfferSellabilityDiagnostic = Readonly<{
   packaging: Readonly<{
     declarationPresent: boolean;
     declarationRevision?: string;
+    measuredByAdmin?: boolean;
     requiresCustomPacking?: boolean;
     description?: string;
     declarationDimensionsCm: string | null;
@@ -65,6 +66,7 @@ export type StoreOfferDiagnosticsReport = Readonly<{
   page: number;
   pageCount: number;
   sellableCount: number;
+  packageLimits?: readonly { lengthCm: number; widthCm: number; heightCm: number; maximumWeightKg: number }[];
   trustedPackageLoadIssuesCount: number;
   offers: readonly StoreOfferSellabilityDiagnostic[];
 }>;
@@ -123,7 +125,7 @@ export async function diagnoseStoreOffersSellability(
         currentPriceVersion: true,
         publicationSnapshots: {
           where: { status: "PUBLISHED", supersededAt: null },
-          take: 2,
+          orderBy: { versionNumber: "desc" }, take: 1,
           select: {
             storefrontDocument: { select: { status: true, searchable: true, priceVersionId: true, storeId: true, offerId: true } },
           },
@@ -459,7 +461,7 @@ export async function diagnoseStoreOffersSellability(
         packaging: Object.freeze({
           declarationPresent: Boolean(decl),
           requiresCustomPacking: quantity > 1 || selectedModifierSelections.length > 0 || modifierViolation,
-          ...(decl ? { declarationRevision: decl.revision, description: decl.description } : {}),
+          ...(decl ? { declarationRevision: decl.revision, measuredByAdmin: decl.source === "SUPER_ADMIN", description: decl.description } : {}),
           declarationDimensionsCm: decl
             ? `${decl.lengthCm} × ${decl.widthCm} × ${decl.heightCm}`
             : null,
@@ -482,7 +484,7 @@ export async function diagnoseStoreOffersSellability(
     storeId: store.id,
     storeName: store.name,
     isQaAcceptance: store.isQaAcceptance,
-    totalOffers, page, pageCount,
+    totalOffers, page, pageCount, packageLimits: profiles,
     sellableCount: diagnostics.filter((d) => d.sellableForCheckout).length,
     trustedPackageLoadIssuesCount: loadedPackages.malformedKeys.length,
     offers: Object.freeze(diagnostics),

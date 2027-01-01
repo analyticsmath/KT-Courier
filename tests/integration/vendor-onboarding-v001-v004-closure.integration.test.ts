@@ -1,3 +1,4 @@
+import { refreshPublishedOfferInTx } from "@/lib/admin/store-listing-refresh";
 import { DEFAULT_STORE_OPERATING_HOURS } from "@/lib/qa-acceptance/operating-hours";
 import { createHash, randomUUID } from "node:crypto";
 import sharp from "sharp";
@@ -55,7 +56,7 @@ import {
   saveTrustedPackageVersion,
   approveVendorPackage,
 } from "@/lib/marketplace-checkout/parcel-configuration.service";
-import { PACKAGING_PREFIX } from "@/lib/services/catalog-packaging.service";
+import { PACKAGING_PREFIX, saveCatalogPackaging } from "@/lib/services/catalog-packaging.service";
 
 describe("V-001 through V-004 vendor onboarding, real proof and public parity", { timeout: 90_000 }, () => {
   const createdStoreIds: string[] = [];
@@ -1381,6 +1382,38 @@ describe("V-001 through V-004 vendor onboarding, real proof and public parity", 
     expect(await prisma.storefrontProductDocument.count({
       where: { offerId: live.id, status: "ACTIVE", priceVersionId: ownerPrice.id },
     })).toBe(1);
+
+    // Simulate a published offer without seller measurements. The Super Admin
+    // can supply the unit without copying IDs, changing stock or delisting other offers.
+    const measure = {
+      action: "MEASURE_AND_ACTIVATE" as const, storeId: store.id,
+      offerReference: second.offerRef, offerVersion: live.version,
+      measurements: { lengthCm: 22, widthCm: 15, heightCm: 10, weightKg: 0.95 },
+    };
+    const where = { key: PACKAGING_PREFIX + second.offerRef };
+    await expect(approveVendorPackage(admin1.id, measure)).rejects.toMatchObject({ status: 409 });
+    await prisma.systemSetting.delete({ where });
+    await expect(approveVendorPackage(pricingAdmin.id, measure)).rejects.toMatchObject({ status: 403 });
+    await expect(approveVendorPackage(admin1.id, { ...measure, offerVersion: live.version + 1 })).rejects.toMatchObject({ status: 409 });
+    await expect(approveVendorPackage(admin1.id, {
+      ...measure, measurements: { ...measure.measurements, weightKg: 9000 },
+    })).rejects.toMatchObject({ code: "PACKAGE_LIMIT_EXCEEDED" });
+    expect(await prisma.systemSetting.findUnique({ where })).toBeNull();
+    const activation = await approveVendorPackage(admin1.id, measure);
+    createdSettingKeys.push("production_marketplace_trusted_packages_v" + activation.version);
+    expect(activation).toMatchObject({ status: "ACTIVE", replayed: false });
+    await expect(approveVendorPackage(admin1.id, measure)).resolves.toEqual({ ...activation, replayed: true });
+    const recorded = await prisma.systemSetting.findUniqueOrThrow({ where });
+    expect(recorded.value).toMatchObject({ source: "SUPER_ADMIN", actorUserId: admin1.id, ...measure.measurements });
+    await expect(saveCatalogPackaging(store.id, owner.id, second.offerRef,
+      { ...measure.measurements, description: "A different package" }, undefined, null,
+    )).rejects.toMatchObject({ code: "PACKAGE_CHANGED" });
+    await prisma.$transaction(tx => refreshPublishedOfferInTx(tx, store.id, second.offerRef, live.version));
+    const afterMeasure = await prisma.$queryRaw<{ offerPublicReference: string }[]>(
+      Prisma.sql`SELECT "offerPublicReference" FROM "StorefrontProductDocument" WHERE "storeId" = ${store.id} AND "status" = 'ACTIVE' AND ${activePublicProductDocumentSql}`,
+    );
+    expect(afterMeasure).toHaveLength(2);
+    expect(afterMeasure.map(row => row.offerPublicReference)).toContain(second.offerRef);
 
     // Record a paid confirmed marketplace order BEFORE drift revocation
     const marker = `paid-${tag}`;

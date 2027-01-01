@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import { CatalogPackagingSchema } from "@/lib/validation/catalog-packaging";
+import { packageFitsLimits } from "@/lib/catalog/package-fit";
 import { isActiveSuperAdmin } from "@/lib/auth/owner-approval.server";
 import { hasPolicyApproval } from "@/lib/auth/policy-approval";
 import { packagingPeriodEnded, pickEffectiveActivePackageVersion } from "./effective-packaging";
@@ -205,16 +208,21 @@ async function decidePackageInTx(tx: Prisma.TransactionClient, actorId: string,
     return next;
 }
 
-export const VendorPackageDecisionSchema = z.object({
-  action: z.literal("APPROVE_VENDOR_PACKAGE"),
+const packageTarget = z.object({
   storeId: z.string().min(1).max(100),
   offerReference: z.string().min(1).max(100),
   offerVersion: z.number().int().positive(),
-  revision: z.uuid(),
 }).strict();
+export const VendorPackageDecisionSchema = z.discriminatedUnion("action", [
+  packageTarget.extend({ action: z.literal("APPROVE_VENDOR_PACKAGE"), revision: z.uuid() }),
+  packageTarget.extend({
+    action: z.literal("MEASURE_AND_ACTIVATE"),
+    measurements: CatalogPackagingSchema.omit({ description: true }),
+  }),
+]);
 
-// Review exactly one submitted measurement. No client-supplied dimensions,
-// global draft contents or caller-provided approval flags enter this decision.
+// The owner can measure an unrecorded unit or sign an exact saved revision.
+// Neither path accepts global policy contents, identity or approval flags.
 export async function approveVendorPackage(actorId: string, input: z.infer<typeof VendorPackageDecisionSchema>) {
   const data = VendorPackageDecisionSchema.parse(input);
   return prisma.$transaction(async tx => {
@@ -223,19 +231,39 @@ export async function approveVendorPackage(actorId: string, input: z.infer<typeo
     }
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${prefix}))`;
     const key = PACKAGING_PREFIX + data.offerReference;
+    await tx.$queryRaw`SELECT id FROM "StoreCatalogOffer" WHERE "publicReference" = ${data.offerReference} AND "storeId" = ${data.storeId} FOR UPDATE`;
     await tx.$queryRaw`SELECT id FROM "SystemSetting" WHERE key = ${key} FOR UPDATE`;
-    const declaration = await findCatalogPackagingDeclaration(data.offerReference, data.revision, tx);
     const offer = await tx.storeCatalogOffer.findFirst({
       where: { storeId: data.storeId, publicReference: data.offerReference, version: data.offerVersion,
         status: "ACTIVE", publicationStatus: "PUBLISHED", store: { isQaAcceptance: false }, fulfilmentMode: { not: "STORE_PICKUP" } },
-      select: { variant: { select: { publicReference: true } }, store: { select: { ownerUserId: true } } },
+      select: { storeSku: true, minimumQuantity: true,
+        modifierGroups: { select: { group: { select: { isRequired: true, minimumSelections: true } } } },
+        publicationSnapshots: { where: { status: "PUBLISHED", supersededAt: null }, orderBy: { versionNumber: "desc" }, take: 1, select: { id: true } },
+        variant: { select: { publicReference: true } }, store: { select: { ownerUserId: true } } },
     });
-    if (!offer || !declaration || declaration.storeId !== data.storeId) {
-      throw new PlatformError("VERSION_CONFLICT", "The offer or package changed. Refresh and review the latest submission.", 409);
+    const changed = () => new PlatformError("VERSION_CONFLICT", "The offer or package changed. Refresh and review the latest measurements.", 409);
+    if (!offer || offer.publicationSnapshots.length !== 1) throw changed();
+    if (Number(offer.minimumQuantity) > 1 || offer.modifierGroups.some(({ group }) => group.isRequired || group.minimumSelections > 0)) {
+      throw new PlatformError("CUSTOM_PACKING_REQUIRED", "Review the minimum quantity and required options under Delivery policy.", 422);
     }
-    if (declaration.actorUserId === actorId || offer.store.ownerUserId === actorId) {
+    const savedSetting = await tx.systemSetting.findUnique({ where: { key }, select: { value: true } });
+    const revision = (savedSetting?.value as { revision?: string } | null)?.revision;
+    const existing = revision ? await findCatalogPackagingDeclaration(data.offerReference, revision, tx) : null;
+    if ((savedSetting && existing?.storeId !== data.storeId) ||
+      (data.action === "APPROVE_VENDOR_PACKAGE" && existing?.revision !== data.revision)) throw changed();
+    if (offer.store.ownerUserId === actorId || (existing?.actorUserId === actorId && existing.source !== "SUPER_ADMIN")) {
       throw new PlatformError("INDEPENDENT_REVIEW_REQUIRED", "A different reviewer must verify your own seller submission.", 403);
     }
+    if (data.action === "MEASURE_AND_ACTIVATE" && existing &&
+      (existing.source !== "SUPER_ADMIN" || existing.actorUserId !== actorId ||
+       existing.lengthCm !== data.measurements.lengthCm || existing.widthCm !== data.measurements.widthCm ||
+       existing.heightCm !== data.measurements.heightCm || existing.weightKg !== data.measurements.weightKg)) throw changed();
+    const declaration = existing ?? (data.action === "MEASURE_AND_ACTIVATE" ? {
+      ...data.measurements, source: "SUPER_ADMIN" as const, actorUserId: actorId,
+      storeId: data.storeId, offerReference: data.offerReference, revision: randomUUID(),
+      submittedAt: new Date().toISOString(), description: ("One packed unit of " + offer.storeSku).slice(0, 500),
+    } : null);
+    if (!declaration) throw changed();
     const rows = await tx.systemSetting.findMany({ where: { key: { startsWith: prefix } }, select: { key: true, value: true } });
     const versions = rows.flatMap(row => {
       const parsed = TrustedPackageVersionSchema.safeParse(row.value);
@@ -247,7 +275,7 @@ export async function approveVendorPackage(actorId: string, input: z.infer<typeo
       storeId: data.storeId, offerReference: data.offerReference, publicationVersion: String(data.offerVersion),
       variantReference: offer.variant.publicReference, modifiers: [], packingRule: "SINGLE_PREPACKAGED_UNIT" as const,
       lengthCm: declaration.lengthCm, widthCm: declaration.widthCm, heightCm: declaration.heightCm, weightKg: declaration.weightKg,
-      authorityReference: key + ":" + data.revision,
+      authorityReference: key + ":" + declaration.revision,
     };
     const sameUnit = (p: TrustedPackageVersion["packages"][number]) =>
       p.storeId === entry.storeId && p.offerReference === entry.offerReference && p.modifiers.length === 0;
@@ -256,7 +284,21 @@ export async function approveVendorPackage(actorId: string, input: z.infer<typeo
       p.lengthCm === entry.lengthCm && p.widthCm === entry.widthCm && p.heightCm === entry.heightCm && p.weightKg === entry.weightKg)) {
       return { version: active.version, status: active.status, offerReference: data.offerReference, replayed: true };
     }
-    const reason = "Reviewed vendor package for " + data.offerReference + " revision " + data.revision;
+    if (data.action === "MEASURE_AND_ACTIVATE" && existing) throw changed();
+    if (versions.some(v => v.status === "ACTIVE" && Date.parse(v.effectiveFrom) > now.getTime() &&
+      v.packages.some(p => sameUnit(p) && p.publicationVersion === entry.publicationVersion))) {
+      throw new PlatformError("PACKAGE_SCHEDULED", "This package has a scheduled activation. Check the start date in Delivery policy.", 409);
+    }
+    const { loadActiveParcelProfilesForProof } = await import("@/lib/admin/store-sellable-offer-proof");
+    const profiles = await loadActiveParcelProfilesForProof(tx, now);
+    if (!profiles.length) throw new PlatformError("NO_PARCEL_PROFILES", "Activate a courier parcel size before approving packaging.", 422);
+    if (!packageFitsLimits(entry, profiles)) throw new PlatformError("PACKAGE_LIMIT_EXCEEDED", "The packed size or weight exceeds courier limits. Check the units or repack this item.", 422);
+    if (!existing) {
+      await tx.systemSetting.create({ data: { key, label: "Super Admin measured delivery package", type: "JSON",
+        value: declaration as unknown as Prisma.InputJsonValue } });
+    }
+    const reason = (existing ? "Reviewed saved package for " : "Super Admin measured and activated one unit for ") +
+      data.offerReference + " revision " + declaration.revision;
     const draft = TrustedPackageDraftSchema.parse({
       packages: [...(active?.packages ?? []).filter(p => !sameUnit(p)), entry],
       bundles: active?.bundles ?? [], effectiveFrom: now.toISOString(), effectiveTo: active?.effectiveTo ?? null,
@@ -268,6 +310,15 @@ export async function approveVendorPackage(actorId: string, input: z.infer<typeo
     const result = await decidePackageInTx(tx, actorId, {
       version: saved.version, expectedUpdatedAt: row.updatedAt.toISOString(), action: "APPROVE_AND_ACTIVATE", reason,
     }, "STANDARD");
+    // Do not report success if checkout cannot actually classify this unit.
+    const classification = classifyTrustedMarketplaceParcel({
+      storeId: data.storeId, lines: [{ offerReference: entry.offerReference, variantReference: entry.variantReference,
+        publicationVersion: entry.publicationVersion, quantity: 1, modifiers: [] }],
+      profiles, versions: [...versions, result],
+    });
+    if (classification.status !== "CLASSIFIED" || classification.packageVersion !== result.version) {
+      throw new PlatformError("PACKAGE_CLASSIFICATION_FAILED", "Check the active small, medium and large parcel limits before saving. No new package was activated.", 422);
+    }
     return { version: result.version, status: result.status, offerReference: data.offerReference, replayed: false };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 15000 });
 }

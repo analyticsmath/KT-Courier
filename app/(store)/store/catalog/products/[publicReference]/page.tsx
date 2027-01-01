@@ -14,7 +14,7 @@ import {
 } from "@/components/protected-v2/store/StoreCatalogNavigation";
 import { getCurrentStoreForCatalogPage } from "@/lib/services/catalog-page.service";
 import { getStoreCatalogProduct } from "@/lib/services/catalog-product.service";
-import { listCatalogPackagingForOffers } from "@/lib/services/catalog-packaging.service";
+import { listCatalogPackagingForOffers, sellerPackageView } from "@/lib/services/catalog-packaging.service";
 import { publicParcelProfiles } from "@/lib/commercial/parcel-profiles";
 import { StorePackagingManager } from "@/components/catalog/StorePackagingManager";
 import { StoreCatalogProductActions } from "@/components/catalog/StoreCatalogProductActions";
@@ -22,15 +22,19 @@ import { requireStoreCatalogPermission } from "@/lib/catalog/catalog-auth";
 import { PERMISSIONS } from "@/lib/auth/permission-keys";
 
 export default async function StoreCatalogProductDetailPage({
-  params,
+  params, searchParams,
 }: {
+  searchParams?: Promise<{ packageOffer?: string | string[] }>;
   params: Promise<{ publicReference: string }>;
 }) {
   await requireBusinessPage("/store/catalog/products/[publicReference]");
   const { store } = await getCurrentStoreForCatalogPage();
   const { publicReference } = await params;
   const product = await getStoreCatalogProduct(store.id, publicReference);
-  const [packaging, packageLimits] = await Promise.all([listCatalogPackagingForOffers(store.id, product.offers.map(offer => offer.publicReference)), publicParcelProfiles()]);
+  const target = (await searchParams)?.packageOffer;
+  const preferredOffer = typeof target === "string" ? target : undefined;
+  const deliveryOffers = product.offers.filter(offer => offer.fulfilmentMode !== "STORE_PICKUP" && offer.status !== "ARCHIVED");
+  const [packaging, packageLimits] = await Promise.all([listCatalogPackagingForOffers(store.id, deliveryOffers.map(offer => offer.publicReference)), publicParcelProfiles()]);
   const editable = product.scope === "STORE_PRIVATE" && product.sourceStoreId === store.id && ["DRAFT", "NEEDS_CHANGES"].includes(product.status);
   const offerOnly = product.scope === "STORE_PRIVATE" && product.sourceStoreId === store.id &&
     ["SUBMITTED", "APPROVED", "ACTIVE"].includes(product.status) && product.offers.length === 0;
@@ -153,7 +157,13 @@ export default async function StoreCatalogProductDetailPage({
           ]}
         />
       </OperationalPanel>
-      {canManage && product.offers.length ? <div id="delivery-packaging" className="scroll-mt-24"><OperationalPanel title="Delivery packaging" description="Supply measured package details for each sellable offer. KT Couriers reviews them before enabling delivery quotes."><StorePackagingManager initial={packaging} limits={packageLimits} offers={product.offers.map(offer => ({ publicReference: offer.publicReference, storeSku: offer.storeSku }))} /></OperationalPanel></div> : null}
+      {canManage && deliveryOffers.length > 0 && <div id="delivery-packaging" className="scroll-mt-24">
+        <OperationalPanel title="Delivery packaging" description="Save one set of measurements per delivery offer.">
+          <StorePackagingManager key={store.id + ":" + publicReference + ":" + preferredOffer} preferredOffer={preferredOffer}
+            initial={packaging.map(sellerPackageView)}
+            limits={packageLimits} offers={deliveryOffers.map(offer => ({ publicReference: offer.publicReference, storeSku: offer.storeSku }))} />
+        </OperationalPanel>
+      </div>}
       <StorefrontAvailability />
     </ProtectedPageFrame>
   );

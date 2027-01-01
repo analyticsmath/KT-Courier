@@ -41,16 +41,16 @@ export function StoreOnboardingStatusBanner({
           </p>
           {!compact && onboarding.nextAction.actor !== "NONE" ? (
             <p className="text-xs font-medium text-[var(--eo-text-muted)]">
-              Next step:{" "}
+
               <span className="font-semibold text-[var(--eo-text)]">
-                {onboarding.nextAction.label}
+                {onboarding.nextAction.actor === "OWNER" ? "Your next step" : "With KT Couriers"}
               </span>{" "}
-              — {onboarding.nextAction.description}
+              · {onboarding.nextAction.description}
             </p>
           ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {onboarding.nextAction.actor === "OWNER" ? (
+          {onboarding.nextAction.actor !== "ADMIN" ? (
             <Link
               className="inline-flex min-h-11 items-center rounded-[var(--eo-radius-control)] bg-[var(--eo-signal)] px-4 text-sm font-semibold text-white"
               href={scopeStoreHref(onboarding.nextAction.href, storeId)}
