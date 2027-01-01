@@ -14,11 +14,11 @@ export async function readNotificationReviews(db: Prisma.TransactionClient, even
     }),
     db.notificationTemplate.findMany({
       where: { key: { in: definitions.map(d => d.templateKey) } },
-      select: { id: true, key: true },
+      select: { id: true, key: true, publicReference: true, categoryKey: true },
     }),
     db.notificationEventRoute.findMany({
       where: { key: { in: definitions.map(d => d.routeKey) } },
-      select: { id: true, key: true },
+      select: { id: true, key: true, publicReference: true, sourceEventType: true, sourceAuthority: true },
     }),
   ]);
   const [versions, routeVersions] = await Promise.all([
@@ -36,16 +36,18 @@ export async function readNotificationReviews(db: Prisma.TransactionClient, even
     }),
   ]);
   const policyByKey = new Map(policies.map(p => [p.key, p]));
-  const templateByKey = new Map(templates.map(t => [t.key, t.id]));
-  const routeByKey = new Map(routes.map(r => [r.key, r.id]));
+  const templateByKey = new Map(templates.map(t => [t.key, t]));
+  const routeByKey = new Map(routes.map(r => [r.key, r]));
   const byTemplate = new Map(versions.map(v => [v.templateId, v]));
   const byRoute = new Map(routeVersions.map(v => [v.routeId, v]));
   return definitions.map(definition => {
     const policy = policyByKey.get(definition.recipientPolicyKey);
-    const version = byTemplate.get(templateByKey.get(definition.templateKey) ?? "");
-    const routeVersion = byRoute.get(routeByKey.get(definition.routeKey) ?? "");
+    const template = templateByKey.get(definition.templateKey);
+    const version = byTemplate.get(template?.id ?? "");
+    const route = routeByKey.get(definition.routeKey);
+    const routeVersion = byRoute.get(route?.id ?? "");
     const revision = [policy, version, routeVersion]
       .map(row => row ? row.id + ":" + row.versionNumber + ":" + row.status : "-").join("/");
-    return { definition, policy, version, routeVersion, revision };
+    return { definition, policy, template, version, route, routeVersion, revision };
   });
 }

@@ -1,3 +1,4 @@
+import { readNotificationReviews } from "./review-snapshots";
 import { hasPreviousStandardCopy } from "./previous-standard-copy";
 import { isCurrentNotificationRouteVersion } from "./route-repair-policy";
 import { randomUUID } from "node:crypto";
@@ -10,38 +11,56 @@ import { reviewCustomerOrderNotification, type CustomerOrderReviewAction } from 
 /** Add review drafts; no approver, publisher or activation identity is manufactured. */
 export async function prepareRequiredDomainNotifications(db: Prisma.TransactionClient) {
   const authority = createNotificationAuthority(db, new Map());
-  for (const definition of requiredDomainNotificationDefinitions.filter((entry) => entry.sourceAuthority !== "LEGACY_ORDER")) {
-    if (!await db.notificationRecipientPolicyVersion.findFirst({ where: { key: definition.recipientPolicyKey } })) await authority.routes.createRecipientPolicyVersion({ key: definition.recipientPolicyKey, policy: { subject: definition.subject } });
-    const category = await db.notificationCategory.findUnique({ where: { key: definition.categoryKey } });
-    if (!category) await authority.categories.create({ key: definition.categoryKey, purpose: "TRANSACTIONAL", defaultPriority: "NORMAL", defaultSensitivity: "ACCOUNT", mandatory: false, preferenceControlled: true, consentRequired: false, quietHoursBypass: false, digestEligible: false });
-    else if (category.status !== "ACTIVE" || category.purpose !== "TRANSACTIONAL" || category.defaultSensitivity !== "ACCOUNT") throw new NotificationPolicyError("CLIENT_NOTIFICATION_CATEGORY_CONFLICT");
-    let template = await db.notificationTemplate.findUnique({ where: { key: definition.templateKey } });
-    if (!template) template = await authority.templates.create({ key: definition.templateKey, categoryKey: definition.categoryKey });
-    if (template!.categoryKey !== definition.categoryKey) throw new NotificationPolicyError("CLIENT_NOTIFICATION_CATEGORY_CONFLICT");
-    const latestTemplateVersion = await db.notificationTemplateVersion.findFirst({
-      where: { templateId: template!.id },
-      orderBy: { versionNumber: "desc" },
-    });
-    const declaredVars = latestTemplateVersion
-      ? new Set(
-          (
-            await db.notificationTemplateVariable.findMany({
-              where: { templateVersionId: latestTemplateVersion.id },
-              select: { name: true },
-            })
-          ).map((v) => v.name),
-        )
-      : new Set<string>();
+  // Read the latest versions once under the preparation lock. An unchanged
+  // catalog should cost a bounded set of reads, even on every deployment.
+  const reviews = (await readNotificationReviews(db)).filter(row => row.definition.sourceAuthority !== "LEGACY_ORDER");
+  const categories = await db.notificationCategory.findMany({
+    where: { key: { in: [...new Set(reviews.map(row => row.definition.categoryKey))] } },
+    select: { key: true, status: true, purpose: true, defaultSensitivity: true },
+  });
+  const categoryKeys = new Set<string>();
+  for (const category of categories) {
+    if (category.status !== "ACTIVE" || category.purpose !== "TRANSACTIONAL" || category.defaultSensitivity !== "ACCOUNT") {
+      throw new NotificationPolicyError("CLIENT_NOTIFICATION_CATEGORY_CONFLICT");
+    }
+    categoryKeys.add(category.key);
+  }
+  const variables = await db.notificationTemplateVariable.findMany({
+    where: { templateVersionId: { in: reviews.flatMap(row => row.version ? [row.version.id] : []) } },
+    select: { templateVersionId: true, name: true },
+  });
+  const namesByVersion = new Map<string, Set<string>>();
+  for (const variable of variables) {
+    const names = namesByVersion.get(variable.templateVersionId) ?? new Set<string>();
+    names.add(variable.name);
+    namesByVersion.set(variable.templateVersionId, names);
+  }
+  const createdPolicies = new Set<string>();
+  for (const { definition, policy, template: existing, version: latestTemplateVersion, route: existingRoute, routeVersion: previous } of reviews) {
+    if (!policy && !createdPolicies.has(definition.recipientPolicyKey)) {
+      await authority.routes.createRecipientPolicyVersion({ key: definition.recipientPolicyKey, policy: { subject: definition.subject } });
+      createdPolicies.add(definition.recipientPolicyKey);
+    }
+    if (!categoryKeys.has(definition.categoryKey)) {
+      await authority.categories.create({ key: definition.categoryKey, purpose: "TRANSACTIONAL", defaultPriority: "NORMAL", defaultSensitivity: "ACCOUNT", mandatory: false, preferenceControlled: true, consentRequired: false, quietHoursBypass: false, digestEligible: false });
+      categoryKeys.add(definition.categoryKey);
+    }
+    const template = existing ?? await authority.templates.create({ key: definition.templateKey, categoryKey: definition.categoryKey });
+    if (template.categoryKey !== definition.categoryKey) throw new NotificationPolicyError("CLIENT_NOTIFICATION_CATEGORY_CONFLICT");
+    if (existingRoute && (existingRoute.sourceAuthority !== definition.sourceAuthority || existingRoute.sourceEventType !== definition.eventType)) {
+      throw new NotificationPolicyError("CLIENT_NOTIFICATION_ROUTE_CONFLICT");
+    }
+    const declaredVars = latestTemplateVersion && namesByVersion.get(latestTemplateVersion.id);
     const needsUpgradeVersion =
       !latestTemplateVersion || latestTemplateVersion.status === "RETIRED" ||
-      definition.variables.some((requiredVar) => !declaredVars.has(requiredVar)) ||
+      definition.variables.some((requiredVar) => !declaredVars?.has(requiredVar)) ||
       (latestTemplateVersion.plainTextTemplate !== definition.body &&
         (definition.sourceAuthority === "COURIER_ORDER" ||
           (latestTemplateVersion.status === "PUBLISHED" &&
             latestTemplateVersion.subjectTemplate === definition.title &&
             hasPreviousStandardCopy(latestTemplateVersion.plainTextTemplate))));
     if (needsUpgradeVersion) {
-      const version = await authority.templates.createVersion(template!.publicReference, {
+      const version = await authority.templates.createVersion(template.publicReference, {
         purpose: "TRANSACTIONAL",
         sensitivity: "ACCOUNT",
         subjectTemplate: definition.title,
@@ -60,18 +79,13 @@ export async function prepareRequiredDomainNotifications(db: Prisma.TransactionC
       });
       await authority.templates.submit(version.publicReference);
     }
-    const route = await db.notificationEventRoute.findUnique({ where: { key: definition.routeKey } })
-      ?? await authority.routes.create({ key: definition.routeKey, sourceAuthority: definition.sourceAuthority, sourceEventType: definition.eventType });
+    const route = existingRoute ?? await authority.routes.create({ key: definition.routeKey, sourceAuthority: definition.sourceAuthority, sourceEventType: definition.eventType });
     // Reconcile route drafts at the same time as template drafts. Published
     // templates and approved policies are prerequisites, never manufactured here.
-    if (!needsUpgradeVersion && latestTemplateVersion?.status === "PUBLISHED" && latestTemplateVersion.approvedAt) {
-      const policy = await db.notificationRecipientPolicyVersion.findFirst({ where: { key: definition.recipientPolicyKey }, orderBy: { versionNumber: "desc" } });
-      if (policy?.status === "APPROVED" && policy.approvedAt) {
-        const previous = await db.notificationEventRouteVersion.findFirst({ where: { routeId: route.id }, orderBy: { versionNumber: "desc" } });
-        if (!isCurrentNotificationRouteVersion(previous, latestTemplateVersion, policy)) {
-          await authority.routes.createVersion(route.publicReference, { categoryKey: definition.categoryKey, recipientPolicyVersionId: policy.id, templateKey: template!.key, templateVersionId: latestTemplateVersion.id, channelPolicy: { channels: ["IN_APP", "EMAIL"] }, fallbackPolicy: "IN_APP_ONLY", priority: "NORMAL", quietHoursBypass: false, digestMode: "IMMEDIATE", expiryMinutes: 1440 });
-        }
-      }
+    if (!needsUpgradeVersion && latestTemplateVersion?.status === "PUBLISHED" && latestTemplateVersion.approvedAt &&
+        policy?.status === "APPROVED" && policy.approvedAt &&
+        !isCurrentNotificationRouteVersion(previous, latestTemplateVersion, policy)) {
+      await authority.routes.createVersion(route.publicReference, { categoryKey: definition.categoryKey, recipientPolicyVersionId: policy.id, templateKey: template.key, templateVersionId: latestTemplateVersion.id, channelPolicy: { channels: ["IN_APP", "EMAIL"] }, fallbackPolicy: "IN_APP_ONLY", priority: "NORMAL", quietHoursBypass: false, digestMode: "IMMEDIATE", expiryMinutes: 1440 });
     }
   }
 }

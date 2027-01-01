@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createNotificationMemoryDb } from "./helpers/in-memory-notification-db";
 import { prepareRequiredDomainNotifications, reviewRequiredDomainNotification } from "@/lib/notifications/required-domain-configuration";
 import { prepareCustomerOrderNotifications } from "@/lib/notifications/customer-order-configuration";
@@ -51,4 +51,36 @@ it("offers a new standard payment draft once and preserves the published message
   expect(versions("PAYMENT_SUCCEEDED_VERIFIED")).toHaveLength(2);
   expect(prior.status).toBe("PUBLISHED");
   expect(versions("REFUND_STATUS_CHANGED")).toHaveLength(1);
+});
+
+it("reads an unchanged domain catalog in batches without one lookup per event", async () => {
+  const db = createNotificationMemoryDb();
+  await prepareRequiredDomainNotifications(db);
+  const models = [db.notificationCategory, db.notificationTemplate, db.notificationTemplateVersion,
+    db.notificationTemplateVariable, db.notificationRecipientPolicyVersion, db.notificationEventRoute, db.notificationEventRouteVersion];
+  const bulk = models.map(model => vi.spyOn(model, "findMany"));
+  const individual = models.flatMap(model => [vi.spyOn(model, "findUnique"), vi.spyOn(model, "findFirst")]);
+  await prepareRequiredDomainNotifications(db);
+  for (const read of bulk) expect(read).toHaveBeenCalledTimes(1);
+  for (const read of individual) expect(read).not.toHaveBeenCalled();
+});
+
+it("replaces a retired booking template once without republishing or changing the retired version", async () => {
+  const db = createNotificationMemoryDb();
+  await prepareCustomerOrderNotifications(db);
+  const first = db.__state.notificationTemplateVersion[0];
+  first.status = "RETIRED";
+  await prepareCustomerOrderNotifications(db);
+  await prepareCustomerOrderNotifications(db);
+  const versions = db.__state.notificationTemplateVersion.filter((row: { templateId: string }) => row.templateId === first.templateId);
+  expect(versions.map((row: { status: string }) => row.status)).toEqual(["RETIRED", "UNDER_REVIEW"]);
+  expect(db.__state.notificationEventRouteVersion).toHaveLength(0);
+  expect(db.__state.notificationDelivery).toHaveLength(0);
+});
+
+it.each([prepareCustomerOrderNotifications, prepareRequiredDomainNotifications])("rejects a route linked to another event (%#)", async prepare => {
+  const db = createNotificationMemoryDb();
+  await prepare(db);
+  db.__state.notificationEventRoute[0].sourceEventType = "OTHER_EVENT";
+  await expect(prepare(db)).rejects.toMatchObject({ code: "CLIENT_NOTIFICATION_ROUTE_CONFLICT" });
 });

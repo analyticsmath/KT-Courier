@@ -13,7 +13,8 @@ export const customerOrderRouteKey = (eventType: string) => `CLIENT_COURIER_${ev
 /** Prepare concrete drafts only. Never fabricate reviewers or bypass publication separation. */
 export async function prepareCustomerOrderNotifications(db: Prisma.TransactionClient) {
   const authority = createNotificationAuthority(db, new Map());
-  if (!await db.notificationRecipientPolicyVersion.findFirst({ where: { key: customerOrderRecipientPolicyKey } })) {
+  const policy = await db.notificationRecipientPolicyVersion.findFirst({ where: { key: customerOrderRecipientPolicyKey }, orderBy: { versionNumber: "desc" } });
+  if (!policy) {
     await authority.routes.createRecipientPolicyVersion({ key: customerOrderRecipientPolicyKey, policy: { subject: "CUSTOMER" } });
   }
   for (const definition of customerOrderNotificationDefinitions) {
@@ -23,17 +24,20 @@ export async function prepareCustomerOrderNotifications(db: Prisma.TransactionCl
     let template = await db.notificationTemplate.findUnique({ where: { key: definition.templateKey } });
     if (!template) template = await authority.templates.create({ key: definition.templateKey, categoryKey: definition.categoryKey });
     if (template!.categoryKey !== definition.categoryKey) throw new NotificationPolicyError("CLIENT_NOTIFICATION_CATEGORY_CONFLICT");
-    if (!await db.notificationTemplateVersion.findFirst({ where: { templateId: template!.id } })) {
+    const latest = await db.notificationTemplateVersion.findFirst({ where: { templateId: template!.id }, orderBy: { versionNumber: "desc" } });
+    if (!latest || latest.status === "RETIRED") {
       const names = definition.eventType === "ORDER_CONFIRMED" ? ["orderNumber"] : ["orderNumber", "status"];
       const version = await authority.templates.createVersion(template!.publicReference, { purpose: "TRANSACTIONAL", sensitivity: "ACCOUNT", subjectTemplate: definition.title, titleTemplate: definition.title, plainTextTemplate: definition.body, actionLabel: "View orders", actionRoute: "/account/orders", expiryMinutes: 1440, variables: names.map((name) => ({ name, type: "TEXT" as const, required: true, maximumLength: 160, sensitivity: "ACCOUNT" as const, allowedChannels: ["IN_APP", "EMAIL"] })) });
       await authority.templates.submit(version.publicReference);
     }
-    if (!await db.notificationEventRoute.findUnique({ where: { key: customerOrderRouteKey(definition.eventType) } })) {
+    const route = await db.notificationEventRoute.findUnique({ where: { key: customerOrderRouteKey(definition.eventType) } });
+    if (route && (route.sourceAuthority !== "LEGACY_ORDER" || route.sourceEventType !== definition.eventType)) {
+      throw new NotificationPolicyError("CLIENT_NOTIFICATION_ROUTE_CONFLICT");
+    }
+    if (!route) {
       await authority.routes.create({ key: customerOrderRouteKey(definition.eventType), sourceAuthority: "LEGACY_ORDER", sourceEventType: definition.eventType });
     }
-    const policy = await db.notificationRecipientPolicyVersion.findFirst({ where: { key: customerOrderRecipientPolicyKey }, orderBy: { versionNumber: "desc" } });
-    const version = await db.notificationTemplateVersion.findFirst({ where: { templateId: template!.id }, orderBy: { versionNumber: "desc" } });
-    if (policy?.status === "APPROVED" && policy.approvedAt && version?.status === "PUBLISHED" && version.approvedAt) {
+    if (policy?.status === "APPROVED" && policy.approvedAt && latest?.status === "PUBLISHED" && latest.approvedAt) {
       await prepareCustomerOrderRouteVersion(db, definition.eventType);
     }
   }

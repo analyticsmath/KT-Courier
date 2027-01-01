@@ -61,7 +61,17 @@ export function createNotificationMemoryDb(seed: Partial<State> = {}) {
       findUnique: async ({ where, select }: any) => { const row = state[name].find((candidate) => matches(candidate, where)); return row ? project(row, select) : null; },
       findUniqueOrThrow: async ({ where, select }: any) => { const row = state[name].find((candidate) => matches(candidate, where)); if (!row) throw new Error(`${name} not found`); return project(row, select); },
       findFirst: async ({ where, orderBy, select }: any = {}) => { const rows = state[name].filter((candidate) => matches(candidate, where)); const row = order(rows, orderBy)[0]; return row ? project(row, select) : null; },
-      findMany: async ({ where, orderBy, skip = 0, take, select }: any = {}) => order(state[name].filter((candidate) => matches(candidate, where)).slice(), orderBy).slice(skip, take === undefined ? undefined : skip + take).map((row) => project(row, select)),
+      findMany: async ({ where, orderBy, distinct, skip = 0, take, select }: any = {}) => {
+        const rows = order(state[name].filter((candidate) => matches(candidate, where)), orderBy);
+        const seen = new Set<string>();
+        const uniqueRows = !distinct ? rows : rows.filter(row => {
+          const key = JSON.stringify([distinct].flat().map(field => row[field]));
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
+        return uniqueRows.slice(skip, take === undefined ? undefined : skip + take).map(row => project(row, select));
+      },
       count: async ({ where }: any = {}) => state[name].filter((candidate) => matches(candidate, where)).length,
       create: async ({ data }: any) => { for (const fields of unique[name] ?? []) if (state[name].some((candidate) => fields.every((field) => candidate[field] === data[field]))) { const error: any = new Error("Unique constraint"); error.code = "P2002"; throw error; } const row = { id: data.id ?? `${name}_${++sequence}`, createdAt: data.createdAt ?? new Date(), updatedAt: data.updatedAt ?? new Date(), ...data }; state[name].push(row); return row; },
       createMany: async ({ data }: any) => { for (const item of data) await db[name].create({ data: item }); return { count: data.length }; },
