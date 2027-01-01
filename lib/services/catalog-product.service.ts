@@ -1,5 +1,6 @@
 import type { z } from "zod";
-import type { CatalogProductPatchSchema } from "@/lib/validation/catalog";
+import { transitionStoreCatalogOffer } from "@/lib/services/store-offer.service";
+import type { CatalogProductPatchSchema, CatalogProductSubmissionSchema } from "@/lib/validation/catalog";
 import { assertSellerModuleOpen } from "@/lib/catalog/seller-module-eligibility";
 import { lockAndCheckStoreQuota } from "@/lib/subscriptions/store-quota.service";
 import { prisma } from "@/lib/db/prisma";
@@ -191,7 +192,7 @@ export async function updateStoreCatalogProduct(storeId: string, publicReference
   });
 }
 
-export async function submitStoreCatalogProduct(storeId: string, publicReference: string, actorUserId: string, input: { version: number; operationId: string }) {
+export async function submitStoreCatalogProduct(storeId: string, publicReference: string, actorUserId: string, input: z.infer<typeof CatalogProductSubmissionSchema>) {
   return prisma.$transaction(async (tx) => {
     const receipt = await productCommandReceipt(tx, storeId, publicReference, actorUserId, "SUBMITTED", input);
     const current = await tx.catalogProduct.findUnique({ where: { publicReference }, include: { primaryCategory: true, productTypeDefinition: true, variants: true, media: { include: { asset: true } } } });
@@ -210,8 +211,16 @@ export async function submitStoreCatalogProduct(storeId: string, publicReference
     if (result.count !== 1) throw new CatalogConflictError("CATALOG_VERSION_CONFLICT", "Product changed; reload before submitting.");
     await tx.catalogModerationCase.create({ data: { publicReference: catalogPublicReference("CMC"), productId: current.id, type: "PRODUCT", reasonCode: "PRODUCT_SUBMISSION", safeSummary: "Product submitted for catalog review.", submittedByUserId: actorUserId } });
     await recordCatalogEvidence(tx, { aggregateType: "PRODUCT", aggregateReference: publicReference, aggregateVersion: current.version + 1, action: "SUBMITTED", eventType: "PRODUCT_UPDATED", actorUserId, operation: { operationId: input.operationId, storeId, request: input } });
+    // Bind the displayed offers to this exact product. A stale row rolls back
+    // both moderation queues and all receipts, including the product receipt.
+    for (const offer of [...(input.offers ?? [])].sort((a, b) => a.publicReference.localeCompare(b.publicReference))) {
+      const operationId = catalogRequestHash(["listing-submit", input.operationId, publicReference, offer.publicReference]);
+      await transitionStoreCatalogOffer(storeId, offer.publicReference, actorUserId, "SUBMITTED",
+        { operationId, version: offer.version },
+        { tx, productId: current.id, priceReference: offer.priceReference });
+    }
     return tx.catalogProduct.findUniqueOrThrow({ where: { id: current.id } });
-  });
+  }, input.offers ? { timeout: 25000 } : undefined);
 }
 
 export async function archiveStoreCatalogProduct(storeId: string, publicReference: string, actorUserId: string, input: { version: number; operationId: string }) {

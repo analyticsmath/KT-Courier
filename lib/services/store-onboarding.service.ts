@@ -122,6 +122,9 @@ export interface StoreOnboardingFacts {
   storefrontDiscoverable: boolean;
   marketplaceCheckoutAvailable: boolean;
   isQaAcceptanceStore?: boolean;
+  submittedOfferTask?: { kind: "STOCK" | "PACKAGE"; sku: string; productReference: string };
+  draftOfferReference?: string;
+  productWithoutOfferReference?: string;
   now?: Date;
 }
 
@@ -201,6 +204,33 @@ export function isStoreOnboardingOwnerOfferPrepared(
     hasOnePrimaryProductImage &&
     hasPublicationReadyProductMedia
   );
+}
+
+function nextListingTask(facts: StoreOnboardingFacts) {
+  if (facts.sellableOffers || facts.ownerPreparedOffers) return null;
+  const task = facts.submittedOfferTask;
+  if (task?.kind === "STOCK") return {
+    label: "Record stock for " + task.sku,
+    href: "/store/catalog/inventory",
+    description: "Choose " + task.sku + " at an active location and record the units received. Keep the submitted offer in review.",
+  };
+  if (task?.kind === "PACKAGE") return {
+    label: "Add delivery packaging for " + task.sku,
+    href: "/store/catalog/products/" + encodeURIComponent(task.productReference) + "#delivery-packaging",
+    description: "Save the packed dimensions and weight for " + task.sku + ". KT Couriers will review the measurements.",
+  };
+  if (facts.approvedOffersAwaitingPublication || !(facts.approvedProducts || facts.pendingProductReviews)) return null;
+  if (facts.draftOfferReference || (facts.editableOffers && !facts.editableProducts)) return {
+    label: "Finish and submit your offer",
+    href: facts.draftOfferReference ? "/store/catalog/offers/" + encodeURIComponent(facts.draftOfferReference) : "/store/catalog/offers",
+    description: "Check the price, stock and package details, then select Submit offer for review. Your product is already submitted.",
+  };
+  if (facts.productWithoutOfferReference) return {
+    label: "Add an offer to your product",
+    href: "/store/catalog/products/" + encodeURIComponent(facts.productWithoutOfferReference),
+    description: "Choose a variant and add a store SKU. Save the price, stock and package details, then submit the offer.",
+  };
+  return null;
 }
 
 const SHOP_STATE_META: Record<
@@ -323,9 +353,10 @@ export function deriveStoreOnboardingProjection(
   } else {
     shopState = "GETTING_SHOP_READY";
     shopStateSummary =
-      "Your shop setup is underway. Complete the remaining owner items below and obtain independent KT Couriers approvals to go live.";
+      "Complete your remaining tasks below. KT Couriers will review the store and check delivery before it goes live.";
   }
 
+  const offerTask = nextListingTask(facts);
   const ownerActionBlockers: string[] = [];
   if (!identitySubmitted) {
     if (expired) {
@@ -355,6 +386,8 @@ export function deriveStoreOnboardingProjection(
   if (facts.sellableOffers < 1 && facts.ownerPreparedOffers < 1) {
     if (facts.draftOrActiveProducts < 1) {
       ownerActionBlockers.push("Create your first product with photos, ZAR selling price, opening stock, and package dimensions.");
+    } else if (offerTask) {
+      ownerActionBlockers.push(offerTask.description);
     } else if (facts.approvedOffersAwaitingPublication > 0) {
       ownerActionBlockers.push("Complete any remaining seller-controlled stock, current price, and delivery-package details on the independently approved offer. Do not resubmit it; KT Couriers handles publication after readiness checks pass.");
     } else if (
@@ -422,7 +455,7 @@ export function deriveStoreOnboardingProjection(
       uniqueBlockers.some((b) => isAdminOnlyBlocker(b))
     ) {
       adminReviewBlockers.push(
-        "Real sellable-offer route and checkout capability certification by KT Couriers administrators.",
+        "KT Couriers needs to check delivery and checkout with one of your products.",
       );
     }
   }
@@ -564,13 +597,13 @@ export function deriveStoreOnboardingProjection(
       order: 3,
       title: "First sellable product, ZAR price, stock & packaging",
       status: stage3Status,
-      summary: stage3Done
+      summary: offerTask?.description ?? (stage3Done
         ? facts.sellableOffers + " sellable offer(s) are active with stock and packaging verified."
         : facts.sellableOffers > 0
           ? "KT Couriers needs to restore the current product listing. Your offer is already approved."
         : facts.ownerPreparedOffers > 0
-          ? "Your product and offer details are submitted. KT Couriers handles independent review, publication, and final checkout certification."
-          : "Complete product media, a current ZAR price, available stock, and required package details before the independent review and publication handoff.",
+          ? "Your product and offer details are submitted. KT Couriers will review the listing and check delivery before opening checkout."
+          : "Complete product media, a current ZAR price, available stock, and required package details before KT Couriers reviews and publishes your listing."),
       items: [
         {
           label: "Product moderation",
@@ -621,16 +654,15 @@ export function deriveStoreOnboardingProjection(
               : "A reviewed offer must be published and pass current price, stock, and parcel checks.",
         },
         {
-          label: "Public storefront projection",
+          label: "Public shop listing",
           done: facts.liveStorefrontProducts > 0,
           detail:
             facts.liveStorefrontProducts > 0
-              ? `${facts.liveStorefrontProducts} indexed for public shop`
+              ? `${facts.liveStorefrontProducts} visible in the shop`
               : "Publishes once offer & store are active",
         },
       ],
-      actionLabel:
-        facts.ownerPreparedOffers > 0
+      actionLabel: offerTask?.label ?? (facts.ownerPreparedOffers > 0
           ? "View submitted offers"
           : facts.draftOrActiveProducts === 0
             ? "Add first product"
@@ -640,24 +672,23 @@ export function deriveStoreOnboardingProjection(
               ? "Manage offer drafts"
             : facts.approvedProducts > 0
               ? "Complete offer stock & packaging"
-              : "Manage product drafts",
-      actionHref:
-        facts.draftOrActiveProducts === 0
+              : "Manage product drafts"),
+      actionHref: offerTask?.href ?? (facts.draftOrActiveProducts === 0
           ? "/store/catalog/products/new"
           : facts.ownerPreparedOffers > 0 ||
               facts.editableOffers > 0 ||
               facts.approvedProducts > 0
             ? "/store/catalog/offers"
-            : "/store/catalog/products",
+            : "/store/catalog/products"),
     },
     {
       id: "commercial_certification",
       order: 4,
-      title: "Commercial policies & live checkout certification",
+      title: "Store terms and checkout",
       status: stage4Status,
       summary: stage4Done
-        ? "Independently certified with current commercial & route policies."
-        : "KT Couriers administrators configure commission/operational terms and certify real sellable-offer checkout readiness.",
+        ? "KT Couriers approved checkout for the current terms and delivery route."
+        : "KT Couriers sets the commission and delivery terms, then checks checkout with a published product.",
       items: [
         {
           label: "Marketplace operational policy",
@@ -670,7 +701,7 @@ export function deriveStoreOnboardingProjection(
           detail: facts.hasActiveCommissionPlan ? "Active" : "Awaiting admin approval",
         },
         {
-          label: "Two-person checkout certification",
+          label: "Checkout approval",
           done: storeCertifiedForCheckout,
           detail: storeCertifiedForCheckout
             ? `Certified (${facts.certification?.proofOfferReference ?? "verified offer"})`
@@ -749,6 +780,8 @@ export function deriveStoreOnboardingProjection(
       href: "/store/catalog/offers",
       actor: "ADMIN",
     };
+  } else if (offerTask) {
+    nextAction = { ...offerTask, actor: "OWNER" };
   } else if (facts.sellableOffers === 0) {
     nextAction = {
       label:
@@ -883,7 +916,9 @@ export async function getStoreOnboardingByStoreId(
     }),
     prisma.storeCatalogOffer.findMany({
       where: { storeId: store.id, status: { in: ["SUBMITTED", "ACTIVE"] } },
+      orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
       select: {
+        storeSku: true,
         publicReference: true,
         status: true,
         approvedByUserId: true,
@@ -894,6 +929,7 @@ export async function getStoreOnboardingByStoreId(
         minimumQuantity: true,
         product: {
           select: {
+            publicReference: true,
             scope: true,
             sourceStoreId: true,
             status: true,
@@ -1002,6 +1038,19 @@ export async function getStoreOnboardingByStoreId(
   // Count only the same offer at the same price in both the checkout proof
   // and searchable stock. A different indexed product cannot make this one live.
   const liveStorefrontProducts = countIndexedCheckoutOffers(sellableOffersList, indexedOffers);
+  const needsListing = !sellableOffersList.length && (approvedProducts > 0 || pendingProductReviews > 0);
+  const reviewedProduct = {
+    scope: "STORE_PRIVATE", sourceStoreId: store.id,
+    status: { in: ["SUBMITTED", "APPROVED", "ACTIVE"] },
+  } satisfies Prisma.CatalogProductWhereInput;
+  const draftOffer = needsListing && editableOffers ? await prisma.storeCatalogOffer.findFirst({
+    where: { storeId: store.id, status: { in: ["DRAFT", "NEEDS_CHANGES"] }, product: reviewedProduct },
+    select: { publicReference: true }, orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
+  }) : null;
+  const productWithoutOffer = needsListing && !draftOffer && !catalogOfferCandidates.length ? await prisma.catalogProduct.findFirst({
+    where: { ...reviewedProduct, offers: { none: { storeId: store.id } } },
+    select: { publicReference: true }, orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
+  }) : null;
 
   const packageDeclarations = await listCatalogPackagingForOffers(
     store.id,
@@ -1022,9 +1071,10 @@ export async function getStoreOnboardingByStoreId(
       Boolean(offer.approvedByUserId) &&
       offer.publicationStatus !== "PUBLISHED",
   ).length;
+  let submittedOfferTask: StoreOnboardingFacts["submittedOfferTask"];
   const ownerPreparedOffers = catalogOfferCandidates.filter((offer) => {
       const inventory = offer.inventoryItem;
-      return isStoreOnboardingOwnerOfferPrepared({
+      const candidate: StoreOnboardingOwnerOfferFacts = {
         isStoreOwnedProduct:
           offer.product.scope === "STORE_PRIVATE" &&
           offer.product.sourceStoreId === store.id,
@@ -1060,7 +1110,18 @@ export async function getStoreOnboardingByStoreId(
         hasPackageDeclaration:
           offer.fulfilmentMode === "STORE_PICKUP" ||
           packageOfferReferences.has(offer.publicReference),
-      });
+      };
+      const prepared = isStoreOnboardingOwnerOfferPrepared(candidate);
+      // Only point to a repair when the other handoff requirements hold.
+      if (!prepared && !submittedOfferTask && inventory && isStoreOnboardingOwnerOfferPrepared({
+        ...candidate, hasPackageDeclaration: true, activeLocationAvailableStock: Math.ceil(candidate.minimumQuantity),
+      })) {
+        submittedOfferTask = {
+          sku: offer.storeSku, productReference: offer.product.publicReference,
+          kind: candidate.hasPackageDeclaration ? "STOCK" : "PACKAGE",
+        };
+      }
+      return prepared;
     }).length;
 
   const pickup = selectStorePickupCandidate(
@@ -1107,6 +1168,9 @@ export async function getStoreOnboardingByStoreId(
     editableProducts,
     pendingProductReviews,
     editableOffers,
+    submittedOfferTask,
+    draftOfferReference: draftOffer?.publicReference,
+    productWithoutOfferReference: productWithoutOffer?.publicReference,
     pendingOfferReviews,
     approvedOffersAwaitingPublication,
     ownerPreparedOffers,

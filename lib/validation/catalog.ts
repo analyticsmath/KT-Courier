@@ -55,6 +55,16 @@ export const CatalogProductPatchSchema = z.object({
 }).strict();
 
 export const CatalogActionSchema = z.object({ version: optimisticVersion, operationId }).strict();
+export const CatalogProductSubmissionSchema = CatalogActionSchema.extend({
+  offers: z.array(z.object({
+    publicReference,
+    version: optimisticVersion,
+    priceReference: publicReference,
+  }).strict()).min(1).max(50).refine(
+    rows => new Set(rows.map(row => row.publicReference)).size === rows.length,
+    "Each offer can be submitted only once.",
+  ).optional(),
+});
 export const CatalogReasonActionSchema = CatalogActionSchema.extend({
   reasonCode: z.string().trim().regex(/^[A-Z][A-Z0-9_]{2,79}$/),
   safeNote: safeText(500).optional(),

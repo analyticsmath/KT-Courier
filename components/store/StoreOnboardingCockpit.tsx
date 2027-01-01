@@ -158,7 +158,7 @@ export function StoreOnboardingCockpit({
 
           <OperationalPanel
             accent="blue"
-            title="KT Couriers independent approvals"
+            title="KT Couriers review and approval"
             description="These safeguards are completed by KT Couriers administrators."
             padding="compact"
           >

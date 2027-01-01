@@ -209,6 +209,7 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
         ? `Active approved commission policy (${canReadCommission ? commissionReadiness?.planReference ?? "standard" : "details restricted"})`
         : commissionReadiness?.status === "APPROVED_NOT_ACTIVE" ? "The agreement is approved. Activate it to use it for new orders."
         : commissionReadiness?.status === "NOT_APPROVED" ? "Check the agreed rate and approve the draft."
+        : commissionReadiness?.status === "OUTSIDE_EFFECTIVE_PERIOD" ? "Check the start and end dates. Replace an expired agreement before opening checkout."
         : "The store needs an active commission agreement.",
       actionHref: !canReadCommission ? undefined : commissionReadiness?.planId
         ? `/admin/commission-plans/${encodeURIComponent(commissionReadiness.planId)}`
@@ -295,12 +296,12 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
       {canApprove && store.status === "PENDING" ? <div className="mt-5 border-t pt-5"><StoreAccountApproval storeId={store.id} /></div> : null}
       {canApprove && store.status !== "PENDING" ? <div className="mt-5 border-t pt-5"><StoreAccountStatusActions storeId={store.id} status={store.status} /></div> : null}
     </OperationalPanel></div>
-    <OperationalPanel title="Marketplace settlement readiness" description="Before customers can complete marketplace checkout, this store must have an active approved commission policy. Catalog publication and vendor account approval do not authorise seller deductions.">
+    <OperationalPanel title="Marketplace settlement readiness" description="Check the store’s commission before opening checkout. Catalog publication and vendor account approval do not authorise seller deductions.">
       {!canReadCommission ? <p className="text-sm">Finance permission is required to review marketplace commission plans.</p> :
         <div className="space-y-3">
           <p role="status" className="text-sm font-semibold">
-            {commissionReadiness?.status === "READY" ? "Approved commission plan active — checkout settlement gate satisfied"
-              : commissionReadiness?.status === "MISSING" ? "No commission plan exists for this store"
+            {commissionReadiness?.status === "READY" ? "The approved commission plan is active."
+              : commissionReadiness?.status === "MISSING" ? "Prepare a new commission plan for this store"
               : commissionReadiness?.status === "APPROVED_NOT_ACTIVE" ? "Commission plan approved but not activated"
               : commissionReadiness?.status === "OUTSIDE_EFFECTIVE_PERIOD" ? "Check the commission dates. A future plan starts on its effective date. An expired agreement needs a new plan."
               : commissionReadiness?.status === "ENTITLEMENT_MISMATCH" ? "Subscription entitlement does not match an effective approved plan"

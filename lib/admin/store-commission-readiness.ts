@@ -38,16 +38,22 @@ export function classifyStoreCommissionReadiness(
   allowIsolatedSettlementFixture = false,
 ): StoreCommissionReadiness {
   if (!plans.length) return result("MISSING");
-  const mostRecent = [...plans].sort((a, b) => b.versionNumber - a.versionNumber)[0]!;
+  const byVersion = [...plans].sort((a, b) => b.versionNumber - a.versionNumber);
+  const mostRecent = byVersion[0]!;
   const effective = plans.filter(plan =>
     plan.status === "ACTIVE" && Boolean(plan.approvedAt) && plan.rules.length > 0 &&
     plan.effectiveFrom <= at && (plan.effectiveUntil === null || plan.effectiveUntil > at));
   if (!effective.length) {
+    // A historical ACTIVE row can outlive its effective window. Send the
+    // operator to the replacement instead of repeatedly opening expired terms.
+    const actionable = byVersion.find(plan => ["DRAFT", "UNDER_REVIEW", "APPROVED"].includes(plan.status) &&
+      (!plan.effectiveUntil || plan.effectiveUntil > at));
+    if (actionable) return result(actionable.status === "APPROVED" ? "APPROVED_NOT_ACTIVE" : "NOT_APPROVED", actionable);
+    const scheduled = byVersion.find(plan => plan.status === "ACTIVE" && plan.approvedAt && plan.rules.length && plan.effectiveFrom > at);
+    if (scheduled) return result("OUTSIDE_EFFECTIVE_PERIOD", scheduled);
     if (mostRecent.effectiveUntil && mostRecent.effectiveUntil <= at) return result("OUTSIDE_EFFECTIVE_PERIOD", mostRecent);
-    const anyActive = plans.find(plan => plan.status === "ACTIVE");
-    if (anyActive?.approvedAt && anyActive.rules.length > 0) return result("OUTSIDE_EFFECTIVE_PERIOD", anyActive);
-    if (mostRecent.status === "APPROVED") return result("APPROVED_NOT_ACTIVE", mostRecent);
-    return result("NOT_APPROVED", mostRecent);
+    if (["RETIRED", "REJECTED"].includes(mostRecent.status)) return result("MISSING");
+    return result("AGREEMENT_INVALID", mostRecent);
   }
   // The global report, certificate preparation, storefront projection and
   // transaction admission must agree on the same actual financial rules.

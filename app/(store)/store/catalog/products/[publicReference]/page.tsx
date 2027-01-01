@@ -32,6 +32,15 @@ export default async function StoreCatalogProductDetailPage({
   const product = await getStoreCatalogProduct(store.id, publicReference);
   const [packaging, packageLimits] = await Promise.all([listCatalogPackagingForOffers(store.id, product.offers.map(offer => offer.publicReference)), publicParcelProfiles()]);
   const editable = product.scope === "STORE_PRIVATE" && product.sourceStoreId === store.id && ["DRAFT", "NEEDS_CHANGES"].includes(product.status);
+  const offerOnly = product.scope === "STORE_PRIVATE" && product.sourceStoreId === store.id &&
+    ["SUBMITTED", "APPROVED", "ACTIVE"].includes(product.status) && product.offers.length === 0;
+  const draftOffers = product.offers.filter(offer => ["DRAFT", "NEEDS_CHANGES"].includes(offer.status));
+  const pricedOffers = draftOffers.flatMap(offer => {
+    const price = offer.priceVersions[0];
+    if (!price || !["DRAFT", "SCHEDULED", "ACTIVE"].includes(price.status)) return [];
+    return [{ publicReference: offer.publicReference, version: offer.version, sku: offer.storeSku,
+      priceReference: price.publicReference, price: "R " + price.amount.toFixed(2) }];
+  });
   const [manageAccess, submitAccess] = await Promise.all([
     requireStoreCatalogPermission(PERMISSIONS.CATALOG_MANAGE),
     editable ? requireStoreCatalogPermission(PERMISSIONS.CATALOG_SUBMIT) : Promise.resolve(null),
@@ -98,12 +107,16 @@ export default async function StoreCatalogProductDetailPage({
           </div>
         </OperationalPanel>
       </div>
-      {product.scope === "STORE_PRIVATE" && product.media.length > 0 ? <OperationalPanel title="Saved product photos" description="Images already saved to this product. New selections are added separately below."><ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{product.media.map(item => <li key={item.id} className="space-y-2 rounded-lg border p-3">{item.asset.status === "READY" ? <Image src={`/api/store/catalog/media/${encodeURIComponent(item.asset.publicReference)}/content`} alt={item.altText} width={240} height={180} unoptimized className="h-40 w-full rounded-md object-contain" /> : <p className="text-sm">Image unavailable: {item.asset.status.toLowerCase().replaceAll("_", " ")}</p>}<p className="text-sm">{item.role === "PRIMARY" ? "Primary photo" : "Gallery photo"} · {item.altText}</p></li>)}</ul></OperationalPanel> : null}
+      {product.scope === "STORE_PRIVATE" && product.media.length > 0 ? <OperationalPanel title="Saved product photos" description="Images already saved to this product. New selections are added separately below."><ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{product.media.map(item => <li key={item.id} className="space-y-2 rounded-lg border p-3">{item.asset.status === "READY" ? <Image src={scopeStoreHref(`/api/store/catalog/media/${encodeURIComponent(item.asset.publicReference)}/content`, store.id)} alt={item.altText} width={240} height={180} unoptimized className="h-40 w-full rounded-md object-contain" /> : <p className="text-sm">Image unavailable: {item.asset.status.toLowerCase().replaceAll("_", " ")}</p>}<p className="text-sm">{item.role === "PRIMARY" ? "Primary photo" : "Gallery photo"} · {item.altText}</p></li>)}</ul></OperationalPanel> : null}
       {editable && (canManage || canSubmit) ? <OperationalPanel title="Update product draft" description="Save text changes, then submit the saved product for catalog review.">
-        <StoreCatalogProductActions key={`${product.publicReference}:${product.version}`} product={{ publicReference: product.publicReference, version: product.version, title: product.title, description: product.description }} canManage={canManage} canSubmit={canSubmit} />
+        <StoreCatalogProductActions key={`${product.publicReference}:${product.version}`} product={{ publicReference: product.publicReference, version: product.version, title: product.title, description: product.description }} canManage={canManage} canSubmit={canSubmit}
+          offers={pricedOffers.length === draftOffers.length && pricedOffers.length <= 50 ? pricedOffers : []} />
+        {canSubmit && draftOffers.length > pricedOffers.length && <p className="mt-2 text-sm">Save a price for each draft offer below to submit everything together.</p>}
       </OperationalPanel> : null}
-      {editable && canManage ? <OperationalPanel title="Complete product draft" description="Add photos and prepare a store offer for an imported or existing private draft."><StoreCatalogDraftSetup storeId={store.id} key={`${product.publicReference}:${product.version}`} product={{ id: product.id, publicReference: product.publicReference, version: product.version, variants: product.variants.map(variant => ({ id: variant.id, title: variant.title })), nextMediaOrder: Math.max(-1, ...product.media.map(item => item.displayOrder)) + 1, attachedMediaReferences: product.media.map(item => item.asset.publicReference) }} hasPrimary={product.media.some(item => item.role === "PRIMARY")} canCreateOffer={!product.offers.length} /></OperationalPanel> : null}
-      {product.offers.length > 0 && <OperationalPanel title="Store offers"><ul className="space-y-2">{product.offers.map(offer => <li key={offer.publicReference}><Link className="underline" href={scopeStoreHref(`/store/catalog/offers/${offer.publicReference}`, store.id)}>{offer.storeSku} — manage price and listing</Link></li>)}</ul></OperationalPanel>}
+      {(editable || offerOnly) && canManage ? <OperationalPanel title={offerOnly ? "Add a selling price and stock" : "Complete product draft"}
+        description={offerOnly ? "Your product is saved. Create its first offer without resubmitting the product." : "Add photos and prepare a store offer for an imported or existing private draft."}>
+        <StoreCatalogDraftSetup offerOnly={offerOnly} storeId={store.id} key={`${product.publicReference}:${product.version}`} product={{ id: product.id, publicReference: product.publicReference, version: product.version, variants: product.variants.filter(variant => variant.status !== "ARCHIVED").map(variant => ({ id: variant.id, title: variant.title })), nextMediaOrder: Math.max(-1, ...product.media.map(item => item.displayOrder)) + 1, attachedMediaReferences: product.media.map(item => item.asset.publicReference) }} hasPrimary={product.media.some(item => item.role === "PRIMARY")} canCreateOffer={!product.offers.length} /></OperationalPanel> : null}
+      {product.offers.length > 0 && <OperationalPanel title="Store offers" description={draftOffers.length && !editable ? "The product and its offers have separate reviews. Open each draft offer to finish submission." : undefined}><ul className="space-y-2">{product.offers.map(offer => <li key={offer.publicReference}><Link className="underline" href={scopeStoreHref(`/store/catalog/offers/${offer.publicReference}`, store.id)}>{offer.storeSku} — {["DRAFT", "NEEDS_CHANGES"].includes(offer.status) ? "Review and submit offer" : "Manage price and listing"}</Link></li>)}</ul></OperationalPanel>}
       <OperationalPanel
         title="Variants"
         description="Sizes, colours or other versions sold for this product."
@@ -140,7 +153,7 @@ export default async function StoreCatalogProductDetailPage({
           ]}
         />
       </OperationalPanel>
-      {canManage && product.offers.length ? <OperationalPanel title="Delivery packaging" description="Supply measured package details for each sellable offer. KT Couriers reviews them before enabling delivery quotes."><StorePackagingManager initial={packaging} limits={packageLimits} offers={product.offers.map(offer => ({ publicReference: offer.publicReference, storeSku: offer.storeSku }))} /></OperationalPanel> : null}
+      {canManage && product.offers.length ? <div id="delivery-packaging" className="scroll-mt-24"><OperationalPanel title="Delivery packaging" description="Supply measured package details for each sellable offer. KT Couriers reviews them before enabling delivery quotes."><StorePackagingManager initial={packaging} limits={packageLimits} offers={product.offers.map(offer => ({ publicReference: offer.publicReference, storeSku: offer.storeSku }))} /></OperationalPanel></div> : null}
       <StorefrontAvailability />
     </ProtectedPageFrame>
   );

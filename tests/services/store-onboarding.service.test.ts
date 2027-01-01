@@ -403,3 +403,38 @@ describe("published stock and dated seller approvals", () => {
     expect(res.readyForCheckout).toBe(false);
   });
 });
+
+describe("Seller handoff after product submission", () => {
+  const submitted = { storeStatus: "ACTIVE", hasApprovedSellerIdentity: true, sellerIdentityStatus: "APPROVED",
+    pickup: validPickup, activeInventoryLocations: 1, draftOrActiveProducts: 1, pendingProductReviews: 1 } as const;
+
+  it("opens the exact draft offer instead of asking for the product again", () => {
+    const result = deriveStoreOnboardingProjection(baseFacts({ ...submitted, editableOffers: 1, draftOfferReference: "CO-ABC" }));
+    expect(result.nextAction).toMatchObject({ actor: "OWNER", href: "/store/catalog/offers/CO-ABC" });
+    expect(result.stages[2].actionHref).toBe(result.nextAction.href);
+    expect(result.ownerActionBlockers).toEqual([result.nextAction.description]);
+    expect(result.stages[3].items.map(item => item.label)).toContain("Checkout approval");
+  });
+
+  it("points to the saved product if the first offer still needs to be created", () => {
+    const result = deriveStoreOnboardingProjection(baseFacts({ ...submitted, productWithoutOfferReference: "CP-XYZ" }));
+    expect(result.nextAction).toMatchObject({ actor: "OWNER", href: "/store/catalog/products/CP-XYZ" });
+    expect(result.stages[2].actionLabel).toBe("Add an offer to your product");
+  });
+
+  it("directs submitted offers to packaging and stock without another product submission", () => {
+    for (const kind of ["PACKAGE", "STOCK"] as const) {
+      const result = deriveStoreOnboardingProjection(baseFacts({ ...submitted, pendingOfferReviews: 1,
+        submittedOfferTask: { kind, sku: "TEA", productReference: "CP-TEA" } }));
+      expect(result.nextAction.href).toBe(kind === "PACKAGE" ? "/store/catalog/products/CP-TEA#delivery-packaging" : "/store/catalog/inventory");
+      expect(result.nextAction.label).toContain("TEA");
+      expect(result.stages[2].actionHref).toBe(result.nextAction.href);
+    }
+  });
+
+  it("keeps the review handoff when an unrelated draft exists", () => {
+    const result = deriveStoreOnboardingProjection(baseFacts({ ...submitted, ownerPreparedOffers: 1, editableOffers: 1, draftOfferReference: "CO-ABC" }));
+    expect(result.nextAction.actor).toBe("ADMIN");
+    expect(result.ownerActionBlockers).toEqual([]);
+  });
+});

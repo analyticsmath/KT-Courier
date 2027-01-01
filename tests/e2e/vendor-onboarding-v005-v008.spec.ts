@@ -199,7 +199,7 @@ test.describe("Vendor onboarding cockpit, VAT display, validation UX & increment
       await expect(page.getByRole("list", { name: "Shop lifecycle stages", exact: true }).getByRole("listitem")).toHaveCount(5);
       await expect(page.getByText("Four-stage launch checklist", { exact: true })).toBeVisible();
       await expect(page.getByText("Your remaining owner actions", { exact: true })).toBeVisible();
-      await expect(page.getByText("KT Couriers independent approvals", { exact: true })).toBeVisible();
+      await expect(page.getByText("KT Couriers review and approval", { exact: true })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     }
 
@@ -338,13 +338,16 @@ test.describe("Vendor onboarding cockpit, VAT display, validation UX & increment
 
       await page.getByRole("link", { name: "View saved product", exact: true }).click();
       const subProdWait = page.waitForResponse((r) => new URL(r.url()).pathname === `/api/store/catalog/products/${prod.publicReference}/submit`);
-      await page.getByRole("button", { name: "Submit product for review", exact: true }).click();
-      expect((await subProdWait).status()).toBe(200);
-
-      await page.goto(`/store/catalog/offers/${prod.offers[0]!.publicReference}`);
-      const subOffWait = page.waitForResponse((r) => new URL(r.url()).pathname === `/api/store/catalog/offers/${prod.offers[0]!.publicReference}/submit`);
-      await page.getByRole("button", { name: "Submit offer for review", exact: true }).click();
-      expect((await subOffWait).status()).toBe(200);
+      await page.getByRole("button", { name: "Submit product and offer for review", exact: true }).click();
+      const submitted = await subProdWait;
+      expect(submitted.status()).toBe(200);
+      expect(submitted.request().postDataJSON().offers).toEqual([{
+        publicReference: prod.offers[0]!.publicReference,
+        version: prod.offers[0]!.version,
+        priceReference: prod.offers[0]!.priceVersions[0]!.publicReference,
+      }]);
+      expect(await prisma.storeCatalogOffer.findUniqueOrThrow({ where: { id: prod.offers[0]!.id } }))
+        .toMatchObject({ status: "SUBMITTED", approvedByUserId: null });
       return prod;
     }
 

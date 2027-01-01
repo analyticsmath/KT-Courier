@@ -84,3 +84,22 @@ it("pages through stores and discards a delayed product response when the admini
   expect(host.textContent).toContain("product-B");
   expect(host.querySelector<HTMLSelectElement>('select[name="productReference"]')?.value).toBe("");
 });
+
+it("sends the exact displayed offer revisions together and reuses the receipt on retry", async () => {
+  send.mockReset();
+  window.history.replaceState(null, "", "/store/catalog/products/CP-1?storeId=store-A");
+  const product = { publicReference: "CP-1", version: 4, title: "Tea", description: null };
+  const offers = [{ publicReference: "CO-A", version: 3, priceReference: "CPR-A", sku: "TEA", price: "R 20.00" }];
+  await act(async () => root.render(createElement(StoreCatalogProductActions, { product, offers, canManage: true, canSubmit: true })));
+  const submit = [...host.querySelectorAll("button")].find(button => button.textContent === "Submit product and offer for review")!;
+  expect(host.textContent).toContain("R 20.00");
+  send.mockRejectedValueOnce(new TypeError()).mockResolvedValueOnce({ ok: true, json: async () => ({ product: { ...product, version: 5, status: "SUBMITTED" } }) });
+  await act(async () => submit.click());
+  await act(async () => submit.click());
+  expect(send.mock.calls[0][0]).toBe("/api/store/catalog/products/CP-1/submit?storeId=store-A");
+  expect(JSON.parse(send.mock.calls[0][1].body)).toEqual({
+    operationId: expect.any(String), version: 4, offers: [{ publicReference: "CO-A", version: 3, priceReference: "CPR-A" }],
+  });
+  expect(send.mock.calls[1][1].body).toEqual(send.mock.calls[0][1].body);
+  window.history.replaceState(null, "", "/");
+});

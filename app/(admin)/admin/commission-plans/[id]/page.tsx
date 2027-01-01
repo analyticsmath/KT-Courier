@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db/prisma";
 import { notFound } from "next/navigation";
 import { AdministrationPanel } from "@/components/protected-v2/admin/AdministrationRoutePrimitives";
 import { ProtectedPageHeader } from "@/components/protected-v2/surfaces/ProtectedPageHeader";
-import { CommissionPlanActions } from "@/components/admin/CommissionPlanActions";
+import { CommissionPlanActions, CommissionPlanRevision } from "@/components/admin/CommissionPlanActions";
 import { CommissionPlanEditor } from "@/components/admin/CommissionPlanEditor";
 import { requireAdminPagePermission } from "@/lib/auth/guards";
 import { getCurrentUser } from "@/lib/auth/current-user";
@@ -29,6 +29,7 @@ export default async function CommissionPlanDetailPage({ params }: { params: Pro
       <dt>Basis</dt><dd>{planLabel(plan.basisType)}</dd><dt>Effective period</dt><dd>{planDate(plan.effectiveFrom)} {plan.effectiveUntil ? "to " + planDate(plan.effectiveUntil) : "onwards"} (SAST)</dd>
       <dt>Creator</dt><dd>{plan.createdBy?.label ?? "Unknown"}</dd><dt>Approver</dt><dd>{plan.approvedBy?.label ?? "Not approved"}</dd>
     </dl></AdministrationPanel>
+    <CommissionPlanRevision key={plan.id + ":" + plan.version}>
     {canEdit && <AdministrationPanel><CommissionPlanEditor key={`${plan.id}:${plan.version}`} plan={plan} /></AdministrationPanel>}
     <AdministrationPanel><h2 className="mb-3 text-lg font-semibold">Rules</h2>
       <div className="overflow-x-auto"><table className="w-full text-left text-sm" aria-label="commission-plan-rules">
@@ -42,5 +43,7 @@ export default async function CommissionPlanDetailPage({ params }: { params: Pro
     {expired && <p role="status">This plan’s effective period has ended. Approval cannot enable checkout for new orders. Check the agreed terms before preparing a replacement.</p>}
     {isMaker && plan.status === "UNDER_REVIEW" && <p>You created this plan. A different administrator must approve it.</p>}
     <AdministrationPanel><CommissionPlanActions ownerVersion={ownerDecision ? plan.version : undefined} key={plan.id + ":" + plan.version} expired={expired && plan.subjectType === "MARKETPLACE_STORE_ORDER"} id={plan.id} status={plan.status} canReview={canReview} canApprove={canApprove && !(plan.status === "UNDER_REVIEW" && isMaker)} /></AdministrationPanel>
+    </CommissionPlanRevision>
+    {store && <Link className="underline" href={`/admin/stores/${encodeURIComponent(store.id)}`}>Return to {store.name} setup</Link>}
   </div>;
 }

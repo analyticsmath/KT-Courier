@@ -159,8 +159,8 @@ export function evaluateCourierCommissionPlanCoverage(input: Pick<CommissionCove
     ready,
     reasonCode,
     summary: ready
-      ? "A current independently approved global courier commission plan covers personal parcel settlement."
-      : "Require one current independently approved global courier commission plan; marketplace store plans are evaluated for their own eligible scopes.",
+      ? "A current approved global courier commission plan covers personal parcel settlement."
+      : "Check that exactly one approved courier commission plan is active for personal parcels.",
     evidence: { courierPlanCount: courierPlans.length },
   } as const;
 }
@@ -199,10 +199,10 @@ export function evaluateMarketplaceStoreCommissionPlanCoverage(input: Commission
     reasonCode,
     summary: ready
       ? activeStoreIds.length > 0
-        ? "Current independently approved marketplace subtotal plans cover every commercially eligible store settlement scope."
-        : "No commercially eligible marketplace store settlement scope currently requires a store commission plan."
+        ? "Every eligible store has an approved commission plan for its merchandise subtotal."
+        : "No eligible store currently needs a commission plan."
       : nonNegotiatedStorePlanCount > 0 ? "One or more active store agreements are outside the negotiated 8–10% subtotal range. Finance must review and approve new versions; historic settled orders remain unchanged."
-      : "A publicly trading store requires its own current independently approved marketplace subtotal plan. Resolve that store’s agreement; onboarding and historic orders do not require a new trading agreement.",
+      : "Check that each public store has exactly one active, approved commission plan for the merchandise subtotal.",
     evidence: {
       activeStoreCount: activeStoreIds.length,
       activeStorePlanCount: activeStoreIds.filter((id) => storePlanCounts.get(id) === 1).length,
@@ -226,8 +226,8 @@ export function evaluateCommissionPlanCoverage(input: CommissionCoverageInput) {
         ? courier.reasonCode
         : marketplace.reasonCode,
     summary: ready
-      ? "Current independently approved courier and active-store commission plans cover launch settlement scopes."
-      : "Require one current independently approved global courier plan and one current marketplace subtotal plan for every active store; drafts and unrelated scopes do not count.",
+      ? "Current approved courier and active-store commission plans cover launch settlement scopes."
+      : "Check the active courier plan and each trading store’s own commission plan. Approve and activate any missing agreement.",
     evidence: {
       ...marketplace.evidence,
       courierPlanCount: courier.evidence.courierPlanCount,

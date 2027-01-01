@@ -1,18 +1,27 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { createContext, useContext, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
+
+// Reset dirty state only when the server renders a different saved revision.
+const EditContext = createContext<{ dirty: boolean; markDirty: () => void }>({ dirty: false, markDirty: () => {} });
+export function CommissionPlanRevision({ children }: { children?: ReactNode }) {
+  const [dirty, setDirty] = useState(false);
+  return <EditContext.Provider value={{ dirty, markDirty: () => setDirty(true) }}>{children}</EditContext.Provider>;
+}
+export const useCommissionEdit = () => useContext(EditContext);
 
 type Action = "submit" | "approve" | "activate" | "reject" | "retire";
 type Props = Readonly<{ id: string; status: string; canReview: boolean; canApprove: boolean; ownerVersion?: number; expired?: boolean }>;
 
 export function CommissionPlanActions({ id, status, canReview, canApprove, ownerVersion, expired = false }: Props) {
+  const { dirty } = useCommissionEdit();
   const router = useRouter();
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const action = async (name: Action, approveVersion?: number) => {
-    if (pending.current) return;
+    if (dirty || pending.current) return;
     pending.current = true;
     setBusy(true);
     setMessage(null);
@@ -39,15 +48,16 @@ export function CommissionPlanActions({ id, status, canReview, canApprove, owner
   };
 
   return <section aria-label="commission-plan-actions">
-    <h2 className="font-semibold">Lifecycle actions</h2>
+    <h2 className="font-semibold">Plan actions</h2>
+    {dirty && <p role="status">Save or discard your changes before submitting or activating this plan.</p>}
     <div className="mt-3 flex flex-wrap gap-2">
       {!expired && canReview && canApprove && ownerVersion !== undefined && ["DRAFT", "UNDER_REVIEW"].includes(status) &&
-        <button type="button" disabled={busy} onClick={() => void action("activate", ownerVersion)}>Approve and activate</button>}
-      {!expired && status === "DRAFT" && canReview && <button type="button" disabled={busy} onClick={() => void action("submit")}>Submit for review</button>}
-      {!expired && status === "UNDER_REVIEW" && canApprove && <button type="button" disabled={busy} onClick={() => void action("approve")}>Approve</button>}
-      {status === "UNDER_REVIEW" && canReview && <button type="button" disabled={busy} onClick={() => void action("reject")}>Reject</button>}
-      {!expired && status === "APPROVED" && canApprove && <button type="button" disabled={busy} onClick={() => void action("activate")}>Activate</button>}
-      {status === "ACTIVE" && canApprove && <button type="button" disabled={busy} onClick={() => void action("retire")}>Retire</button>}
+        <button type="button" disabled={busy || dirty} onClick={() => void action("activate", ownerVersion)}>Approve and activate</button>}
+      {!expired && status === "DRAFT" && canReview && <button type="button" disabled={busy || dirty} onClick={() => void action("submit")}>Submit for review</button>}
+      {!expired && status === "UNDER_REVIEW" && canApprove && <button type="button" disabled={busy || dirty} onClick={() => void action("approve")}>Approve</button>}
+      {status === "UNDER_REVIEW" && canReview && <button type="button" disabled={busy || dirty} onClick={() => void action("reject")}>Reject</button>}
+      {!expired && status === "APPROVED" && canApprove && <button type="button" disabled={busy || dirty} onClick={() => void action("activate")}>Activate</button>}
+      {status === "ACTIVE" && canApprove && <button type="button" disabled={busy || dirty} onClick={() => void action("retire")}>Retire</button>}
     </div>
     {message && <p role="status">{message}</p>}
   </section>;

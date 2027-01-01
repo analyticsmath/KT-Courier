@@ -66,3 +66,18 @@ it("flags a store plan whose period ended while still awaiting independent revie
   expect(classifyStoreCommissionReadiness([elapsed, { ...active, id: "valid", versionNumber: 2 }], null, now))
     .toMatchObject({ ready: true, planId: "valid" });
 });
+
+it("opens an actionable replacement ahead of the expired active plan", () => {
+  const expired = { ...active, effectiveUntil: now };
+  for (const status of ["DRAFT", "UNDER_REVIEW", "APPROVED"]) {
+    const replacement = { ...active, id: "replacement", versionNumber: 2, status };
+    expect(classifyStoreCommissionReadiness([expired, replacement], null, now))
+      .toMatchObject({ planId: "replacement", ready: false, status: status === "APPROVED" ? "APPROVED_NOT_ACTIVE" : "NOT_APPROVED" });
+    expect(classifyStoreCommissionReadiness([replacement, active], null, now))
+      .toMatchObject({ planId: active.id, ready: true });
+  }
+  for (const status of ["REJECTED", "RETIRED"]) {
+    expect(classifyStoreCommissionReadiness([{ ...active, status }], null, now))
+      .toMatchObject({ ready: false, status: "MISSING", planId: null });
+  }
+});

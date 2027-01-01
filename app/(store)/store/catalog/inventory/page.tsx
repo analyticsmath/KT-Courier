@@ -46,7 +46,7 @@ export default async function StoreCatalogInventoryPage() {
                 <div>
                   <p className="font-semibold">{item.offer.product.title}</p>
                   <p className="mt-1 text-xs text-[var(--eo-text-muted)]">
-                    {item.offer.variant.title}
+                    {item.offer.variant.title} · {item.offer.storeSku}
                   </p>
                 </div>
               ),
@@ -83,14 +83,13 @@ export default async function StoreCatalogInventoryPage() {
         <ProtectedState
           kind="empty"
           title="No inventory records are available"
-          description="Inventory appears only after the existing catalog and stock-movement authorities create a store-owned item."
+          description="Create a product with a store offer, then return here to record stock."
         />
       )}
-      <OperationalPanel title="Inventory evidence" padding="compact">
+      <OperationalPanel title="Stock records" padding="compact">
         <p className="text-sm text-[var(--eo-text-secondary)]">
-          Receipts, damage, loss, returns, and corrections retain their
-          canonical actor, reason, operation, and resulting-stock evidence. This
-          page does not add a client-side stock adjustment or reservation flow.
+          Use the SKU to match the product and variant. Record only the units you received.
+          The available quantity excludes stock reserved for orders.
         </p>
       </OperationalPanel>
     </ProtectedPageFrame>

@@ -275,7 +275,7 @@ export function StoreCatalogWizard({ storeId, productTypes, categories, draftOwn
     } finally { inFlight.current = false; setSaving(false); }
   }
 
-  if (saved) return <Card><h2 className="text-xl font-bold">Listing draft saved</h2><p className="mt-3" role="status">{status}</p><div className="mt-4 space-y-3"><Link className="underline" href={scopeStoreHref(`/store/catalog/products/${saved.productReference}`, storeId)}>View saved product</Link><ul className="space-y-2">{saved.offers.map(offer => <li key={offer.publicReference}><Link className="underline" href={scopeStoreHref(`/store/catalog/offers/${offer.publicReference}`, storeId)}>View saved offer{offer.variant ? `: ${offer.variant.title}` : offer.storeSku ? `: ${offer.storeSku}` : ""}</Link></li>)}</ul><p className="text-sm">Review and submit the product and each saved offer for independent approval.</p></div></Card>;
+  if (saved) return <Card><h2 className="text-xl font-bold">Listing draft saved</h2><p className="mt-3" role="status">{status}</p><div className="mt-4 space-y-3"><Link className="underline" href={scopeStoreHref(`/store/catalog/products/${saved.productReference}`, storeId)}>View saved product</Link><ul className="space-y-2">{saved.offers.map(offer => <li key={offer.publicReference}><Link className="underline" href={scopeStoreHref(`/store/catalog/offers/${offer.publicReference}`, storeId)}>View saved offer{offer.variant ? `: ${offer.variant.title}` : offer.storeSku ? `: ${offer.storeSku}` : ""}</Link></li>)}</ul><p className="text-sm">Open the saved product to submit it with its priced offers. You can also review each offer separately.</p></div></Card>;
 
   return (
     <div className="grid min-w-0 gap-6 lg:grid-cols-[15rem_minmax(0,1fr)]">

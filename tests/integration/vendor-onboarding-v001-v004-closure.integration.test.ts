@@ -7,6 +7,7 @@ import { prisma } from "@/lib/db/prisma";
 import { requireDisposableStoreSettlementDatabase } from "@/scripts/disposable-store-settlement-guard";
 import { ensureLedgerAccount, ensureWalletForOwner } from "@/lib/services/wallet-account.service";
 import { postLedgerJournal } from "@/lib/services/ledger-posting.service";
+import { CatalogProductSubmissionSchema } from "@/lib/validation/catalog";
 import { catalogPublicReference } from "@/lib/catalog/catalog-normalization";
 import { setStoreStatus } from "@/lib/services/admin-stores.service";
 import {
@@ -587,18 +588,30 @@ describe("V-001 through V-004 vendor onboarding, real proof and public parity", 
     const offerRef = draft.offers[0]!.publicReference;
     createdSettingKeys.push(`${PACKAGING_PREFIX}${offerRef}`);
 
-    const submittedProduct = await submitStoreCatalogProduct(store.id, draft.publicReference, owner.id, {
-      version: draft.version,
-      operationId: randomUUID(),
+    const listing = CatalogProductSubmissionSchema.parse({
+      version: draft.version, operationId: randomUUID(),
+      offers: [{ publicReference: offerRef, version: draft.offers[0]!.version,
+        priceReference: draft.offers[0]!.priceVersions[0]!.publicReference }],
     });
+    const submit = (input: typeof listing) => submitStoreCatalogProduct(store.id, draft.publicReference, owner.id, input);
+    const item = listing.offers![0]!;
+    for (const stale of [{ ...item, version: item.version + 1 }, { ...item, priceReference: catalogPublicReference("CPR") }]) {
+      await expect(submit({ ...listing, offers: [stale] })).rejects.toMatchObject({ code: "CATALOG_VERSION_CONFLICT" });
+      expect(await prisma.catalogProduct.findUniqueOrThrow({ where: { publicReference: draft.publicReference } }))
+        .toMatchObject({ status: "DRAFT", version: draft.version });
+      expect(await prisma.catalogOperationReceipt.count({ where: { operationId: listing.operationId } })).toBe(0);
+    }
+    const submittedProduct = await submit(listing);
+    expect(await submit(listing)).toEqual(submittedProduct);
+    await expect(submit({ ...listing, offers: undefined })).rejects.toMatchObject({ code: "OPERATION_REPLAY_MISMATCH" });
+    const submittedOffer = await prisma.storeCatalogOffer.findUniqueOrThrow({ where: { publicReference: offerRef } });
+    expect(submittedOffer).toMatchObject({ status: "SUBMITTED", version: item.version + 1, approvedByUserId: null });
+    expect(await prisma.catalogModerationCase.count({ where: { productId: submittedProduct.id } })).toBe(1);
+    expect(await prisma.catalogModerationCase.count({ where: { offerId: submittedOffer.id } })).toBe(1);
     const approvedProduct = await moderateCatalogProduct(submittedProduct.id, admin1.id, "APPROVE", {
       version: submittedProduct.version,
       operationId: randomUUID(),
       reasonCode: "V003_PRODUCT_APPROVAL",
-    });
-    const submittedOffer = await transitionStoreCatalogOffer(store.id, offerRef, owner.id, "SUBMITTED", {
-      version: draft.offers[0]!.version,
-      operationId: randomUUID(),
     });
     const approvedOffer = await moderateCatalogOffer(submittedOffer.id, admin1.id, "APPROVE", {
       version: submittedOffer.version,

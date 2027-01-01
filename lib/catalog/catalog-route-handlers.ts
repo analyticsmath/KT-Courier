@@ -5,6 +5,7 @@ import { requireStoreCatalogPermission, requireCatalogAdminPermission } from "@/
 import { catalogApiError, catalogJson, prepareCatalogMutation } from "@/lib/catalog/catalog-api-policy";
 import {
   CatalogActionSchema,
+  CatalogProductSubmissionSchema,
   CatalogCategoryCreateSchema,
   CatalogCategoryPatchSchema,
   CatalogDuplicateResolveSchema,
@@ -87,7 +88,8 @@ export async function storeProductPatch(request: NextRequest, publicReference: s
 export async function storeProductAction(request: NextRequest, publicReference: string, action: "submit" | "archive") {
   const permission = action === "submit" ? PERMISSIONS.CATALOG_SUBMIT : PERMISSIONS.CATALOG_MANAGE;
   const prepared = await storeMutation(request, permission, `/api/store/catalog/products/${publicReference}/${action}`); if (!("body" in prepared)) return prepared.response;
-  const parsed = CatalogActionSchema.safeParse(prepared.body); if (!parsed.success) return invalid();
+  const schema = action === "submit" ? CatalogProductSubmissionSchema : CatalogActionSchema;
+  const parsed = schema.safeParse(prepared.body); if (!parsed.success) return invalid();
   try {
     const product = action === "submit" ? await submitStoreCatalogProduct(prepared.store.id, publicReference, prepared.user.id, parsed.data) : await archiveStoreCatalogProduct(prepared.store.id, publicReference, prepared.user.id, parsed.data);
     return catalogJson({ product });

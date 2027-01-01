@@ -1,6 +1,7 @@
 "use client";
 
 import { planInstant, planInput } from "./commission-display";
+import { useCommissionEdit } from "./CommissionPlanActions";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
@@ -11,6 +12,7 @@ import type { getCommissionPlan } from "@/lib/services/commission-plan-query.ser
 type Plan = NonNullable<Awaited<ReturnType<typeof getCommissionPlan>>>;
 type Rule = Plan["rules"][number];
 export function CommissionPlanEditor({ plan }: { plan: Plan }) {
+  const { dirty, markDirty } = useCommissionEdit();
   const router = useRouter();
   const [rules, setRules] = useState<Rule[]>([...plan.rules]);
   const [busy, setBusy] = useState(false);
@@ -18,7 +20,7 @@ export function CommissionPlanEditor({ plan }: { plan: Plan }) {
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    setBusy(true); setMessage("");
+    markDirty(); setBusy(true); setMessage("");
     try {
       const response = await fetch(`/api/admin/commission-plans/${plan.id}`, {
         method: "PATCH", headers: { "Content-Type": "application/json" },
@@ -46,14 +48,16 @@ export function CommissionPlanEditor({ plan }: { plan: Plan }) {
       });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error ?? "Draft could not be saved.");
-      setMessage("Draft saved. Submit it for approval when the terms are correct.");
+      if (body.plan?.id !== plan.id || body.plan?.version !== plan.version + 1) throw new Error("Save could not be confirmed. Reload the plan before continuing.");
+      setMessage("Draft saved. Loading the updated terms…");
       router.refresh();
     } catch (error) { setMessage(error instanceof Error ? error.message : "Draft could not be saved."); }
     finally { setBusy(false); }
   }
-  return <form onSubmit={save} aria-label="Edit commission draft" aria-busy={busy} className="space-y-5">
+  return <form onChange={markDirty} onSubmit={save} aria-label="Edit commission draft" aria-busy={busy} className="space-y-5">
     <h2 className="text-lg font-semibold">Edit draft rules</h2>
     <p>Only the person who created this draft can edit it. Save your changes before submitting it for review.</p>
+    <fieldset disabled={busy} className="min-w-0 space-y-5">
     <div className="grid gap-4 sm:grid-cols-2">
       <div><Label htmlFor="draft-basis">Basis</Label><select id="draft-basis" name="basisType" defaultValue={plan.basisType}><option value="ORDER_SUBTOTAL">Order subtotal</option>{plan.subjectType === "COURIER_ORDER" && <option value="ORDER_TOTAL">Order total</option>}</select></div>
       <div><Label htmlFor="draft-calculation-version">Calculation version</Label><Input id="draft-calculation-version" name="calculationVersion" defaultValue={plan.calculationVersion} required maxLength={80} /></div>
@@ -82,6 +86,8 @@ export function CommissionPlanEditor({ plan }: { plan: Plan }) {
       </fieldset>;
     })}
     <Button type="submit" loading={busy}>Save draft</Button>
+    {dirty && <button type="button" className="ml-4 underline" onClick={() => window.location.reload()}>Discard edits and reload</button>}
+    </fieldset>
     {message && <p role="status">{message}</p>}
   </form>;
 }

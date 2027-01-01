@@ -125,10 +125,12 @@ export async function updateStoreCatalogOffer(storeId: string, publicReference: 
   });
 }
 
-export async function transitionStoreCatalogOffer(storeId: string, publicReference: string, actorUserId: string, toStatus: "SUBMITTED" | "PAUSED" | "ARCHIVED" | "ACTIVE", input: { version: number; operationId: string }) {
-  const request = { ...input, toStatus };
+export async function transitionStoreCatalogOffer(storeId: string, publicReference: string, actorUserId: string, toStatus: "SUBMITTED" | "PAUSED" | "ARCHIVED" | "ACTIVE", input: { version: number; operationId: string },
+  listing?: { tx: Prisma.TransactionClient; productId: string; priceReference: string },
+) {
+  const request = { ...input, toStatus, ...(listing ? { productId: listing.productId, priceReference: listing.priceReference } : {}) };
   const requestHash = catalogRequestHash(request);
-  return prisma.$transaction(async tx => {
+  const run = async (tx: Prisma.TransactionClient) => {
     const key = `${actorUserId}:offer-transition:${input.operationId}`;
     await tx.$queryRaw`SELECT TRUE AS locked FROM pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
     const current = await tx.storeCatalogOffer.findFirst({ where: { publicReference, storeId }, include: { priceVersions: true } });
@@ -136,6 +138,14 @@ export async function transitionStoreCatalogOffer(storeId: string, publicReferen
       const foreign = await tx.storeCatalogOffer.findUnique({ where: { publicReference }, select: { storeId: true } });
       if (foreign && foreign.storeId !== storeId) throw new CatalogOwnershipError();
       throw new CatalogNotFoundError("Store catalog offer was not found.");
+    }
+    if (listing) {
+      if (current.productId !== listing.productId || toStatus !== "SUBMITTED") throw new CatalogOwnershipError();
+      const price = current.priceVersions.find(row => row.publicReference === listing.priceReference);
+      if (!price || !["DRAFT", "SCHEDULED", "ACTIVE"].includes(price.status) ||
+          current.priceVersions.some(row => row.versionNumber > price.versionNumber)) {
+        throw new CatalogConflictError("CATALOG_VERSION_CONFLICT", "The offer price changed. Reload the product and check the saved prices.");
+      }
     }
     const receipt = await tx.catalogOperationReceipt.findUnique({ where: { actorUserId_action_operationId: { actorUserId, action: `OFFER:${toStatus}`, operationId: input.operationId } } });
     if (receipt) {
@@ -167,5 +177,6 @@ export async function transitionStoreCatalogOffer(storeId: string, publicReferen
     if (toStatus === "SUBMITTED") await tx.catalogModerationCase.create({ data: { publicReference: catalogPublicReference("CMC"), offerId: current.id, type: "OFFER", reasonCode: "OFFER_SUBMISSION", safeSummary: "Store offer submitted for catalog review.", submittedByUserId: actorUserId } });
     await recordCatalogEvidence(tx, { aggregateType: "OFFER", aggregateReference: publicReference, aggregateVersion: current.version + 1, action: toStatus, eventType: "OFFER_UPDATED", actorUserId, operation: { operationId: input.operationId, storeId, request } });
     return tx.storeCatalogOffer.findUniqueOrThrow({ where: { id: current.id } });
-  });
+  };
+  return listing ? run(listing.tx) : prisma.$transaction(run);
 }

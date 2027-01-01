@@ -50,7 +50,7 @@ export function classifyCensusStore(store: CensusStore, facts: Facts): CensusRow
   if (facts.commissionStatus && facts.commissionStatus !== "READY") {
     const reasons: Record<Exclude<StoreCommissionReadiness["status"], "READY">, string> = {
       MISSING: "No seller commission agreement",
-      NOT_APPROVED: "Seller commission agreement has not been independently approved",
+      NOT_APPROVED: "Seller commission agreement is awaiting approval",
       APPROVED_NOT_ACTIVE: "Approved seller commission agreement is not activated",
       OUTSIDE_EFFECTIVE_PERIOD: "Seller commission agreement is outside its effective period",
       ENTITLEMENT_MISMATCH: "Paid subscription requires a different commission agreement",
