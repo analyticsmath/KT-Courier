@@ -73,6 +73,7 @@ files.push("tests/integration/driver-engagement-classification.integration.test.
 files.push("tests/integration/driver-customer-reviews.integration.test.ts");
 files.push("tests/integration/driver-cash-batch-remittance.integration.test.ts");
 const isolatedAuditSuites = [
+  ["store_policy", "tests/integration/store-policy-publication.integration.test.ts"],
   ["marketing_revenue", "tests/phase-b/managed-marketing-revenue-reporting-postgres.test.ts"],
   ["customer_notifications", "tests/integration/customer-order-notifications.integration.test.ts"],
   ["cash_proof", "tests/integration/driver-cash-proof-limit.integration.test.ts"],
