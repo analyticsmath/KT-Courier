@@ -1,10 +1,11 @@
 "use client";
 import { utcDateInputToIso } from "@/lib/utils/utc-date-input";
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { DeliveryVersionActions, useReviewTime } from "./DeliveryVersionActions";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
-import { packagingPeriodEnded, pickEffectiveActivePackageVersion } from "@/lib/marketplace-checkout/effective-packaging";
+import { introducesSyntheticPackage, packagingPeriodEnded, pickEffectiveActivePackageVersion } from "@/lib/marketplace-checkout/effective-packaging";
 import type { TrustedPackageVersion } from "@/lib/marketplace-checkout/parcel-classification";
 
 import type { PackagingDeclaration } from "@/lib/services/catalog-packaging.service";
@@ -12,16 +13,12 @@ import { MeasuredConsignmentDraft } from "./MeasuredConsignmentDraft";
 
 type Version = TrustedPackageVersion & { updatedAt: string };
 export function MarketplaceTrustedPackageManager({ initial, actorId, canManage, isSuperAdmin = false }: { isSuperAdmin?: boolean; initial: Version[]; actorId: string; canManage: boolean }) {
-  const [viewedAt, setViewedAt] = useState<number | null>(null);
-  useEffect(() => {
-    const updateTime = () => setViewedAt(Date.now());
-    updateTime();
-    const timer = window.setInterval(updateTime, 60_000);
-    return () => window.clearInterval(timer);
-  }, []);
+  const viewedAt = useReviewTime();
   const [declarations, setDeclarations] = useState<PackagingDeclaration[]>([]);
   const [declarationCursor, setDeclarationCursor] = useState<string | null>(null);
-  const [versions, setVersions] = useState(initial); const [busy, setBusy] = useState(false); const [message, setMessage] = useState("");
+  const [versions, setVersions] = useState(initial);
+  const active = viewedAt === null ? null : pickEffectiveActivePackageVersion(versions, new Date(viewedAt));
+  const [busy, setBusy] = useState(false); const [message, setMessage] = useState("");
   async function request(method: string, body: unknown) {
     setBusy(true); setMessage("");
     try {
@@ -49,9 +46,9 @@ export function MarketplaceTrustedPackageManager({ initial, actorId, canManage, 
   }
   async function prepareDeclaration(declaration: PackagingDeclaration) {
     setBusy(true); try {
-      const response = await fetch("/api/admin/catalog-packaging-declarations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ offerReference: declaration.offerReference, revision: declaration.revision, expectedVersion: Math.max(0, ...versions.map(version => version.version)), reason: "Prepare vendor measured package for independent operational approval." }) });
+      const response = await fetch("/api/admin/catalog-packaging-declarations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ offerReference: declaration.offerReference, revision: declaration.revision, expectedVersion: Math.max(0, ...versions.map(version => version.version)), reason: "Prepare submitted package measurements for review." }) });
       const body = await response.json(); if (!response.ok) throw new Error(body.error ?? "Could not prepare review.");
-      const current = await fetch("/api/admin/marketplace-trusted-packages"); if (!current.ok) throw new Error("Draft saved. Reload to continue its review."); setVersions(await current.json()); setMessage("Packaging draft saved. Review the measurements below to approve and activate it.");
+      const current = await fetch("/api/admin/marketplace-trusted-packages"); if (!current.ok) throw new Error("Draft saved. Reload to continue its review."); setVersions(await current.json()); setMessage(isSuperAdmin ? "Packaging draft saved. Review the measurements below to approve and activate it." : "Packaging draft saved. Ask another authorised administrator to review it.");
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not prepare review."); } finally { setBusy(false); }
   }
   function draft(event: React.FormEvent<HTMLFormElement>) {
@@ -86,13 +83,9 @@ export function MarketplaceTrustedPackageManager({ initial, actorId, canManage, 
     {canManage ? <MeasuredConsignmentDraft disabled={busy} onSave={saveBundle} /> : null}
     {versions.length ? versions.map((version) => {
       const ended = viewedAt !== null && packagingPeriodEnded(version.effectiveTo, viewedAt);
-      const canProgress = !ended && (viewedAt !== null || version.effectiveTo === null);
       return <section id={`packaging-v${version.version}`} className="space-y-3 rounded border p-4" key={version.version}><h3>Packaging version {version.version} · {version.status}</h3><p>{version.packages.length} single packages · {(version.bundles ?? []).length} reviewed consignments · {version.effectiveFrom} to {version.effectiveTo ?? "open ended"}</p>
       <ul className="space-y-2 text-sm">{version.packages.map(entry => <li key={`${entry.storeId}:${entry.offerReference}:${entry.variantReference}:${JSON.stringify(entry.modifiers)}`} className="break-words"><p>Store {entry.storeId} · {entry.offerReference} · {entry.variantReference} · offer revision {entry.publicationVersion}</p><p>{entry.lengthCm} × {entry.widthCm} × {entry.heightCm} cm · {entry.weightKg} kg</p><p>Evidence: {entry.authorityReference}</p></li>)}</ul>
       {(version.bundles ?? []).map((bundle, index) => <article className="space-y-1 rounded-lg border p-3 text-sm" key={`${bundle.storeId}:${index}`}><h4 className="font-medium">Sealed consignment · store {bundle.storeId}</h4><p>{bundle.lines.length} offer lines · {bundle.lengthCm} × {bundle.widthCm} × {bundle.heightCm} cm · {bundle.weightKg} kg</p><p>Evidence: {bundle.authorityReference}</p><ul>{bundle.lines.map((line, i) => <li className="break-words" key={`${line.offerReference}:${i}`}>{line.quantity} × {line.offerReference} · {line.variantReference} · revision {line.publicationVersion}</li>)}</ul></article>)}
-      {canProgress && version.status === "DRAFT" && !isSuperAdmin && version.createdByUserId === actorId ? (
-        <p className="text-sm font-medium">You created this draft. A different administrator with Manage commercial configuration permission must review it.</p>
-      ) : null}
       {!canManage && version.status !== "RETIRED" ? (
         <p className="text-sm">Read-only access. Reviewing packaging requires Manage commercial configuration permission.</p>
       ) : null}
@@ -100,24 +93,9 @@ export function MarketplaceTrustedPackageManager({ initial, actorId, canManage, 
         <p className="text-sm font-medium">This period has ended. Check the current seller measurements and prepare a new version for review.</p>
       ) : null}
       {canManage && version.status !== "RETIRED" ? (
-        <form key={version.updatedAt + String(ended)} className="flex flex-wrap gap-3" onSubmit={(event) => {
-          event.preventDefault();
-          const data = new FormData(event.currentTarget);
-          if (!data.get("action")) return;
-          void request("PATCH", { version: version.version, expectedUpdatedAt: version.updatedAt, action: data.get("action"), reason: data.get("reason") });
-        }}>
-          <div>
-            <Label htmlFor={`package-review-${version.version}`}>Packaging review reason</Label>
-            <Input id={`package-review-${version.version}`} name="reason" minLength={10} maxLength={500} required />
-          </div>
-          <select name="action" aria-label={`Packaging action for version ${version.version}`} className="border p-3" defaultValue="" required>
-            <option value="" disabled>Choose an action</option>
-            {canProgress && version.status === "DRAFT" && (isSuperAdmin || version.createdByUserId !== actorId) ? <>{isSuperAdmin && <option value="APPROVE_AND_ACTIVATE">Approve and activate</option>}<option value="APPROVE">{isSuperAdmin ? "Approve only" : "Approve independently"}</option></> : null}
-            {canProgress && version.status === "APPROVED" ? <option value="ACTIVATE">Activate reviewed packaging</option> : null}
-            <option value="RETIRE">Retire packaging version</option>
-          </select>
-          <Button type="submit" disabled={busy}>Apply packaging action</Button>
-        </form>
+        <DeliveryVersionActions key={version.updatedAt} packaging version={version}
+          isSuperAdmin={isSuperAdmin && !introducesSyntheticPackage(version, active)} actorId={actorId} busy={busy} viewedAt={viewedAt}
+          onDecision={(action, reason) => void request("PATCH", { version: version.version, expectedUpdatedAt: version.updatedAt, action, reason })} />
       ) : null}</section>}) : <p>No trusted packaging exists. Size-specific tariffs remain unavailable.</p>}
   </div>;
 }

@@ -270,7 +270,7 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
               : commissionReadiness?.status === "OUTSIDE_EFFECTIVE_PERIOD" ? "Check the commission dates. A future plan starts on its effective date. An expired agreement needs a new plan."
               : commissionReadiness?.status === "ENTITLEMENT_MISMATCH" ? "Subscription entitlement does not match an effective approved plan"
               : commissionReadiness?.status === "AMBIGUOUS" ? "Multiple active plans overlap. Finance must resolve the competing agreements."
-              : commissionReadiness?.status === "AGREEMENT_INVALID" ? "The active agreement does not meet the independently approved 8–10% subtotal policy."
+              : commissionReadiness?.status === "AGREEMENT_INVALID" ? "The active agreement does not meet the approved 8–10% subtotal policy."
               : "Open the commission plan to approve or activate it"}
           </p>
           {commissionReadiness?.planReference ? <p className="text-sm">Policy reference: {commissionReadiness.planReference}</p> : null}

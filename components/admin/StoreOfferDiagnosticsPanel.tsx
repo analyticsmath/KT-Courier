@@ -72,7 +72,7 @@ export function StoreOfferDiagnosticsPanel({
               {offer.failedReasonCodes.includes("TRUSTED_PACKAGE_MISSING") && (
                 <p className="text-sm">
                   {offer.packaging.declarationPresent
-                    ? "Check the latest measurements in Vendor package submissions and submit the correct revision for independent approval."
+                    ? "Open Vendor package submissions, check the latest measurements and prepare the matching version for approval."
                     : "Ask the store owner to open this product, select Delivery packaging and the matching SKU, enter the packed dimensions, weight and a packing description of at least 10 characters, then select Submit package for review."}
                   {" "}<Link className="underline" href="/admin/marketplace-delivery-policy">Review delivery packaging</Link>.
                   Refreshing the listing cannot approve packaging.

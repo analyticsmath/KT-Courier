@@ -1,3 +1,4 @@
+import { introducesSyntheticPackage } from "@/lib/marketplace-checkout/effective-packaging";
 import type { Prisma } from "@prisma/client";
 import type { TrustedPackageVersion } from "@/lib/marketplace-checkout/parcel-classification";
 import { PlatformError } from "@/lib/client-platform/contracts";
@@ -41,11 +42,10 @@ export async function validateQaPackageReview(
   qaOnly: boolean,
 ) {
   if (!qaOnly) {
-    const unchanged = new Set(active?.packages.map(p => JSON.stringify(p)));
-    const introducesSynthetic = target.packages.some(p =>
-      (p.qaScope?.qaAcceptanceOnly || p.authorityReference.startsWith("qa-synthetic-pkg:")) &&
-      !unchanged.has(JSON.stringify(p)));
-    if (!introducesSynthetic) return;
+    if (!introducesSyntheticPackage(target, active)) return;
+  }
+  if (target.ownerApproved) {
+    throw new PlatformError("INDEPENDENT_REVIEW_REQUIRED", "A second administrator must review synthetic QA measurements.", 403);
   }
   const entry = qaPackageChange(target, active);
   if (!entry?.qaScope) {

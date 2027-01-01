@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { beforeAll, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/db/prisma";
 import { saveDeliveryMatrix, actOnDeliveryMatrix, listDeliveryMatrices } from "@/lib/marketplace-checkout/delivery-policy-configuration";
@@ -63,15 +64,28 @@ describe("production closure configuration transactions on isolated PostgreSQL",
     await expect(updateDeliveryRegion(region.id, { active: true, expectedUpdatedAt: region.updatedAt.toISOString() }, author.id)).rejects.toMatchObject({ status: 409 });
     expect(await prisma.adminActivityLog.count({ where: { entityType: "DeliveryRegion", entityId: region.id } })).toBe(2);
   });
-  it("persists immutable tariff versions and genuine independent approval; stale edits and self-approval fail", async () => {
-    const draft = await saveDeliveryMatrix(author.id, { effectiveFrom: new Date(Date.now() - 1000).toISOString(), effectiveTo: null, expectedVersion: 0, reason: "Disposable matrix authority test", rules: [{ key: "DISPOSABLE", sizeClass: "ANY", minDistanceKm: 0, maxDistanceKm: 40, province: "Gauteng", regionId: null, storeId: null, fee: "10.00", highRiskSurcharge: "2.00", minimumFee: "5.00", maximumFee: "20.00" }] });
+  it("persists immutable tariff versions and genuine independent approval; stale edits and ordinary admin self-approval fail", async () => {
+    const maker = await createUser(`${tag}-tariff-maker`, "ADMIN");
+    const draft = await saveDeliveryMatrix(maker.id, { effectiveFrom: new Date(Date.now() - 1000).toISOString(), effectiveTo: null, expectedVersion: 0, reason: "Disposable matrix authority test", rules: [{ key: "DISPOSABLE", sizeClass: "ANY", minDistanceKm: 0, maxDistanceKm: 40, province: "Gauteng", regionId: null, storeId: null, fee: "10.00", highRiskSurcharge: "2.00", minimumFee: "5.00", maximumFee: "20.00" }] });
     let version = (await listDeliveryMatrices()).find((v) => v.version === draft.version)!;
-    await expect(actOnDeliveryMatrix(author.id, { version: draft.version, expectedUpdatedAt: version.updatedAt, action: "APPROVE", reason: "Invalid self review test" })).rejects.toMatchObject({ status: 403 });
+    await expect(actOnDeliveryMatrix(maker.id, { version: draft.version, expectedUpdatedAt: version.updatedAt, action: "APPROVE", reason: "Invalid self review test" })).rejects.toMatchObject({ status: 403 });
+    await expect(actOnDeliveryMatrix(maker.id, { version: draft.version, expectedUpdatedAt: version.updatedAt, action: "APPROVE_AND_ACTIVATE", reason: "Admin cannot publish" })).rejects.toMatchObject({ status: 403 });
     await actOnDeliveryMatrix(reviewer.id, { version: draft.version, expectedUpdatedAt: version.updatedAt, action: "APPROVE", reason: "Disposable independent review" });
     await expect(actOnDeliveryMatrix(reviewer.id, { version: draft.version, expectedUpdatedAt: version.updatedAt, action: "ACTIVATE", reason: "Stale activation test" })).rejects.toMatchObject({ status: 409 });
     version = (await listDeliveryMatrices()).find((v) => v.version === draft.version)!;
     await actOnDeliveryMatrix(reviewer.id, { version: draft.version, expectedUpdatedAt: version.updatedAt, action: "ACTIVATE", reason: "Disposable tariff activation" });
     expect(selectMarketplaceDeliveryPolicy(await listDeliveryMatrices(), { distanceKm: 10, sizeClass: null, province: "Gauteng", regionId: "disposable", storeId: "disposable", highRisk: true }).fee).toBe("12.00");
+    const next = await saveDeliveryMatrix(author.id, {
+      expectedVersion: version.version, effectiveFrom: draft.effectiveFrom, effectiveTo: null,
+      rules: draft.rules, reason: "Reviewed owner tariff for region",
+    });
+    const saved = (await listDeliveryMatrices()).find(v => v.version === next.version)!;
+    const publish = { action: "APPROVE_AND_ACTIVATE" as const, version: next.version,
+      expectedUpdatedAt: saved.updatedAt, reason: "Verified delivery bands and fees" };
+    await expect(actOnDeliveryMatrix(maker.id, publish)).rejects.toMatchObject({ status: 403 });
+    await expect(actOnDeliveryMatrix(author.id, publish)).resolves.toMatchObject({
+      status: "ACTIVE", ownerApproved: true, approvedByUserId: author.id,
+    });
   });
   it("keeps author-submitted acceptance blocked until independent review and binds it to the exact release", async () => {
     const evidence = { kind: "CI" as const, key: "current_ci_certification" as const, releaseSha: "a".repeat(40), observedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60000).toISOString(), evidenceReference: "disposable:ci-evidence", reason: "Disposable evidence governance test", runUrl: "https://github.com/analyticsmath/KT-Courier/actions/runs/1", conclusion: "SUCCESS" as const, skippedCriticalTests: 0 as const, testsPassed: 1 };
@@ -80,7 +94,7 @@ describe("production closure configuration transactions on isolated PostgreSQL",
     const approved = await reviewAcceptanceEvidence(reviewer.id, { key: evidence.key, expectedVersion: draft.version, action: "APPROVE", reason: "Independent disposable evidence review" });
     expect(evidenceIsCurrent(approved, evidence.releaseSha)).toBe(true); expect(evidenceIsCurrent(approved, "b".repeat(40))).toBe(false);
   });
-  it("keeps COD as a draft, denies its author, and activates only reviewed 50/50 scope against the current secure remittance version", async () => {
+  it("keeps COD as a draft, requires separate bank instructions even for the owner, and activates only reviewed 50/50 scope against the current secure remittance version", async () => {
     const owner = await createUser(`${tag}-store`, "STORE"); await prisma.user.update({ where: { id: owner.id }, data: { emailVerifiedAt: new Date() } });
     const store = await prisma.store.create({ data: { name: tag, slug: `${tag}-store`, ownerUserId: owner.id, status: "ACTIVE" } });
     const closureService = await prisma.deliveryServiceDefinition.create({
@@ -117,9 +131,10 @@ describe("production closure configuration transactions on isolated PostgreSQL",
       const saved = await savePaymentConfiguration(author, { storeId: store.id, deliveryServiceId: "CLIENT_CLOSURE", provinces: ["Gauteng"], regionId: null, orderId: null, mode: "DEPOSIT_PLUS_COD", depositPercent: "0.5", maximumCodAmount: "10.00", active: true, expectedVersion: 0, effectiveFrom, effectiveTo, reason: "Disposable COD operating draft" });
       expect((await prisma.paymentMethodPolicy.findUniqueOrThrow({ where: { id: saved.id } })).status).toBe("INACTIVE");
       const review = { policyId: saved.id, expectedVersion: saved.version, remittanceVerified: true as const, settlementTiming: "Before midnight SAST on the day of collection", reason: "Disposable independent COD approval" };
-      await expect(approvePaymentConfiguration(author, review)).rejects.toMatchObject({ status: 403 });
+      await expect(approvePaymentConfiguration(author, review)).rejects.toMatchObject({ code: "COD_REMITTANCE_REVIEW_REQUIRED" });
       await expect(approvePaymentConfiguration(reviewer, review)).rejects.toMatchObject({ code: "COD_REMITTANCE_REVIEW_REQUIRED" });
       await saveBankInstructions(author, { bankName: "Disposable test institution", accountName: "Disposable fixture", accountNumber: "0".repeat(8), branchCode: "0".repeat(6), referenceHint: "Disposable order reference", expectedVersion: 0 });
+      await expect(approvePaymentConfiguration(author, review)).rejects.toMatchObject({ code: "COD_REMITTANCE_REVIEW_REQUIRED" });
       const approved = await approvePaymentConfiguration(reviewer, review); const row = await prisma.paymentMethodPolicy.findUniqueOrThrow({ where: { id: approved.id } });
       expect(row.status).toBe("ACTIVE"); expect(row.createdByUserId).toBe(author.id); expect(row.policyEvidence).toMatchObject({ approvedByUserId: reviewer.id, remittanceApproved: true });
       expect(row.effectiveFrom.toISOString()).toBe(effectiveFrom); expect(row.effectiveTo?.toISOString()).toBe(effectiveTo);
@@ -147,7 +162,7 @@ describe("production closure configuration transactions on isolated PostgreSQL",
     const laneEnv = {
       NODE_ENV: "test",
       PAYSTACK_ACCEPTANCE_SANDBOX_ENABLED: "true",
-      PAYSTACK_ACCEPTANCE_SANDBOX_SECRET_KEY: "sk_test_closure_disposable_secret_1234",
+      PAYSTACK_ACCEPTANCE_SANDBOX_SECRET_KEY: `sk_test_${randomBytes(20).toString("hex")}`,
       PAYMENT_APP_ORIGIN: "https://ktcouriers.test",
       RAILWAY_GIT_COMMIT_SHA: releaseSha,
     };
@@ -338,8 +353,8 @@ describe("production closure configuration transactions on isolated PostgreSQL",
     const dbUrlRaw = process.env.DATABASE_URL;
     if (!dbUrlRaw) throw new Error("DATABASE_URL required for PostgreSQL closure integration test.");
 
-    const roRole = "kt_audit_ro_closure";
-    const roPass = "kt_readonly_disposable_pw_2026";
+    const roRole = `kt_audit_ro_closure_${randomBytes(8).toString("hex")}`;
+    const roPass = randomBytes(32).toString("hex");
     const roParsed = new URL(dbUrlRaw);
     roParsed.username = roRole;
     roParsed.password = roPass;

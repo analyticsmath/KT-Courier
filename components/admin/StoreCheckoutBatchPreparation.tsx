@@ -49,7 +49,7 @@ export function StoreCheckoutBatchPreparation({ stores }: { stores: readonly Can
             const payload = await write.json();
             halt = write.status === 401 || write.status === 403 || write.status === 429 || write.status >= 500;
             result = write.ok && payload.status === "PENDING_REVIEW"
-              ? { ...store, outcome: "Prepared", detail: "Real-source checkout proof recorded for independent review." }
+              ? { ...store, outcome: "Prepared", detail: "Check saved. Open this store to review the result and approve checkout." }
               : { ...store, outcome: "Blocked", detail: payload.error ?? "Proof was not confirmed. Inspect the individual store." };
           }
         } catch {

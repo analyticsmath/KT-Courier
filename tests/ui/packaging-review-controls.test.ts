@@ -14,8 +14,8 @@ it("explains who can approve and never preselects retirement", async () => {
     effectiveTo: "2020-01-02T00:00:00Z", updatedAt: "2020-01-01T00:00:00Z", packages: [],
   }];
   const versions = [{ ...initial[0], version: 5, effectiveTo: null }, ...initial];
-  const render = async (actorId: string, canManage: boolean) => act(async () => {
-    root.render(React.createElement(MarketplaceTrustedPackageManager, { initial: versions, actorId, canManage }));
+  const render = async (actorId: string, canManage: boolean, isSuperAdmin = false) => act(async () => {
+    root.render(React.createElement(MarketplaceTrustedPackageManager, { initial: versions, actorId, canManage, isSuperAdmin }));
   });
   try {
     await render("maker", true);
@@ -31,6 +31,23 @@ it("explains who can approve and never preselects retirement", async () => {
     expect(host.querySelector('#packaging-v4 option[value="APPROVE"]')).toBeNull();
     expect(host.querySelector('#packaging-v4 option[value="RETIRE"]')).toBeTruthy();
     expect(host.querySelector<HTMLSelectElement>('select[name="action"]')?.checkValidity()).toBe(false);
+    await render("maker", true, true);
+    expect(host.textContent).not.toContain("You created this draft");
+    expect(host.querySelector('#packaging-v4 button[value="APPROVE_AND_ACTIVATE"]')).toBeNull();
+    const publish = host.querySelector<HTMLButtonElement>('#packaging-v5 button[value="APPROVE_AND_ACTIVATE"]')!;
+    expect(publish.textContent).toBe("Approve and activate");
+    const request = vi.fn().mockResolvedValue({ ok: false, json: async () => ({ error: "Version changed." }) });
+    vi.stubGlobal("fetch", request);
+    await act(async () => publish.click());
+    expect(request).not.toHaveBeenCalled();
+    host.querySelector<HTMLInputElement>('#package-review-5')!.value = "Checked seller measurements";
+    await act(async () => publish.click());
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(request.mock.calls[0][1].body)).toEqual({
+      action: "APPROVE_AND_ACTIVATE", version: 5,
+      expectedUpdatedAt: versions[0].updatedAt, reason: "Checked seller measurements",
+    });
+    expect(host.textContent).toContain("Version changed.");
   } finally {
     await act(async () => root.unmount());
     vi.unstubAllGlobals();

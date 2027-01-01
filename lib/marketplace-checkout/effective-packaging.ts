@@ -22,3 +22,10 @@ export function pickEffectiveActivePackageVersion(
     .sort((left, right) => right.version - left.version);
   return active[0] ?? null;
 }
+
+export function introducesSyntheticPackage(target: TrustedPackageVersion, active: TrustedPackageVersion | null) {
+  const unchanged = new Set(active?.packages.map(p => JSON.stringify(p)));
+  return target.packages.some(p =>
+    (p.qaScope?.qaAcceptanceOnly || p.authorityReference.startsWith("qa-synthetic-pkg:")) &&
+    !unchanged.has(JSON.stringify(p)));
+}

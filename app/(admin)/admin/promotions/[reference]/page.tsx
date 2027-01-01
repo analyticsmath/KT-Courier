@@ -39,7 +39,7 @@ export default async function Page({
     }).then(rows => rows.map(row => ({ id: row.customerUserId, label: row.customerUserId, kind: "CUSTOMER" as const }))) : []),
   ] : [];
   const actions: { endpoint: string; label: string }[] = [];
-  if (c.ownerType === "PLATFORM" && c.status === "DRAFT" && submit) actions.push({ endpoint: "submit", label: "Submit for independent review" });
+  if (c.ownerType === "PLATFORM" && c.status === "DRAFT" && submit) actions.push({ endpoint: "submit", label: user.role === "SUPER_ADMIN" ? "Submit for review" : "Submit for independent review" });
   if (c.ownerType === "PLATFORM" && c.status === "UNDER_REVIEW") {
     if (approve) actions.push({ endpoint: "approve", label: "Approve campaign rules" });
     if (review) actions.push({ endpoint: "reject", label: "Request changes" });

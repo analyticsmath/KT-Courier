@@ -35,6 +35,9 @@ export async function actOnDeliveryMatrix(actorId: string, input: z.infer<typeof
     const row = await tx.systemSetting.findUnique({ where: { key: prefix + data.version } });
     if (!row || row.updatedAt.toISOString() !== data.expectedUpdatedAt) throw new PlatformError("VERSION_CONFLICT", "Matrix changed. Refresh before reviewing.", 409);
     const prior = DeliveryPolicyVersionSchema.parse(row.value);
+    if (data.action !== "RETIRE" && prior.effectiveTo && Date.parse(prior.effectiveTo) <= Date.now()) {
+      throw new PlatformError("TARIFF_PERIOD_ENDED", "This tariff has expired. Save a new version with current dates.", 409);
+    }
     const next = { ...prior };
     const publish = data.action === "APPROVE_AND_ACTIVATE";
     if (data.action === "APPROVE" || publish) {

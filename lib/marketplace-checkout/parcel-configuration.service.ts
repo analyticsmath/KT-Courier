@@ -148,7 +148,7 @@ export async function actOnTrustedPackageVersion(
       return parsedRow.success ? [parsedRow.data] : [];
     });
     if (data.action !== "RETIRE") {
-      await validateQaPackageReview(tx, prior, pickEffectiveActivePackageVersion(beforeVersions, new Date()), reviewScope === "QA_ONLY");
+      await validateQaPackageReview(tx, { ...prior, ownerApproved: next.ownerApproved }, pickEffectiveActivePackageVersion(beforeVersions, new Date()), reviewScope === "QA_ONLY");
     }
     await tx.systemSetting.update({ where: { id: row.id, updatedAt: row.updatedAt }, data: { value: next as unknown as Prisma.InputJsonValue } });
     await tx.adminActivityLog.create({ data: { actorUserId: actorId, action: "UPDATE", entityType: "MarketplaceTrustedPackaging", entityId: row.id, message: data.reason, metadata: { ownerApproved: next.ownerApproved === true, version: next.version, beforeStatus: prior.status, afterStatus: next.status } } });
