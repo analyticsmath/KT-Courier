@@ -175,6 +175,13 @@ async function transitionPlan(planId: string, actorUserId: string, operationId: 
     }
     let plan = await tx.commissionPlan.findUnique({ where: { id: planId }, include: { rules: { orderBy: { priority: "asc" } } } });
     if (!plan) throw new CommissionError("COMMISSION_PLAN_NOT_FOUND", "Commission plan was not found.");
+    // A stale dashboard must not activate a spent window and invalidate a
+    // working store certification. Replays above, rejection and retirement
+    // remain available after expiry.
+    if (plan.subjectType === "MARKETPLACE_STORE_ORDER" && plan.effectiveUntil &&
+        plan.effectiveUntil.getTime() <= Date.now() && (to === "UNDER_REVIEW" || to === "APPROVED" || to === "ACTIVE")) {
+      throw new CommissionError("COMMISSION_PLAN_EXPIRED", "This store agreement has ended.");
+    }
     const requiresSeparateReview = plan.scopeKey.startsWith("PROMOTER:") || plan.scopeKey.startsWith("QA:") ||
       plan.rules.some(rule => rule.beneficiaryType === "PROMOTER");
     // One owner decision, all three history entries, one commit. The active
@@ -207,13 +214,6 @@ async function transitionPlan(planId: string, actorUserId: string, operationId: 
       }
     }
     assertCommissionPlanTransition(plan.status, to);
-    // A stale dashboard must not activate a spent window and invalidate a
-    // working store certification. Replays above, rejection and retirement
-    // remain available after expiry.
-    if (plan.subjectType === "MARKETPLACE_STORE_ORDER" && plan.effectiveUntil &&
-        plan.effectiveUntil.getTime() <= Date.now() && (to === "UNDER_REVIEW" || to === "APPROVED" || to === "ACTIVE")) {
-      throw new CommissionError("COMMISSION_PLAN_EXPIRED", "This store agreement has ended.");
-    }
     if (to === "UNDER_REVIEW" || to === "APPROVED" || to === "ACTIVE") normalizedDraft({ subjectType: plan.subjectType, scopeKey: plan.scopeKey, basisType: plan.basisType, calculationVersion: plan.calculationVersion, effectiveFrom: plan.effectiveFrom.toISOString(), effectiveUntil: plan.effectiveUntil?.toISOString(), rules: plan.rules.map((rule) => ({ ...rule, fixedAmount: rule.fixedAmount?.toFixed(2), minimumAmount: rule.minimumAmount?.toFixed(2), maximumAmount: rule.maximumAmount?.toFixed(2), rateBasisPoints: rule.rateBasisPoints ?? undefined })) });
     const ownerApproved = to === "APPROVED" && plan.createdByUserId === actorUserId;
     if (ownerApproved && (requiresSeparateReview || !await isActiveSuperAdmin(tx, actorUserId))) throw new CommissionError("COMMISSION_MAKER_CHECKER_REQUIRED", "The plan creator cannot approve the same policy version.");
