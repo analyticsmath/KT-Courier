@@ -1,3 +1,4 @@
+import { requiredDomainNotificationDefinitions } from "@/lib/notifications/required-domain-definitions";
 import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { prisma } from "@/lib/db/prisma";
@@ -32,7 +33,26 @@ describe.skipIf(!enabled)("reviewed client initialization on isolated PostgreSQL
       expect(policy?.version).toBe("2026-10-06-client-v1");
       expect(policy?.content.length).toBeGreaterThan(1000);
     }
+    const notificationState = async () => ({
+      templates: await prisma.notificationTemplate.findMany({ orderBy: { key: "asc" }, select: { id: true, key: true } }),
+      versions: await prisma.notificationTemplateVersion.findMany({ orderBy: { id: "asc" }, select: { id: true, templateId: true, status: true, approvedAt: true } }),
+      policies: await prisma.notificationRecipientPolicyVersion.findMany({ orderBy: { key: "asc" }, select: { id: true, key: true, status: true } }),
+      routes: await prisma.notificationEventRoute.findMany({ orderBy: { key: "asc" }, select: { id: true, key: true } }),
+      routeVersions: await prisma.notificationEventRouteVersion.count(),
+      deliveries: await prisma.notificationDelivery.count(),
+    });
+    const prepared = await notificationState();
+    const definitions = requiredDomainNotificationDefinitions;
+    expect(prepared.templates.map(t => t.key).sort()).toEqual(definitions.map(d => d.templateKey).sort());
+    expect(prepared.routes.map(r => r.key).sort()).toEqual(definitions.map(d => d.routeKey).sort());
+    expect(prepared.policies.map(p => p.key).sort()).toEqual([...new Set(definitions.map(d => d.recipientPolicyKey))].sort());
+    expect(prepared.policies.every(p => p.status === "DRAFT")).toBe(true);
+    expect(prepared.versions.map(v => v.templateId).sort()).toEqual(prepared.templates.map(t => t.id).sort());
+    expect(prepared.versions.every(v => v.status === "UNDER_REVIEW" && !v.approvedAt)).toBe(true);
+    expect(prepared.routeVersions).toBe(0);
+    expect(prepared.deliveries).toBe(0);
     execute("scripts/initialize-reviewed-client-launch.ts");
+    expect(await notificationState()).toEqual(prepared);
     expect(await prisma.legalDocumentVersion.findMany({ orderBy: { id: "asc" } })).toEqual(before);
     expect(await prisma.companyProfileVersion.count()).toBe(1);
     expect(await prisma.parcelProfileVersion.count()).toBe(3);

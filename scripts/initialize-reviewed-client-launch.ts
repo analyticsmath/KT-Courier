@@ -10,8 +10,7 @@ import { OWNER_GAUTENG_COVERAGE_APPROVAL, activateOwnerApprovedGautengCoverage }
 import { saveDeliveryConfiguration } from "../lib/client-platform/delivery.service";
 import { OWNER_COURIER_TARIFF_APPROVAL, activateOwnerSelectedCourierTariffs } from "../lib/marketplace-checkout/courier-tariff-policy";
 import { OWNER_COMMISSION_DEFAULTS_APPROVAL, prepareOwnerSelectedCommissionDefaults } from "../lib/commercial/owner-selected-commission-defaults";
-import { prepareCustomerOrderNotifications } from "../lib/notifications/customer-order-configuration";
-import { prepareRequiredDomainNotifications } from "../lib/notifications/required-domain-configuration";
+import { prepareNotificationReviewDrafts } from "../lib/notifications/prepare-review-drafts";
 import { initializeLaunchPaymentPolicies } from "../lib/client-platform/launch-payment-policies";
 import { prepareInitialStoreOrderOperationalPolicy } from "../lib/store-orders/initial-operational-policy";
 
@@ -111,11 +110,7 @@ async function main() {
       console.log(JSON.stringify({ event: "client_launch.policy_published", type: policy.documentType, contentHash: policy.contentHash }));
     }
   }
-  await prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('client-customer-notification-preparation')::bigint)`;
-    await prepareCustomerOrderNotifications(tx);
-    await prepareRequiredDomainNotifications(tx);
-  });
+  await prepareNotificationReviewDrafts();
   console.log(JSON.stringify({ event: "client_launch.notification_drafts_prepared", publicationApprovalRequired: true }));
 }
 

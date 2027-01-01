@@ -1,11 +1,8 @@
-import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { PERMISSIONS } from "@/lib/auth/permission-keys";
 import { hasPermission } from "@/lib/auth/permissions";
-import { prisma } from "@/lib/db/prisma";
 import { notificationAdminAccess, notificationFailure } from "@/lib/notifications/admin-api";
-import { prepareCustomerOrderNotifications } from "@/lib/notifications/customer-order-configuration";
-import { prepareRequiredDomainNotifications } from "@/lib/notifications/required-domain-configuration";
+import { prepareNotificationReviewDrafts } from "@/lib/notifications/prepare-review-drafts";
 
 /** Reconcile source-defined drafts without approving, publishing, activating,
  * or sending any messages. Keep the same transaction lock as review actions. */
@@ -18,16 +15,7 @@ export async function POST(request: Request): Promise<Response> {
     }
   }
   try {
-    await prisma.$transaction(async tx => {
-      await tx.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtext('client-customer-notification-preparation')::bigint)`);
-      await prepareCustomerOrderNotifications(tx);
-      await prepareRequiredDomainNotifications(tx);
-      await tx.adminActivityLog.create({ data: {
-        actorUserId: access.user.id, action: "UPDATE", entityType: "NotificationGovernance",
-        entityId: "required-domain-definitions", message: "Prepared current source-defined notification review drafts.",
-        metadata: { action: "PREPARE_REQUIRED_NOTIFICATION_DRAFTS", commercialActivation: false },
-      } });
-    }, { timeout: 30000 });
+    await prepareNotificationReviewDrafts(access.user.id);
     return NextResponse.json({ data: { status: "DRAFTS_PREPARED" } });
   } catch (error) { return notificationFailure(error); }
 }

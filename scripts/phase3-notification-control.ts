@@ -1,3 +1,4 @@
+import { notificationDraftTransaction } from "../lib/notifications/prepare-review-drafts";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/db/prisma";
 import { assertDisposablePaystackAcceptance, assertDisposablePaystackEmail } from "../lib/testing/disposable-paystack-policy";
@@ -23,7 +24,7 @@ async function main() {
       const actor = ["PUBLISH_TEMPLATE", "ACTIVATE_ROUTE"].includes(step) ? publisher : reviewer;
       if (!await hasPermission({ userId: actor.id, role: actor.role, permissionKey })) throw new Error("Synthetic governance actor lacks the required current permission.");
     }
-    await prisma.$transaction(prepareRequiredDomainNotifications);
+    await prisma.$transaction(prepareRequiredDomainNotifications, notificationDraftTransaction);
     for (const definition of requiredDomainNotificationDefinitions.filter(d => d.sourceAuthority !== "LEGACY_ORDER")) {
       const route = await prisma.notificationEventRoute.findUniqueOrThrow({ where: { key: definition.routeKey } });
       if (await prisma.notificationEventRouteVersion.findFirst({ where: { routeId: route.id, status: "ACTIVE" } })) continue;
