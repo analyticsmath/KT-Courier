@@ -252,6 +252,30 @@ function isEngineProofEvidenceType(value: string | null | undefined): boolean {
   return Boolean(value && (ENGINE_PROOF_EVIDENCE_TYPES as readonly string[]).includes(value));
 }
 
+// Use the same effective windows at preparation and approval. A scheduled
+// change can take effect without incrementing a store or platform revision.
+function currentSellerIdentity(db: Prisma.TransactionClient, storeId: string, now: Date) {
+  return db.storeSellerLegalIdentity.findFirst({
+    where: {
+      storeId, status: "APPROVED", effectiveFrom: { lte: now },
+      OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: now } }],
+    },
+    orderBy: [{ effectiveFrom: "desc" }, { id: "asc" }],
+    select: { publicReference: true, identityVersion: true, status: true, effectiveFrom: true, effectiveUntil: true },
+  });
+}
+
+function currentOperationalPolicy(db: Prisma.TransactionClient, now: Date) {
+  return db.storeOrderOperationalPolicy.findFirst({
+    where: {
+      status: "ACTIVE", effectiveFrom: { lte: now },
+      OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: now } }],
+    },
+    orderBy: [{ effectiveFrom: "desc" }, { versionNumber: "desc" }],
+    select: { publicReference: true, status: true, effectiveFrom: true, effectiveUntil: true },
+  });
+}
+
 /** A Super Admin or a separate reviewer must approve the exact verified revision. */
 export async function approveStoreCheckoutCertification(
   storeId: string,
@@ -314,10 +338,26 @@ export async function approveStoreCheckoutCertification(
         "Store or platform readiness revision changed after proof preparation; rerun capability preflight.",
       );
     }
-    const [eligibleOffers, commissionReadiness] = await Promise.all([
+    const [eligibleOffers, commissionReadiness, seller, policy] = await Promise.all([
       selectEligibleSellableOffersForStore(tx, storeId, now),
       options?.commissionChecker ? options.commissionChecker(storeId, now) : getStoreCommissionReadiness(storeId, tx, now),
+      currentSellerIdentity(tx, storeId, now),
+      currentOperationalPolicy(tx, now),
     ]);
+    if (!seller || !policy || cert.policyFingerprint !== computeStorePolicyFingerprint({
+      ...facts,
+      sellerIdentityReference: seller.publicReference,
+      sellerIdentityVersion: seller.identityVersion,
+      operationalPolicyReference: policy.publicReference,
+      commissionPlanReference: commissionReadiness.planReference,
+      sourceCommerceReadinessRevision: store.commerceReadinessRevision,
+      globalPolicyRevision,
+      proofOfferReference: cert.proofOfferReference,
+      proofPriceVersionReference: cert.proofPriceVersionReference,
+    })) {
+      throw new StoreCertificationError("CERTIFICATION_STALE",
+        "Seller identity, operating policy or commission terms changed. Run a fresh checkout check.");
+    }
     if (
       !commissionReadiness.ready ||
       !eligibleOffers.some(
@@ -585,40 +625,8 @@ export async function evaluateStoreCheckoutCapabilityPreflight(
   const db = prisma as unknown as Partial<typeof prisma>;
   const [sellerIdentity, operationalPolicy, commissionReadiness, activeParcelProfiles, globalPolicyRevision, eligibleOffers] =
     await Promise.all([
-      db.storeSellerLegalIdentity
-        ? db.storeSellerLegalIdentity.findFirst({
-            where: {
-              storeId: store.id,
-              status: "APPROVED",
-              effectiveFrom: { lte: now },
-              OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: now } }],
-            },
-            orderBy: [{ effectiveFrom: "desc" }, { id: "asc" }],
-            select: {
-              publicReference: true,
-              identityVersion: true,
-              status: true,
-              effectiveFrom: true,
-              effectiveUntil: true,
-            },
-          })
-        : Promise.resolve(null),
-      db.storeOrderOperationalPolicy
-        ? db.storeOrderOperationalPolicy.findFirst({
-            where: {
-              status: "ACTIVE",
-              effectiveFrom: { lte: now },
-              OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: now } }],
-            },
-            orderBy: [{ effectiveFrom: "desc" }, { versionNumber: "desc" }],
-            select: {
-              publicReference: true,
-              status: true,
-              effectiveFrom: true,
-              effectiveUntil: true,
-            },
-          })
-        : Promise.resolve(null),
+      db.storeSellerLegalIdentity ? currentSellerIdentity(prisma, store.id, now) : Promise.resolve(null),
+      db.storeOrderOperationalPolicy ? currentOperationalPolicy(prisma, now) : Promise.resolve(null),
       options?.commissionChecker
         ? options.commissionChecker(store.id, now)
         : db.commissionPlan

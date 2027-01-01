@@ -776,12 +776,6 @@ describe("Phase A P0 closure contracts (F01-F04 / CR-064..075, CR-082..095)", { 
               provider: "e2e_deterministic" as const,
             },
           }),
-          commissionChecker: async () => ({
-            ready: true,
-            status: "READY" as const,
-            planId: "cpl-f03",
-            planReference: "CPL-F03",
-          }),
           paymentProviderReadiness: [{ code: "PAYSTACK", configured: true, active: true, environment: "sandbox", errorCategory: "NONE" }],
         };
 

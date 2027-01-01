@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  store: vi.fn(), cert: vi.fn(), upsert: vi.fn(), update: vi.fn(), audit: vi.fn(),
+  seller: vi.fn(), policy: vi.fn(), store: vi.fn(), cert: vi.fn(), upsert: vi.fn(), update: vi.fn(), audit: vi.fn(),
   lock: vi.fn(), refresh: vi.fn(), rebuild: vi.fn(), preflight: vi.fn(),
   globalRevision: vi.fn(), eligibleOffers: vi.fn(), commissionReadiness: vi.fn(),
 }));
@@ -12,6 +12,8 @@ vi.mock("@/lib/admin/store-listing-refresh", () => ({
 vi.mock("@/lib/db/prisma", () => {
   const tx = {
     $queryRaw: mocks.lock,
+    storeSellerLegalIdentity: { findFirst: mocks.seller },
+    storeOrderOperationalPolicy: { findFirst: mocks.policy },
     store: { findUnique: mocks.store },
     storeCheckoutCertification: { findUnique: mocks.cert, upsert: mocks.upsert, update: mocks.update },
     adminActivityLog: { create: mocks.audit },
@@ -25,6 +27,7 @@ vi.mock("@/lib/admin/store-sellable-offer-proof", () => ({ selectEligibleSellabl
 vi.mock("@/lib/admin/store-commission-readiness", () => ({ getStoreCommissionReadiness: mocks.commissionReadiness }));
 
 import {
+  computeStorePolicyFingerprint,
   approveStoreCheckoutCertification,
   currentStoreCertificationFacts,
   pickupCertificationFingerprint,
@@ -47,7 +50,9 @@ beforeEach(() => {
   mocks.upsert.mockResolvedValue({ id: "cert", status: "PENDING_REVIEW", revision: 0, expiresAt: new Date(Date.now() + 86400000) });
   mocks.globalRevision.mockResolvedValue(1);
   mocks.eligibleOffers.mockResolvedValue([{ offerReference: "COF-PROOF-1", priceVersionReference: "CPV-PROOF-1" }]);
-  mocks.commissionReadiness.mockResolvedValue({ ready: true });
+  mocks.seller.mockResolvedValue({ publicReference: "seller", identityVersion: "v1" });
+  mocks.policy.mockResolvedValue({ publicReference: "policy" });
+  mocks.commissionReadiness.mockResolvedValue({ ready: true, planReference: "plan" });
 });
 
 describe("certification recovery for existing stores", () => {
@@ -88,7 +93,12 @@ describe("certification recovery for existing stores", () => {
       checkoutEvidenceDigest: evidence.checkoutEvidenceDigest,
       engineProofSuiteSha: STORE_CHECKOUT_ENGINE_PROOF_SUITE_SHA,
       engineProofDigest: "c".repeat(64),
-      policyFingerprint: "d".repeat(64),
+      policyFingerprint: computeStorePolicyFingerprint({
+        ...facts, sellerIdentityReference: "seller", sellerIdentityVersion: "v1",
+        operationalPolicyReference: "policy", commissionPlanReference: "plan",
+        sourceCommerceReadinessRevision: 1, globalPolicyRevision: 1,
+        proofOfferReference: "COF-PROOF-1", proofPriceVersionReference: "CPV-PROOF-1",
+      }),
       sourceCommerceReadinessRevision: 1,
       globalPolicyRevision: 1,
       proofOfferReference: "COF-PROOF-1",
@@ -96,6 +106,14 @@ describe("certification recovery for existing stores", () => {
     });
     await expect(approveStoreCheckoutCertification("store", "preparer", 0)).rejects.toMatchObject({ code: "INDEPENDENT_REVIEWER_REQUIRED" });
     expect(mocks.rebuild).not.toHaveBeenCalled();
+    for (const [query, value] of [
+      [mocks.seller, null], [mocks.seller, { publicReference: "seller", identityVersion: "v2" }],
+      [mocks.policy, { publicReference: "next" }], [mocks.commissionReadiness, { ready: true, planReference: "next" }],
+    ] as const) {
+      query.mockResolvedValueOnce(value);
+      await expect(approveStoreCheckoutCertification("store", "reviewer", 0)).rejects.toMatchObject({ code: "CERTIFICATION_STALE" });
+    }
+    expect(mocks.update).not.toHaveBeenCalled();
     mocks.update.mockResolvedValue({ id: "cert", status: "APPROVED", revision: 1, expiresAt: new Date(Date.now() + 86400000) });
     expect((await approveStoreCheckoutCertification("store", "reviewer", 0)).status).toBe("APPROVED");
     expect(mocks.refresh).toHaveBeenCalledOnce();

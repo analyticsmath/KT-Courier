@@ -496,12 +496,6 @@ describe("locked two-person store certification and activation (isolated Postgre
           estimatedDaysMax: 2,
         },
       ],
-      commissionChecker: async () => ({
-        ready: true,
-        status: "READY" as const,
-        planId: "plan-1",
-        planReference: "CPL-TWOREV-1",
-      }),
       paymentProviderReadiness: [
         {
           code: "PAYSTACK",
