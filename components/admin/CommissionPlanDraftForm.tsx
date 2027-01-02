@@ -5,7 +5,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useRef } from "react";
 
-export function CommissionPlanDraftForm({ stores = [], selectedStoreId, moduleRates = [] }: {
+export function CommissionPlanDraftForm({ stores = [], selectedStoreId, moduleRates = [], canActivate = false }: {
+  canActivate?: boolean;
   stores?: readonly { id: string; name: string; status?: string }[];
   selectedStoreId?: string;
   moduleRates?: readonly { id: string; name: string; updatedAt: string; bps: number }[];
@@ -17,10 +18,11 @@ export function CommissionPlanDraftForm({ stores = [], selectedStoreId, moduleRa
   const [courierScope, setCourierScope] = useState<"GLOBAL:COURIER_ORDER" | "QA:COURIER_ORDER" | "PROMOTER">("GLOBAL:COURIER_ORDER");
   const router = useRouter();
   const [busy, setBusy] = useState(false);
-  const [created, setCreated] = useState<{ id: string; publicReference: string } | null>(null);
+  const [created, setCreated] = useState<{ id: string; publicReference: string; status: string; scopeKey: string } | null>(null);
   const request = useRef<{ signature: string; operationId: string } | null>(null);
   const storePlan = subjectType === "MARKETPLACE_STORE_ORDER";
-  async function submit(formData: FormData) {
+  const direct = canActivate && (storePlan || courierScope === "GLOBAL:COURIER_ORDER");
+  async function submit(formData: FormData, activate: boolean) {
     if (busy || created) return;
     setMessage(null);
     const end = formData.get("effectiveUntil");
@@ -33,6 +35,7 @@ export function CommissionPlanDraftForm({ stores = [], selectedStoreId, moduleRa
     const scopeKey = storePlan ? `STORE:${formData.get("storeId")}`
       : promoter ? "PROMOTER:" + String(formData.get("programmeCode")).trim().toUpperCase() : courierScope;
     const body = {
+      ...(activate ? { activate: true } : {}),
       ...(source ? { moduleSource: { id: source.id, updatedAt: source.updatedAt } } : {}),
       subjectType, scopeKey, basisType: formData.get("basisType"),
       effectiveFrom: planInstant(String(formData.get("effectiveFrom"))),
@@ -57,16 +60,16 @@ export function CommissionPlanDraftForm({ stores = [], selectedStoreId, moduleRa
       });
       const data = await response.json();
       if (!response.ok) return setMessage(data.error || "Check the plan details and try again.");
-      if (!data.plan?.id || !data.plan.publicReference) throw new Error();
+      if (!data.plan?.id || !data.plan.publicReference || (activate && (data.plan.status !== "ACTIVE" || data.plan.scopeKey !== scopeKey))) throw new Error();
       setCreated(data.plan);
       router.refresh();
     } catch {
-      setMessage("We couldn’t confirm whether the draft was saved. Check All plans before retrying.");
+      setMessage("We couldn’t confirm whether the plan was saved. Check All plans before retrying.");
     } finally {
       setBusy(false);
     }
   }
-  return <form onSubmit={event => { event.preventDefault(); void submit(new FormData(event.currentTarget)); }}
+  return <form onSubmit={event => { event.preventDefault(); void submit(new FormData(event.currentTarget), direct && (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "activate"); }}
     onChange={() => setMessage(null)} className="cp-form" aria-label="create-commission-plan">
     <fieldset className="cp-fields" disabled={busy || !!created}>
       <legend>Commission terms</legend>
@@ -115,12 +118,20 @@ export function CommissionPlanDraftForm({ stores = [], selectedStoreId, moduleRa
     </fieldset>
     </details>
     <div className="cp-footer">
-      {!message && !created && <p>After saving, open the draft to approve and activate it. Super Admins can complete both steps.</p>}
+      {!message && !created && <p>{direct
+        ? "Save a draft for later, or approve and activate these terms for new orders in the selected period."
+        : "Open the saved draft to submit it for review."}</p>}
       {message && <p role="alert">{message}</p>}
-      {created ? <><p role="status">Draft {created.publicReference} created.</p>
-        <Link href={`/admin/commission-plans/${created.id}`}>Review draft →</Link>
+      {created ? <>{created.status === "ACTIVE" ? <>
+          <p role="status">Plan {created.publicReference} activated for the selected dates.</p>
+          {created.scopeKey.startsWith("STORE:") && <Link href={"/admin/stores/" + encodeURIComponent(created.scopeKey.slice(6))}>Continue store setup →</Link>}
+        </> : <p role="status">Draft {created.publicReference} created.</p>}
+        <Link href={`/admin/commission-plans/${created.id}`}>{created.status === "ACTIVE" ? "View plan →" : "Review draft →"}</Link>
         <button type="reset" onClick={() => { setCreated(null); request.current = null; }}>New draft</button></>
-        : <button type="submit" className="cp-primary" disabled={busy}>{busy ? "Saving…" : "Create draft"}</button>}
+        : <>
+          <button type="submit" className={direct ? "underline" : "cp-primary"} disabled={busy}>{busy ? "Saving…" : "Create draft"}</button>
+          {direct && <button type="submit" value="activate" className="cp-primary" disabled={busy}>Save and activate</button>}
+        </>}
     </div>
   </form>;
 }

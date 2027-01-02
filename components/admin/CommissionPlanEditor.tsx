@@ -11,20 +11,23 @@ import type { getCommissionPlan } from "@/lib/services/commission-plan-query.ser
 
 type Plan = NonNullable<Awaited<ReturnType<typeof getCommissionPlan>>>;
 type Rule = Plan["rules"][number];
-export function CommissionPlanEditor({ plan, editingOtherDraft = false }: { plan: Plan; editingOtherDraft?: boolean }) {
+export function CommissionPlanEditor({ plan, editingOtherDraft = false, canActivate = false }: { canActivate?: boolean; plan: Plan; editingOtherDraft?: boolean }) {
   const { dirty, markDirty } = useCommissionEdit();
   const router = useRouter();
   const [rules, setRules] = useState<Rule[]>([...plan.rules]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const direct = canActivate && rules.every(rule => rule.beneficiaryType === "PLATFORM");
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const activate = direct && (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "activate";
     const form = new FormData(event.currentTarget);
     markDirty(); setBusy(true); setMessage("");
     try {
       const response = await fetch(`/api/admin/commission-plans/${plan.id}`, {
         method: "PATCH", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          ...(activate ? { activate: true } : {}),
           subjectType: plan.subjectType, scopeKey: plan.scopeKey,
           expectedVersion: plan.version, operationId: crypto.randomUUID(),
           basisType: form.get("basisType"), calculationVersion: form.get("calculationVersion"),
@@ -48,15 +51,15 @@ export function CommissionPlanEditor({ plan, editingOtherDraft = false }: { plan
       });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error ?? "Draft could not be saved.");
-      if (body.plan?.id !== plan.id || body.plan?.version !== plan.version + 1) throw new Error("Save could not be confirmed. Reload the plan before continuing.");
-      setMessage("Draft saved. Loading the updated terms…");
+      if (body.plan?.id !== plan.id || (activate ? body.plan.status !== "ACTIVE" || !Number.isInteger(body.plan.version) || body.plan.version <= plan.version : body.plan.version !== plan.version + 1)) throw new Error("Save could not be confirmed. Reload the plan before continuing.");
+      setMessage(activate ? "Plan activated for the selected dates." : "Draft saved. Loading the updated terms…");
       router.refresh();
     } catch (error) { setMessage(error instanceof Error ? error.message : "Draft could not be saved."); }
     finally { setBusy(false); }
   }
   return <form onChange={markDirty} onSubmit={save} aria-label="Edit commission draft" aria-busy={busy} className="space-y-5">
     <h2 className="text-lg font-semibold">Edit draft rules</h2>
-    <p>Only the person who created this draft can edit it. Save your changes before submitting it for review.</p>
+    <p>{direct ? "Save edits for later, or approve and activate the revised terms for new orders in the selected period." : "Save your changes before submitting the draft for review."}</p>
     <fieldset disabled={busy} className="min-w-0 space-y-5">
     <div className="grid gap-4 sm:grid-cols-2">
       <div><Label htmlFor="draft-basis">Basis</Label><select id="draft-basis" name="basisType" defaultValue={plan.basisType}><option value="ORDER_SUBTOTAL">Order subtotal</option>{plan.subjectType === "COURIER_ORDER" && <option value="ORDER_TOTAL">Order total</option>}</select></div>
@@ -69,7 +72,8 @@ export function CommissionPlanEditor({ plan, editingOtherDraft = false }: { plan
       return <fieldset key={rule.publicReference} className="grid gap-4 rounded border p-4 sm:grid-cols-2">
         <legend>Rule {index + 1}</legend>
         <div><Label htmlFor={id("ruleCode")}>Rule code</Label><Input id={id("ruleCode")} name={id("ruleCode")} defaultValue={rule.ruleCode} required maxLength={64} /></div>
-        <div><Label htmlFor={id("beneficiaryType")}>Beneficiary</Label><select id={id("beneficiaryType")} name={id("beneficiaryType")} defaultValue={rule.beneficiaryType}><option value="PLATFORM">Platform</option>{!editingOtherDraft && plan.subjectType === "COURIER_ORDER" && <option value="PROMOTER">Promoter</option>}</select></div>
+        <div><Label htmlFor={id("beneficiaryType")}>Beneficiary</Label><select id={id("beneficiaryType")} name={id("beneficiaryType")} value={rule.beneficiaryType} onChange={event => setRules(current => current.map((row, i) =>
+          i === index ? { ...row, beneficiaryType: event.target.value as Rule["beneficiaryType"] } : row))}><option value="PLATFORM">Platform</option>{!editingOtherDraft && plan.subjectType === "COURIER_ORDER" && <option value="PROMOTER">Promoter</option>}</select></div>
         <div><Label htmlFor={id("calculationMethod")}>Calculation</Label><select id={id("calculationMethod")} name={id("calculationMethod")} value={rule.calculationMethod} onChange={(event) => setRules((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, calculationMethod: event.target.value as Rule["calculationMethod"] } : row))}><option value="PERCENTAGE_BPS">Percentage</option>{plan.subjectType === "COURIER_ORDER" && <option value="FIXED_AMOUNT">Fixed amount in ZAR</option>}</select></div>
         {rule.calculationMethod === "PERCENTAGE_BPS" ? <div>
           <Label htmlFor={id("ratePercent")}>Rate (%)</Label>
@@ -85,7 +89,8 @@ export function CommissionPlanEditor({ plan, editingOtherDraft = false }: { plan
         <label className="flex min-h-11 items-center gap-2"><input name={id("isRequired")} type="checkbox" defaultChecked={rule.isRequired} />Required allocation</label>
       </fieldset>;
     })}
-    <Button type="submit" loading={busy}>Save draft</Button>
+    <Button type="submit" variant={direct ? "secondary" : "primary"} loading={busy}>Save draft</Button>
+    {direct && <Button type="submit" className="ml-2" value="activate" disabled={busy}>Save and activate</Button>}
     {dirty && <button type="button" className="ml-4 underline" onClick={() => window.location.reload()}>Discard edits and reload</button>}
     </fieldset>
     {message && <p role="status">{message}</p>}

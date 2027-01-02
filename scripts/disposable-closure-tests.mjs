@@ -17,6 +17,7 @@ files.push("tests/integration/delivery-otp-atomicity.integration.test.ts");
 files.push("tests/integration/marketplace-reservation-expiry.integration.test.ts");
 files.push("tests/integration/owner-approved-gauteng-coverage.integration.test.ts");
 files.push("tests/integration/owner-selected-commission-defaults.integration.test.ts");
+files.push("tests/integration/owner-operational-activation.integration.test.ts");
 files.push("tests/integration/inventory-location.integration.test.ts");
 files.push("tests/integration/vendor-publication.integration.test.ts");
 files.push("tests/integration/vendor-signup-concurrency.integration.test.ts");

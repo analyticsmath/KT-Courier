@@ -27,7 +27,7 @@ export function SuperAdminCommerceDesk(){
  const router=useRouter();const [mode,setMode]=useState<Mode>("STORES");const [store,setStore]=useState<CommerceOption>();
  const storeId=store?.value??"";
  const [revision,setRevision]=useState(0);
- const [busy,setBusy]=useState(false);const [notice,setNotice]=useState<{ok:boolean;value:string}|null>(null);
+ const [busy,setBusy]=useState(false);const [notice,setNotice]=useState<{ok:boolean;value:string;setupId?:string}|null>(null);
  const [importOperationId,setImportOperationId]=useState<string|null>(null);
  const [invitationLink,setInvitationLink]=useState<string|null>(null);
  const needsStore=mode!=="STORES"&&mode!=="INVITE"&&mode!=="RECOVERY";
@@ -78,11 +78,11 @@ export function SuperAdminCommerceDesk(){
   if(mode==="RECOVERY")data={email:raw.email};
    const response=await fetch(mode==="RECOVERY"?"/api/admin/super-admin/password-reset":"/api/admin/super-admin/commerce",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(mode==="RECOVERY"?data:{action,data})});
    const outcome=await response.json();if(!response.ok)throw new Error(outcome.error??"Operation rejected.");
-   const labels:Record<Mode,string>={INVITE:"New vendor invitation created. Copy the secure link and send it privately to the business owner.",STORES:"Pending store created. Independent vendor approval remains required.",PRODUCTS:"Unpublished product draft created.",BULK:"Product CSV verified or draft import completed. Review the batch details before submitting any products for approval.",MEDIA:"Product media uploaded for independent review.",OFFERS:"Store listing drafted; inventory and publication require review.",PRICES:"Price version drafted; live checkout pricing unchanged.",ATTRIBUTES:"Draft offer option created and linked. It still requires independent publication review.",RECOVERY:"If eligible, this account will receive secure password reset instructions."};
+   const labels:Record<Mode,string>={INVITE:"New vendor invitation created. Copy the secure link and send it privately to the business owner.",STORES:"Store created. Review the account, seller evidence and checkout requirements in store setup.",PRODUCTS:"Unpublished product draft created.",BULK:"Product CSV verified or draft import completed. Review the batch details before submitting any products for approval.",MEDIA:"Product media uploaded for independent review.",OFFERS:"Store listing drafted; inventory and publication require review.",PRICES:"Price version drafted; live checkout pricing unchanged.",ATTRIBUTES:"Draft offer option created and linked. It still requires independent publication review.",RECOVERY:"If eligible, this account will receive secure password reset instructions."};
    if(mode==="INVITE"){
      const link=String(outcome.invitation?.signupUrl??"");
      setInvitationLink(link.startsWith("/signup?")?window.location.origin+link:null);
-     setNotice({ok:true,value:"Invitation created. Only the invited vendor may use it for registration; store approval remains independent."});
+     setNotice({ok:true,value:"Invitation created. Only the invited vendor may use it for registration. Review their store after submission."});
    }else if(mode==="BULK"){
      const batch=outcome.batch as {preview:boolean;count:number;replayed?:boolean;rows?:unknown[];batchReference?:string};
      setNotice({ok:true,value:batch.preview?`CSV valid: ${batch.count} rows. No products created. Uncheck Dry run to create unpublished drafts.`:`${batch.replayed?"Existing import found":"Created"}: ${batch.count} unpublished product drafts. Batch ${batch.batchReference??"recorded"}.`});
@@ -90,7 +90,7 @@ export function SuperAdminCommerceDesk(){
      else setImportOperationId(null);
    }else {
      if(mode==="PRICES"||mode==="OFFERS"||mode==="ATTRIBUTES")setRevision(n=>n+1);
-     setNotice({ok:true,value:labels[mode]});
+     setNotice({ok:true,value:labels[mode],setupId:mode==="STORES"?outcome.store?.id:undefined});
    }
    router.refresh();
   }catch(error){setNotice({ok:false,value:error instanceof Error?error.message:"Could not submit."});}finally{setBusy(false);}
@@ -113,7 +113,7 @@ export function SuperAdminCommerceDesk(){
  {mode==="ATTRIBUTES"&&storeId&&<><ManagedCatalogChoice kind="draftOffers" name="offer" label="Draft store offer" disabled={busy} storeId={storeId} key={revision} /><Field name="groupName" label="Option group (e.g. Size)"/><Field name="optionName" label="Selection (e.g. Large)"/><Field name="optionPrice" label="Price addition (ZAR, e.g. 12.50)"/><p className="sm:col-span-2 text-sm text-[var(--kt-text-soft)]">Price additions can be created only on draft store offers. Live products must follow independent approval and publication; do not change existing checkout prices directly.</p></>}
  {mode==="RECOVERY"&&<><div className="sm:col-span-2"><Field name="email" label="Account holder email" type="email"/></div><p className="sm:col-span-2 text-sm text-[var(--kt-text-soft)]">Only verified eligible accounts receive the secure reset link. No administrator can view or set the password, and privileged admins recover their own credentials independently.</p></>}
  {mode==="INVITE"&&invitationLink&&<div className="sm:col-span-2 space-y-3 rounded-lg border border-[var(--kt-border)] bg-[var(--kt-surface-muted)] p-4"><p className="text-sm font-semibold">Private vendor registration link</p><code className="block break-all text-xs">{invitationLink}</code><button type="button" onClick={()=>void navigator.clipboard.writeText(invitationLink)} className="min-h-11 rounded-full border border-[var(--kt-border)] bg-white px-5 text-sm font-semibold">Copy invitation link</button><p className="text-xs text-[var(--kt-text-soft)]">Treat this link as a secret. Share only with the intended vendor. Expires after 72 hours.</p></div>}
- {notice&&<p role="status" className={`sm:col-span-2 rounded-lg border p-4 text-sm ${notice.ok?"border-[#b5d8c9] bg-[#eef8f2] text-[#246447]":"border-[#e6bbbb] bg-[#fff2f2] text-[#953a3a]"}`}>{notice.value}</p>}
+ {notice&&<p role="status" className={`sm:col-span-2 rounded-lg border p-4 text-sm ${notice.ok?"border-[#b5d8c9] bg-[#eef8f2] text-[#246447]":"border-[#e6bbbb] bg-[#fff2f2] text-[#953a3a]"}`}>{notice.value}{notice.setupId && <Link className="ml-2 underline" href={"/admin/stores/"+encodeURIComponent(notice.setupId)+"#store-setup"}>Continue store setup →</Link>}</p>}
  <div className="sm:col-span-2"><button disabled={busy||(needsStore&&!storeId)} type="submit" className="min-h-12 rounded-full bg-[var(--kt-brand-navy)] px-6 py-3 text-sm font-semibold text-white hover:opacity-85 disabled:opacity-50">{busy?"Saving securely…":mode==="RECOVERY"?"Send reset instructions":mode==="INVITE"?"Create registration invitation":mode==="STORES"?"Create pending store":mode==="BULK"?"Validate or create draft batch":mode==="MEDIA"?"Validate and attach image":"Save draft for review"}</button></div>
  </form></div></div></section></div>;
 }

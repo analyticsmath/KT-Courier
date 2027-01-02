@@ -20,8 +20,11 @@ const SECTION_ENDPOINTS: Record<string, string> = {
 
 export function DeveloperAdministrationConsole({
   segments,
-  activation,
+  activation, actorUserId, canManage, isSuperAdmin,
 }: {
+  actorUserId: string;
+  canManage: boolean;
+  isSuperAdmin: boolean;
   segments: readonly string[];
   activation: GovernedModuleActivationState;
 }) {
@@ -63,7 +66,7 @@ export function DeveloperAdministrationConsole({
         description="Govern live Developer API activation and inspect owner-isolated applications, scopes, masked credentials, webhooks, and reconciliation cases."
       />
       <div className="space-y-6">
-        <ModuleActivationControl
+        <ModuleActivationControl key={activation.version} actorUserId={actorUserId} canManage={canManage} isSuperAdmin={isSuperAdmin}
           moduleKey="DEVELOPER_API"
           title="Developer API Live Activation"
           initialState={activation}

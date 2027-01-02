@@ -21,12 +21,15 @@ for (const width of [1440, 390]) test(`native vendor CSV stock receipt with scop
   expect((await post({ csv, operationId: randomUUID(), dryRun: false })).status()).toBe(401); expect(await state()).toEqual(before);
   expect((await page.request.post(`/api/store/catalog/offers/${offer.publicReference}/resume`, { headers: { origin: process.env.E2E_BASE_URL! }, data: { version: offer.version, operationId: randomUUID() } })).status()).toBe(401);
   await login(page, "customer@ktcouriers.local"); expect((await post({ csv, operationId: randomUUID(), dryRun: false })).status()).toBe(403); expect(await state()).toEqual(before);
-  await login(page, offer.store.ownerUser!.email); await page.goto("/store/catalog/inventory");
+  await login(page, offer.store.ownerUser!.email); await page.goto(width === 390 ? "/store/catalog/inventory?stockOffer=" + encodeURIComponent(offer.publicReference) : "/store/catalog/inventory");
   await expect(page.getByRole("heading", { name: "Upload stock receipts", exact: true })).toBeVisible();
   await page.getByLabel("Inventory CSV file", { exact: true }).setInputFiles({ name: "invalid.csv", mimeType: "text/csv", buffer: Buffer.from(`${INVENTORY_UPLOAD_HEADER}\n${inventory.publicReference},${level.location.publicReference},1,-1`) });
   await expect(page.getByRole("alert").filter({ hasText: "positive whole-unit" })).toBeVisible(); expect(await state()).toEqual(before);
   if (width === 390) {
-    await page.getByLabel("Product and stock location", { exact: true }).selectOption(inventory.publicReference);
+    await expect(page.locator("#receipt-product")).toHaveValue(inventory.publicReference);
+    if (await page.locator("#receipt-location").count()) {
+      await page.getByLabel("Stock location", { exact: true }).selectOption(level.location.publicReference);
+    }
     await page.getByLabel("Units received", { exact: true }).fill("2");
     await page.getByRole("button", { name: "Prepare stock receipt", exact: true }).click();
   } else {

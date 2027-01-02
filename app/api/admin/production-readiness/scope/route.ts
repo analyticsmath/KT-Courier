@@ -19,6 +19,7 @@ const ActionSchema = z.discriminatedUnion("action", [
   z
     .object({
       action: z.literal("REQUEST_SCOPE"),
+      approve: z.literal(true).optional(),
       mode: z.enum(["PARCEL_DIGITAL_V1", "MARKETPLACE_DIGITAL_V1", "CORE_LAUNCH_V1", "CUSTOM", "FULL_COMMERCIAL_SCOPE"]),
       excludedCapabilities: z.array(z.enum(COMMERCIAL_SCOPE_EXCLUSION_KEYS)).optional(),
       expectedVersion: z.number().int().min(0),
@@ -36,6 +37,7 @@ const ActionSchema = z.discriminatedUnion("action", [
   z
     .object({
       action: z.literal("REQUEST_MODULE"),
+      approve: z.literal(true).optional(),
       moduleKey: z.enum(OPTIONAL_COMMERCIAL_CAPABILITIES),
       expectedVersion: z.number().int().min(0),
       reason: z.string().trim().min(10).max(500),
@@ -92,6 +94,9 @@ export async function POST(request: NextRequest) {
 
   try {
     const cmd = parsed.data;
+    if ("approve" in cmd && cmd.approve && auth.user.role !== "SUPER_ADMIN") {
+      return json({ error: "Only a Super Admin can save and approve together." }, 403);
+    }
     if (cmd.action === "REQUEST_SCOPE") {
       const scope = await requestCommercialLaunchScope(auth.user.id, cmd);
       return json({ scope }, 201);

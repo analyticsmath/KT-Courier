@@ -59,7 +59,7 @@ export async function resolveDeveloperApiActivationState(
 
 export async function requestDeveloperApiActivation(
   actorUserId: string,
-  input: Readonly<{ expectedVersion: number; reason: string }>,
+  input: Readonly<{ expectedVersion: number; reason: string; approve?: boolean }>,
   options: Readonly<{ env?: EnvSource; now?: Date }> = {},
 ): Promise<GovernedModuleActivationState> {
   return requestModuleActivation(

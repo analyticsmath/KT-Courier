@@ -144,11 +144,25 @@ export async function createCommissionPlanDraftInTransaction(tx: Prisma.Transact
   return created;
 }
 
-export async function createCommissionPlan(input: CommissionPlanDraftCommand) {
-  return prisma.$transaction(tx => createCommissionPlanDraftInTransaction(tx, input), { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+export async function createCommissionPlan(input: CommissionPlanDraftCommand & { activate?: boolean }) {
+  return prisma.$transaction(async tx => {
+    if (input.activate) {
+      assertNegotiatedStoreCommission(input);
+      const replay = await tx.commissionPlanStatusHistory.findFirst({
+        where: { actorUserId: input.actorUserId, operationId: input.operationId, toStatus: "DRAFT" },
+        select: { planId: true },
+      });
+      if (replay) throw new CommissionError("COMMISSION_IDEMPOTENCY_CONFLICT", "This request has already been saved.");
+    }
+    const plan = await createCommissionPlanDraftInTransaction(tx, input);
+    return input.activate
+      ? transitionPlanInTransaction(tx, plan.id, input.actorUserId, randomUUID(), "ACTIVE", { approveVersion: plan.version })
+      : plan;
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 }
 
-export async function updateDraftCommissionPlan(planId: string, input: PlanDraftInput & Readonly<{ actorUserId: string; expectedVersion: number }>) {
+export async function updateDraftCommissionPlan(planId: string, input: PlanDraftInput & Readonly<{ actorUserId: string; expectedVersion: number; activate?: boolean; operationId?: string }>) {
+  if (input.activate) assertNegotiatedStoreCommission(input);
   const draft = normalizedDraft(input);
   return prisma.$transaction(async (tx) => {
     const plan = await tx.commissionPlan.findUnique({ where: { id: planId }, include: { rules: true } });
@@ -166,13 +180,22 @@ export async function updateDraftCommissionPlan(planId: string, input: PlanDraft
     await tx.commissionRule.deleteMany({ where: { planId } });
     const updated = await tx.commissionPlan.update({ where: { id: planId, version: input.expectedVersion }, data: { basisType: draft.basisType, effectiveFrom: draft.effectiveFrom, effectiveUntil: draft.effectiveUntil, calculationVersion: draft.calculationVersion, version: { increment: 1 }, rules: { create: draft.rules } }, include: planInclude });
     await tx.adminActivityLog.create({ data: { actorUserId: input.actorUserId, action: "UPDATE", entityType: "CommissionPlan", entityId: planId, message: "Commission draft rules updated", metadata: { priorVersion: plan.version, version: updated.version, priorRuleCodes: plan.rules.map((r) => r.ruleCode), ruleCodes: draft.rules.map((r) => r.ruleCode) } } });
-    return updated;
+    return input.activate
+      ? transitionPlanInTransaction(tx, planId, input.actorUserId, input.operationId ?? randomUUID(), "ACTIVE", { approveVersion: updated.version })
+      : updated;
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 }
 
-async function transitionPlan(planId: string, actorUserId: string, operationId: string, to: "UNDER_REVIEW" | "APPROVED" | "REJECTED" | "ACTIVE" | "RETIRED", options?: Readonly<{ allowTestOnlyBypass?: boolean; approveVersion?: number }>) {
+type PlanAction = "UNDER_REVIEW" | "APPROVED" | "REJECTED" | "ACTIVE" | "RETIRED";
+type TransitionOptions = Readonly<{ allowTestOnlyBypass?: boolean; approveVersion?: number }>;
+
+function transitionPlan(planId: string, actorUserId: string, operationId: string, to: PlanAction, options?: TransitionOptions) {
+  return prisma.$transaction(tx => transitionPlanInTransaction(tx, planId, actorUserId, operationId, to, options),
+    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+}
+
+async function transitionPlanInTransaction(tx: Prisma.TransactionClient, planId: string, actorUserId: string, operationId: string, to: PlanAction, options?: TransitionOptions) {
   if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{7,119}$/.test(operationId)) throw new CommissionError("COMMISSION_INVALID_COMMAND", "A valid commission plan operation ID is required.");
-  return prisma.$transaction(async (tx) => {
     const prior = await tx.commissionPlanStatusHistory.findUnique({ where: { planId_operationId: { planId, operationId } } });
     if (prior) {
       if (prior.toStatus !== to || prior.actorUserId !== actorUserId) throw new CommissionError("COMMISSION_IDEMPOTENCY_CONFLICT", "The operation ID is associated with a different commission plan transition.");
@@ -184,9 +207,9 @@ async function transitionPlan(planId: string, actorUserId: string, operationId: 
     // A stale dashboard must not activate a spent window and invalidate a
     // working store certification. Replays above, rejection and retirement
     // remain available after expiry.
-    if (plan.subjectType === "MARKETPLACE_STORE_ORDER" && plan.effectiveUntil &&
+    if (plan.effectiveUntil &&
         plan.effectiveUntil.getTime() <= Date.now() && (to === "UNDER_REVIEW" || to === "APPROVED" || to === "ACTIVE")) {
-      throw new CommissionError("COMMISSION_PLAN_EXPIRED", "This store agreement has ended.");
+      throw new CommissionError("COMMISSION_PLAN_EXPIRED", "This commission agreement has ended.");
     }
     const requiresSeparateReview = needsIndependentCommissionReview(plan);
     // One owner decision, all three history entries, one commit. The active
@@ -247,7 +270,6 @@ async function transitionPlan(planId: string, actorUserId: string, operationId: 
       }
     }
     return updatedPlan;
-  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 }
 
 export const submitCommissionPlan = (planId: string, actorUserId: string, operationId: string) => transitionPlan(planId, actorUserId, operationId, "UNDER_REVIEW");

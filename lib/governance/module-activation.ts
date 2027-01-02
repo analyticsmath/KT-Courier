@@ -57,6 +57,7 @@ export type ModuleActivationRecord = z.infer<typeof ModuleActivationRecordSchema
 
 export const ModuleActivationRequestSchema = z
   .object({
+    approve: z.literal(true).optional(),
     moduleKey: z.enum(["REPORTING", "DEVELOPER_API"]),
     expectedVersion: z.number().int().min(0),
     reason: z.string().trim().min(10).max(500),
@@ -246,6 +247,15 @@ export async function readGovernedModuleActivation(
   );
 }
 
+// Keep the existing review checks, version increments and audit entries when
+// an owner signs in the same request. The pending value never becomes visible.
+export function runApprovalReview<T>(
+  tx: Prisma.TransactionClient | undefined,
+  review: (client: Prisma.TransactionClient) => Promise<T>,
+) {
+  return tx ? review(tx) : prisma.$transaction(review, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+}
+
 export async function requestModuleActivation(
   actorUserId: string,
   rawInput: unknown,
@@ -325,6 +335,13 @@ export async function requestModuleActivation(
         },
       });
 
+      if (parsed.data.approve) {
+        const result = await reviewModuleActivation(actorUserId, {
+          moduleKey, action: "APPROVE", expectedVersion: nextRecord.version, reason,
+        }, { ...options, now, tx });
+        if (!result.active) throw new ModuleActivationError("APPROVAL_INCOMPLETE", 409, "Approval could not be verified. No changes saved.");
+        return result;
+      }
       return evaluateGovernedActivationRecord(moduleKey, nextRecord, runtime, now);
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
@@ -334,7 +351,7 @@ export async function requestModuleActivation(
 export async function reviewModuleActivation(
   reviewerUserId: string,
   rawInput: unknown,
-  options: Readonly<{ runtimeCheck: () => Readonly<{ configured: boolean; blockerCode: string; summary: string }>; now?: Date }>,
+  options: Readonly<{ runtimeCheck: () => Readonly<{ configured: boolean; blockerCode: string; summary: string }>; tx?: Prisma.TransactionClient; now?: Date }>,
 ): Promise<GovernedModuleActivationState> {
   const parsed = ModuleActivationReviewSchema.safeParse(rawInput);
   if (!parsed.success) {
@@ -352,7 +369,7 @@ export async function reviewModuleActivation(
     throw new ModuleActivationError(runtime.blockerCode, 422, runtime.summary);
   }
 
-  return prisma.$transaction(
+  return runApprovalReview(options.tx,
     async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`module-activation:${spec.settingKey}`}))`;
       const currentRow = await tx.systemSetting.findUnique({ where: { key: spec.settingKey } });
@@ -444,6 +461,5 @@ export async function reviewModuleActivation(
 
       return evaluateGovernedActivationRecord(moduleKey, nextRecord, runtime, now);
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
   );
 }

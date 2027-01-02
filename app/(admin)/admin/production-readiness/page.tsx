@@ -73,11 +73,12 @@ async function ServiceDetails({ userId, canManage, isSuperAdmin }: { isSuperAdmi
       </section>
       </details>
       <details>
-        <summary className="cursor-pointer py-3 font-semibold">Service settings · {commercialLaunchScopeLabel(matrix.commercialLaunchScope.mode)}</summary>
-      <CommercialLaunchScopeControls scope={matrix.commercialLaunchScope} canManage={canManage} actorUserId={userId} isSuperAdmin={isSuperAdmin} />
+        <summary className="cursor-pointer py-3 font-semibold">Service settings · {matrix.commercialLaunchScope.proposal ? "Pending · " + commercialLaunchScopeLabel(matrix.commercialLaunchScope.proposal.mode) : commercialLaunchScopeLabel(matrix.commercialLaunchScope.mode)}</summary>
+      <CommercialLaunchScopeControls key={matrix.commercialLaunchScope.version} scope={matrix.commercialLaunchScope} canManage={canManage} actorUserId={userId} isSuperAdmin={isSuperAdmin} />
       {canManage && matrix.moduleActivations.developerApi && (
         <ModuleActivationControl
           key={matrix.moduleActivations.developerApi.version}
+          canManage={canManage} actorUserId={userId} isSuperAdmin={isSuperAdmin}
           moduleKey="DEVELOPER_API"
           title="Developer API and outbound webhooks"
           initialState={matrix.moduleActivations.developerApi}
@@ -85,7 +86,7 @@ async function ServiceDetails({ userId, canManage, isSuperAdmin }: { isSuperAdmi
       )}
       <section aria-labelledby="growth-module-activation-heading" className="mb-7 space-y-3 rounded-xl border border-[var(--kt-border)] bg-white p-5">
         <h2 id="growth-module-activation-heading" className="font-semibold text-[var(--kt-brand-navy)]">Growth programme activation</h2>
-        <p className="text-sm text-[var(--kt-text-soft)]">Request and independently review each programme. Approval does not override the commercial launch scope, signed operating grant or programme-specific business policies.</p>
+        <p className="text-sm text-[var(--kt-text-soft)]">A Super Admin can activate a configured programme directly. Other administrators submit a draft for review. Approval does not override the commercial launch scope, signed operating grant or programme-specific business policies.</p>
         <div className="grid gap-3 lg:grid-cols-3">
           {([
             ["SUBSCRIPTIONS", "Merchant Subscriptions", matrix.moduleActivations.subscriptions],

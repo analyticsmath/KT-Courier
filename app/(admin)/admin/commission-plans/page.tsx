@@ -4,6 +4,7 @@ import Link from "next/link";
 
 import { planDate, planLabel, planScope } from "@/components/admin/commission-display";
 import { ProtectedPageHeader } from "@/components/protected-v2/surfaces/ProtectedPageHeader";
+import { canSignCommissionDraft } from "@/lib/commissions/owner-activation";
 import { CommissionPlanDraftForm } from "@/components/admin/CommissionPlanDraftForm";
 import { OwnerCommissionDefaultPreparation } from "@/components/admin/OwnerCommissionDefaultPreparation";
 import { requireAdminPagePermission } from "@/lib/auth/guards";
@@ -41,7 +42,7 @@ export default async function CommissionPlansPage({ searchParams }: { searchPara
     return <div className="commission-page cp-editor">
       <Link href="/admin/commission-plans">← Commission plans</Link>
       <ProtectedPageHeader title="New commission plan" />
-      <CommissionPlanDraftForm key={selectedStoreId} moduleRates={moduleRates} stores={stores} selectedStoreId={selectedStoreId} />
+      <CommissionPlanDraftForm canActivate={!!user && await canSignCommissionDraft(user)} key={selectedStoreId} moduleRates={moduleRates} stores={stores} selectedStoreId={selectedStoreId} />
       <OwnerCommissionDefaultPreparation />
     </div>;
   }

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { prisma } from "@/lib/db/prisma";
 import { prepareOwnerSelectedCommissionDefaults } from "@/lib/commercial/owner-selected-commission-defaults";
-import { createCommissionPlan } from "@/lib/services/commission-plan.service";
+import { createCommissionPlan, updateDraftCommissionPlan } from "@/lib/services/commission-plan.service";
 import { createUser, uniqueTag } from "./phase7-5-fixtures";
 
 describe("owner-selected commission defaults on disposable PostgreSQL", () => {
@@ -37,5 +37,38 @@ describe("owner-selected commission defaults on disposable PostgreSQL", () => {
     expect((await prepareOwnerSelectedCommissionDefaults(maker.id)).prepared).toBe(0);
     expect(await prisma.commissionPlan.count()).toBe(count);
     expect(await prisma.adminActivityLog.count({ where: { entityType: "CommissionPlan", entityId: plans[0]!.id } })).toBe(1);
+  });
+
+  it("saves owner decisions atomically and rolls back failed approval, stale or conflicting changes", async () => {
+    const tag = uniqueTag("terms");
+    const owner = await createUser(tag + "-owner", "SUPER_ADMIN");
+    const admin = await createUser(tag + "-admin", "ADMIN");
+    const seller = await createUser(tag + "-seller", "STORE");
+    const store = await prisma.store.create({ data: { name: "Terms check", slug: tag, ownerUserId: seller.id, status: "PENDING" } });
+    const terms = {
+      actorUserId: owner.id, operationId: tag + "-sign", activate: true,
+      subjectType: "MARKETPLACE_STORE_ORDER", scopeKey: "STORE:" + store.id,
+      basisType: "ORDER_SUBTOTAL", calculationVersion: "v1", effectiveFrom: new Date().toISOString(),
+      rules: [{ ruleCode: "PLATFORM", allocationType: "PLATFORM_COMMISSION_REVENUE", beneficiaryType: "PLATFORM",
+        calculationMethod: "PERCENTAGE_BPS", rateBasisPoints: 860, priority: 1 }],
+    } as const;
+    const where = { scopeKey: terms.scopeKey };
+    await expect(createCommissionPlan({ ...terms, actorUserId: admin.id })).rejects.toMatchObject({ code: "COMMISSION_MAKER_CHECKER_REQUIRED" });
+    expect(await prisma.commissionPlan.count({ where })).toBe(0);
+    const end = new Date(Date.now() + 86400000).toISOString();
+    const active = await createCommissionPlan({ ...terms, effectiveUntil: end });
+    expect(active).toMatchObject({ status: "ACTIVE", ownerApproved: true, approvedByUserId: owner.id });
+    expect(await prisma.commissionPlanStatusHistory.count({ where: { planId: active.id } })).toBe(4);
+    await expect(createCommissionPlan({ ...terms, effectiveUntil: end })).rejects.toMatchObject({ code: "COMMISSION_IDEMPOTENCY_CONFLICT" });
+    await expect(createCommissionPlan({ ...terms, operationId: tag + "-overlap" })).rejects.toMatchObject({ code: "COMMISSION_POLICY_OVERLAP" });
+    expect(await prisma.commissionPlan.count({ where })).toBe(1);
+    const draft = await createCommissionPlan({ ...terms, operationId: tag + "-draft", actorUserId: admin.id, activate: false });
+    const edit = { ...terms, operationId: tag + "-edit", expectedVersion: draft.version, calculationVersion: "v2" };
+    await expect(updateDraftCommissionPlan(draft.id, edit)).rejects.toMatchObject({ code: "COMMISSION_POLICY_OVERLAP" });
+    expect(await prisma.commissionPlan.findUnique({ where: { id: draft.id }, include: { rules: true } }))
+      .toMatchObject({ version: draft.version, status: "DRAFT", calculationVersion: "v1", rules: [{ id: draft.rules[0].id }] });
+    await expect(updateDraftCommissionPlan(draft.id, { ...edit, expectedVersion: draft.version + 1 })).rejects.toMatchObject({ code: "COMMISSION_IDEMPOTENCY_CONFLICT" });
+    const activated = await updateDraftCommissionPlan(draft.id, { ...edit, effectiveFrom: end });
+    expect(activated).toMatchObject({ status: "ACTIVE", calculationVersion: "v2", createdByUserId: admin.id, approvedByUserId: owner.id });
   });
 });

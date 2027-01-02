@@ -67,7 +67,7 @@ export async function resolveReportingActivationState(
 
 export async function requestReportingActivation(
   actorUserId: string,
-  input: Readonly<{ expectedVersion: number; reason: string }>,
+  input: Readonly<{ expectedVersion: number; reason: string; approve?: boolean }>,
   options: Readonly<{ env?: S3EnvSource; now?: Date }> = {},
 ): Promise<GovernedModuleActivationState> {
   return requestModuleActivation(

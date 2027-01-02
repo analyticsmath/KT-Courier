@@ -426,7 +426,7 @@ describe("Seller handoff after product submission", () => {
     for (const kind of ["PACKAGE", "STOCK"] as const) {
       const result = deriveStoreOnboardingProjection(baseFacts({ ...submitted, pendingOfferReviews: 1,
         submittedOfferTask: { kind, sku: "TEA", productReference: "CP-TEA", offerReference: "CO-TEA-2" } }));
-      expect(result.nextAction.href).toBe(kind === "PACKAGE" ? "/store/catalog/products/CP-TEA?packageOffer=CO-TEA-2#delivery-packaging" : "/store/catalog/inventory");
+      expect(result.nextAction.href).toBe(kind === "PACKAGE" ? "/store/catalog/products/CP-TEA?packageOffer=CO-TEA-2#delivery-packaging" : "/store/catalog/inventory?stockOffer=CO-TEA-2#inventory-upload-heading");
       expect(result.nextAction.label).toContain("TEA");
       expect(result.stages[2].actionHref).toBe(result.nextAction.href);
     }

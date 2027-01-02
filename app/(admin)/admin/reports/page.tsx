@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ModuleActivationControl } from "@/components/admin/ModuleActivationControl";
 import { ProtectedPageFrame } from "@/components/protected-v2";
+import { hasPermission } from "@/lib/auth/permissions";
 import { requireAdminPagePermission } from "@/lib/auth/guards";
 import { PERMISSIONS } from "@/lib/auth/permission-keys";
 import { resolveReportingActivationState } from "@/lib/reporting/activation";
@@ -8,7 +9,8 @@ import { resolveReportingActivationState } from "@/lib/reporting/activation";
 export const dynamic = "force-dynamic";
 
 export default async function AdminReportsOverviewPage() {
-  await requireAdminPagePermission(PERMISSIONS.REPORT_DEFINITION_READ);
+  const user = await requireAdminPagePermission(PERMISSIONS.REPORT_DEFINITION_READ);
+  const canManage = await hasPermission({ userId: user.id, role: user.role, permissionKey: PERMISSIONS.SYSTEM_READINESS_MANAGE });
   const activation = await resolveReportingActivationState();
 
   return (
@@ -29,7 +31,7 @@ export default async function AdminReportsOverviewPage() {
           </Link>
         </div>
 
-        <ModuleActivationControl
+        <ModuleActivationControl key={activation.version} actorUserId={user.id} isSuperAdmin={user.role === "SUPER_ADMIN"} canManage={canManage}
           moduleKey="REPORTING"
           title="Reporting & CSV Exports Production Activation"
           initialState={activation}

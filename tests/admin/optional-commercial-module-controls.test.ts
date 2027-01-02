@@ -2,6 +2,7 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
+import { CommercialLaunchScopeControls } from "@/components/admin/CommercialLaunchScopeControls";
 import { OptionalCommercialModuleControls } from "@/components/admin/OptionalCommercialModuleControls";
 import type { GovernedModuleActivationState } from "@/lib/governance/module-activation";
 import { PRODUCTION_READINESS_CAPABILITY_ROUTES } from "@/lib/production-readiness/contracts";
@@ -97,4 +98,42 @@ describe("Growth module activation controls", () => {
   it("links missing notification domains to their actual preparation and review workspace", () => {
     expect(PRODUCTION_READINESS_CAPABILITY_ROUTES.notification_domain_engineering.href).toBe("/admin/notifications/customer-orders");
   });
+});
+
+it("shows the saved full scope separately and cannot approve a mismatched selection", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const post = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ scope: { mode: "PARCEL_DIGITAL_V1", approved: true } }) });
+  vi.stubGlobal("fetch", post);
+  try {
+    await act(async () => root.render(React.createElement(CommercialLaunchScopeControls, {
+      canManage: true, isSuperAdmin: true, actorUserId: "owner",
+      scope: {
+        settingKey: "platform.commercial_launch_scope", version: 3, mode: "CORE_LAUNCH_V1", approved: false,
+        proposal: { mode: "FULL_COMMERCIAL_SCOPE", excludedCapabilities: [] }, status: "DRAFT_REQUESTED",
+        governed: true, scopeLabel: "APPROVED_CORE_SCOPE_ONLY", excludedCapabilities: ["SUBSCRIPTIONS"],
+        requestedByUserId: "owner", requestedAt: null, approvedByUserId: null, approvedAt: null, reason: "Add growth programmes",
+      },
+    })));
+    const select = host.querySelector("select")!;
+    expect(select.value).toBe("FULL_COMMERCIAL_SCOPE");
+    await enterReason(host);
+    expect(button(host, "Approve reviewed scope")?.disabled).toBe(false);
+    await act(async () => {
+      select.value = "PARCEL_DIGITAL_V1";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(button(host, "Approve reviewed scope")?.disabled).toBe(true);
+    expect(button(host, "Revoke scope")?.disabled).toBe(true);
+    await act(async () => button(host, "Save and approve scope")!.click());
+    expect(JSON.parse(post.mock.calls[0][1].body)).toMatchObject({
+      action: "REQUEST_SCOPE", approve: true, mode: "PARCEL_DIGITAL_V1", expectedVersion: 3,
+    });
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
 });

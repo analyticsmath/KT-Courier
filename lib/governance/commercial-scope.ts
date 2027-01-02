@@ -10,6 +10,7 @@ import {
   evaluateGovernedActivationRecord,
   ModuleActivationError,
   ModuleActivationRecordSchema,
+  runApprovalReview,
   type ActivationDbClient,
   type GovernedModuleActivationState,
   type ModuleActivationRecord,
@@ -110,6 +111,8 @@ export type GovernedCommercialLaunchScopeState = Readonly<{
     | "CUSTOM_GOVERNED_SCOPE"
     | "FULL_COMMERCIAL_SCOPE";
   excludedCapabilities: readonly CommercialScopeExclusionKey[];
+  /** Display the actual draft for review without widening runtime admission. */
+  proposal?: Readonly<{ mode: CommercialLaunchScopeMode; excludedCapabilities: readonly CommercialScopeExclusionKey[] }>;
   /** False when persisted scope cannot be read or validated. */
   readAvailable?: boolean;
   status:
@@ -345,6 +348,7 @@ export async function requestOptionalModuleActivation(
   input: Readonly<{
     moduleKey: OptionalCommercialCapabilityKey;
     expectedVersion: number;
+    approve?: boolean;
     reason: string;
   }>,
   options: Readonly<{
@@ -431,6 +435,13 @@ export async function requestOptionalModuleActivation(
           },
         },
       });
+      if (input.approve) {
+        const result = await reviewOptionalModuleActivation(actorUserId, {
+          moduleKey: input.moduleKey, action: "APPROVE", expectedVersion: next.version, reason: input.reason,
+        }, { ...options, now, tx });
+        if (!result.active) throw new ModuleActivationError("APPROVAL_INCOMPLETE", 409, "Approval could not be verified. No changes saved.");
+        return result;
+      }
       return evaluateOptionalRecord(input.moduleKey, next, runtime, now);
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
@@ -447,7 +458,7 @@ export async function reviewOptionalModuleActivation(
   }>,
   options: Readonly<{
     env?: NodeJS.ProcessEnv | Record<string, string | undefined>;
-    now?: Date;
+    tx?: Prisma.TransactionClient; now?: Date;
   }> = {},
 ): Promise<GovernedModuleActivationState> {
   if (!input.reason || input.reason.trim().length < 5) {
@@ -466,7 +477,7 @@ export async function reviewOptionalModuleActivation(
     throw new ModuleActivationError(runtime.blockerCode, 422, runtime.summary);
   }
   const now = options.now ?? new Date();
-  return prisma.$transaction(
+  return runApprovalReview(options.tx,
     async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`module-activation:${spec.settingKey}`}))`;
       const currentRow = await tx.systemSetting.findUnique({
@@ -565,7 +576,6 @@ export async function reviewOptionalModuleActivation(
       });
       return evaluateOptionalRecord(input.moduleKey, next, runtime, now);
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
   );
 }
 
@@ -606,7 +616,14 @@ export function evaluateGovernedCommercialLaunchScope(
   }
   const record = parsed.data;
   if (record.status === "DRAFT_REQUESTED") {
-    return defaultState("DRAFT_REQUESTED", record.version, record);
+    const excludedCapabilities = [...new Set(record.excludedCapabilities)].sort();
+    const mode: CommercialLaunchScopeMode = isScopedDigitalProfile(record.mode) ? record.mode
+      : !excludedCapabilities.length ? "FULL_COMMERCIAL_SCOPE"
+      : excludedCapabilities.length === OPTIONAL_COMMERCIAL_CAPABILITIES.length ? "CORE_LAUNCH_V1" : "CUSTOM";
+    return Object.freeze({
+      ...defaultState("DRAFT_REQUESTED", record.version, record),
+      proposal: { mode, excludedCapabilities },
+    });
   }
   if (record.status === "REVOKED") {
     return defaultState("REVOKED", record.version, record);
@@ -691,6 +708,7 @@ export async function requestCommercialLaunchScope(
     mode: CommercialLaunchScopeMode;
     excludedCapabilities?: readonly CommercialScopeExclusionKey[];
     expectedVersion: number;
+    approve?: boolean;
     reason: string;
   }>,
   options: Readonly<{ now?: Date }> = {},
@@ -787,6 +805,13 @@ export async function requestCommercialLaunchScope(
           },
         },
       });
+      if (input.approve) {
+        const result = await reviewCommercialLaunchScope(actorUserId, {
+          action: "APPROVE", expectedVersion: next.version, reason: input.reason,
+        }, { ...options, now, tx });
+        if (!result.approved) throw new ModuleActivationError("APPROVAL_INCOMPLETE", 409, "Approval could not be verified. No changes saved.");
+        return result;
+      }
       return evaluateGovernedCommercialLaunchScope(next, now);
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
@@ -800,7 +825,7 @@ export async function reviewCommercialLaunchScope(
     action: "APPROVE" | "REVOKE";
     reason: string;
   }>,
-  options: Readonly<{ now?: Date }> = {},
+  options: Readonly<{ tx?: Prisma.TransactionClient; now?: Date }> = {},
 ): Promise<GovernedCommercialLaunchScopeState> {
   if (!input.reason || input.reason.trim().length < 5) {
     throw new ModuleActivationError(
@@ -810,7 +835,7 @@ export async function reviewCommercialLaunchScope(
     );
   }
   const now = options.now ?? new Date();
-  return prisma.$transaction(
+  return runApprovalReview(options.tx,
     async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${GOVERNED_COMMERCIAL_LAUNCH_SCOPE_KEY}))`;
       const row = await tx.systemSetting.findUnique({
@@ -900,7 +925,6 @@ export async function reviewCommercialLaunchScope(
       });
       return evaluateGovernedCommercialLaunchScope(next, now);
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
   );
 }
 

@@ -29,13 +29,14 @@ export function OptionalCommercialModuleControls({
   const canRevoke = pending || state.status === "APPROVED";
   const validReason = reason.trim().length >= 10 && reason.trim().length <= 500;
 
-  async function submit(action: ModuleAction) {
+  async function submit(action: ModuleAction, approve = false) {
+    if (approve && !isSuperAdmin) return;
     if (!canManage || busy || !validReason ||
       (action === "REQUEST_MODULE" ? !canRequest : action === "APPROVE" ? !canApprove : !canRevoke)) return;
     setBusy(true);
     setMessage("");
     const body = action === "REQUEST_MODULE"
-      ? { action, moduleKey, expectedVersion: state.version, reason: reason.trim() }
+      ? { action, moduleKey, ...(approve ? { approve: true } : {}), expectedVersion: state.version, reason: reason.trim() }
       : { action: "REVIEW_MODULE", decision: action, moduleKey, expectedVersion: state.version, reason: reason.trim() };
     try {
       const response = await fetch("/api/admin/production-readiness/scope", {
@@ -44,12 +45,12 @@ export function OptionalCommercialModuleControls({
         body: JSON.stringify(body),
       });
       const result = await response.json();
-      if (!response.ok || !result.module) throw new Error(result.error ?? "Module activation could not be updated.");
+      if (!response.ok || !result.module || (approve && !result.module.active)) throw new Error(result.error ?? "Module activation could not be updated.");
       setState(result.module);
       setReason("");
-      setMessage(action === "REQUEST_MODULE"
+      setMessage(action === "REQUEST_MODULE" && !approve
         ? "Draft saved. A Super Admin or another authorised reviewer can approve it."
-        : action === "APPROVE"
+        : action === "APPROVE" || approve
           ? "Module approval recorded. Commercial scope, signed release authorisation and business policies still apply."
           : "Module activation revoked.");
       router.refresh();
@@ -73,6 +74,9 @@ export function OptionalCommercialModuleControls({
       <label htmlFor={fieldId} className="block text-sm font-medium">Request or review reason</label>
       <textarea id={fieldId} rows={2} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} className="w-full rounded-lg border border-[var(--kt-border)] p-3 text-sm" />
       <div className="flex flex-wrap gap-2">
+        {canRequest && isSuperAdmin && <button type="button" disabled={!validReason}
+          onClick={() => void submit("REQUEST_MODULE", true)}
+          className="min-h-11 rounded-lg border px-3 text-sm font-semibold disabled:opacity-50">Save and activate</button>}
         {canRequest && <button type="button" disabled={!validReason} onClick={() => void submit("REQUEST_MODULE")} className="min-h-11 rounded-lg bg-[var(--kt-brand-navy)] px-3 text-sm font-semibold text-white disabled:opacity-50">Request activation</button>}
         {canApprove && <button type="button" disabled={!validReason} onClick={() => void submit("APPROVE")} className="min-h-11 rounded-lg bg-[var(--kt-brand-navy)] px-3 text-sm font-semibold text-white disabled:opacity-50">Approve reviewed activation</button>}
         {canRevoke && <button type="button" disabled={!validReason} onClick={() => void submit("REVOKE")} className="min-h-11 rounded-lg border border-[var(--kt-border)] px-3 text-sm font-semibold disabled:opacity-50">Revoke activation</button>}

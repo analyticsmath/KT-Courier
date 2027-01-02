@@ -1,13 +1,17 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { GovernedModuleActivationState, GovernedModuleKey } from "@/lib/governance/module-activation";
 
 export function ModuleActivationControl({
   moduleKey,
   title,
-  initialState,
+  initialState, canManage, actorUserId, isSuperAdmin,
 }: {
+  canManage: boolean;
+  actorUserId: string;
+  isSuperAdmin: boolean;
   moduleKey: GovernedModuleKey;
   title: string;
   initialState: GovernedModuleActivationState;
@@ -17,23 +21,26 @@ export function ModuleActivationControl({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
-  async function submitRequest() {
+  const router = useRouter();
+  const canReview = isSuperAdmin || state.requestedByUserId !== actorUserId;
+  async function submitRequest(approve = false) {
     setBusy(true);
     setMessage(null);
     try {
       const res = await fetch("/api/admin/production-readiness/activation", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ moduleKey, expectedVersion: state.version, reason }),
+        body: JSON.stringify({ moduleKey, ...(approve ? { approve: true } : {}), expectedVersion: state.version, reason }),
       });
       const payload = await res.json();
-      if (!res.ok) {
+      if (!res.ok || (approve && !payload.active)) {
         setMessage(payload.error || "Could not submit activation request.");
         return;
       }
       setState(payload);
       setReason("");
-      setMessage("Activation request saved. A Super Admin or another authorised reviewer can approve it.");
+      router.refresh();
+      setMessage(approve ? "Activation approved." : "Activation request saved. A Super Admin or another authorised reviewer can approve it.");
     } catch {
       setMessage("Network error while submitting activation request.");
     } finally {
@@ -57,6 +64,7 @@ export function ModuleActivationControl({
       }
       setState(payload);
       setReason("");
+      router.refresh();
       setMessage(
         action === "APPROVE"
           ? "Activation approved."
@@ -104,11 +112,13 @@ export function ModuleActivationControl({
         </div>
       </dl>
 
-      <div className="mt-4 space-y-3">
+      {canManage ? <div className="mt-4 space-y-3">
+        {state.status === "DRAFT_REQUESTED" && <p>Submitted reason: {state.reason}</p>}
+        {state.status === "DRAFT_REQUESTED" && !canReview && <p>Ask a Super Admin or another authorised administrator to review your draft.</p>}
         <label className="block text-xs font-medium text-slate-700">
           Governance reason / audit note (min 10 characters)
           <input
-            type="text"
+            type="text" maxLength={500}
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             placeholder="What did you check before making this decision?"
@@ -120,13 +130,17 @@ export function ModuleActivationControl({
             <button
               type="button"
               disabled={busy || reason.trim().length < 10 || !state.runtimeConfigured}
-              onClick={submitRequest}
+              onClick={() => void submitRequest()}
               className="rounded-md bg-slate-900 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
             >
               Request Activation
             </button>
           )}
-          {state.status === "DRAFT_REQUESTED" && (
+          {isSuperAdmin && (state.status === "UNREQUESTED" || state.status === "REVOKED") &&
+            <button type="button" disabled={busy || reason.trim().length < 10 || !state.runtimeConfigured}
+              onClick={() => void submitRequest(true)}
+              className="rounded-md border px-3 py-2 text-xs font-semibold disabled:opacity-50">Save and activate</button>}
+          {state.status === "DRAFT_REQUESTED" && canReview && (
             <button
               type="button"
               disabled={busy || reason.trim().length < 10 || !state.runtimeConfigured}
@@ -148,7 +162,7 @@ export function ModuleActivationControl({
           )}
         </div>
         {message && <p className="text-xs text-slate-700">{message}</p>}
-      </div>
+      </div> : <p className="mt-4 text-sm">A readiness manager can update this activation.</p>}
     </section>
   );
 }

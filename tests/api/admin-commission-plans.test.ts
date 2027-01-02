@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ auth: vi.fn(), mutation: vi.fn(), update: vi.fn(), query: vi.fn() }));
+const mocks = vi.hoisted(() => ({ permission: vi.fn(), auth: vi.fn(), mutation: vi.fn(), update: vi.fn(), query: vi.fn() }));
+vi.mock("@/lib/auth/permissions", () => ({ hasPermission: mocks.permission }));
 vi.mock("@/lib/auth/admin-api", () => ({ requireAdminApiPermission: mocks.auth }));
 vi.mock("@/lib/commissions/admin-mutation-route", () => ({ prepareCommissionMutation: mocks.mutation }));
 vi.mock("@/lib/services/commission-plan.service", () => ({ updateDraftCommissionPlan: mocks.update }));
@@ -35,6 +36,19 @@ describe("admin commission draft API", () => {
       mocks.mutation.mockResolvedValue({ body }); expect((await edit()).status).toBe(422);
     }
     expect(mocks.update).not.toHaveBeenCalled();
+  });
+  it("checks the owner role and both review permissions on combined saves", async () => {
+    mocks.mutation.mockResolvedValue({ body: { ...draft, activate: true } });
+    mocks.auth.mockResolvedValue({ user: { id: "admin", role: "ADMIN" } });
+    expect((await edit()).status).toBe(403);
+    mocks.auth.mockResolvedValue({ user: { id: "owner", role: "SUPER_ADMIN" } });
+    mocks.permission.mockImplementation(async ({ permissionKey }) => permissionKey !== PERMISSIONS.COMMISSION_PLANS_APPROVE);
+    expect((await edit()).status).toBe(403);
+    expect(mocks.update).not.toHaveBeenCalled();
+    mocks.permission.mockResolvedValue(true);
+    mocks.update.mockResolvedValue({ id, status: "ACTIVE" });
+    expect((await edit()).status).toBe(200);
+    expect(mocks.update).toHaveBeenCalledWith(id, { ...draft, activate: true, actorUserId: "owner" });
   });
   it("uses the authenticated maker with the exact manage permission and returns uncached results", async () => {
     mocks.update.mockResolvedValue({ id, status: "DRAFT", version: 3 });

@@ -17,7 +17,7 @@ it("keeps approval on the saved revision after a rate edit", async () => {
   try {
     const render = (version: number) => act(async () => root.render(
       createElement(CommissionPlanRevision, { key: version },
-        createElement(CommissionPlanEditor, { key: "edit", plan: { id: "plan", version, subjectType: "MARKETPLACE_STORE_ORDER", basisType: "ORDER_SUBTOTAL",
+        createElement(CommissionPlanEditor, { key: "edit", canActivate: true, plan: { id: "plan", version, subjectType: "MARKETPLACE_STORE_ORDER", basisType: "ORDER_SUBTOTAL",
           effectiveFrom: "2026-11-01T00:00:00Z", calculationVersion: "v1",
           rules: [{ publicReference: "CR-1", ruleCode: "STORE", calculationMethod: "PERCENTAGE_BPS", rateBasisPoints: version === 1 ? 800 : 900, beneficiaryType: "PLATFORM", priority: 1 }]
         } as never }),
@@ -35,6 +35,13 @@ it("keeps approval on the saved revision after a rate edit", async () => {
     expect(approve().disabled).toBe(true);
     approve().click();
     expect(send).not.toHaveBeenCalled();
+    send.mockResolvedValueOnce({ ok: true, json: async () => ({ plan: { id: "plan", version: 5, status: "ACTIVE" } }) });
+    await act(async () => host.querySelector<HTMLButtonElement>('button[value="activate"]')!.click());
+    expect(JSON.parse(send.mock.calls[0][1].body)).toMatchObject({
+      activate: true, expectedVersion: 1, rules: [{ rateBasisPoints: 900 }],
+    });
+    expect(host.textContent).toContain("Plan activated");
+    send.mockClear();
     await render(2);
     await act(async () => approve().click());
     expect(JSON.parse(send.mock.calls[0][1].body)).toMatchObject({ approveVersion: 2 });

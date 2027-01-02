@@ -211,8 +211,9 @@ function nextListingTask(facts: StoreOnboardingFacts) {
   const task = facts.submittedOfferTask;
   if (task?.kind === "STOCK") return {
     label: "Record stock for " + task.sku,
-    href: "/store/catalog/inventory",
-    description: "Choose " + task.sku + " at an active location and record the units received. Keep the submitted offer in review.",
+    href: "/store/catalog/inventory" +
+      (task.offerReference ? "?stockOffer=" + encodeURIComponent(task.offerReference) + "#inventory-upload-heading" : ""),
+    description: "Record the units received for " + task.sku + " at the correct stock location. Keep the submitted offer in review.",
   };
   if (task?.kind === "PACKAGE") return {
     label: "Add delivery packaging for " + task.sku,

@@ -52,6 +52,9 @@ export async function POST(request: NextRequest) {
   }
 
   try {
+    if (parsed.data.approve && auth.user.role !== "SUPER_ADMIN") {
+      return json({ error: "Only a Super Admin can save and approve together." }, 403);
+    }
     const state =
       parsed.data.moduleKey === "REPORTING"
         ? await requestReportingActivation(auth.user.id, parsed.data)

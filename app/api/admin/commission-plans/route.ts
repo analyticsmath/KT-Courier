@@ -1,3 +1,4 @@
+import { canSignCommissionDraft } from "@/lib/commissions/owner-activation";
 import type { NextRequest } from "next/server";
 import { requireAdminApiPermission } from "@/lib/auth/admin-api";
 import { PERMISSIONS } from "@/lib/auth/permission-keys";
@@ -19,6 +20,9 @@ export async function POST(request: NextRequest) {
   const auth = await requireAdminApiPermission(PERMISSIONS.COMMISSION_PLANS_MANAGE, { request }); if (auth.response) return auth.response;
   const payload = await prepareCommissionMutation(request, auth.user.id, "/api/admin/commission-plans", "plan"); if ("response" in payload) return payload.response;
   const parsed = CommissionPlanCreateSchema.safeParse(payload.body); if (!parsed.success) return commissionNoStoreJson({ error: "Invalid commission plan draft." }, 422);
+  if (parsed.data.activate && !await canSignCommissionDraft(auth.user)) {
+    return commissionNoStoreJson({ error: "Super Admin review and approval access required." }, 403);
+  }
   try { const plan = await createCommissionPlan({ ...parsed.data, actorUserId: auth.user.id }); return commissionNoStoreJson({ plan }, 201); }
   catch (error) { return commissionApiError(error); }
 }

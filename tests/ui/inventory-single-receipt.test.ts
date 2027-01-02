@@ -59,3 +59,22 @@ it("blocks non-positive and fractional stock quantities before sending a request
   }
   expect(fetch).not.toHaveBeenCalled();
 });
+
+it("opens the onboarding SKU and requires an explicit destination when several locations are active", async () => {
+  const fetch = vi.fn().mockResolvedValue(response({ dryRun: true, preview: [{ ...preview, locationReference: "CIL-NORTH" }] }));
+  vi.stubGlobal("fetch", fetch);
+  await act(async () => root.render(createElement(InventoryCsvUpload, {
+    key: "target", template: [row], initialReference: row.inventoryReference,
+    locations: [{ value: row.locationReference, label: "Stockroom" }, { value: "CIL-NORTH", label: "North" }],
+  })));
+  expect(host.querySelector<HTMLSelectElement>("#receipt-product")!.value).toBe(row.inventoryReference);
+  await input("receipt-quantity", "2");
+  expect(button("Prepare stock receipt").disabled).toBe(true);
+  await input("receipt-location", "CIL-NORTH");
+  await click("Prepare stock receipt");
+  await click("Review stock changes");
+  expect(JSON.parse(fetch.mock.calls[0][1].body).csv).toContain("CII-TEST,CIL-NORTH,4,2");
+  expect(host.textContent).toContain("North: 3 + 2 = 5");
+  await input("receipt-location", row.locationReference);
+  expect(button("Apply received stock")).toBeUndefined();
+});

@@ -30,7 +30,7 @@ export default async function CommissionPlanDetailPage({ params }: { params: Pro
       <dt>Creator</dt><dd>{plan.createdBy?.label ?? "Unknown"}</dd><dt>Approver</dt><dd>{plan.approvedBy?.label ?? "Not approved"}</dd>
     </dl></AdministrationPanel>
     <CommissionPlanRevision key={plan.id + ":" + plan.version}>
-    {canEdit && <AdministrationPanel><CommissionPlanEditor key={`${plan.id}:${plan.version}`} plan={plan} editingOtherDraft={plan.createdBy?.id !== user.id} /></AdministrationPanel>}
+    {canEdit && <AdministrationPanel><CommissionPlanEditor key={`${plan.id}:${plan.version}`} plan={plan} canActivate={ownerDecision && canReview && canApprove} editingOtherDraft={plan.createdBy?.id !== user.id} /></AdministrationPanel>}
     <AdministrationPanel><h2 className="mb-3 text-lg font-semibold">Rules</h2>
       <div className="overflow-x-auto"><table className="w-full text-left text-sm" aria-label="commission-plan-rules">
         <thead><tr><th>Code</th><th>Allocation</th><th>Beneficiary</th><th>Method</th><th>Value</th><th>Priority</th></tr></thead>
@@ -42,7 +42,7 @@ export default async function CommissionPlanDetailPage({ params }: { params: Pro
     </AdministrationPanel>
     {expired && <p role="status">This plan’s effective period has ended. Approval cannot enable checkout for new orders. Check the agreed terms before preparing a replacement.</p>}
     {isMaker && plan.status === "UNDER_REVIEW" && <p>You created this plan. A different administrator must approve it.</p>}
-    <AdministrationPanel><CommissionPlanActions ownerVersion={ownerDecision ? plan.version : undefined} key={plan.id + ":" + plan.version} expired={expired && plan.subjectType === "MARKETPLACE_STORE_ORDER"} id={plan.id} status={plan.status} canReview={canReview} canApprove={canApprove && !(plan.status === "UNDER_REVIEW" && isMaker)} /></AdministrationPanel>
+    <AdministrationPanel><CommissionPlanActions ownerVersion={ownerDecision ? plan.version : undefined} key={plan.id + ":" + plan.version} expired={expired} id={plan.id} status={plan.status} canReview={canReview} canApprove={canApprove && !(plan.status === "UNDER_REVIEW" && isMaker)} /></AdministrationPanel>
     </CommissionPlanRevision>
     {store && <Link className="underline" href={`/admin/stores/${encodeURIComponent(store.id)}`}>Return to {store.name} setup</Link>}
   </div>;
