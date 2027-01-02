@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { requireSuperAdminApi } from "@/lib/auth/admin-api";
-import { enforceSameOriginRequest } from "@/lib/security/request-origin";
+import { mutation } from "@/lib/client-platform/api";
 import { badRequest, ok, serverError, unprocessable, conflict, notFound, forbidden } from "@/lib/api/response";
 import { PlatformError } from "@/lib/client-platform/contracts";
 import { StoreCertificationError } from "@/lib/admin/store-checkout-certification.service";
@@ -11,15 +11,15 @@ import { ListingRefreshError } from "@/lib/admin/store-listing-refresh";
 export const maxDuration = 120;
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const origin = await enforceSameOriginRequest(request);
-  if (origin) return origin;
   const auth = await requireSuperAdminApi({ request });
   if (auth.response) return auth.response;
-  const parsed = StoreOwnerGoLiveSchema.safeParse(await request.json().catch(() => null));
+  const prepared = await mutation(request, `admin:store-go-live:${auth.user.id}`);
+  if ("response" in prepared) return prepared.response;
+  const parsed = StoreOwnerGoLiveSchema.safeParse(prepared.body);
   if (!parsed.success) return badRequest("Confirm the reviewed store details and provide a review reason.");
   try {
-    const { id } = await params;
-    return ok(await approveStoreAndGoLive(id, auth.user.id, parsed.data));
+    const { id: storeId } = await params;
+    return ok(await approveStoreAndGoLive(storeId, auth.user.id, parsed.data));
   } catch (error) {
     if (error instanceof PlatformError) {
       if (error.status === 403) return forbidden(error.message);

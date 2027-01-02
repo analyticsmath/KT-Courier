@@ -19,6 +19,7 @@ export type StoreRepairCockpitProps = {
   blockers: string[];
   eligibility?: boolean;
   payableScope?: boolean | null;
+  ownerReviewHref?: string;
   projectionStatus?: string;
   projectionIndexedAt?: string;
   gates: StoreRepairGateItem[];
@@ -31,17 +32,18 @@ export function StoreRepairCockpit({
   gates,
   eligibility,
   payableScope,
+  ownerReviewHref,
   projectionStatus,
   projectionIndexedAt,
 }: StoreRepairCockpitProps) {
   const readyCount = gates.filter((g) => g.ready).length;
   const totalCount = gates.length;
   const ready = isPubliclyVisible && eligibility !== false && blockers.length === 0
-    && readyCount === totalCount && payableScope !== false && payableScope !== null;
+    && readyCount === totalCount && payableScope === true;
   const remaining = gates.filter(gate => !gate.ready);
   const complete = gates.filter(gate => gate.ready);
-  const status = ready ? "PUBLICLY READY" : payableScope === false ? "MARKETPLACE PAYMENTS PAUSED"
-    : remaining.length ? "SETUP IN PROGRESS" : "REVIEW CHECKOUT";
+  const status = ready ? "PUBLICLY READY" : remaining.length ? "SETUP IN PROGRESS"
+    : payableScope === false ? "MARKETPLACE PAYMENTS PAUSED" : "REVIEW CHECKOUT";
 
   function checklist(items: StoreRepairGateItem[]) {
     return <ul className="divide-y divide-[var(--kt-border)]">
@@ -65,14 +67,17 @@ export function StoreRepairCockpit({
       : isPubliclyVisible ? storeName + " is listed. Check payment availability and the remaining items below."
       : storeName + " is not listed in the public shop."}
     action={<ProtectedStatus label={status} tone={ready ? "success" : "warning"} />}>
-    <p className="text-sm font-semibold">{readyCount} of {totalCount} checks complete</p>
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <p className="text-sm font-semibold">{readyCount} of {totalCount} checks complete</p>
+      {ownerReviewHref && <Link href={ownerReviewHref} className="min-h-11 inline-flex items-center text-sm font-semibold underline underline-offset-4">Review store for launch</Link>}
+    </div>
     {remaining.length > 0 && checklist(remaining)}
     {complete.length > 0 && <details className="mt-3">
       <summary className="cursor-pointer py-3 font-semibold">Completed checks ({complete.length})</summary>
       {checklist(complete)}
     </details>}
     {payableScope === false && <p className="py-3 text-sm">Marketplace payments are paused for the platform. Check payment settings before taking orders.</p>}
-    {payableScope === null && <p className="py-3 text-sm">Payment availability could not be confirmed.</p>}
+    {payableScope == null && <p className="py-3 text-sm">Payment availability could not be confirmed.</p>}
     <details className="mt-2" open={!remaining.length && blockers.length > 0}>
       <summary className="cursor-pointer py-3 font-semibold">Publication details</summary>
       {blockers.length > 0 && <ul className="list-disc space-y-1 pl-5 text-sm">

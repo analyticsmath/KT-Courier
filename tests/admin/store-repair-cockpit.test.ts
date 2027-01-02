@@ -73,7 +73,7 @@ describe("StoreRepairCockpit component", () => {
         storeName: "Test Store",
         isPubliclyVisible: true,
         blockers: [],
-        gates: passedGates,
+        gates: passedGates, payableScope: true,
       }),
     );
 
@@ -82,8 +82,17 @@ describe("StoreRepairCockpit component", () => {
     expect(html).not.toContain("sql-store-publication: BLOCKED");
     expect(html).not.toContain("Active Publication Blockers");
   });
+  it("keeps incomplete business requirements prominent even when platform payments are paused", () => {
+    const html = renderToStaticMarkup(createElement(StoreRepairCockpit, {
+      storeId: "store-123", storeName: "Test Store", isPubliclyVisible: false,
+      blockers: [], gates, payableScope: false, ownerReviewHref: "#owner-approval",
+    }));
+    expect(html).toContain("SETUP IN PROGRESS");
+    expect(html).toContain("Marketplace payments are paused");
+    expect(html).toContain('href="#owner-approval"');
+  });
   it("distinguishes a discoverable shop from a store that can accept payment", () => {
-    for (const payableScope of [false, null]) {
+    for (const payableScope of [false, null, undefined]) {
       const html = renderToStaticMarkup(createElement(StoreRepairCockpit, {
         storeId: "store-123", storeName: "Test Store", isPubliclyVisible: true,
         blockers: [], gates: gates.map(g => ({ ...g, ready: true })), payableScope,

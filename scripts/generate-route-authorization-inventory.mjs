@@ -323,10 +323,20 @@ for (const file of routeFiles) {
     }
   }
 
+  if (relPath === "app/api/admin/privacy-requests/[reference]/route.ts") {
+    // The PATCH entry accepts the manage OR resolve permission; resolving
+    // outcomes additionally check resolve. Keep both in the static record.
+    requiredPermissions = ["privacy_requests.read", "privacy_requests.manage", "privacy_requests.resolve"];
+  }
   // The finance cash-custody permission is a deliberate literal additional
   // gate, not a PERMISSIONS constant. Record it without weakening this guard.
   for (const match of content.matchAll(/requireAdminApiPermission\(\s*"([a-z0-9_.]+)"/g)) {
     if (!requiredPermissions.includes(match[1])) requiredPermissions.push(match[1]);
+  }
+
+  if (relPath === "app/api/admin/store-order-policies/route.ts") {
+    // POST dynamically checks approve for approve/reject/activate/publish.
+    requiredPermissions.push("store_order_policies.approve");
   }
 
   // Detect BOLA. A route without a dynamic object segment that passes the
@@ -428,11 +438,12 @@ for (const file of routeFiles) {
     requiredPermissions,
     rateLimitingApplied: hasRateLimit,
     idempotencyEnforced: hasIdempotency || subscriptionMutation || relPath === "app/api/store/banners/route.ts" || delegatedInventoryUpload || delegatedOfferAction || delegatedWalletMutation,
-    bolaOwnershipValidated: hasBola || authMechanism.includes("ADMIN"),
+    bolaOwnershipValidated: relPath !== "app/api/admin/stores/readiness-census/route.ts" && (hasBola || authMechanism.includes("ADMIN")),
     originProtection,
     remediationStatus: needsOriginReview ? "REVIEW_REQUIRED_ORIGIN_PROTECTION" : "COMPLIANT",
-    authorizationEvidence:
-      "Static route inventory; service authority and runtime behavior require separate verification.",
+    authorizationEvidence: relPath === "app/api/admin/stores/readiness-census/route.ts"
+      ? "Store read permission; private no-store response; contact-data-free bounded export with actor audit."
+      : "Static route inventory; service authority and runtime behavior require separate verification.",
   });
 }
 
@@ -462,7 +473,7 @@ const artifactPath = path.join(
   "route-action-authorization-inventory.json",
 );
 fs.mkdirSync(path.dirname(artifactPath), { recursive: true });
-fs.writeFileSync(artifactPath, JSON.stringify(output, null, 2), "utf8");
+fs.writeFileSync(artifactPath, JSON.stringify(output, null, 2) + "\n", "utf8");
 
 console.log("Generated inventory successfully:");
 console.log(JSON.stringify(summary, null, 2));

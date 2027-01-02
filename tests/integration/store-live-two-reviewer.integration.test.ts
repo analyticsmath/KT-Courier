@@ -699,6 +699,7 @@ describe("locked two-person store certification and activation (isolated Postgre
       }, preflightOpts);
       expect(blocked.state).toBe("NOT_READY");
       expect(blocked.blockers).toContain(incomplete!.blockerMessages.MISSING_STREET);
+      expect(blocked.blockerCodes).toContain("MISSING_STREET");
       expect(await prisma.storeCheckoutCertification.findUnique({ where: { storeId: store.id } })).toBeNull();
       // Add complete pickup, approved seller identity, and active operational policy
       const pickup = await prisma.address.create({
@@ -841,6 +842,27 @@ describe("locked two-person store certification and activation (isolated Postgre
       const signed = await prisma.storeCheckoutCertification.findUniqueOrThrow({ where: { storeId: store.id } });
       expect(signed).toMatchObject({ ownerApproved: true, preparedByUserId: admin1.id, approvedByUserId: admin1.id });
       expect((await evaluateStoreCheckoutCapabilityPreflight(store.id, preflightOpts))?.independentReviewerStatus).toBe("APPROVED_CURRENT");
+      const beforeOwnerChange = await commandFor();
+      await prisma.user.update({ where: { id: owner.id }, data: { emailVerifiedAt: null } });
+      const ownerBlocked = await approveStoreAndGoLive(store.id, admin1.id, beforeOwnerChange, preflightOpts);
+      expect(ownerBlocked.state).toBe("NOT_READY");
+      expect(ownerBlocked.blockerCodes).toContain("OWNER_EMAIL_NOT_VERIFIED");
+      await prisma.user.update({ where: { id: owner.id }, data: { emailVerifiedAt: new Date() } });
+      // The verification can also be withdrawn while the external route check
+      // is running, without changing the Store row's version.
+      let verificationWithdrawn = false;
+      const raceCommand = await commandFor();
+      await expect(approveStoreAndGoLive(store.id, admin1.id, raceCommand, {
+        ...preflightOpts, zoneChecker: async () => {
+          if (!verificationWithdrawn) {
+            verificationWithdrawn = true;
+            await prisma.user.update({ where: { id: owner.id }, data: { emailVerifiedAt: null } });
+          }
+          return preflightOpts.zoneChecker();
+        },
+      })).rejects.toMatchObject({ code: "STORE_OWNER_NOT_READY" });
+      expect(verificationWithdrawn).toBe(true);
+      await prisma.user.update({ where: { id: owner.id }, data: { emailVerifiedAt: new Date() } });
       const repeat = await approveStoreAndGoLive(store.id, admin1.id, await commandFor(), preflightOpts);
       expect(repeat.publiclyVisible).toBe(true);
       expect((await prisma.storeCheckoutCertification.findUniqueOrThrow({ where: { storeId: store.id } })).revision).toBe(signed.revision);

@@ -18,6 +18,7 @@ export async function assertStoreOwnerReviewSnapshot(
   storeId: string,
   actorId: string,
   expected: StoreOwnerReviewSnapshot,
+  requireReadyOwner = true,
 ) {
   if (!await isActiveSuperAdmin(tx, actorId)) {
     throw new PlatformError("STORE_OWNER_APPROVAL_DENIED", "An active Super Admin is required.", 403);
@@ -25,6 +26,7 @@ export async function assertStoreOwnerReviewSnapshot(
   const [store, globalRevision] = await Promise.all([
     tx.store.findUnique({ where: { id: storeId }, select: {
       status: true, ownerUserId: true, updatedAt: true, commerceReadinessRevision: true, isQaAcceptance: true,
+      ownerUser: { select: { status: true, emailVerifiedAt: true } },
     } }),
     getGlobalCommercePolicyRevision(tx),
   ]);
@@ -34,5 +36,8 @@ export async function assertStoreOwnerReviewSnapshot(
       globalRevision !== expected.globalRevision ||
       (expected.updatedAt && store.updatedAt.toISOString() !== expected.updatedAt)) {
     throw new PlatformError("STORE_REVIEW_STALE", "Store details or platform policies changed. Refresh and review the latest information.", 409);
+  }
+  if (requireReadyOwner && (store.ownerUser?.status !== "ACTIVE" || !store.ownerUser.emailVerifiedAt)) {
+    throw new PlatformError("STORE_OWNER_NOT_READY", "The vendor account is no longer active and email-verified. Refresh the store and resolve account access before publishing.", 409);
   }
 }

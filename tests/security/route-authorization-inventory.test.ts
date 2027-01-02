@@ -133,6 +133,18 @@ describe("P1R-009: Route and Server Action Authorization Inventory Drift Prevent
     });
   });
 
+  it("records combined store publication as Super Admin only with origin and rate protection", () => {
+    const content = JSON.parse(fs.readFileSync(artifactPath, "utf8"));
+    const entry = content.routes.find((row: { routePath: string }) =>
+      row.routePath === "app/api/admin/stores/[id]/go-live/route.ts");
+    expect(entry).toMatchObject({
+      httpMethods: ["POST"], authorizationMechanism: "SUPER_ADMIN_SESSION",
+      requiredRoles: ["SUPER_ADMIN"], requiredPermissions: [], rateLimitingApplied: true,
+      idempotencyEnforced: false, bolaOwnershipValidated: true,
+      originProtection: "DELEGATED_TO_GUARD_HELPER", remediationStatus: "COMPLIANT",
+    });
+  });
+
   it("records the exact SUPER_ADMIN role for privileged commerce and password recovery", () => {
     const report = JSON.parse(fs.readFileSync(artifactPath, "utf8"));
     for (const routePath of ["app/api/admin/super-admin/commerce/route.ts", "app/api/admin/super-admin/password-reset/route.ts"]) {

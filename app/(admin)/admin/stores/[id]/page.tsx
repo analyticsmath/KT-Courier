@@ -274,7 +274,7 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
           ? "Checkout approval matches the current pickup, offer and policies."
           : "Run the checkout check and approve the result once the store details are correct.",
       actionHref: ownerApprovalAvailable ? "#owner-approval" : "#checkout-certification",
-      actionLabel: !canOperateCertification || !isCertifiableStatus ? "Inspect Certification" : "Certify Checkout",
+      actionLabel: ownerApprovalAvailable ? "Review and go live" : !canOperateCertification || !isCertifiableStatus ? "Inspect Certification" : "Certify Checkout",
     },
   ];
 
@@ -301,9 +301,11 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
       />
     ) : null}
     <Link href="/admin/stores" className="inline-flex min-h-11 items-center text-sm font-semibold underline underline-offset-4">Back to stores</Link>
+    <StoreRepairCockpit storeId={store.id} storeName={store.name} isPubliclyVisible={isPubliclyVisible} eligibility={eligible} payableScope={payableScope} ownerReviewHref={ownerApprovalAvailable ? "#owner-approval" : undefined} projectionStatus={projectedVisible === null ? "Unknown" : storefront?.publicStatus ?? "Not projected"} projectionIndexedAt={storefront?.indexedAt?.toISOString()} blockers={blockers} gates={gates} />
     {ownerApprovalAvailable && <div id="owner-approval" className="scroll-mt-24">
-      <OperationalPanel title="Review store for launch" description="Review the submitted business information and open the store in one action. Only missing business information or failed technical checks require further work.">
+      <OperationalPanel title="Review store for launch" description="Review the business facts once, then approve and open checkout. The system runs the technical checks for you.">
         <div className="space-y-6">
+          {store.status === "PENDING" && <p className="text-sm">Still setting up the shop? <Link href="#business-account" className="font-medium underline underline-offset-4">Approve account access only</Link> so the vendor can complete onboarding without opening checkout.</p>}
           <section aria-labelledby="owner-business-review">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 id="owner-business-review" className="font-semibold">Business and owner</h3>
@@ -387,7 +389,6 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
         </div>
       </OperationalPanel>
     </div>}
-    <StoreRepairCockpit storeId={store.id} storeName={store.name} isPubliclyVisible={isPubliclyVisible} eligibility={eligible} payableScope={payableScope} projectionStatus={projectedVisible === null ? "Unknown" : storefront?.publicStatus ?? "Not projected"} projectionIndexedAt={storefront?.indexedAt?.toISOString()} blockers={blockers} gates={gates} />
     {pendingSeller && hasApprovedSellerIdentity && <Link className="underline" href={`/admin/stores/${encodeURIComponent(id)}/seller-identity`}>Review updated seller details</Link>}
     {canRecommend && !qaStoreFlag?.isQaAcceptance && <OperationalPanel title="Recommended store" description="Set organic placement order. This does not activate checkout or purchase advertising. Only stores with a current checkout approval appear publicly.">
       <StoreRecommendationEditor storeId={store.id} initialRank={store.recommendedRank} active={store.status === "ACTIVE"} />
@@ -411,7 +412,7 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
         </div> : <StoreAccountApproval key={store.updatedAt.toISOString()} storeId={store.id} expectedUpdatedAt={store.updatedAt.toISOString()} />}</div> : null}
       {canApprove && store.status !== "PENDING" ? <div className="mt-5 border-t pt-5"><StoreAccountStatusActions key={store.updatedAt.toISOString()} expectedUpdatedAt={store.updatedAt.toISOString()} storeId={store.id} status={store.status} /></div> : null}
     </OperationalPanel></div>
-    <OperationalPanel title="Marketplace settlement readiness" description="Check the store’s commission before opening checkout. Catalog publication and vendor account approval do not authorise seller deductions.">
+    <div id="settlement-readiness" className="scroll-mt-24"><OperationalPanel title="Marketplace settlement readiness" description="Check the store’s commission before opening checkout. Catalog publication and vendor account approval do not authorise seller deductions.">
       {!canReadCommission ? <p className="text-sm">Finance permission is required to review marketplace commission plans.</p> :
         <div className="space-y-3">
           <p role="status" className="text-sm font-semibold">
@@ -439,11 +440,11 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
           </div>
           <p className="text-xs text-[var(--kt-text-muted)]">Check the agreed rate and dates before activating the plan.</p>
         </div>}
-    </OperationalPanel>
-    <OperationalPanel title="Collection and courier preflight" description="Check this store's saved courier pickup against active operating coverage. This does not certify an end-to-end destination route or marketplace payment.">
+    </OperationalPanel></div>
+    <div id="collection-coverage" className="scroll-mt-24"><OperationalPanel title="Collection and courier preflight" description="Check this store's saved courier pickup against active operating coverage. This does not certify an end-to-end destination route or marketplace payment.">
       <p className="text-sm">The preflight identifies missing pickup configuration, mapping, covered pickup regions and active courier-service support.</p>
       <Link className="mt-3 inline-flex min-h-11 items-center text-sm font-semibold underline underline-offset-4" href={`/admin/stores/${encodeURIComponent(id)}/readiness`}>Run operational pickup preflight</Link>
-    </OperationalPanel>
+    </OperationalPanel></div>
     {canUpdate && pickupState ? (
       <div id="manage-pickup-address" className="scroll-mt-24">
       <OperationalPanel title="Manage collection address" description="Enter the store's confirmed collection address. Changing a live collection point requires fresh route and checkout review.">
@@ -521,6 +522,7 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
         {fact("Store slug", store.slug)}
       </dl>
     </OperationalPanel></div>
+    <div id="catalog-readiness" className="space-y-4 scroll-mt-24">
     {offerDiagnostics ? (
       <div id="offer-diagnostics" className="scroll-mt-24">
         <StoreOfferDiagnosticsPanel report={offerDiagnostics}
@@ -559,5 +561,6 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
         {admin.role === "SUPER_ADMIN" ? <Link href={`/admin/business-support/${encodeURIComponent(id)}`} className="underline underline-offset-4">Business support</Link> : null}
       </div>
     </OperationalPanel>
+    </div>
   </ProtectedPageFrame>;
 }

@@ -1,13 +1,13 @@
 {
   "summary": {
-    "totalRoutes": 831,
+    "totalRoutes": 832,
     "totalServerActions": 0,
     "publicRoutes": 63,
-    "authenticatedRoutes": 763,
-    "permissionGatedRoutes": 596,
+    "authenticatedRoutes": 764,
+    "permissionGatedRoutes": 597,
     "webhookSignatureRoutes": 5,
-    "rateLimitedRoutes": 328,
-    "generatedAt": "2026-12-22T23:37:11.057Z"
+    "rateLimitedRoutes": 329,
+    "generatedAt": "2027-01-02T10:49:47.056Z"
   },
   "serverActions": [],
   "routes": [
@@ -8716,6 +8716,23 @@
       "idempotencyEnforced": false,
       "bolaOwnershipValidated": true,
       "originProtection": "ENFORCED_IN_ROUTE",
+      "remediationStatus": "COMPLIANT",
+      "authorizationEvidence": "Static route inventory; service authority and runtime behavior require separate verification."
+    },
+    {
+      "routePath": "app/api/admin/stores/[id]/go-live/route.ts",
+      "httpMethods": [
+        "POST"
+      ],
+      "authorizationMechanism": "SUPER_ADMIN_SESSION",
+      "requiredRoles": [
+        "SUPER_ADMIN"
+      ],
+      "requiredPermissions": [],
+      "rateLimitingApplied": true,
+      "idempotencyEnforced": false,
+      "bolaOwnershipValidated": true,
+      "originProtection": "DELEGATED_TO_GUARD_HELPER",
       "remediationStatus": "COMPLIANT",
       "authorizationEvidence": "Static route inventory; service authority and runtime behavior require separate verification."
     },
