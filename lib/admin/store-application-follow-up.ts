@@ -11,6 +11,8 @@ export const STORE_CONTACT_STATUSES = ["NOT_CONTACTED", "CONTACTED", "AWAITING_O
 const statuses = z.enum(STORE_CONTACT_STATUSES);
 const channels = z.enum(["EMAIL", "PHONE", "DASHBOARD", "OTHER"]);
 const requestedItem = z.enum(["CONTACT", "HOURS", "PICKUP"]);
+const correctionList = z.array(requestedItem).min(1).max(3)
+  .refine(items => new Set(items).size === items.length);
 export const OwnerReviewRequestSchema = z.object({
   submitStoreProfile: z.object({ expectedEventId: z.string().min(1).max(100).nullable() }).strict(),
 }).strict();
@@ -18,14 +20,15 @@ export const OwnerReviewRequestSchema = z.object({
 // while an explicit null lets a reviewer clear the next contact.
 const nextContactDate = z.iso.date().nullable().optional();
 const base = { expectedEventId: z.string().min(1).max(100).nullable() };
-export const StoreApplicationFollowUpSchema = z.object({ onboardingFollowUp: z.discriminatedUnion("action", [
+export const StoreApplicationFollowUpSchema = z.object({ onboardingFollowUp: z.union([
   z.object({ ...base, action: z.literal("CLAIM") }).strict(),
   z.object({ ...base, action: z.literal("RELEASE") }).strict(),
   z.object({ ...base, action: z.literal("CONTACT"), status: statuses, channel: channels, nextContactDate, note: z.string().trim().min(3).max(500) }).strict(),
+  z.object({ ...base, action: z.literal("REQUEST_CORRECTION"), items: correctionList, nextContactDate }).strict(),
   z.object({ ...base, action: z.literal("REQUEST_CORRECTION"), item: requestedItem, nextContactDate }).strict(),
 ]) }).strict();
 type Command = z.infer<typeof StoreApplicationFollowUpSchema>["onboardingFollowUp"];
-const stateSchema = z.object({ assignedToUserId: z.string().nullable(), contactStatus: statuses, channel: channels.nullable(), _note: z.string().nullable(), requestedItem: requestedItem.optional(), submittedAt: z.iso.datetime().optional(), nextContactDate: z.iso.date().optional() });
+const stateSchema = z.object({ assignedToUserId: z.string().nullable(), contactStatus: statuses, channel: channels.nullable(), _note: z.string().nullable(), requestedItem: requestedItem.optional(), requestedItems: correctionList.optional(), submittedAt: z.iso.datetime().optional(), nextContactDate: z.iso.date().optional() });
 type State = Omit<z.infer<typeof stateSchema>, "_note"> & { note: string | null };
 const emptyState: State = { assignedToUserId: null, contactStatus: "NOT_CONTACTED", channel: null, note: null };
 export class StoreApplicationFollowUpError extends Error {
@@ -35,6 +38,14 @@ function readState(metadata: unknown): State {
   const parsed = stateSchema.safeParse(metadata);
   if (!parsed.success) throw new StoreApplicationFollowUpError("FOLLOW_UP_HISTORY_INVALID", "The follow-up history needs administrator review.");
   const { _note, ...state } = parsed.data;
+  // Older events carry one task and may retain a previous submission date.
+  // A pending correction always supersedes that submission.
+  const items = state.requestedItems ?? (state.requestedItem ? [state.requestedItem] : []);
+  if (items.length) {
+    state.requestedItem = items[0];
+    state.requestedItems = items;
+    delete state.submittedAt;
+  }
   return { ...state, note: _note };
 }
 const query = (storeId: string) => ({ where: { entityType: ENTITY, entityId: storeId }, orderBy: [{ createdAt: "desc" as const }, { id: "desc" as const }] });
@@ -51,7 +62,7 @@ export type StoreApplicationFollowUp = Awaited<ReturnType<typeof readStoreApplic
 
 export async function saveStoreApplicationFollowUp(storeId: string, actor: { id: string; role: string }, command: Command) {
   return prisma.$transaction(async tx => {
-    const lock = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT "id" FROM "Store" WHERE "id" = ${storeId} FOR UPDATE`);
+    const lock = await tx.$queryRaw<{ id: string; status: string; ownerUserId: string | null }[]>(Prisma.sql`SELECT "id", "status", "ownerUserId" FROM "Store" WHERE "id" = ${storeId} FOR UPDATE`);
     if (!lock.length) throw new StoreApplicationFollowUpError("STORE_MISSING", "Store not found.");
     const prior = await tx.adminActivityLog.findFirst(query(storeId));
     if ((prior?.id ?? null) !== command.expectedEventId) throw new StoreApplicationFollowUpError("FOLLOW_UP_CHANGED", "Another administrator updated this follow-up. Reload the current history.");
@@ -63,10 +74,20 @@ export async function saveStoreApplicationFollowUp(storeId: string, actor: { id:
       }
       next = { ...current, assignedToUserId: command.action === "CLAIM" ? actor.id : null, channel: null, note: null };
     } else if (command.action === "REQUEST_CORRECTION") {
-      next = { ...current, contactStatus: "AWAITING_OWNER", channel: "DASHBOARD", requestedItem: command.item, note: null };
+      if (!lock[0].ownerUserId || !["PENDING", "ACTIVE"].includes(lock[0].status)) {
+        throw new StoreApplicationFollowUpError("OWNER_REQUIRED", "Corrections need a pending or active store with a linked owner.");
+      }
+      // The checklist replaces the selection. Older single-field clients
+      // can add a task without inadvertently clearing the others.
+      const items = "items" in command ? command.items : [...new Set([...(current.requestedItems ?? []), command.item])];
+      next = { ...current, contactStatus: "AWAITING_OWNER", channel: "DASHBOARD",
+        requestedItem: items[0], requestedItems: items, note: null };
+      delete next.submittedAt;
     } else {
       next = { ...current, contactStatus: command.status, channel: command.channel, note: command.note };
-      if (command.status !== "AWAITING_OWNER") delete next.requestedItem;
+      if (current.requestedItem && command.status === "READY_FOR_REVIEW") {
+        throw new StoreApplicationFollowUpError("FOLLOW_UP_CHANGED", "The owner must return the profile before it is ready for review.");
+      }
     }
     if ("nextContactDate" in command && command.nextContactDate !== undefined) {
       if (command.nextContactDate === null) delete next.nextContactDate;
@@ -133,7 +154,7 @@ export async function readOwnerReviewRequest(storeId: string, userId: string) {
   return {
     missing: missingProfileItems(store),
     expectedEventId: prior?.id ?? null,
-    requestedItem: state.requestedItem ?? null,
+    requestedItems: state.requestedItems ?? [],
     submittedAt: state.submittedAt ?? null,
   };
 }

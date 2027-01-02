@@ -29,7 +29,7 @@ export function StoreProfileSubmission({ storeId, state }: {
   const [reload, setReload] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [submitted, setSubmitted] = useState(state.requestedItem ? null : state.submittedAt);
+  const [submitted, setSubmitted] = useState(state.submittedAt);
   async function submit() {
     if (pending.current || submitted || state.missing.length || reload) return;
     pending.current = true;
@@ -56,25 +56,26 @@ export function StoreProfileSubmission({ storeId, state }: {
       setBusy(false);
     }
   }
-  const item = state.requestedItem;
+  const correcting = state.requestedItems.length > 0;
   return <section id="profile-review" className="scroll-mt-24 space-y-3 rounded-xl border p-4" aria-label="Business profile review">
-    <h2 className="font-semibold">{submitted ? "Profile sent for review" : item ? "KT Couriers requested an update" : "Business profile draft"}</h2>
+    <h2 className="font-semibold">{submitted ? "Profile sent for review" : correcting ? "KT Couriers requested an update" : "Business profile draft"}</h2>
     {submitted ? <p role="status">Submitted on {new Date(submitted).toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg" })} SAST. Your shop opens after separate seller, product and checkout approvals.</p> :
       <>
-        {item && <p className="font-medium">{tasks[item]} Save any corrections before returning your profile.</p>}
+        {correcting && <p className="font-medium">Review each section marked “Update requested”. Save any changes, then return your profile for review.</p>}
         <p role="status">{steps.length - state.missing.length} of {steps.length} checks complete. Only saved details are reviewed.</p>
         <ul className="divide-y text-sm">
           {steps.map(step => {
             const missing = state.missing.includes(step.code);
+            const requested = step.code !== "EMAIL" && state.requestedItems.includes(step.code);
             return <li key={step.code} className="flex flex-wrap items-center justify-between gap-2 py-3">
               {step.anchor ? <Link className="underline" href={scopeStoreHref("/store/profile#" + step.anchor, storeId)}>{step.title}</Link> : step.title}
-              <strong>{step.code === item ? "Update requested" : missing ? "Needed" : "Complete"}</strong>
-              {missing && <p className="w-full">{step.code === "EMAIL" ? "Open the verification link sent to your sign-in email, then refresh this page." : tasks[step.code]}</p>}
+              <strong>{requested ? "Update requested" : missing ? "Needed" : "Complete"}</strong>
+              {(missing || requested) && <p className="w-full">{step.code === "EMAIL" ? "Open the verification link sent to your sign-in email, then refresh this page." : tasks[step.code]}</p>}
             </li>;
           })}
         </ul>
         <div className="flex flex-wrap items-center gap-4">
-          <Button type="button" disabled={busy || !!state.missing.length || reload} onClick={() => void submit()}>{busy ? "Submitting…" : item ? "Return saved profile for review" : "Submit saved profile for review"}</Button>
+          <Button type="button" disabled={busy || !!state.missing.length || reload} onClick={() => void submit()}>{busy ? "Submitting…" : correcting ? "Return saved profile for review" : "Submit saved profile for review"}</Button>
         </div>
         {(reload || state.missing.length > 0) && <Button type="button" variant="secondary" onClick={() => window.location.reload()}>Reload saved details</Button>}
         {error && <p role="alert">{error}</p>}

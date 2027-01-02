@@ -9,7 +9,7 @@ import { readStoreApplicationFollowUp, readStoreApplicationFollowUpSummaries, sa
 const actor = { id: "admin", role: "ADMIN" };
 const previous = { id: "prior", createdAt: new Date(), metadata: { assignedToUserId: "other", contactStatus: "AWAITING_OWNER", channel: "EMAIL", _note: "Awaiting address confirmation" } };
 beforeEach(() => {
-  vi.resetAllMocks(); f.lock.mockResolvedValue([{ id: "store" }]); f.latest.mockResolvedValue(null); f.create.mockResolvedValue({ id: "new" });
+  vi.resetAllMocks(); f.lock.mockResolvedValue([{ id: "store", ownerUserId: "owner", status: "PENDING" }]); f.latest.mockResolvedValue(null); f.create.mockResolvedValue({ id: "new" });
 });
 describe("store application assignment and contact audit trail", () => {
   it("claims a real store once and records actor and operational assignment only", async () => {
@@ -41,6 +41,20 @@ describe("store application assignment and contact audit trail", () => {
     await saveStoreApplicationFollowUp("store", actor, { ...task, nextContactDate: null });
     expect(f.create.mock.calls[0][0].data.metadata.nextContactDate).toBe("2026-12-24");
     expect(f.create.mock.calls[1][0].data.metadata).not.toHaveProperty("nextContactDate");
+  });
+  it("retains old requests, rejects duplicate sections and prevents undeliverable corrections", async () => {
+    const action = "REQUEST_CORRECTION" as const;
+    for (const items of [[], ["CONTACT", "CONTACT"], ["INTERNAL"]]) {
+      expect(StoreApplicationFollowUpSchema.safeParse({ onboardingFollowUp: { action, items, expectedEventId: null } }).success).toBe(false);
+    }
+    f.latest.mockResolvedValue({ ...previous, metadata: { ...previous.metadata, requestedItem: "PICKUP", submittedAt: "2026-12-26T06:00:00Z" } });
+    const command = { action, expectedEventId: "prior", item: "CONTACT" } as const;
+    await saveStoreApplicationFollowUp("store", actor, command);
+    const metadata = f.create.mock.calls[0][0].data.metadata;
+    expect(metadata.requestedItems).toEqual(["PICKUP", "CONTACT"]);
+    expect(metadata).not.toHaveProperty("submittedAt");
+    f.lock.mockResolvedValueOnce([{ id: "store", ownerUserId: null, status: "PENDING" }]);
+    await expect(saveStoreApplicationFollowUp("store", actor, command)).rejects.toMatchObject({ code: "OWNER_REQUIRED" });
   });
   it("rejects mixed profile/approval changes and invalid or blank contact evidence", () => {
     expect(StoreApplicationFollowUpSchema.safeParse({ onboardingFollowUp: { expectedEventId: null, action: "CLAIM" }, status: "ACTIVE" }).success).toBe(false);

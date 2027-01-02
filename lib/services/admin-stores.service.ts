@@ -25,6 +25,7 @@ import { getGlobalCommercePolicyRevision } from "@/lib/admin/commerce-readiness-
 export interface AdminStoreListOptions {
   status?: StoreStatus;
   draft?: boolean;
+  corrections?: boolean;
   submitted?: boolean;
   live?: boolean;
   metrics?: StoreMetricsFilter;
@@ -88,19 +89,22 @@ export async function listStores(
   let candidateMetrics: Awaited<ReturnType<typeof readStoreMetrics>> | undefined;
   const metricFilter = opts.metrics;
   const filterMetrics = metricFilter && Object.keys(metricFilter).length > 0;
-  if (opts.draft || opts.submitted || opts.live || filterMetrics) {
+  if (opts.corrections || opts.draft || opts.submitted || opts.live || filterMetrics) {
     if (opts.draft || opts.submitted) where.status = "PENDING";
+    if (opts.corrections) where.status = { in: ["PENDING", "ACTIVE"] };
     if (opts.live) where.status = "ACTIVE";
     const candidates = await prisma.store.findMany({ where, select: { id: true } });
     const matching: string[] = [];
     if (filterMetrics) candidateMetrics = [];
     for (let start = 0; start < candidates.length; start += 250) {
       let ids = candidates.slice(start, start + 250).map(row => row.id);
-      if (opts.draft || opts.submitted) {
+      if (opts.corrections || opts.draft || opts.submitted) {
         const applications = await readStoreApplicationFollowUpSummaries(ids);
         ids = ids.filter(id => {
           const application = applications.get(id);
-          return opts.draft ? !application?.submittedAt : Boolean(application?.submittedAt && !application.requestedItem);
+          if (opts.corrections) return Boolean(application?.requestedItem);
+          if (application?.requestedItem) return false;
+          return opts.draft ? !application?.submittedAt : Boolean(application?.submittedAt);
         });
       }
       if (opts.live) {

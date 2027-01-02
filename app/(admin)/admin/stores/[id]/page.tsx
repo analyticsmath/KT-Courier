@@ -287,7 +287,7 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
 
     {canUpdate && <div id="business-contacts" className="scroll-mt-24"><OperationalPanel title="Business contacts" description="Save the owner-confirmed contact name, email and phone for marketplace readiness."><StoreBusinessContactEditor key={id} version={storeEditVersion(store, "contacts")} storeId={id} initial={{ contactName: store.contactName, contactEmail: store.contactEmail, contactPhone: store.contactPhone }} /></OperationalPanel></div>}
     <OperationalPanel title="Application follow-up" description="Assign an administrator and privately record owner contact and next steps.">
-      <StoreApplicationFollowUpPanel key={followUp.lastEventId ?? "initial"} storeId={id} current={followUp} canUpdate={canUpdate} actorId={admin.id} isSuperAdmin={admin.role === "SUPER_ADMIN"} />
+      <StoreApplicationFollowUpPanel key={followUp.lastEventId ?? "initial"} storeId={id} current={followUp} canRequest={isCertifiableStatus && Boolean(owner)} canUpdate={canUpdate} actorId={admin.id} isSuperAdmin={admin.role === "SUPER_ADMIN"} />
     </OperationalPanel>
     <div id="business-account" className="scroll-mt-24"><OperationalPanel title="Review before business account approval" description="Business account approval verifies owner registration, verified email, and reachable business contact so the vendor can prepare onboarding. Public shop listing stays closed until seller identity, collection readiness, catalog moderation, and real-source checkout capability certification pass.">
       <div className="grid gap-3 sm:grid-cols-2">

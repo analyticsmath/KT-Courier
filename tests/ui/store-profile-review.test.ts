@@ -13,7 +13,7 @@ it("guides the owner to missing saved fields in this store and returns a correct
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
   try {
     const render = (missing: ("PICKUP" | "HOURS")[]) => root.render(createElement(StoreProfileSubmission, {
-      storeId: "store/2", state: { expectedEventId: "latest", requestedItem: "HOURS", submittedAt: null, missing },
+      storeId: "store/2", state: { expectedEventId: "latest", requestedItems: ["HOURS", "PICKUP"], submittedAt: null, missing },
     }));
     await act(async () => render(["PICKUP", "HOURS"]));
     expect(host.textContent).toContain("2 of 4 checks complete");
@@ -22,7 +22,7 @@ it("guides the owner to missing saved fields in this store and returns a correct
     const submit = host.querySelector("button")!;
     expect(submit.disabled).toBe(true);
     await act(async () => render([]));
-    expect(host.textContent).toContain("Update requested");
+    expect([...host.querySelectorAll("strong")].filter(label => label.textContent === "Update requested")).toHaveLength(2);
     expect(submit.disabled).toBe(false);
     await act(async () => { submit.click(); submit.click(); });
     expect(send).toHaveBeenCalledTimes(1);

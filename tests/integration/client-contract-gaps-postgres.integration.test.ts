@@ -130,7 +130,7 @@ describe("Section 4 functional gaps verified against isolated PostgreSQL", () =>
       });
       expect((await readStoreApplicationFollowUpSummaries([store.id])).get(store.id)?.nextContactDate).toBe("2027-01-12");
       expect(await readOwnerReviewRequest(store.id, owner.id)).toEqual({
-        missing: ["EMAIL", "CONTACT", "HOURS", "PICKUP"], expectedEventId: correction.lastEventId, requestedItem: "PICKUP", submittedAt: null,
+        missing: ["EMAIL", "CONTACT", "HOURS", "PICKUP"], expectedEventId: correction.lastEventId, requestedItems: ["PICKUP"], submittedAt: null,
       });
       expect(await readOwnerReviewRequest(store.id, second.id)).toBeNull();
       const submit = (userId: string) => submitStoreProfileForReview(store.id, userId, correction.lastEventId);
@@ -157,16 +157,31 @@ describe("Section 4 functional gaps verified against isolated PostgreSQL", () =>
       expect(reviewed.history[1].nextContactDate).toBe("2027-01-12");
       expect(reviewed).toMatchObject({ assignedToUserId: initial.assignedToUserId, contactStatus: "READY_FOR_REVIEW" });
       expect(await readOwnerReviewRequest(store.id, owner.id)).toEqual({
-        missing: [], requestedItem: null, expectedEventId: reviewed.lastEventId, submittedAt: expect.any(String),
+        missing: [], requestedItems: [], expectedEventId: reviewed.lastEventId, submittedAt: expect.any(String),
       });
       expect(await prisma.notificationEventIntent.count({ where: {
         eventType: "NEW_STORE_APPLICATION", aggregateReference: `profile-review:${reviewed.lastEventId}`,
       } })).toBe(1);
-      await saveStoreApplicationFollowUp(store.id, first, {
-        action: "REQUEST_CORRECTION", item: "HOURS", expectedEventId: reviewed.lastEventId,
+      const request = await saveStoreApplicationFollowUp(store.id, first, {
+        action: "REQUEST_CORRECTION", items: ["HOURS", "CONTACT"], expectedEventId: reviewed.lastEventId,
       });
+      const corrections = () => listStores({ search: store.slug, corrections: true, page: 1, pageSize: 1 });
+      const contact = { action: "CONTACT", expectedEventId: request.lastEventId, channel: "PHONE", note: "Private follow-up" } as const;
+      await expect(saveStoreApplicationFollowUp(store.id, first, { ...contact, status: "READY_FOR_REVIEW" }))
+        .rejects.toMatchObject({ code: "FOLLOW_UP_CHANGED" });
+      const call = await saveStoreApplicationFollowUp(store.id, first, { ...contact, status: "CONTACTED" });
+      expect(await readOwnerReviewRequest(store.id, owner.id)).toEqual({
+        expectedEventId: call.lastEventId, missing: [], requestedItems: ["HOURS", "CONTACT"], submittedAt: null,
+      });
+      expect(await corrections()).toMatchObject({ total: 1, data: [{ id: store.id }] });
+      expect(await drafts()).toEqual({ total: 0, data: [] });
       expect(await submitted()).toEqual({ total: 0, data: [] });
-      await prisma.notificationEventIntent.deleteMany({ where: { aggregateReference: `profile-review:${reviewed.lastEventId}` } });
+      await submitStoreProfileForReview(store.id, owner.id, call.lastEventId);
+      expect(await corrections()).toEqual({ total: 0, data: [] });
+      expect(await submitted()).toMatchObject({ total: 1, data: [{ id: store.id }] });
+      const returned = await readStoreApplicationFollowUp(store.id);
+      expect(returned.requestedItems).toBeUndefined();
+      await prisma.notificationEventIntent.deleteMany({ where: { aggregateReference: { in: [reviewed, returned].map(row => `profile-review:${row.lastEventId}`) } } });
       expect((await prisma.store.findUniqueOrThrow({ where: { id: store.id } })).status).toBe("PENDING");
     } finally {
       await prisma.adminActivityLog.deleteMany({ where: { entityType: "StoreApplicationFollowUp", entityId: store.id } });

@@ -2,6 +2,7 @@ export const storeDirectoryViews = {
   CHECKOUT_BLOCKED: "Checkout blocked",
   PENDING: "Pending approval",
   DRAFT: "Draft",
+  CORRECTIONS: "Awaiting corrections",
   SUBMITTED: "Submitted for review",
   NO_DEFAULT_PICKUP: "Incomplete collection",
   INCOMPLETE: "Incomplete setup",
@@ -51,7 +52,7 @@ export function parseStoreDirectory(query: Query, fallback: StoreDirectoryView) 
       status, search: search || undefined, metrics,
       missingDefaultPickup: view === "NO_DEFAULT_PICKUP",
       checkoutBlocked: view === "CHECKOUT_BLOCKED" || view === "INCOMPLETE",
-      draft: view === "DRAFT", submitted: view === "SUBMITTED", live: view === "LIVE",
+      draft: view === "DRAFT", corrections: view === "CORRECTIONS", submitted: view === "SUBMITTED", live: view === "LIVE",
     },
   };
 }
