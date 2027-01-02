@@ -1,3 +1,5 @@
+import { StoreOwnerGoLivePanel } from "@/components/admin/StoreOwnerGoLivePanel";
+import { getStoreSellerIdentityState } from "@/lib/services/store-seller-identity.service";
 import { storeEditVersion } from "@/lib/storefront/store-edit-version";
 import { accountApprovalBlockers, accountRemedies } from "@/lib/admin/store-account-readiness";
 import { countIndexedCheckoutOffers } from "@/lib/admin/indexed-checkout-offers";
@@ -22,7 +24,7 @@ import { readStoreApplicationFollowUp } from "@/lib/admin/store-application-foll
 import { StoreApplicationFollowUpPanel } from "@/components/admin/StoreApplicationFollowUpPanel";
 import { StoreBusinessContactEditor } from "@/components/admin/StoreBusinessContactEditor";
 import { StoreOperatingHoursEditor } from "@/components/admin/StoreOperatingHoursEditor";
-import { formatStoreOperatingHoursSummary, parseStoreOperatingHours } from "@/lib/qa-acceptance/operating-hours";
+import { formatStoreOperatingHoursSummary, parseStoreOperatingHours, storefrontHours } from "@/lib/qa-acceptance/operating-hours";
 import { StoreAccountApproval } from "@/components/admin/StoreAccountApproval";
 import { StoreAccountStatusActions } from "@/components/admin/StoreAccountStatusActions";
 import { StoreCheckoutCertificationPanel } from "@/components/admin/StoreCheckoutCertificationPanel";
@@ -73,14 +75,14 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
     prisma.storefrontStoreDocument.findUnique({ where: { storeId: id }, select: { publicStatus: true, publishedOfferCount: true, indexedAt: true } }),
     readStoreOfferCounts(prisma, [id]),
     prisma.storeCatalogOffer.count({ where: { storeId: id } }),
-    canReviewSeller ? prisma.storeSellerLegalIdentity.findFirst({ where: { storeId: id, status: "APPROVED", effectiveFrom: { lte: now }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: now } }] }, orderBy: { effectiveFrom: "desc" }, select: { legalName: true, tradingName: true, registrationReference: true, vatRegistrationStatus: true, identityVersion: true } }) : Promise.resolve(null),
+    canReviewSeller ? prisma.storeSellerLegalIdentity.findFirst({ where: { storeId: id, status: "APPROVED", effectiveFrom: { lte: now }, OR: [{ effectiveUntil: null }, { effectiveUntil: { gt: now } }] }, orderBy: { effectiveFrom: "desc" }, select: { legalName: true, tradingName: true, registrationReference: true, vatRegistrationStatus: true, identityVersion: true, publicReference: true, vatNumber: true, invoiceClassification: true, termsReference: true, effectiveFrom: true, effectiveUntil: true } }) : Promise.resolve(null),
     canManagePricing ? prisma.personalizedDeliveryRate.count({ where: { ownerType: "STORE", ownerId: id, status: "ACTIVE" } }) : Promise.resolve(0),
     getStoreCommissionReadiness(id, prisma, now),
     prisma.storeCheckoutCertification.findUnique({
       where: { storeId: id }, select: {
         status: true, revision: true, preparedAt: true, approvedAt: true, expiresAt: true,
         preparedByUserId: true, ownerApproved: true, approvedByUserId: true,
-        pickupAddressId: true, pickupFingerprint: true,
+        pickupAddressId: true, pickupFingerprint: true, coverageRegionId: true,
         routeEvidenceReference: true, routeEvidenceDigest: true,
         checkoutEvidenceReference: true, checkoutEvidenceDigest: true,
         evidenceType: true, engineProofReference: true, engineProofDigest: true,
@@ -151,6 +153,26 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
   if (projectedVisible === null) blockers.push("Public storefront query unavailable; discoverability could not be checked.");
   const sellerRegistrationSummary = classifySellerRegistration(legalSeller);
 
+  const ownerApprovalAvailable = admin.role === "SUPER_ADMIN" && canOperateCertification && canReviewSeller &&
+    !qaStoreFlag?.isQaAcceptance && isCertifiableStatus;
+  const sellerReviewState = ownerApprovalAvailable ? await getStoreSellerIdentityState(id, owner?.id ?? null) : null;
+  const sellerProposal = sellerReviewState?.proposals.find(item => item.status === "PENDING_REVIEW") ?? null;
+  const sellerProposalEligible = Boolean(sellerProposal && sellerProposal.makerUserId !== admin.id &&
+    sellerProposal.input.expectedIdentityReference === (sellerReviewState?.currentIdentity?.publicReference ?? null) &&
+    new Date(sellerProposal.input.effectiveFrom) <= now &&
+    (!sellerProposal.input.effectiveUntil || new Date(sellerProposal.input.effectiveUntil) > now) &&
+    (!sellerReviewState?.currentIdentity || new Date(sellerProposal.input.effectiveFrom) > sellerReviewState.currentIdentity.effectiveFrom));
+  const approvedEvidence = sellerReviewState?.proposals.find(item => item.identityReference === legalSeller?.publicReference && item.status === "APPROVED");
+  const savedHours = storefrontHours(parseStoreOperatingHours(store.operatingHours));
+  const coverage = ownerApprovalAvailable && certificationReady && certification?.coverageRegionId
+    ? await prisma.deliveryRegion.findUnique({ where: { id: certification.coverageRegionId }, select: { name: true } })
+    : null;
+  function evidenceLink(reference: string | undefined) {
+    if (!reference) return <span>Review recorded seller evidence separately if needed.</span>;
+    return /^PMO-[a-f0-9-]{36}$/i.test(reference)
+      ? <a className="font-medium underline underline-offset-4" href={`/api/private-media/${encodeURIComponent(reference)}`}>Open supplied verification document</a>
+      : <span className="break-all">{reference}</span>;
+  }
   const accountIssues = accountApprovalBlockers(store);
   const contactReady = hasCompleteStoreBusinessContact(store);
   const gates: StoreRepairGateItem[] = [
@@ -180,7 +202,7 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
       explanation: pendingSeller ? "The seller submitted details for review. Check the linked document and record your decision."
         : hasApprovedSellerIdentity ? (canReviewSeller ? sellerRegistrationSummary.explanation : "Approved seller details on file.")
         : "No current approval. Ask the owner to open Store settings → Legal seller identity to check their submission.",
-      actionHref: canReviewSeller ? `/admin/stores/${encodeURIComponent(id)}/seller-identity` : undefined,
+      actionHref: ownerApprovalAvailable ? "#seller-review" : canReviewSeller ? `/admin/stores/${encodeURIComponent(id)}/seller-identity` : undefined,
       actionLabel: pendingSeller ? "Review submission" : "View seller identity",
     },
     {
@@ -251,7 +273,7 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
         : certificationReady
           ? "Checkout approval matches the current pickup, offer and policies."
           : "Run the checkout check and approve the result once the store details are correct.",
-      actionHref: "#checkout-certification",
+      actionHref: ownerApprovalAvailable ? "#owner-approval" : "#checkout-certification",
       actionLabel: !canOperateCertification || !isCertifiableStatus ? "Inspect Certification" : "Certify Checkout",
     },
   ];
@@ -279,9 +301,95 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
       />
     ) : null}
     <Link href="/admin/stores" className="inline-flex min-h-11 items-center text-sm font-semibold underline underline-offset-4">Back to stores</Link>
+    {ownerApprovalAvailable && <div id="owner-approval" className="scroll-mt-24">
+      <OperationalPanel title="Review store for launch" description="Review the submitted business information and open the store in one action. Only missing business information or failed technical checks require further work.">
+        <div className="space-y-6">
+          <section aria-labelledby="owner-business-review">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 id="owner-business-review" className="font-semibold">Business and owner</h3>
+              <Link href="#business-contacts" className="text-sm font-medium underline">Edit business contacts</Link>
+            </div>
+            <dl className="mt-3 grid gap-3 sm:grid-cols-2">
+              {fact("Store", store.name)}
+              {fact("Owner", owner?.name)}
+              {fact("Owner email", owner?.email)}
+              {fact("Email verification", owner?.emailVerifiedAt ? "Verified" : "Not verified")}
+              {fact("Contact person", store.contactName)}
+              {fact("Business email", store.contactEmail)}
+              {fact("Business phone", store.contactPhone)}
+              {fact("Account status", store.status === "ACTIVE" ? "Active" : "Awaiting approval")}
+            </dl>
+          </section>
+          <section id="seller-review" className="scroll-mt-24" aria-labelledby="owner-seller-review">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 id="owner-seller-review" className="font-semibold">Seller identity and evidence</h3>
+              <Link href={`/admin/stores/${encodeURIComponent(id)}/seller-identity`} className="text-sm font-medium underline">All submissions and decisions</Link>
+            </div>
+            {legalSeller && <div className="mt-3 space-y-3">
+              <p className="text-sm font-medium">Current approved identity · {legalSeller.identityVersion}</p>
+              <dl className="grid gap-3 sm:grid-cols-2">
+                {fact("Legal seller", legalSeller.legalName)}
+                {fact("Trading name", legalSeller.tradingName)}
+                {fact("Registration", legalSeller.registrationReference ?? "Not supplied")}
+                {fact("VAT status", legalSeller.vatRegistrationStatus)}
+                {fact("VAT reference", legalSeller.vatNumber)}
+                {fact("Receipt classification", legalSeller.invoiceClassification)}
+                {fact("Effective from", date(legalSeller.effectiveFrom))}
+                {fact("Effective until", legalSeller.effectiveUntil ? date(legalSeller.effectiveUntil) : "Open ended")}
+              </dl>
+              <p className="text-sm">{evidenceLink(approvedEvidence?.input.sourceEvidenceReference)}</p>
+            </div>}
+            {sellerProposal ? <div className="mt-4 space-y-3">
+              <p className="text-sm font-medium">Latest pending submission · {sellerProposal.input.identityVersion}</p>
+              <dl className="grid gap-3 sm:grid-cols-2">
+                {fact("Legal seller", sellerProposal.input.legalName)}
+                {fact("Trading name", sellerProposal.input.tradingName)}
+                {fact("Registration reference", sellerProposal.input.registrationReference ?? "Not supplied")}
+                {fact("VAT status", sellerProposal.input.vatRegistrationStatus)}
+                {fact("VAT reference", sellerProposal.input.vatNumber)}
+                {fact("Receipt classification", sellerProposal.input.invoiceClassification)}
+                {fact("Terms reference", sellerProposal.input.termsReference)}
+                {fact("Effective from", sellerProposal.input.effectiveFrom)}
+                {fact("Effective until", sellerProposal.input.effectiveUntil ?? "Open ended")}
+              </dl>
+              <p className="text-sm">{evidenceLink(sellerProposal.input.sourceEvidenceReference)}</p>
+              {!sellerProposalEligible && <p className="text-sm">This submission is not eligible for immediate approval. Review the submission history or request corrected details.</p>}
+            </div> : !legalSeller && <p className="mt-2 text-sm">Ask the store owner to submit their seller details and a verification document from Store settings.</p>}
+          </section>
+          <section aria-labelledby="owner-collection-review">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 id="owner-collection-review" className="font-semibold">Collection and delivery</h3>
+              <div className="flex flex-wrap gap-4 text-sm font-medium">
+                <Link href="#manage-pickup-address" className="underline">Edit collection address</Link>
+                <Link href="#trading-hours" className="underline">Edit hours</Link>
+              </div>
+            </div>
+            <dl className="mt-3 grid gap-3 sm:grid-cols-2">
+              {fact("Saved collection address", pickupCandidate ? [pickupCandidate.line1, pickupCandidate.line2, pickupCandidate.city, pickupCandidate.province, pickupCandidate.postalCode, pickupCandidate.country].filter(Boolean).join(", ") : null)}
+              {fact("Map confirmation", store.pickupReadiness.checkoutPickupConfigured && !store.pickupReadiness.missing.length ? "Recorded" : store.pickupReadiness.missing.join("; ") || "Not confirmed")}
+              <div className="min-w-0 border-b pb-3">
+                <dt className="text-sm text-[var(--kt-text-muted)]">Trading and collection hours</dt>
+                <dd className="mt-1 text-sm font-medium">{savedHours ? <>
+                  {savedHours.rows.map(row => <div key={row.days} className="flex flex-wrap justify-between gap-x-4"><span>{row.days}</span><span>{row.time}</span></div>)}
+                  <p className="mt-1 text-xs">South African time</p>
+                  {store.operatingHours?.collectionWindowNote && <p className="mt-2 font-normal">{store.operatingHours.collectionWindowNote}</p>}
+                </> : "Not supplied"}</dd>
+              </div>
+              {fact("Delivery coverage", coverage?.name ?? "Automatically checked against the saved location when approving")}
+              {fact("Commission", commissionReadiness?.ready ? "Current approved agreement" : "Requires review — see settlement readiness below")}
+              {fact("Products", `${proofOffers.length} eligible offer(s); ${publishedOfferCount} published`)}
+            </dl>
+          </section>
+          <StoreOwnerGoLivePanel storeId={id}
+            expected={{ ownerId: owner?.id ?? null, status: store.status === "PENDING" ? "PENDING" : "ACTIVE", updatedAt: store.updatedAt.toISOString(), storeRevision: store.commerceReadinessRevision, globalRevision: globalPolicyRevision }}
+            proposal={sellerProposal ? { reference: sellerProposal.reference, updatedAt: sellerProposal.updatedAt, version: sellerProposal.input.identityVersion, eligible: sellerProposalEligible } : null}
+            hasCurrentSeller={hasApprovedSellerIdentity} alreadyLive={eligible && isPubliclyVisible && payableScope === true} />
+        </div>
+      </OperationalPanel>
+    </div>}
     <StoreRepairCockpit storeId={store.id} storeName={store.name} isPubliclyVisible={isPubliclyVisible} eligibility={eligible} payableScope={payableScope} projectionStatus={projectedVisible === null ? "Unknown" : storefront?.publicStatus ?? "Not projected"} projectionIndexedAt={storefront?.indexedAt?.toISOString()} blockers={blockers} gates={gates} />
     {pendingSeller && hasApprovedSellerIdentity && <Link className="underline" href={`/admin/stores/${encodeURIComponent(id)}/seller-identity`}>Review updated seller details</Link>}
-    {canRecommend && !qaStoreFlag?.isQaAcceptance && <OperationalPanel title="Recommended store" description="Set organic placement order. This does not activate checkout or purchase advertising. Only independently certified stores appear publicly.">
+    {canRecommend && !qaStoreFlag?.isQaAcceptance && <OperationalPanel title="Recommended store" description="Set organic placement order. This does not activate checkout or purchase advertising. Only stores with a current checkout approval appear publicly.">
       <StoreRecommendationEditor storeId={store.id} initialRank={store.recommendedRank} active={store.status === "ACTIVE"} />
     </OperationalPanel>}
 
@@ -429,9 +537,9 @@ export default async function AdminStoreDossier({ params, searchParams }: { para
         {fact("Account created", date(owner?.createdAt))}
       </dl>
     </OperationalPanel>
-    <OperationalPanel title="Seller compliance and catalog" description="Account approval, independently verified seller identity, and product publication are separate operational controls.">
+    <OperationalPanel title="Seller compliance and catalog" description="Review account access, seller identity and product publication records.">
       <dl className="grid gap-4 sm:grid-cols-2">
-        {fact("Legal seller", !canReviewSeller ? "Requires legal-document access" : legalSeller?.legalName ?? "Not independently approved")}
+        {fact("Legal seller", !canReviewSeller ? "Requires legal-document access" : legalSeller?.legalName ?? "Not approved")}
         {fact("Trading name", !canReviewSeller ? "Restricted" : legalSeller?.tradingName)}
         {fact("Registration reference", !canReviewSeller ? "Restricted" : sellerRegistrationSummary.shortStatusLabel)}
         {fact("VAT registration", !canReviewSeller ? "Restricted" : legalSeller?.vatRegistrationStatus)}

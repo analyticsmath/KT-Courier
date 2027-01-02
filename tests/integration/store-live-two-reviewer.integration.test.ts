@@ -1,3 +1,6 @@
+import { approveStoreAndGoLive } from "@/lib/admin/store-owner-go-live.service";
+import { getGlobalCommercePolicyRevision } from "@/lib/admin/commerce-readiness-revision";
+import { submitStoreSellerIdentity } from "@/lib/services/store-seller-identity.service";
 import { DEFAULT_STORE_OPERATING_HOURS } from "@/lib/qa-acceptance/operating-hours";
 import { getStorePickupAddressForStore } from "@/lib/services/store-addresses.service";
 import { describeStoreCheckoutBlockers } from "@/lib/admin/store-checkout-blockers";
@@ -688,6 +691,15 @@ describe("locked two-person store certification and activation (isolated Postgre
         ),
       ).rejects.toMatchObject({ code: "PREFLIGHT_CAPABILITY_BLOCKED" });
 
+      const initialStore = await prisma.store.findUniqueOrThrow({ where: { id: store.id } });
+      const blocked = await approveStoreAndGoLive(store.id, admin1.id, {
+        expected: { ownerId: owner.id, status: "ACTIVE", storeRevision: initialStore.commerceReadinessRevision,
+          globalRevision: await getGlobalCommercePolicyRevision(), updatedAt: initialStore.updatedAt.toISOString() },
+        reason: "Checked the currently recorded store profile.", confirmReview: true,
+      }, preflightOpts);
+      expect(blocked.state).toBe("NOT_READY");
+      expect(blocked.blockers).toContain(incomplete!.blockerMessages.MISSING_STREET);
+      expect(await prisma.storeCheckoutCertification.findUnique({ where: { storeId: store.id } })).toBeNull();
       // Add complete pickup, approved seller identity, and active operational policy
       const pickup = await prisma.address.create({
         data: {
@@ -777,22 +789,62 @@ describe("locked two-person store certification and activation (isolated Postgre
         /^preflight-checkout:/,
       );
 
-      const prepared = await prepareStoreCheckoutCertificationFromPreflight(
-        store.id,
-        admin1.id,
-        undefined,
-        preflightOpts,
-      );
-      expect(prepared.status).toBe("PENDING_REVIEW");
-      expect(prepared.evidenceType).toBe("REAL_STORE_CATALOG_CHECKOUT_CAPABILITY_PROOF");
+      // Legacy fully configured pending store: one owner action activates its
+      // account as well as signing the freshly generated checkout certificate.
+      await prisma.store.update({ where: { id: store.id }, data: { status: "PENDING" } });
+      const commandFor = async () => {
+        const latest = await prisma.store.findUniqueOrThrow({ where: { id: store.id } });
+        return {
+          expected: {
+            ownerId: owner.id, storeRevision: latest.commerceReadinessRevision,
+            globalRevision: await getGlobalCommercePolicyRevision(), updatedAt: latest.updatedAt.toISOString(),
+            status: latest.status === "PENDING" ? "PENDING" as const : "ACTIVE" as const,
+          },
+          reason: "Checked the owner, current seller details and collection schedule.",
+          confirmReview: true as const,
+        };
+      };
+      const command = await commandFor();
+      await expect(approveStoreAndGoLive(store.id, owner.id, command, preflightOpts))
+        .rejects.toMatchObject({ code: "STORE_OWNER_APPROVAL_DENIED" });
+      await expect(approveStoreAndGoLive(store.id, ids.admins[0], command, preflightOpts))
+        .rejects.toMatchObject({ code: "STORE_OWNER_APPROVAL_DENIED" });
 
-      const approved = await approveStoreCheckoutCertification(
-        store.id, admin1.id, prepared.revision, preflightOpts,
-      );
-      expect(approved.status).toBe("APPROVED");
+      await expect(approveStoreAndGoLive(store.id, admin1.id, {
+        ...command, expected: { ...command.expected, storeRevision: command.expected.storeRevision + 1 },
+      }, preflightOpts)).rejects.toMatchObject({ code: "STORE_REVIEW_STALE" });
+      expect(await prisma.storeCheckoutCertification.findUnique({ where: { storeId: store.id } })).toBeNull();
+      const extRef = `EXT-OWNER_${label.replaceAll("-", "")}`;
+      await prisma.systemSetting.create({ data: {
+        key: `store_seller_external_evidence:${store.id}:${extRef}`, label: "Synthetic reviewed evidence", type: "JSON",
+        value: { schemaVersion: 1, reference: extRef, storeId: store.id, status: "REVIEWED",
+          authorizedByUserId: admin2.id, documentDigest: "sha256:0123456789abcdef0123456789abcdef" },
+      } });
+      const proposal = await submitStoreSellerIdentity(store.id, owner.id, {
+        operationId: randomUUID(), expectedIdentityReference: `SID-PRE-${label}`, identityVersion: "PAMMY_BAKES_V2",
+        legalName: "Pammy Sole Trader", tradingName: "Pammy Bakes", vatRegistrationStatus: "NOT_REGISTERED",
+        invoiceClassification: "RECEIPT", countryCode: "ZA", effectiveFrom: new Date(Date.now() - 1000).toISOString(), effectiveUntil: null,
+        sourceEvidenceReference: extRef, confirmSuppliedDetails: true,
+      });
+      const reviewed = await approveStoreAndGoLive(store.id, admin1.id, {
+        ...await commandFor(),
+        sellerReview: { action: "APPROVE", proposalReference: proposal.reference, expectedUpdatedAt: proposal.updatedAt,
+          operationId: randomUUID(), reason: command.reason, confirmIndependentReview: true },
+      }, preflightOpts);
+      expect(reviewed.completed).toContain("Seller identity and supporting evidence approved.");
+      expect(reviewed.completed).toContain("Delivery coverage and checkout capability verified.");
+      expect(reviewed.publiclyVisible).toBe(true);
+      expect((await prisma.store.findUniqueOrThrow({ where: { id: store.id } })).status).toBe("ACTIVE");
+      expect(reviewed.state).toBe("PAYMENTS_UNAVAILABLE"); // Isolated suite never opens real payment.
+      expect(reviewed.coverageRegion).toBe("Johannesburg");
+      expect(await prisma.storeSellerLegalIdentity.findFirst({ where: { storeId: store.id, identityVersion: "PAMMY_BAKES_V2" } })).not.toBeNull();
       const signed = await prisma.storeCheckoutCertification.findUniqueOrThrow({ where: { storeId: store.id } });
       expect(signed).toMatchObject({ ownerApproved: true, preparedByUserId: admin1.id, approvedByUserId: admin1.id });
       expect((await evaluateStoreCheckoutCapabilityPreflight(store.id, preflightOpts))?.independentReviewerStatus).toBe("APPROVED_CURRENT");
+      const repeat = await approveStoreAndGoLive(store.id, admin1.id, await commandFor(), preflightOpts);
+      expect(repeat.publiclyVisible).toBe(true);
+      expect((await prisma.storeCheckoutCertification.findUniqueOrThrow({ where: { storeId: store.id } })).revision).toBe(signed.revision);
+
 
       // PAR-39: Changing pickup or policy after certification marks CERTIFICATION_STALE and revokes certification on revalidation
       await prisma.address.update({

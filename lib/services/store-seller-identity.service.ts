@@ -1,3 +1,4 @@
+import { assertStoreOwnerReviewSnapshot, type StoreOwnerReviewSnapshot } from "@/lib/admin/store-owner-review-snapshot";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/db/prisma";
 import type { Prisma } from "@prisma/client";
@@ -224,10 +225,11 @@ export async function submitStoreSellerIdentity(storeId: string, actorUserId: st
   }, { timeout: 15_000 });
 }
 
-export async function reviewStoreSellerIdentity(storeId: string, actorUserId: string, raw: SellerIdentityReviewInput) {
+export async function reviewStoreSellerIdentity(storeId: string, actorUserId: string, raw: SellerIdentityReviewInput, ownerSnapshot?: StoreOwnerReviewSnapshot) {
   const command = StoreSellerIdentityReviewSchema.parse(raw);
   return prisma.$transaction(async tx => {
     await lockStore(tx, storeId);
+    if (ownerSnapshot) await assertStoreOwnerReviewSnapshot(tx, storeId, actorUserId, ownerSnapshot);
     const [store, actor] = await Promise.all([tx.store.findUnique({ where: { id: storeId } }), tx.user.findUnique({ where: { id: actorUserId }, select: { role: true, status: true } })]);
     if (!store || !["PENDING", "ACTIVE"].includes(store.status) || actor?.status !== "ACTIVE" || !["ADMIN", "SUPER_ADMIN"].includes(actor.role)) throw new PlatformError("SELLER_REVIEW_DENIED", "A pending or active store and active administrator are required.", 403);
     const row = await tx.systemSetting.findFirst({ where: { key: { startsWith: prefix(storeId) }, value: { path: ["reference"], equals: command.proposalReference } } });

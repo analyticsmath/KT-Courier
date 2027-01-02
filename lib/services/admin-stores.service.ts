@@ -1,3 +1,4 @@
+import { assertStoreOwnerReviewSnapshot, type StoreOwnerReviewSnapshot } from "@/lib/admin/store-owner-review-snapshot";
 import { storeEditVersion, StoreEditConflict } from "@/lib/storefront/store-edit-version";
 import { accountApprovalBlockers, accountRemedies } from "@/lib/admin/store-account-readiness";
 import { matchesStoreMetrics, type StoreMetricsFilter } from "@/lib/admin/store-directory-filters";
@@ -353,11 +354,12 @@ export class StoreStatusConflict extends Error {
 export async function setStoreStatus(
   id: string,
   status: StoreStatus,
-  audit?: { actorUserId: string; reason?: string; expectedStatus?: StoreStatus; expectedUpdatedAt?: string },
+  audit?: { actorUserId: string; reason?: string; expectedStatus?: StoreStatus; expectedUpdatedAt?: string; ownerSnapshot?: StoreOwnerReviewSnapshot },
 ) {
   // Status, visibility and the audit reason must commit together cleanly.
   return prisma.$transaction(async (tx) => {
     await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "Store" WHERE "id" = ${id} FOR UPDATE`);
+    if (audit?.ownerSnapshot) await assertStoreOwnerReviewSnapshot(tx, id, audit.actorUserId, audit.ownerSnapshot);
     const before = await tx.store.findUnique({
       where: { id },
       select: {

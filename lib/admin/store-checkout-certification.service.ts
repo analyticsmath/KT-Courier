@@ -1,3 +1,4 @@
+import { assertStoreOwnerReviewSnapshot, type StoreOwnerReviewSnapshot } from "./store-owner-review-snapshot";
 import { isActiveSuperAdmin } from "@/lib/auth/owner-approval.server";
 import { hasPolicyApproval } from "@/lib/auth/policy-approval";
 import { hasCompleteStoreBusinessContact } from "@/lib/storefront/store-business-contact";
@@ -289,6 +290,7 @@ export async function approveStoreCheckoutCertification(
   const { rebuildStorefrontStoreDocument } = await import("@/lib/services/storefront-store.service");
   return prisma.$transaction(async tx => {
     const { store, pickup, fingerprint } = await lockedStorePickup(tx, storeId);
+    if (options?.ownerSnapshot) await assertStoreOwnerReviewSnapshot(tx, storeId, approvingAdminId, options.ownerSnapshot);
     if ((store.status !== "PENDING" && store.status !== "ACTIVE") || pickup.id !== facts.pickupAddressId ||
         fingerprint !== facts.pickupFingerprint) {
       throw new StoreCertificationError("STORE_PICKUP_CHANGED", "The store or pickup changed during review.");
@@ -436,6 +438,7 @@ export async function requireCurrentStoreCheckoutCertification(
 }
 
 export type CheckoutCapabilityPreflightOptions = Readonly<{
+  ownerSnapshot?: StoreOwnerReviewSnapshot;
   coordinateResolver?: StorePickupCoordinateResolver;
   zoneChecker?: (lat: number, lng: number) => Promise<DeliveryZoneCheckResult>;
   routeCalculator?: (
@@ -971,6 +974,7 @@ export async function prepareStoreCheckoutCertificationFromPreflight(
   return prisma.$transaction(
     async (tx) => {
       const { store, pickup, fingerprint } = await lockedStorePickup(tx, storeId);
+      if (options?.ownerSnapshot) await assertStoreOwnerReviewSnapshot(tx, storeId, preparerId, options.ownerSnapshot);
       const currentGlobalRevision = await getGlobalCommercePolicyRevision(tx);
       if (
         (store.status !== "PENDING" && store.status !== "ACTIVE") ||
