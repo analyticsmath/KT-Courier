@@ -2,6 +2,14 @@ import { CommissionError } from "./errors";
 
 export type CommissionPlanStatusCode = "DRAFT" | "UNDER_REVIEW" | "APPROVED" | "ACTIVE" | "RETIRED" | "REJECTED";
 
+export function needsIndependentCommissionReview(plan: {
+  scopeKey: string;
+  rules: readonly { beneficiaryType: string }[];
+}) {
+  return plan.scopeKey.startsWith("PROMOTER:") || plan.scopeKey.startsWith("QA:") ||
+    plan.rules.some(rule => rule.beneficiaryType === "PROMOTER");
+}
+
 const TRANSITIONS: Readonly<Record<CommissionPlanStatusCode, readonly CommissionPlanStatusCode[]>> = Object.freeze({
   DRAFT: ["UNDER_REVIEW", "REJECTED"],
   UNDER_REVIEW: ["APPROVED", "REJECTED"],

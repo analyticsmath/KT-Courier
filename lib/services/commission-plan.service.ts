@@ -10,7 +10,7 @@ import {
   bumpStoreCommerceReadinessRevision,
 } from "@/lib/admin/commerce-readiness-revision";
 import { rebuildStorefrontStoreDocument } from "@/lib/services/storefront-store.service";
-import { assertCommissionPlanTransition } from "@/lib/commissions/commission-plan-state-machine";
+import { assertCommissionPlanTransition, needsIndependentCommissionReview } from "@/lib/commissions/commission-plan-state-machine";
 import { assertCommissionProductionReady } from "@/lib/commissions/commission-production-readiness";
 import { CommissionError } from "@/lib/commissions/errors";
 
@@ -156,7 +156,13 @@ export async function updateDraftCommissionPlan(planId: string, input: PlanDraft
     if (plan.subjectType !== draft.subjectType || plan.scopeKey !== draft.scopeKey) throw new CommissionError("COMMISSION_INVALID_PLAN", "A plan's subject and store scope cannot be changed. Create a separate draft.");
     if (plan.status !== "DRAFT") throw new CommissionError("COMMISSION_INVALID_STATE", "Only draft commission plans can be changed.");
     if (plan.version !== input.expectedVersion) throw new CommissionError("COMMISSION_IDEMPOTENCY_CONFLICT", "Commission plan changed. Refresh before editing.");
-    if (plan.createdByUserId !== input.actorUserId) throw new CommissionError("COMMISSION_INVALID_STATE", "Only the plan maker may edit its draft.");
+    // A correction must neither remove a protected rule nor introduce one
+    // under another author's name. Retain the original maker and log the editor.
+    if (plan.createdByUserId !== input.actorUserId &&
+        (needsIndependentCommissionReview(plan) || needsIndependentCommissionReview(draft) ||
+         !await isActiveSuperAdmin(tx, input.actorUserId))) {
+      throw new CommissionError("COMMISSION_INVALID_STATE", "Only the maker or an eligible Super Admin can edit this draft.");
+    }
     await tx.commissionRule.deleteMany({ where: { planId } });
     const updated = await tx.commissionPlan.update({ where: { id: planId, version: input.expectedVersion }, data: { basisType: draft.basisType, effectiveFrom: draft.effectiveFrom, effectiveUntil: draft.effectiveUntil, calculationVersion: draft.calculationVersion, version: { increment: 1 }, rules: { create: draft.rules } }, include: planInclude });
     await tx.adminActivityLog.create({ data: { actorUserId: input.actorUserId, action: "UPDATE", entityType: "CommissionPlan", entityId: planId, message: "Commission draft rules updated", metadata: { priorVersion: plan.version, version: updated.version, priorRuleCodes: plan.rules.map((r) => r.ruleCode), ruleCodes: draft.rules.map((r) => r.ruleCode) } } });
@@ -182,8 +188,7 @@ async function transitionPlan(planId: string, actorUserId: string, operationId: 
         plan.effectiveUntil.getTime() <= Date.now() && (to === "UNDER_REVIEW" || to === "APPROVED" || to === "ACTIVE")) {
       throw new CommissionError("COMMISSION_PLAN_EXPIRED", "This store agreement has ended.");
     }
-    const requiresSeparateReview = plan.scopeKey.startsWith("PROMOTER:") || plan.scopeKey.startsWith("QA:") ||
-      plan.rules.some(rule => rule.beneficiaryType === "PROMOTER");
+    const requiresSeparateReview = needsIndependentCommissionReview(plan);
     // One owner decision, all three history entries, one commit. The active
     // agreement and the draft both survive unchanged if any check fails.
     if (options?.approveVersion !== undefined) {

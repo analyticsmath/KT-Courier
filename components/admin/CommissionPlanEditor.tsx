@@ -11,7 +11,7 @@ import type { getCommissionPlan } from "@/lib/services/commission-plan-query.ser
 
 type Plan = NonNullable<Awaited<ReturnType<typeof getCommissionPlan>>>;
 type Rule = Plan["rules"][number];
-export function CommissionPlanEditor({ plan }: { plan: Plan }) {
+export function CommissionPlanEditor({ plan, editingOtherDraft = false }: { plan: Plan; editingOtherDraft?: boolean }) {
   const { dirty, markDirty } = useCommissionEdit();
   const router = useRouter();
   const [rules, setRules] = useState<Rule[]>([...plan.rules]);
@@ -69,7 +69,7 @@ export function CommissionPlanEditor({ plan }: { plan: Plan }) {
       return <fieldset key={rule.publicReference} className="grid gap-4 rounded border p-4 sm:grid-cols-2">
         <legend>Rule {index + 1}</legend>
         <div><Label htmlFor={id("ruleCode")}>Rule code</Label><Input id={id("ruleCode")} name={id("ruleCode")} defaultValue={rule.ruleCode} required maxLength={64} /></div>
-        <div><Label htmlFor={id("beneficiaryType")}>Beneficiary</Label><select id={id("beneficiaryType")} name={id("beneficiaryType")} defaultValue={rule.beneficiaryType}><option value="PLATFORM">Platform</option>{plan.subjectType === "COURIER_ORDER" && <option value="PROMOTER">Promoter</option>}</select></div>
+        <div><Label htmlFor={id("beneficiaryType")}>Beneficiary</Label><select id={id("beneficiaryType")} name={id("beneficiaryType")} defaultValue={rule.beneficiaryType}><option value="PLATFORM">Platform</option>{!editingOtherDraft && plan.subjectType === "COURIER_ORDER" && <option value="PROMOTER">Promoter</option>}</select></div>
         <div><Label htmlFor={id("calculationMethod")}>Calculation</Label><select id={id("calculationMethod")} name={id("calculationMethod")} value={rule.calculationMethod} onChange={(event) => setRules((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, calculationMethod: event.target.value as Rule["calculationMethod"] } : row))}><option value="PERCENTAGE_BPS">Percentage</option>{plan.subjectType === "COURIER_ORDER" && <option value="FIXED_AMOUNT">Fixed amount in ZAR</option>}</select></div>
         {rule.calculationMethod === "PERCENTAGE_BPS" ? <div>
           <Label htmlFor={id("ratePercent")}>Rate (%)</Label>

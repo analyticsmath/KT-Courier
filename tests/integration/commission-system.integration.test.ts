@@ -16,6 +16,19 @@ describe("commission policy persistence and independent review on disposable Pos
   it("persists lifecycle evidence, denies self-approval, checks activation and overlap, and fails closed without an active plan", async () => {
     const input = { subjectType: "COURIER_ORDER" as const, scopeKey: "GLOBAL:COURIER_ORDER" as const, basisType: "ORDER_SUBTOTAL" as const, effectiveFrom: new Date(Date.now() - 1000).toISOString(), effectiveUntil: new Date(Date.now() + 60000).toISOString(), calculationVersion: "disposable-closure-test", rules: [{ ruleCode: "DISPOSABLE_PLATFORM", allocationType: "PLATFORM_COMMISSION_REVENUE" as const, beneficiaryType: "PLATFORM" as const, calculationMethod: "FIXED_AMOUNT" as const, fixedAmount: "1.00", priority: 1 }], actorUserId: maker, operationId: `${tag}:draft` };
     const draft = await createCommissionPlan(input); expect(draft.status).toBe("DRAFT");
+    const alternate = await createUser(`${tag}-alternate`, "ADMIN");
+    const edit = { ...input, expectedVersion: draft.version, actorUserId: checker,
+      rules: [{ ...input.rules[0], fixedAmount: "2.00" }] };
+    await expect(updateDraftCommissionPlan(draft.id, { ...edit, actorUserId: alternate.id }))
+      .rejects.toMatchObject({ code: "COMMISSION_INVALID_STATE" });
+    await expect(updateDraftCommissionPlan(draft.id, { ...edit, rules: [{ ...edit.rules[0],
+      beneficiaryType: "PROMOTER", allocationType: "BENEFICIARY_COMMISSION_PAYABLE" }] }))
+      .rejects.toMatchObject({ code: "COMMISSION_INVALID_STATE" });
+    const corrected = await updateDraftCommissionPlan(draft.id, edit);
+    expect(corrected.createdByUserId).toBe(maker);
+    expect(corrected.rules[0].fixedAmount?.toString()).toBe("2");
+    expect(await prisma.adminActivityLog.count({ where: { actorUserId: checker, entityId: draft.id, action: "UPDATE" } })).toBe(1);
+    await expect(updateDraftCommissionPlan(draft.id, edit)).rejects.toMatchObject({ code: "COMMISSION_IDEMPOTENCY_CONFLICT" });
     await submitCommissionPlan(draft.id, maker, `${tag}:submit`);
     await expect(approveCommissionPlan(draft.id, maker, `${tag}:self-review`)).rejects.toMatchObject({ code: "COMMISSION_MAKER_CHECKER_REQUIRED" });
     const approved = await approveCommissionPlan(draft.id, checker, `${tag}:approve`); expect(approved.approvedByUserId).toBe(checker);

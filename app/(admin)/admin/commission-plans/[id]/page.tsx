@@ -1,3 +1,4 @@
+import { needsIndependentCommissionReview } from "@/lib/commissions/commission-plan-state-machine";
 import Link from "next/link";
 import { planDate, planLabel, planScope } from "@/components/admin/commission-display";
 import { prisma } from "@/lib/db/prisma";
@@ -15,10 +16,9 @@ import { getCommissionPlan } from "@/lib/services/commission-plan-query.service"
 export default async function CommissionPlanDetailPage({ params }: { params: Promise<{ id: string }> }) {
   await requireAdminPagePermission(PERMISSIONS.COMMISSION_PLANS_READ); const plan = await getCommissionPlan((await params).id); if (!plan) notFound(); const user = await getCurrentUser(); const [canReview, canApprove] = user ? await Promise.all([hasPermission({ userId: user.id, role: user.role, permissionKey: PERMISSIONS.COMMISSION_PLANS_REVIEW }), hasPermission({ userId: user.id, role: user.role, permissionKey: PERMISSIONS.COMMISSION_PLANS_APPROVE })]) : [false, false];
   const expired = Boolean(plan.effectiveUntil && new Date(plan.effectiveUntil) <= new Date());
-  const ownerDecision = user?.role === "SUPER_ADMIN" && !plan.scopeKey.startsWith("PROMOTER:") &&
-    !plan.scopeKey.startsWith("QA:") && !plan.rules.some(rule => rule.beneficiaryType === "PROMOTER");
+  const ownerDecision = user?.role === "SUPER_ADMIN" && !needsIndependentCommissionReview(plan);
   const isMaker = !ownerDecision && user?.id === plan.createdBy?.id;
-  const canEdit = user && plan.status === "DRAFT" && plan.createdBy?.id === user.id && await hasPermission({ userId: user.id, role: user.role, permissionKey: PERMISSIONS.COMMISSION_PLANS_MANAGE });
+  const canEdit = user && plan.status === "DRAFT" && (ownerDecision || plan.createdBy?.id === user.id) && await hasPermission({ userId: user.id, role: user.role, permissionKey: PERMISSIONS.COMMISSION_PLANS_MANAGE });
   const store = plan.scopeKey.startsWith("STORE:") && user && await hasPermission({ userId: user.id, role: user.role, permissionKey: PERMISSIONS.STORES_READ })
     ? await prisma.store.findUnique({ where: { id: plan.scopeKey.slice(6) }, select: { id: true, name: true } }) : null;
   return <div className="commission-page">
@@ -30,7 +30,7 @@ export default async function CommissionPlanDetailPage({ params }: { params: Pro
       <dt>Creator</dt><dd>{plan.createdBy?.label ?? "Unknown"}</dd><dt>Approver</dt><dd>{plan.approvedBy?.label ?? "Not approved"}</dd>
     </dl></AdministrationPanel>
     <CommissionPlanRevision key={plan.id + ":" + plan.version}>
-    {canEdit && <AdministrationPanel><CommissionPlanEditor key={`${plan.id}:${plan.version}`} plan={plan} /></AdministrationPanel>}
+    {canEdit && <AdministrationPanel><CommissionPlanEditor key={`${plan.id}:${plan.version}`} plan={plan} editingOtherDraft={plan.createdBy?.id !== user.id} /></AdministrationPanel>}
     <AdministrationPanel><h2 className="mb-3 text-lg font-semibold">Rules</h2>
       <div className="overflow-x-auto"><table className="w-full text-left text-sm" aria-label="commission-plan-rules">
         <thead><tr><th>Code</th><th>Allocation</th><th>Beneficiary</th><th>Method</th><th>Value</th><th>Priority</th></tr></thead>
