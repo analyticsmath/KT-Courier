@@ -14,6 +14,12 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const limit = await checkIpRateLimit(request, `cod-collection:${user.id}`, RATE_LIMITS.COD_COLLECTION); if (!limit.ok) return tooManyRequests(limit.retryAfterSeconds);
   const parsed = CodCollectionSchema.safeParse(await request.json().catch(() => null)); if (!parsed.success) return unprocessable("Validation failed.", formatZodErrors(parsed.error.issues));
   const driver = await prisma.driverProfile.findUnique({ where: { userId: user.id }, select: { id: true, status: true } }); if (!driver || driver.status !== "ACTIVE") return forbidden();
-  try { return ok(await recordCashCollection({ orderId: (await params).orderId, collectorDriverId: driver.id, actorUserId: user.id, ...parsed.data })); }
+  try {
+    const receipt = await recordCashCollection({
+      orderId: (await params).orderId, collectorDriverId: driver.id, actorUserId: user.id, ...parsed.data,
+    });
+    // Retries may load the related order. Keep the public receipt identical.
+    return ok({ orderId: receipt.orderId, status: receipt.status });
+  }
   catch (error) { if (error instanceof CashOnDeliveryError) return badRequest(error.message); return serverError(); }
 }

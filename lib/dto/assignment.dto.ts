@@ -177,6 +177,7 @@ export function toAdminAssignmentDto(
 // Safe for driver consumption — no private admin notes, no customer PII beyond safe label.
 
 export interface DriverAssignmentDto {
+  cashHandover?: import("@/lib/services/parcel-cash-handover").ParcelCashHandover | null;
   marketplaceStoreOrderReference?: string | null;
   qaSimulationAllowed?: boolean;
   packageHandling?: { fragile: boolean; extraCare: boolean; packagingConfirmed: boolean } | null;

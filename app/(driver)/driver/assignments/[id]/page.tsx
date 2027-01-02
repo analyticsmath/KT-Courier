@@ -1,5 +1,6 @@
 "use client";
 import { DriverDeliveryEvidencePanel } from "@/components/driver/DriverDeliveryEvidencePanel";
+import { AssignmentCashCollection } from "@/components/driver/AssignmentCashCollection";
 import { DriverLiveLocationSharing } from "@/components/driver/DriverLiveLocationSharing";
 import { Conversations } from "@/components/forms/Conversations";
 import { downloadAuthorizedPdfBlob } from "@/lib/shipment-documents/client-download";
@@ -178,12 +179,13 @@ export default function DriverAssignmentDetailPage() {
   const [failNote, setFailNote] = useState("");
 
   const loadAssignment = useCallback(() => {
-    fetch(`/api/driver/assignments/${id}`)
+    return fetch(`/api/driver/assignments/${id}`, { cache: "no-store" })
       .then((r) => r.json())
       .then((data) => {
         if (data.error) {
           setError(data.error);
         } else {
+          setError(null);
           setAssignment(data);
         }
       })
@@ -997,6 +999,10 @@ export default function DriverAssignmentDetailPage() {
         <Card>
           <h2 className="text-sm font-extrabold text-[var(--kt-ink-navy)] mb-3">Delivery Actions</h2>
 
+          {assignment.cashHandover && (
+            <AssignmentCashCollection key={assignment.id} orderId={assignment.orderId}
+              cash={assignment.cashHandover} refresh={loadAssignment} />
+          )}
           {deliveryError && (
             <div role="alert" className="mb-3 p-3 rounded-xl bg-[var(--kt-signal-red)]/10 border border-[var(--kt-signal-red)]/30 text-sm text-[var(--kt-signal-red)]">
               {deliveryError}

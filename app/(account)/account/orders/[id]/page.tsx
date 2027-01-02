@@ -1,3 +1,4 @@
+import { readParcelCashHandover } from "@/lib/services/parcel-cash-handover";
 import { LiveDeliveryStatusRefresh } from "@/components/tracking/LiveDeliveryStatusRefresh";
 import { shouldRefreshParcelStatus } from "@/lib/tracking/delivery-status-refresh";
 import { eligibleCourierReviewOrder } from "@/lib/client-platform/courier-review-policy";
@@ -36,10 +37,7 @@ export default async function AccountOrderDetailPage({
 
   const [pod, cod, review, documentAvailability, grantsResult, reviewEligible] = await Promise.all([
     ["DELIVERED", "COMPLETED"].includes(order.status) ? getPublicPodForOrder(order.id) : Promise.resolve(null),
-    prisma.cashOnDelivery.findUnique({
-      where: { orderId: order.id },
-      select: { policyMode: true, cashObligation: true, cashCollected: true, status: true },
-    }),
+    readParcelCashHandover(order.id, order.status),
     prisma.deliveryReview.findFirst({
       where: { orderId: order.id, authorUserId: user.id },
       select: { rating: true, body: true },
@@ -75,20 +73,21 @@ export default async function AccountOrderDetailPage({
           />
         }
         order={order}
-        paymentAction={cod?.policyMode === "FULL_COD" ? (
-          <span role="status" className="inline-flex items-center text-sm font-semibold">
-            {cod.cashObligation.sub(cod.cashCollected).isZero()
-              ? `Cash collected · R ${cod.cashCollected.toFixed(2)}`
-              : `Pay R ${cod.cashObligation.sub(cod.cashCollected).toFixed(2)} cash at delivery`}
-          </span>
-        ) : (
-          <CustomerAction
-            href={`/orders/${encodeURIComponent(order.orderNumber)}/payment`}
-            tone="primary"
-          >
-            Payment
-          </CustomerAction>
-        )}
+        paymentAction={<>
+          {cod && cod.state !== "DEPOSIT_PENDING" && (
+            <span role="status" className="inline-flex items-center text-sm font-semibold">
+              {cod.state === "COLLECTED" ? "Cash collected · R " + cod.amount :
+                cod.state === "DUE" ?
+                  (cod.depositPaid ? "Deposit paid · R " + cod.depositPaid + ". " : "") + "Pay R " + cod.amount + " cash at delivery" :
+                  "Cash payment under review. Contact support before paying."}
+            </span>
+          )}
+          {(!cod || cod.state === "DEPOSIT_PENDING" || (cod.state === "DUE" && cod.depositPaid)) && (
+            <CustomerAction href={`/orders/${encodeURIComponent(order.orderNumber)}/payment`} tone="primary">
+              {cod?.state === "DUE" ? "Payment details" : "Payment"}
+            </CustomerAction>
+          )}
+        </>}
         proof={pod}
       />
       {["PICKUP_SCHEDULED", "PICKED_UP", "IN_TRANSIT", "DELIVERY_ATTEMPTED"].includes(order.status) && (

@@ -1,3 +1,4 @@
+import { readParcelCashHandover } from "@/lib/services/parcel-cash-handover";
 import { matchesRecoveredParcelReceipt } from "@/lib/payments/verified-parcel-receipt";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
@@ -631,6 +632,7 @@ describe("KT Couriers Payment -> Ledger -> Auto Acceptance -> 24h Expiry -> 50/5
     });
 
     expect(codOrder.status).toBe(OrderStatus.PENDING);
+    expect(await readParcelCashHandover(codOrder.id, codOrder.status)).toEqual({ state: "DEPOSIT_PENDING" });
     expect(codOrder.paymentDueAt).not.toBeNull();
 
     const preDepositAttempt = await updateAdminOrderStatus(adminUser, codOrder.id, {
@@ -675,6 +677,10 @@ describe("KT Couriers Payment -> Ledger -> Auto Acceptance -> 24h Expiry -> 50/5
     expect(confirmedCodOrder.cashOnDelivery?.status).toBe("READY_FOR_COLLECTION");
     expect(confirmedCodOrder.cashOnDelivery?.digitalPaid.toFixed(2)).toBe("60.00");
     expect(confirmedCodOrder.cashOnDelivery?.cashObligation.toFixed(2)).toBe("60.00");
+    expect(await readParcelCashHandover(codOrder.id, confirmedCodOrder.status)).toEqual({
+      state: "DUE", depositPaid: "60.00", amount: "60.00",
+    });
+    expect(await readParcelCashHandover(codOrder.id, confirmedCodOrder.status, "another-driver")).toBeNull();
   });
 
   it("EXP-01..07: enforces 24h expiry strictly, preserves historic null & <24h orders, releases split wallet & COD, and supports registered DRY_RUN + APPLY processor", async () => {

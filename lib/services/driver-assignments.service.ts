@@ -1,3 +1,4 @@
+import { readParcelCashHandover } from "./parcel-cash-handover";
 import { recordAdminAlertIntentInTx } from "@/lib/notifications/admin-alert-dispatch.service";
 import { prisma } from "@/lib/db/prisma";
 import { OrderAssignmentStatus, OrderAssignmentEventType } from "@/types/db";
@@ -47,18 +48,22 @@ export async function getDriverAssignmentDetail(
 ): Promise<DriverAssignmentDto | null> {
   const assignment = await getAssignmentOwnedByDriver(assignmentId, driverProfileId);
   if (!assignment) return null;
-  const [bridge, qaScope, packageHandling] = await Promise.all([
+  const [bridge, qaScope, packageHandling, cashHandover] = await Promise.all([
     prisma.marketplaceStoreOrderDeliveryBridge.findUnique({ where: { courierOrderId: assignment.orderId }, select: { storeOrder: { select: { publicReference: true } } } }),
     assignment.order.isQaAcceptance && resolveQaAcceptanceLaneConfig().eligible
       ? checkOrderDriverQaScope(prisma, { orderId: assignment.orderId, driverProfileId })
       : Promise.resolve({ ok: false as const, reason: "Commercial or QA lane inactive." }),
     readAssignedPackageHandling(assignment.orderId, assignmentId, driverProfileId),
+    assignment.status === "ACCEPTED" && ["IN_TRANSIT", "DELIVERY_ATTEMPTED"].includes(assignment.order.status)
+      ? readParcelCashHandover(assignment.orderId, assignment.order.status, driverProfileId)
+      : null,
   ]);
   return {
     ...toDriverAssignmentDto(assignment),
     marketplaceStoreOrderReference: bridge?.storeOrder.publicReference ?? null,
     qaSimulationAllowed: Boolean(assignment.order.isQaAcceptance && qaScope.ok),
     packageHandling,
+    cashHandover,
   };
 }
 
